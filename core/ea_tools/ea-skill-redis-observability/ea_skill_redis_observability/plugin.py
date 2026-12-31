@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA redis-observability skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA redis-observability skill plugin.
 
 Registers the bundled redis-observability skill. This is a
 system-default skill: it ships with the product and is always available,
@@ -29,7 +31,6 @@ so users can monitor and trace Redis health without an extra install
 step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

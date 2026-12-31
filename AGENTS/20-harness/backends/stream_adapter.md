@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 227 lines |
+| Size | 228 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [stream_adapter.py](../../../harness/encre/backends/stream_adapter.py) |

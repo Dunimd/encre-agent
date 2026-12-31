@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.content_watch` |
-| Size | 324 lines |
+| Size | 323 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [engine.py](../../../../harness/encre/builtin_plugins/content_watch/engine.py) |

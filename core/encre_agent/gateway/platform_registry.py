@@ -23,12 +23,12 @@
 
 from __future__ import annotations
 
-"""Registry that discovers and instantiates platform adapters.
+__doc__ = """Registry that discovers and instantiates platform adapters.
 
 Adapters (built-in and plugin) self-register so the gateway can find them
 without a hardcoded if/elif chain over platform names.
-:class:`encre.gateway.run.GatewayRunner` is the main consumer: it walks
-:class:`encre.gateway.config.Platform`, asks the registry for an entry, and
+:class:`encre_agent.gateway.run.GatewayRunner` is the main consumer: it walks
+:class:`encre_agent.gateway.config.Platform`, asks the registry for an entry, and
 calls :meth:`PlatformRegistry.create_adapter` to bring up every enabled
 platform.
 
@@ -40,8 +40,8 @@ the platform is actually looked up, keeping gateway startup fast.
 
 Usage (adapter module)::
 
-    from encre.gateway.platform_registry import platform_registry, PlatformEntry
-    from encre.gateway.config import Platform
+    from encre_agent.gateway.platform_registry import platform_registry, PlatformEntry
+    from encre_agent.gateway.config import Platform
 
     platform_registry.register(PlatformEntry(
         name="telegram",
@@ -65,13 +65,13 @@ Public API:
     * :data:`platform_registry` -- the process-wide singleton.
 """
 
-import logging
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional
 
 from encre.contracts.gateway import Platform, PlatformConfig
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.platform_registry")
+logger = get_logger("encre_agent.gateway.platform_registry")
 
 
 @dataclass
@@ -85,17 +85,17 @@ class PlatformEntry:
     Fields that look like strings but are env-var *names*
     (:attr:`allowed_users_env`, :attr:`allow_all_env`) exist so the runner and
     the setup UI can offer per-platform authorization controls without
-    hardcoding a vendor-specific name table.  :mod:`encre.gateway.authz` uses
+    hardcoding a vendor-specific name table.  :mod:`encre_agent.gateway.authz` uses
     its own derived naming scheme instead, so these two fields are advisory for
     the UI and the setup prompt.
 
     Attributes:
         name: Identifier used in config (e.g. "telegram", "discord").  Must
-            match :attr:`encre.gateway.config.PlatformConfig` keys and the
+            match :attr:`encre_agent.gateway.config.PlatformConfig` keys and the
             adapter's ``name`` attribute.
         label: Human-readable label (e.g. "Telegram", "Discord").  Used in logs
             and setup prompts; never used for routing.
-        platform: The :class:`encre.gateway.config.Platform` enum value.
+        platform: The :class:`encre_agent.gateway.config.Platform` enum value.
         adapter_factory: Callable that receives a :class:`PlatformConfig` and
             returns an adapter instance.
         check_fn: Returns True when the platform's dependencies are available
@@ -414,7 +414,7 @@ class PlatformRegistry:
         """Return only plugin-registered entries.
 
         Deferred loaders only ever exist for built-in platforms (they are
-        created by :func:`encre.gateway.platforms.discover_platforms`), so a
+        created by :func:`encre_agent.gateway.platforms.discover_platforms`), so a
         plugin entry is always concrete by the time it can be observed and no
         resolution is needed -- resolving here would import every pending
         vendor SDK for nothing.

@@ -1,5 +1,10 @@
+---
+name: auto
+version: 0.5.1
+---
+
 ## Permission Mode
 
 Current mode: **auto**
 
-Most operations are auto-approved. Dangerous operations (rm -rf, chmod 777, etc.) require confirmation.
+Most operations are auto-approved; dangerous operations (e.g. `rm -rf`, `chmod 777`) still need confirmation.

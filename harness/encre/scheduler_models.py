@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Data models for the Encre Agent Harness scheduler.
+from __future__ import annotations
+
+__doc__ = """Data models for the Encre Agent Harness scheduler.
 
 A pure leaf: it imports nothing from the scheduler orchestrator, so the
 dependency arrow stays one-way (``scheduler -> scheduler_models``).  Owns
@@ -32,7 +34,6 @@ records with their ``to_dict``/``from_dict`` serialization contracts, and
 the ``WakeIntent`` + ``_build_wake_prompt`` pair used to wake the agent.
 """
 
-from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field

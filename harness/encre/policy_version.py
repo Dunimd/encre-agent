@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Policy version registry: the single home for shipped policy artefacts.
+from __future__ import annotations
+
+__doc__ = """Policy version registry: the single home for shipped policy artefacts.
 
 Every telemetry record, loop event line and benchmark run row is stamped
 with :data:`POLICY_VERSIONS` (human-readable versions) plus
@@ -54,7 +56,6 @@ an artefact that cannot be read hashes as empty text (deterministic), so a
 broken environment degrades to a stable value instead of crashing imports.
 """
 
-from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable

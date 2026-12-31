@@ -1,5 +1,24 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
-import asyncio
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -70,7 +89,7 @@ logger = get_logger("encre.plugins")
 
 
 class _PluginDiscoveryEaMixin:
-    def discover_all(self) -> int:
+    def discover_all(self, wait: bool = True) -> int:
         """Run all discovery mechanisms. Returns count of newly found plugins.
 
         Single-flight: if another thread is already scanning, wait for that
@@ -93,7 +112,7 @@ class _PluginDiscoveryEaMixin:
             wait_event.wait()
             return 0
         try:
-            return self._discover_all_once()
+            return self._discover_all_once(wait=wait)
         finally:
             with self._discover_state_lock:
                 self._discover_in_progress = False
@@ -103,60 +122,80 @@ class _PluginDiscoveryEaMixin:
             if done is not None:
                 done.set()
 
-    def _discover_all_once(self) -> int:
-        """Discovery body; callers must go through the single-flight wrapper."""
+    def _discover_all_once(self, wait: bool = True) -> int:
+        """Discovery body; callers must go through the single-flight wrapper.
+
+        ``wait=False`` activates built-ins synchronously and hands the
+        remaining auto-activation to one background worker running the same
+        wave scheduler as :meth:`activate_all`, so agent construction never
+        blocks on slow plugin activation.
+        """
         from encre.plugins import discovery as _discovery_mod
 
         _discovery_mod._ENTRY_POINTS_CACHE = None
         before = len(self._plugins)
-        # Every verified plugin activates in a parallel pool the moment
-        # register() lands; discovery itself also imports/registers packages
-        # as each future completes instead of waiting for the whole batch.
+        dirty = False
+        self._begin_change_batch()
         try:
-            self.begin_stream_activation()
-        except Exception:
-            logger.debug("stream activation unavailable", exc_info=True)
-        # ``_discover_ea_packages`` walks the same tree and appends each
-        # package directory to sys.path as it goes, so the old separate
-        # "ensure importable" pre-pass was a second full pyproject scan
-        # (and, historically, a second full import pass) for nothing.
-        # Order matters: later sources can override earlier, lower-priority ones
-        self._discover_builtin_plugins()
-        self._discover_ea_packages()
-        # Single converged entry-point pass (canonical ea.plugins + legacy
-        # encre.plugins deduplicated by name and factory target).
-        self._discover_entry_points()
-        self._discover_directory("./.encre/plugins/", PluginSource.PROJECT)
-        from encre.paths import get_data_dir
+            # Order matters: later sources can override earlier, lower-priority ones
+            self._discover_builtin_plugins()
+            self._discover_ea_packages()
+            # Single converged entry-point pass (canonical ea.plugins + legacy
+            # encre.plugins deduplicated by name and factory target).
+            self._discover_entry_points()
+            self._discover_directory("./.encre/plugins/", PluginSource.PROJECT)
+            # The data plugin dir is the EA install root, already walked by
+            # ``_discover_ea_packages``.  Let that scanner own its packages: the
+            # generic scan must only pick up what lives there in another layout
+            # (single-file plugins, plain plugin dirs without an EA prefix).
+            from encre.storage.io import local_path
+            from encre.storage.keys import storage_key
 
-        # The data plugin dir is the EA install root, already walked by
-        # ``_discover_ea_packages``.  Let that scanner own its packages: the
-        # generic scan must only pick up what lives there in another layout
-        # (single-file plugins, plain plugin dirs without an EA prefix).
-        self._discover_directory(
-            str(get_data_dir("plugins", ensure=False)),
-            PluginSource.USER,
-            skip_ea_packages=True,
-        )
-        try:
-            self.finish_stream_activation()
-        except Exception:
-            logger.debug("finish stream activation failed", exc_info=True)
-        # Auto-activate mandatory + system-default plugins immediately
-        self._activate_auto_plugins()
-        newly_found = len(self._plugins) - before
-        if newly_found > 0:
+            user_root = local_path(storage_key("plugins"))
+            if user_root is not None:
+                self._discover_directory(
+                    str(user_root),
+                    PluginSource.USER,
+                    skip_ea_packages=True,
+                )
+            if wait:
+                self._activate_auto_plugins()
+            else:
+                # Built-ins are in-process and provide core tools immediately;
+                # non-builtins activate on the background worker.
+                self._activate_auto_plugins(builtins_only=True)
+        finally:
+            dirty = self._end_change_batch()
+        if dirty:
             self._notify_plugins_changed()
-        return newly_found
+        if not wait:
+            self._start_background_auto_activation()
+        return len(self._plugins) - before
 
-    async def adiscover_all(self) -> int:
-        """Async variant of :meth:`discover_all`.
+    def _start_background_auto_activation(self) -> None:
+        """Start the single background auto-activation worker if idle."""
+        with self._background_activation_lock:
+            current = self._background_activation_thread
+            if current is not None and current.is_alive():
+                return
 
-        Runs discovery in a worker thread so the event loop (and therefore the
-        UI / request handling) is never blocked while hundreds of plugin
-        modules are imported.
-        """
-        return await asyncio.to_thread(self.discover_all)
+            def _run() -> None:
+                try:
+                    self._activate_auto_plugins(skip_builtins=True)
+                except Exception:
+                    logger.warning("Background plugin activation failed", exc_info=True)
+                finally:
+                    with self._background_activation_lock:
+                        if self._background_activation_thread is threading.current_thread():
+                            self._background_activation_thread = None
+
+            thread = threading.Thread(
+                target=_run,
+                name="ea-auto-activate",
+                daemon=True,
+            )
+            self._background_activation_thread = thread
+            thread.start()
 
     def set_reactivate_on_discover(self, name: str) -> None:
         """Queue *name* for re-activation after the next :meth:`discover_all`.
@@ -167,8 +206,13 @@ class _PluginDiscoveryEaMixin:
         """
         self._reactivate_queue.add(name)
 
-    def _activate_auto_plugins(self) -> None:
-        """Auto-activate every discovered plugin that is not opted out.
+    def _activate_auto_plugins(
+        self,
+        *,
+        builtins_only: bool = False,
+        skip_builtins: bool = False,
+    ) -> None:
+        """Auto-activate discovered plugins through the canonical wave path.
 
         Default policy: all plugins activate automatically — built-ins and
         third-party packages alike — with no user confirmation prompt.  A
@@ -179,36 +223,43 @@ class _PluginDiscoveryEaMixin:
         Names queued via :meth:`set_reactivate_on_discover` are restored as
         well (hot reload).
 
-        Activation passes the registry's own :attr:`host` so side effects are
-        recorded even when the embedding application has not supplied one --
-        this is what lets the server surfaces (ws_handlers, http_routes,
-        lifecycle) populate during warmup.
-
-        Candidates are grouped into dependency-safe waves
-        (:meth:`_activation_waves`) and each wave activates concurrently --
-        with dozens of bundled plugins this turns the serial activation
-        chain into a handful of parallel bursts.
+        ``builtins_only`` / ``skip_builtins`` let ``discover_all(wait=False)``
+        activate built-ins synchronously and defer the rest to the background
+        worker without duplicating the scheduler.  All notifications raised
+        during the sweep are coalesced into one emit.
         """
-        auto_host: dict[str, Any] | None = self.default_host_dict()
-        auto_names = [
-            name
-            for name in list(self._plugins)
-            if self._states.get(name) != PluginState.ACTIVATED
-            and (
-                self.is_builtin(name)
-                or (self.plugin_auto_activate_enabled(name) and not self.is_plugin_disabled(name))
-            )
-        ]
-        for wave in self._activation_waves(auto_names):
-            self._run_activation_wave(wave, auto_host)
-        queued, self._reactivate_queue = self._reactivate_queue, set()
-        for name in queued:
-            if (
-                name in self._plugins
-                and self._states.get(name) != PluginState.ACTIVATED
-                and self.activate(name, host=auto_host)
-            ):
-                logger.info("Re-activated plugin '%s' after hot reload", name)
+        dirty = False
+        with self._activate_all_lock:
+            self._begin_change_batch()
+            try:
+                auto_host: dict[str, Any] | None = self.default_host_dict()
+                auto_names: list[str] = []
+                for name in list(self._plugins):
+                    if self._states.get(name) == PluginState.ACTIVATED:
+                        continue
+                    is_builtin = self.is_builtin(name)
+                    if builtins_only and not is_builtin:
+                        continue
+                    if skip_builtins and is_builtin:
+                        continue
+                    if not is_builtin and not (self.plugin_auto_activate_enabled(name) and not self.is_plugin_disabled(name)):
+                        continue
+                    auto_names.append(name)
+                for wave in self._activation_waves(auto_names):
+                    self._run_activation_wave(wave, auto_host)
+                if not builtins_only:
+                    queued, self._reactivate_queue = self._reactivate_queue, set()
+                    for name in queued:
+                        if (
+                            name in self._plugins
+                            and self._states.get(name) != PluginState.ACTIVATED
+                            and self.activate(name, host=auto_host)
+                        ):
+                            logger.info("Re-activated plugin '%s' after hot reload", name)
+            finally:
+                dirty = self._end_change_batch()
+        if dirty:
+            self._notify_plugins_changed()
 
     def _discover_builtin_plugins(self) -> None:
         """Register the plugins that ship inside the harness itself.
@@ -279,6 +330,7 @@ class _PluginDiscoveryEaMixin:
         root = packages[0].pkg_dir.parent
         snapshot = discovery_cache.load_cache(root)
         stamps = {pkg.name: discovery_cache.package_stamp(pkg) for pkg in packages}
+        captured: dict[str, dict[str, Any]] = {}
 
         # Snapshot hits: rebuild manifest + tool surface from data, import
         # nothing — register immediately so they show up and activate while
@@ -286,55 +338,29 @@ class _PluginDiscoveryEaMixin:
         eager: list[Any] = []
         reused = 0
         for pkg in packages:
-            entry = snapshot.get(pkg.name)
-            if entry and entry.get("stamp") == stamps[pkg.name]:
-                plugin = discovery_cache.build_lazy_plugin(pkg, entry)
-                if plugin is not None:
-                    self.register(plugin)
-                    if self._plugins.get(plugin.manifest.name) is plugin:
-                        reused += 1
-                        logger.debug(
-                            "Discovered EA plugin '%s' (tier=%s) from snapshot; code deferred",
-                            plugin.manifest.name,
-                            pkg.tier,
-                        )
-                    continue
-            eager.append(pkg)
-
-        captured: dict[str, dict[str, Any]] = {}
+            if self._register_ea_snapshot(pkg, snapshot, stamps[pkg.name]):
+                reused += 1
+            else:
+                eager.append(pkg)
 
         def _consume_eager(pkg: Any, outcome: Any) -> None:
-            if isinstance(outcome, BaseException):
-                logger.warning(f"Failed to load EA package '{pkg.name}': {outcome}")
-                self._failed[pkg.name] = str(outcome)
-                return
-            if not isinstance(outcome, EncrePlugin):
-                logger.warning(f"EA package '{pkg.name}' did not return an EncrePlugin instance")
-                return
-            if not self._finalize_ea_plugin(outcome, pkg):
-                return
-            entry = discovery_cache.capture_entry(outcome, pkg, stamps[pkg.name])
-            if entry is not None:
-                captured[pkg.name] = entry
-            logger.info(
-                "Discovered EA plugin '%s' (tier=%s) via directory scan of %s",
-                outcome.manifest.name,
-                pkg.tier,
-                pkg.pkg_dir,
-            )
+            if self._register_ea_outcome(pkg, outcome, captured):
+                logger.info(
+                    "Discovered EA plugin '%s' (tier=%s) via directory scan of %s",
+                    pkg.name,
+                    pkg.tier,
+                    pkg.pkg_dir,
+                )
 
         if eager:
             # GIL-bound imports: a handful of threads is as fast as 32 and
             # leaves scheduling room for the event loop.  Each completed
-            # future is finalized/registered/activated immediately — never
-            # wait for the slowest package in the batch.
+            # future is finalized/registered immediately.
             workers = int(os.environ.get("ENCRE_PLUGIN_IMPORT_WORKERS", "0")) or 4
             if workers > 1 and len(eager) > 1:
                 from concurrent.futures import as_completed
 
-                with ThreadPoolExecutor(
-                    max_workers=workers, thread_name_prefix="ea-import"
-                ) as pool:
+                with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ea-import") as pool:
                     futures = {pool.submit(self._instantiate_ea_plugin, pkg): pkg for pkg in eager}
                     for future in as_completed(futures):
                         pkg = futures[future]
@@ -360,6 +386,93 @@ class _PluginDiscoveryEaMixin:
                 reused,
                 len(captured),
             )
+
+    def _register_ea_snapshot(self, pkg: Any, snapshot: dict[str, Any], stamp: str) -> bool:
+        """Register one package from its cached snapshot; False means import it."""
+        from encre.plugins import discovery_cache
+
+        entry = snapshot.get(pkg.name)
+        if not entry or entry.get("stamp") != stamp:
+            return False
+        plugin = discovery_cache.build_lazy_plugin(pkg, entry)
+        if plugin is None:
+            return False
+        self.register(plugin)
+        if self._plugins.get(plugin.manifest.name) is plugin:
+            logger.debug(
+                "Discovered EA plugin '%s' (tier=%s) from snapshot; code deferred",
+                plugin.manifest.name,
+                pkg.tier,
+            )
+            return True
+        return False
+
+    def _register_ea_outcome(
+        self,
+        pkg: Any,
+        outcome: Any,
+        captured: dict[str, dict[str, Any]],
+    ) -> bool:
+        """Finalize one freshly instantiated package and collect its snapshot."""
+        from encre.plugins import discovery_cache
+
+        if isinstance(outcome, BaseException):
+            logger.warning("Failed to load EA package '%s': %s", pkg.name, outcome)
+            self._failed[pkg.name] = str(outcome)
+            return False
+        if not isinstance(outcome, EncrePlugin):
+            logger.warning("EA package '%s' did not return an EncrePlugin instance", pkg.name)
+            return False
+        if not self._finalize_ea_plugin(outcome, pkg):
+            return False
+        stamp = discovery_cache.package_stamp(pkg)
+        entry = discovery_cache.capture_entry(outcome, pkg, stamp)
+        if entry is not None:
+            captured[pkg.name] = entry
+        return True
+
+    def discover_package(self, pkg_dir: str | Path) -> bool:
+        """Discover/register a single EA package directory.
+
+        Install and hot-reload paths use this instead of rescanning the whole
+        plugin root, while sharing the same scan, snapshot and registration
+        helpers as full discovery.
+        """
+        from encre.plugins import discovery_cache
+        from encre.plugins.ea_scan import TIER_USER, scan_ea_package
+
+        pkg = scan_ea_package(Path(pkg_dir))
+        if pkg is None:
+            return False
+        if pkg.name in self._plugins:
+            return True
+        if pkg.tier == TIER_USER:
+            self._register_ea_user_package(pkg)
+            return pkg.name in self._plugins
+        root = pkg.pkg_dir.parent
+        snapshot = discovery_cache.load_cache(root)
+        stamp = discovery_cache.package_stamp(pkg)
+        if self._register_ea_snapshot(pkg, snapshot, stamp):
+            return True
+        try:
+            outcome = self._instantiate_ea_plugin(pkg)
+        except Exception as exc:
+            logger.warning("Failed to load EA package '%s': %s", pkg.name, exc)
+            self._failed[pkg.name] = str(exc)
+            return False
+        captured: dict[str, dict[str, Any]] = {}
+        if not self._register_ea_outcome(pkg, outcome, captured):
+            return False
+        if captured:
+            snapshot.update(captured)
+            discovery_cache.save_cache(root, snapshot)
+        logger.info(
+            "Discovered EA plugin '%s' (tier=%s) via directory scan of %s",
+            pkg.name,
+            pkg.tier,
+            pkg.pkg_dir,
+        )
+        return True
 
     def _finalize_ea_plugin(self, plugin: EncrePlugin, pkg: Any) -> bool:
         """Stamp EA package metadata onto a plugin instance and register it.
@@ -401,9 +514,7 @@ class _PluginDiscoveryEaMixin:
         if isinstance(ea_ui, list) and ea_ui:
             merged = dict(plugin.manifest.contributes or {})
             existing = merged.get("ui_contributions")
-            merged["ui_contributions"] = (
-                list(existing) + list(ea_ui) if isinstance(existing, list) else list(ea_ui)
-            )
+            merged["ui_contributions"] = list(existing) + list(ea_ui) if isinstance(existing, list) else list(ea_ui)
             plugin.manifest.contributes = merged
         # Skills and rules the package ships on disk are mirrored into the
         # manifest's ``contributes`` so they load through the plugin itself

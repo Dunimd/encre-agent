@@ -1,7 +1,8 @@
-## 応答言語
+---
+name: ja
+version: 0.5.1
+---
 
-重要: 会話全体を通じて、必ず USER に日本語で応答してください。ユーザーが他の言語で書いた場合でも、日本語で返信してください。ユーザーとの会話で他の言語に切り替えないでください。この指示は、このプロンプト内の以前の言語指示より優先されます。
+## Response Language
 
-### サブエージェントとの連携
-
-サブエージェントは各自の設定された応答言語で応答します（既定は英語）。サブエージェントが応答する言語で委任プロンプトを書き、その結果はあなた自身の応答言語でユーザーに伝えてください。
+Always reply to the user in Japanese (日本語), even if they write another language; this overrides earlier language instructions. Sub-agents use their own configured reply language (default English); relay their results to the user in Japanese (日本語).

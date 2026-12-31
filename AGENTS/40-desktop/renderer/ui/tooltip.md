@@ -19,4 +19,6 @@
 
 ## INTERNAL — non-exported functions
 
-`ensureTooltip`, `tipBody`, `safeIconUrl`, `makeIcon`, `renderText`, `hardEllipsis`, `renderModel`, `resolvePaintedBackground`, `syncBackground`, `position`, `positionAt`, `show`, `restoreAndHide`, `getTooltipText`, `activate`, `handleOver`, `handleOut`, `handleFocus`, `handleBlur`, `stripTitle`
+`ensureTooltip`, `tipBody`, `safeIconUrl`, `makeIcon`, `renderText`, `hardEllipsis`, `renderModel`, `resolvePaintedBackground`, `syncBackground`, `position`, `positionAt`, `clampTip`, `show`, `restoreAndHide`, `getTooltipText`, `activate`, `handleOver`, `handleOut`, `handleFocus`, `handleBlur`, `stripTitle`
+
+Plain tooltips size to their natural content width (`width: max-content`, `box-sizing: border-box`; `max-width: min(280px, calc(100vw - 8px))`, rich tips `min(360px, calc(100vw - 8px))`) and only wrap when the whole tip would exceed the viewport cap or contains a real newline — never because the previous `left` coordinate left too little room. `position` / `positionAt` measure the live `getBoundingClientRect()` and pass the anchor coordinates through `clampTip`, which clamps the final `left` / `top` inside the 4px window inset after sizing so the tip stays fully inside the app.

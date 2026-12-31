@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""PDF reading tool for the Encre Agent tool system.
+from __future__ import annotations
+
+__doc__ = """PDF reading tool for the Encre Agent tool system.
 
 Extracts text and metadata from PDF documents. Two third-party libraries
 are supported, tried in order:
@@ -48,7 +50,6 @@ Both extraction paths produce identical output shapes
 callers do not need to know which library was selected underneath.
 """
 
-from __future__ import annotations
 
 import contextlib
 from typing import Any

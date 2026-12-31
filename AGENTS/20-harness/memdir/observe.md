@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.memdir` |
-| Size | 439 lines |
+| Size | 430 lines |
 | Tag | — |
 | `__all__` | APP_POLL_SECONDS, STYLE_WINDOW, EnvironmentObserver, SessionStyleTracker, intake_explicit_suggestion |
 | Source | [observe.py](../../../harness/encre/memdir/observe.py) |

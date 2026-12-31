@@ -202,7 +202,7 @@ export function buildTabTooltip(data: TabTooltipData, intlLocale?: string): Tool
   // row is the truncation mechanism, so over-long URLs cut cleanly at the
   // panel edge instead of ballooning it.
   const locationText = data.isUrl ? formatUrlForDisplay(location) : location;
-  if (locationText && location !== "about:blank" && !location.startsWith("chrome-error://")) {
+  if (locationText && location !== "about:blank") {
     // No label: an https:// URL is plainly a URL and an absolute path is
     // plainly a path — captioning either one adds nothing.
     rows.push({ value: locationText });

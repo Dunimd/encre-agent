@@ -136,7 +136,7 @@ def load_adc_credentials() -> Any:
             "``gcloud auth application-default login``. "
             f"ADC error: {exc}"
         ) from exc
-    logger.info("[GoogleChat] No SA JSON configured; using Application Default Credentials")
+    logger.info("No SA JSON configured; using Application Default Credentials")
     return credentials
 
 
@@ -190,7 +190,7 @@ class _GoogleChatAuthMixin:
                 refreshed = await asyncio.to_thread(_refresh, cached_creds, email)
             except Exception:
                 logger.debug(
-                    "[GoogleChat] cached per-user refresh raised",
+                    "cached per-user refresh raised",
                     exc_info=True,
                 )
                 refreshed = None
@@ -208,7 +208,7 @@ class _GoogleChatAuthMixin:
             api = await asyncio.to_thread(lambda: _build(creds))
         except Exception:
             logger.debug(
-                "[GoogleChat] per-user creds load/build failed for %s",
+                "per-user creds load/build failed for %s",
                 email,
                 exc_info=True,
             )
@@ -246,12 +246,12 @@ class _GoogleChatAuthMixin:
                 )
             except Exception:
                 logger.debug(
-                    "[GoogleChat] legacy creds refresh raised",
+                    "legacy creds refresh raised",
                     exc_info=True,
                 )
                 refreshed = None
             if refreshed is None:
-                logger.warning("[GoogleChat] legacy user-OAuth refresh returned None; evicting fallback creds")
+                logger.warning("legacy user-OAuth refresh returned None; evicting fallback creds")
                 self._user_credentials = None
                 self._user_chat_api = None
                 return None, None

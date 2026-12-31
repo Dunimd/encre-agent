@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.events` |
-| Size | 104 lines |
+| Size | 55 lines |
 | `__all__` | KIND_RETRY, RetryObservation |
 | Source | [retry.py](../../../harness/encre/events/retry.py) |
 
@@ -48,6 +48,6 @@ Visibility: **PUBLIC** · One retry announcement, shared by the wire projection 
 - `encre.backends.retry.RetryEvent` remains the transport-layer trigger that the
   loop converts into an observation.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Canonical definition moved to `encre.utils.types` (`KIND_RETRY`, `RetryObservation`) to break the `events <-> utils` package cycle; this module re-exports both names for compatibility and identity is shared (`encre.events.RetryObservation is encre.utils.types.RetryObservation`).

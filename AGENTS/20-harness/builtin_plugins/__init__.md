@@ -7,7 +7,7 @@ is skipped instead of taking the whole tool surface down.
 | Field | Value |
 |---|---|
 | Package | `encre.builtin_plugins` |
-| Size | 110 lines |
+| Size | 109 lines |
 | Tag | — |
 | `__all__` | BUILTIN_PLUGIN_NAMES, is_builtin_plugin_name, iter_builtin_plugins |
 | Source | [__init__.py](../../../harness/encre/builtin_plugins/__init__.py) |

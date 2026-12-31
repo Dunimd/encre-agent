@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 2713 lines |
+| Size | 3184 lines |
 | Source | [ja.ts](../../../../desktop/renderer/src/locales/ja.ts) |
 
 ## Exports

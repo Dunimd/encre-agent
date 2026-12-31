@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA hyperframes tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA hyperframes tool plugin.
 
 This plugin registers the ``hyperframes`` tool with the Encre Agent plugin
 system. The skill builds layered, frame-based motion compositions, sequencing
@@ -29,7 +31,6 @@ keyframes and easing across a scene so the agent can produce smooth animated
 outputs from a declarative description.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

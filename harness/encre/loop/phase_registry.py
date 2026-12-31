@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Ordered, mode-filterable registry of the agent loop's phases (P1.1).
+__doc__ = """Ordered, mode-filterable registry of the agent loop's phases (P1.1).
 
 The registry is the swap point of the pluggable loop: the runner no longer
 hard-codes the phase sequence, it iterates
@@ -76,7 +76,7 @@ class PhaseRegistry:
         replaced = name in self._phases
         self._phases[name] = phase
         if replaced:
-            logger.info("[phase_registry] replaced phase %r in place", name)
+            logger.info("replaced phase %r in place", name)
 
     def unregister(self, name: str) -> bool:
         """Remove the phase registered under ``name``.
@@ -90,7 +90,7 @@ class PhaseRegistry:
         """
         removed = self._phases.pop(name, None) is not None
         if removed:
-            logger.info("[phase_registry] unregistered phase %r", name)
+            logger.info("unregistered phase %r", name)
         return removed
 
     def get(self, name: str) -> PhaseProtocol | None:

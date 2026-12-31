@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 684 lines |
+| Size | 814 lines |
 | Source | [files.ts](../../../../desktop/renderer/src/features/files.ts) |
 
 The composer is the ONLY file drop surface. `composerHint` paints the shared
@@ -31,10 +31,14 @@ so the browser never navigates to the file).
 | `restoreComposerWithChips` | function | `export function restoreComposerWithChips(` | PUBLIC |
 | `sortDirectoryEntries` | function | `export function sortDirectoryEntries(entries: DirEntry[]): DirEntry[] {` | PUBLIC |
 | `fetchDirectoryEntries` | function | `export async function fetchDirectoryEntries(dirPath: string): Promise<DirEntry[]> {` | PUBLIC |
+| `ensureSessionFilesDir` | function | `export async function ensureSessionFilesDir(): Promise<string> {` | PUBLIC |
+| `prepareFileAttachment` | function | `export async function prepareFileAttachment(sourcePath: string): Promise<PreparedAttachment> {` | PUBLIC |
+| `attachFilePaths` | function | `export async function attachFilePaths(paths: string[]): Promise<{ attached: AttachmentMeta[]; tooLarge: boolean; failed: boolean }> {` | PUBLIC |
+| `attachTextContent` | function | `export async function attachTextContent(name: string, content: string, mimeType = "text/plain"): Promise<AttachmentMeta \| null> {` | PUBLIC |
 
 ## INTERNAL —non-exported functions
 
-`readBatch`, `baseNameOf`, `lightSurface`, `setiIconId`, `svgDataUri`, `glyphUri`, `officeIconUri`
+`readBatch`, `baseNameOf`, `comparePath`, `pathWithin`, `sessionTmpDir`, `attachmentFromRecord`, `lightSurface`, `setiIconId`, `svgDataUri`, `glyphUri`, `officeIconUri`
 
 ## Notes —file icons
 
@@ -58,5 +62,5 @@ so the browser never navigates to the file).
 
 - `fetchDirectoryEntries(dirPath)` / `sortDirectoryEntries(entries)` are the shared directory-listing layer: they call the `listDirectory` IPC, sort folders-first by name, coalesce concurrent requests in `_dirInflight`, and are consumed by the sidebar file explorer (`session_inner.ts` `fetchDir`). The workspace attachment browser instead consumes the main-process progressive stream (`window.electronAPI.listDirectoryStream`, entry shape shared with `listDirectory`) and applies the same `sortDirectoryEntries` comparator per streamed batch; `fetchDirectoryEntries` remains its one-shot fallback when streaming is unavailable.
 - `Files.promptForAttachments()` opens the `pickAttachments` IPC and routes returned files/directories through `readPaths`; used by general-mode "Add files/folders" and the attach/upload keybinds.
-- `Files.attachWorkspacePath(targetPath)` attaches a file or directory picked from the workspace browser and enforces `MAX_SINGLE_SIZE` (returns `"too_large"` without attaching when exceeded).
-- `Files.readDirectory(dirPath)` now returns `Promise<boolean>` indicating whether the directory attachment was added.
+- `Files.attachWorkspacePath(targetPath)` attaches a file or directory picked from the workspace browser through the shared `attachFilePaths` flow and enforces `MAX_SINGLE_SIZE` (returns `"too_large"` without attaching when exceeded).
+- Attachment staging is the single ingest path for every caller: `prepareFileAttachment` resolves the active session files dir (`ensureSessionFilesDir`, cached from `session_ready` or requested via `get_session_files_dir`), keeps files already inside the session files dir or active workspace in place, and stages every other file/image into `<session files dir>/tmp/` through the `attachments:stage` IPC (same copy also backs clipboard `File` objects and editor-buffer text via `attachTextContent`). `attachFilePaths` batches it and registers the resulting `AttachmentMeta`s; there is no path-less/base64 attachment shape anymore.

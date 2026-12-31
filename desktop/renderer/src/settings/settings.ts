@@ -34,9 +34,10 @@ import type {
   ProfileData,
   CustomCommand,
   UsageStatsData,
+  UsageStatsDailyEntry,
   UsageStatsSessionEntry,
 } from "../core/types.js";
-import { defaultSearchFilter } from "../core/types.js";
+import { defaultSearchFilter, isCustomProviderBackend } from "../core/types.js";
 import { Dialog } from "../ui/dialog.js";
 import type { ConnectorAuthConfigStage } from "../ui/connector_auth.js";
 import { openConnectorAuth } from "../ui/connector_auth.js";
@@ -126,7 +127,6 @@ import {
   _renderSvgToolBarImpl,
   _formatSessionDateImpl,
   _formatNumberImpl,
-  _formatCacheRateImpl,
 } from "./usage.js";
 import { formatTimestamp } from "../core/format.js";
 import { t, initLocale, type Locale } from "../features/i18n.js";
@@ -167,6 +167,7 @@ import { type AssistTileCfg } from "../session/session_inner.js";
 import { mountPluginSettingPages } from "../features/plugin_contributions.js";
 import {
   CONNECTOR_ICON,
+  bindModelFormEyeToggles,
   emptyCenter,
   emptyTitle,
   loadingCenter,
@@ -323,6 +324,8 @@ export class Settings {
     datasets: any[];
   } | null = null;
   private _usageGroupBy: "model" | "channel" = "model";
+  private _usageLegendPage: number = 0;
+  private _usageLegendWheelAccum: number = 0;
   // Reentrancy guard for the async usage render. Because _renderUsageSection
   // awaits `import("chart.js")`, concurrent triggers (refresh callback + tab
   // switch + autorun on usageStats change) stack multiple
@@ -391,12 +394,6 @@ private _stopShortcutCountdown(): void {
     document.getElementById("btn-settings-back")?.addEventListener("click", () => this.close());
     this.bindVersionTapUnlock();
     this.loadVersions();
-    this.nav.addEventListener("click", (e) => {
-      const target = (e.target as HTMLElement).closest(".settings-nav-item") as HTMLElement | null;
-      if (!target) return;
-      const panel = target.getAttribute("data-panel") as PanelId;
-      if (panel) this.switchPanel(panel);
-    });
     // Plugin-contributed pages and rows reuse the view's own dropdown and
     // saveSetting machinery, so they look and persist exactly like the
     // first-party settings.  They are re-mounted whenever the contribution set
@@ -425,17 +422,6 @@ private _stopShortcutCountdown(): void {
   }
   public openModelCreate(): void {
     openModelCreateImpl.call(this);
-  }
-  /**
-   * Open settings on the self-evolution panel and show the requested memory
-   * in the editor card's reader sub-page. Used by the summary panel's memory
-   * reference rows.
-   */
-
-  public openFirmianaMemoryDetail(path: string): void {
-    this.open();
-    this.switchPanel("firmiana");
-    this._openMemoryEditor(path);
   }
   private updateSidebarNav(): void {
     updateSidebarNavImpl.call(this);
@@ -712,7 +698,7 @@ private _stopShortcutCountdown(): void {
     name?: string;
   }): string {
     if (!p) return "?";
-    if (p.backend_type === "openai_compatible") return p.name?.trim() || this._providerLabel(p.backend_type);
+    if (isCustomProviderBackend(p.backend_type)) return p.name?.trim() || this._providerLabel(p.backend_type);
     return this._providerLabel(p.backend_type);
   }
   private _renderProviderDialog(editIdx?: number): void {
@@ -2301,7 +2287,7 @@ private _evolutionConfig: Record<string, any> = {};
   private _setMetricValue(root: HTMLElement, id: string, value: string): void {
     _setMetricValueImpl.call(this, root, id, value);
   }
-  private _computeUsageChartModel(sessions: UsageStatsSessionEntry[], groupBy: "model" | "channel"): {
+  private _computeUsageChartModel(daily: UsageStatsDailyEntry[], groupBy: "model" | "channel"): {
     days: string[];
     groupOrder: string[];
     cellMap: Record<string, Record<string, {
@@ -2320,7 +2306,7 @@ private _evolutionConfig: Record<string, any> = {};
     datasets: any[];
     legendHtml: string;
   } {
-    return _computeUsageChartModelImpl.call(this, sessions, groupBy);
+    return _computeUsageChartModelImpl.call(this, daily, groupBy);
   }
   private _applyUsageGrouping(mode: "model" | "channel"): void {
     _applyUsageGroupingImpl.call(this, mode);
@@ -2338,41 +2324,21 @@ private _evolutionConfig: Record<string, any> = {};
    */
 
   private _bindEyeToggles(root: HTMLElement): void {
-    root.querySelectorAll<HTMLButtonElement>(".model-form-eye-btn").forEach((btn) => {
-      const targetId = btn.getAttribute("data-eye-target");
-      if (!targetId) return;
-      const input = root.querySelector<HTMLInputElement>(`#${CSS.escape(targetId)}`);
-      if (!input) return;
-      const isWeixinToken = input.id === "dlg-weixin-token-input";
-      let visible = false;
-      let secureCleanup: (() => void) | null = null;
-      btn.addEventListener("click", () => {
-        visible = !visible;
-        input.type = visible ? "text" : "password";
-        // Re-create the <i> element because Lucide replaces it with an SVG,
-        // so `btn.querySelector("i")` returns null after the first render.
-        btn.innerHTML = `<i data-lucide="${visible ? "eye-off" : "eye"}"></i>`;
-        if (typeof (window as any).lucide !== "undefined") {
-          (window as any).lucide.createIcons({
-            root: btn
-          });
-        } // WeChat token reveal →lock down clipboard & shortcuts
-        if (visible && isWeixinToken && !secureCleanup) {
-          secureCleanup = this._enableSecureMode();
-          // Auto-release when the dialog is removed from the DOM.
-          const observer = new MutationObserver(() => {
-            if (!root.isConnected) {
-              if (secureCleanup)
-                secureCleanup();
-              secureCleanup = null;
-              observer.disconnect();
-            }
-          });
-          observer.observe(document.body, {
-            childList: true, subtree: true
-          });
+    const secureCleanups = new Map<HTMLInputElement, () => void>();
+    bindModelFormEyeToggles(root, (input) => {
+      // WeChat token reveal → lock down clipboard & shortcuts.
+      if (input.id !== "dlg-weixin-token-input" || secureCleanups.has(input)) return;
+      const secureCleanup = this._enableSecureMode();
+      secureCleanups.set(input, secureCleanup);
+      // Auto-release when the dialog is removed from the DOM.
+      const observer = new MutationObserver(() => {
+        if (!root.isConnected) {
+          secureCleanup();
+          secureCleanups.delete(input);
+          observer.disconnect();
         }
       });
+      observer.observe(document.body, { childList: true, subtree: true });
     });
   }
   /**
@@ -2422,9 +2388,10 @@ private _evolutionConfig: Record<string, any> = {};
   private _shortDay(iso: string): string {
     return _shortDayImpl.call(this, iso);
   }
-  private _renderUsageHeatmap(sessions: UsageStatsSessionEntry[], muted: string): string {
-    return _renderUsageHeatmapImpl.call(this, sessions, muted);
-  } /* ── SVG Chart Helpers ─────────────────────────────────────────── */
+  private _renderUsageHeatmap(daily: UsageStatsDailyEntry[], muted: string): string {
+    return _renderUsageHeatmapImpl.call(this, daily, muted);
+  }
+  /* ── SVG Chart Helpers ─────────────────────────────────────────── */
   static readonly CHART_COLORS = [
     "#22c55e", "#3b82f6", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899",
     "#14b8a6", "#f97316", "#6366f1", "#84cc16", "#06b6d4", "#d946ef",
@@ -2452,9 +2419,6 @@ private _evolutionConfig: Record<string, any> = {};
   }
   private _formatNumber(n: number): string {
     return _formatNumberImpl.call(this, n);
-  }
-  private _formatCacheRate(rate: number | undefined): string {
-    return _formatCacheRateImpl.call(this, rate);
   }
   private renderDeveloper(): void {
     renderDeveloperImpl.call(this);

@@ -1,79 +1,143 @@
-# Veri İşleme Özeti —— Türkiye
+# Veri İşleme (Türkiye)
 
-**Son Güncelleme：22 Ağustos 2026**
+**Son Güncelleme:** 29 Aralık 2026
+**Sürüm:** 0.5.1
+**Kapsam:** Dunimd hizmetlerinin Türkiye'deki kullanıcılar bakımından veri işleme faaliyetleri
+**Dil:** Türkiye'deki kullanıcılar bakımından bu Türkçe metin esastır. Çevirilerle çelişki hâlinde Türkçe metin geçerlidir. Türkiye Cumhuriyeti mevzuatının emredici hükümleri saklıdır.
 
-**Uygulama Kapsamı:** Bu özet, Dunimd'in Türkiye'deki hizmetlerindeki veri işlemini açıklar. Türkiye'deki kullanıcılar için tek bağlayıcı sürümdür.
+> **Türkiye belgeleri:**
+> [Gizlilik Politikası](PRIVACY.md) · [Hizmet Şartları](TERMS.md) · [Kullanıcı Sözleşmesi](USER_AGREEMENT.md) · [Çocukların Gizliliği](MINORS_PRIVACY.md) · [İçerik Kuralları](CONTENT_GUIDELINES.md) · [Veri İşleme](DATA_PROCESSING.md)
 
-> İlgili belgeler: [Gizlilik Politikası](PRIVACY.md) · [Hizmet Şartları](TERMS.md) · [Kullanıcı Sözleşmesi](USER_AGREEMENT.md) · [Çocukların Gizliliği](MINORS_PRIVACY.md) · [İçerik Kuralları](CONTENT_GUIDELINES.md)
+---
 
 ## İçindekiler
 
-1. [Yerel öncelik beyanı](#1-yerel-öncelik-beyanı)
-2. [Veri akışları](#2-veri-akışları)
-3. [Hizmet bazında işleme](#3-hizmet-bazında-işleme)
-4. [Telemetri](#4-telemetri)
-5. [Yurt dışına aktarım](#5-yurt-dışına-aktarım)
-6. [Güvenlik ve ihlal bildirimi](#6-güvenlik-ve-ihlal-bildirimi)
-7. [Değişiklikler ve iletişim](#7-değişiklikler-ve-iletişim)
+1. [Kapsam, roller ve Gizlilik Politikası ile ilişki](#1-kapsam-roller-ve-gizlilik-politikası-ile-ilişki)
+2. [Mimari ve veri akışları](#2-mimari-ve-veri-akışları)
+3. [Veri kategorileri ve amaçlar](#3-veri-kategorileri-ve-amaçlar)
+4. [Hizmet bazında işleme](#4-hizmet-bazında-işleme)
+5. [Telemetri, tanılama ve rıza](#5-telemetri-tanılama-ve-rıza)
+6. [Veri işleyenler ve üçüncü taraflar](#6-veri-işleyenler-ve-üçüncü-taraflar)
+7. [Yurt dışına aktarım](#7-yurt-dışına-aktarım)
+8. [Güvenlik tedbirleri](#8-güvenlik-tedbirleri)
+9. [Saklama ve silme](#9-saklama-ve-silme)
+10. [İlgili kişi talepleri](#10-i̇lgili-kişi-talepleri)
+11. [Değişiklikler ve iletişim](#11-değişiklikler-ve-iletişim)
 
 ---
 
-## 1. Yerel öncelik beyanı
+## 1. Kapsam, roller ve Gizlilik Politikası ile ilişki
 
-1.1 Encre Agent yerelde çalışacak şekilde tasarlanmıştır: Ajan tanımları, komut istemleri, yanıtlar ve geçmiş cihazınızda kalır.
+1.1 Bu belge, Dunimd'in kişisel verileri **nasıl** işlediğini teknik olarak açıklar. Haklarınızı ve amaçları anlatan [Gizlilik Politikası](PRIVACY.md) belgesini tamamlar.
 
-1.2 Telemetri varsayılan olarak kapalıdır; komut istemleri ve yanıtlar varsayılan saklanmaz.
+1.2 **Roller.** Hesap tabanlı ve barındırılan hizmetlerde Dunimd **veri sorumlusudur**. Kurumsal müşteriler söz konusu olduğunda Dunimd **veri işleyen** olarak hareket edebilir; bu durumda ayrı bir **veri işleme sözleşmesi (DPA)** uygulanır.
 
-1.3 Cihaz dışı işleme yalnızca isteğe bağlı bulut hizmetleriyle gerçekleşir.
+1.3 **Yerel öncelik.** Encre Agent'ta veriler kural olarak **cihazda** işlenir. Bir bulut özelliğini açmadıkça veya üçüncü taraf bir sağlayıcı yapılandırmadıkça Dunimd istem, yanıt veya sohbet geçmişini almaz.
 
-## 2. Veri akışları
+1.4 Dayanak mevzuat **6698 sayılı KVKK** ve ilgili ikincil mevzuattır.
 
-| Veri | Konum | Süre |
+## 2. Mimari ve veri akışları
+
+| Mod | Veri akışı | Alıcı |
 |---|---|---|
-| Ajan yapılandırmaları, akışlar | Yalnızca cihaz | Silinene kadar |
-| Konuşma geçmişi | Yalnızca cihaz | Kullanıcı kontrolünde |
-| API anahtarları (3. taraf sağlayıcı) | Cihazda şifreli | Silinene kadar |
-| Bulut çıkarım talepleri | İşlem sonrası silme | Oturum süresi |
-| Hizmet meta verisi (zaman damgası, hata kodu) | Sunucu | En fazla 30 gün |
-| Telemetri (tercihe bağlı) | Sunucu | En fazla 90 gün |
-| Hesap verileri (yalnızca bulut) | Sunucu | Hesap silinene kadar |
+| **Yerel mod** | Yalnızca cihazda işleme | Dunimd'e aktarım yok |
+| **Bulut özellikleri** | Kullanıcı özelliği açıkça etkinleştirir | Dunimd (veri sorumlusu) |
+| **Kullanıcı yapılandırmalı sağlayıcılar** | Doğrudan cihazdan aktarım | Seçilen üçüncü taraf |
+| **Barındırılan çıkarım (PiscesLx)** | Dunimd'e istek | Dunimd; yalnızca meta veriler |
+| **Telemetri** | Yalnızca rızayla | Dunimd |
 
-## 3. Hizmet bazında işleme
+2.2 **Aktarım** **TLS 1.2 veya üstü** ile yapılır. **API anahtarları** **AES-256-GCM** ile şifrelenerek saklanır.
 
-3.1 **PiscesLx:** Talepler TLS ile taşınır, bellekte işlenir; meta veri en fazla 30 gün tutulup otomatik silinir.
+## 3. Veri kategorileri ve amaçlar
 
-3.2 **Encre Agent Masaüstü/Framework:** Sunucu tarafı işlem yoktur.
+| Veri kategorisi | Örnekler | Amaç | Hukuki sebep |
+|---|---|---|---|
+| Yerel veriler | Ajan tanımları, istemler, yanıtlar, geçmiş, bellek, ayarlar | Hizmetin sunulması | Sözleşmenin ifası (yerel) |
+| Hesap ve faturalama | E-posta, hesap kimliği, fatura bilgileri | Sözleşme, faturalama | Sözleşmenin ifası; kanuni yükümlülük |
+| Destek verileri | Talep, ekler | Destek | Sözleşme / meşru menfaat |
+| Telemetri | Teknik kullanım ve hata verileri | İyileştirme, kararlılık | Açık rıza |
+| Çıkarım meta verileri | Zaman damgası, model kimliği, token, gecikme, hata kodu | Faturalama, güvenlik | Sözleşmenin ifası |
+| Güvenlik verileri | Denetim ve erişim kayıtları | Güvenlik | Meşru menfaat; kanuni yükümlülük |
 
-3.3 **Dunimd Enterprise:** İşlem, veri sorumlusu adına veri işleyici sözleşmesi çerçevesinde yürütülür.
+3.2 Olağan kullanımda **özel nitelikli kişisel veri** işlenmez. **Kişisel veri satılmaz.** Açık rıza olmaksızın kullanıcı içerikleriyle **model eğitilmez**.
 
-## 4. Telemetri
+## 4. Hizmet bazında işleme
 
-4.1 Telemetri kesinlikle katılım esaslıdır (opt-in): açık onayınız olmadan tanılama verisi gönderilmez.
+| Hizmet | İşleme | Özellikler |
+|---|---|---|
+| **Encre Agent** | Yerel öncelikli; 28 sohbet platformu entegrasyonu, 53 LLM sağlayıcısı, 256 eklenti paketi | Veriler cihazda kalır; bulut isteğe bağlı |
+| **PiscesLx** | LLM barındırma, ince ayar, barındırılan çıkarım | Yalnızca meta veriler; istem/yanıtlar varsayılan olarak saklanmaz |
+| **Dunimd Enterprise** | Kurumsal işlevler, yönetim | DPA mümkün |
+| **StadionOS** | İşletim sistemi projesi | Ayrı lisans; yerel işleme |
+| **Dunimd Cloud** | Barındırılan hizmetler | Veri sorumlusu; TLS, AES-256-GCM |
+| **Dunimd Studio** | Oluşturma ve yönetim araçları | Hesap tabanlı |
+| **Dunimd Support** | Destek talepleri | Talep işleme amacıyla |
 
-4.2 Ayarlardan her an kapatılabilir; kapatıldığında yeni toplama durur, mevcut veriler silinir.
+## 5. Telemetri, tanılama ve rıza
 
-## 5. Yurt dışına aktarım
+5.1 **Telemetri varsayılan olarak kapalıdır** ve yalnızca **açık rıza** ile toplanır. Rızayı her zaman geleceğe etkili olarak geri alabilirsiniz.
 
-5.1 İşleme ağırlıklı olarak Türkiye'deki kullanıcı cihazlarında kalır.
+5.2 **Klavye girişleri**, **ekran görüntüsü**, **pano içeriği** veya **tam sohbet geçmişi** toplanmaz.
 
-5.2 Gerekli hallerde yurt dışı aktarımı KVKK md. 9'a uygun yapılır: Kurul'un yayımladığı **Standart Sözleşme'nin imzalanması ve Kurul'a bildirilmesi** (Kurul Kararı 2024/959) temel yöntemimizdir; ayrıca Kurul onaylı Bağlayıcı Şirket Kuralları veya kanundaki arızi haller uygulanabilir.
+5.3 Telemetri verileri yalnızca **kararlılık, hata analizi ve iyileştirme** için kullanılır; reklam amacıyla kullanılmaz.
 
-5.3 Halihazırda Kurul tarafından yeterlilik kararı ilan edilen ülke bulunmamaktadır.
+## 6. Veri işleyenler ve üçüncü taraflar
 
-## 6. Güvenlik ve ihlal bildirimi
+6.1 **Veri işleyen kategorileri:** barındırma, faturalama, destek, güvenlik ve iletişim. Bunlar özenle seçilir, gizlilik altındadır ve talimatlarımız doğrultusunda hareket eder.
 
-6.1 Teknik önlemler: TLS 1.2+ taşıma şifrelemesi, AES-256-GCM bekleyen veri şifrelemesi.
+6.2 **Kullanıcı yapılandırmalı sağlayıcılar** içeriği **doğrudan cihazdan** alır; Dunimd aracı değildir.
 
-6.2 Organizasyonel önlemler: gizlilik taahhüdü, erişim kayıtları, olay müdahale planı ([SECURITY.md](../../../SECURITY.md)).
+6.3 **Kurumsal müşteriler** **DPA** akdedebilir.
 
-6.3 **İhlal bildirimi:** Bir güvenlik ihlali halinde Kurul'a **en kısa sürede — Kurul Kararı 2019/10 gereği 72 saat içinde** bildirim yapılır; etkilenen kişiler gerekli duyurularla bilgilendirilir. Türkiye'deki kişileri etkileyen ihlallerde yurt dışında yerleşik veri sorumlusu olarak bu yükümlülüğü doğrudan yerine getiririz.
+6.4 **Veri işleyen listesi** talep üzerine dunimd@outlook.com adresinden sağlanır.
 
-## 7. Değişiklikler ve iletişim
+## 7. Yurt dışına aktarım
 
-7.1 Bu özetin değişiklikleri en az **30 gün önce** duyurulur.
+7.1 **Yerel modda** aktarım yapılmaz.
 
-7.2 İletişim: dunimd@outlook.com · dunimd.com · Denetleyici makam: Kişisel Verileri Koruma Kurumu (kvkk.gov.tr)
+7.2 **Kullanıcı yapılandırmalı sağlayıcılarda** aktarım doğrudan cihazdan yapılır.
+
+7.3 Kendi aktarımlarımız KVKK'nın 9. maddesi uyarınca **yeterlilik kararına**, **uygun güvencelere (yazılı taahhütname veya standart sözleşme)** veya kanuni hâllere dayanır.
+
+## 8. Güvenlik tedbirleri
+
+8.1 **Aktarım:** TLS 1.2 veya üstü. **Saklama:** API anahtarları için AES-256-GCM.
+
+8.2 **Erişim:** en az yetki ilkesi, rol tabanlı yetkiler, **denetim kaydı**.
+
+8.3 **Organizasyon:** düzenli kontroller, eğitimler ve olay yönetimi.
+
+8.4 **İhlal bildirimi.** İhlali **en kısa sürede ve her hâlükârda 72 saat içinde** KVKK Kurumu'na ve etkilenen kişilere bildiririz.
+
+8.5 **Güvenlik açıkları:** [docs/SECURITY.md](../../../SECURITY.md).
+
+## 9. Saklama ve silme
+
+| Veri kategorisi | Saklama | Silme |
+|---|---|---|
+| Yerel veriler | Siz silene kadar | Cihazda sizin tarafınızdan |
+| Hesap verileri | Sözleşme süresi | Kanuni yükümlülükler sonrasında |
+| Faturalama verileri | Kanuni saklama süreleri | Süre sonunda |
+| Destek verileri | Sonuçlanıncaya kadar | Makul süreyle sınırlı |
+| Telemetri | Amaca uygun süre | Amaç sona erince |
+| Çıkarım meta verileri | 90 gün | Süre sonunda |
+
+9.2 **Yedekler** belirli bir döngüde üzerine yazılır ve aktif olarak kullanılmaz.
+
+## 10. İlgili kişi talepleri
+
+10.1 Haklar ve usuller [Gizlilik Politikası](PRIVACY.md) belgesinde açıklanmıştır (bilgi alma, düzeltme, silme, itiraz, zararın giderilmesi).
+
+10.2 **Talepler** **dunimd@outlook.com** (Konu: „Privacy") adresine iletilir. En geç **30 gün** içinde yanıtlanır.
+
+10.3 **KVKK Kurumu**'na şikâyet yolu açıktır.
+
+## 11. Değişiklikler ve iletişim
+
+11.1 Önemli değişiklikleri, kanunen izin verildiği ölçüde **en az 30 gün** önceden bildiririz; emredici haklar saklıdır.
+
+11.2 **İletişim:** dunimd@outlook.com · https://dunimd.com.
 
 ---
 
-*Bu metin bilgilendirme amaçlıdır ve hukuki tavsiye teşkil etmez.*
+*Bu belge, Türkiye'ye ilişkin Dunimd belgelerinin bir parçasıdır ve [Gizlilik Politikası](PRIVACY.md) ile [Hizmet Şartları](TERMS.md) ile birlikte okunur. Hukuki danışmanlık teşkil etmez. Emredici Türk mevzuatı önceliklidir.*

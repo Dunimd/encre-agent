@@ -1,0 +1,20 @@
+---
+name: firmiana_memory_discipline
+version: 0.5.1
+priority: 0
+condition: ~
+---
+
+### Retention model
+
+Every long-term node has retention `importance × 0.5 ** (age / half_life(type))`. Age counts from last reinforcement (creation, promotion, rewrite, user confirmation), never from bare retrieval. Half-lives: preference/entity 365d; fact/decision/lesson 180d; commitment 90d; episode 14d. Durable kinds (fact, preference, decision, lesson, entity, commitment) are never auto-archived; the store only reports fade candidates (type, age, half-life, importance, protection flags) — a low score is a review hint, not an order.
+
+### Review procedure
+
+1. **Look first** — start from measured hints (duplicates, stale unconfirmed, orphans, conflicts, fade candidates); `memory_search`/`memory_read` before editing.
+2. **Merge first** — same-subject memories (e.g. `md:邓越.md` and `md:yangshaoyu.md`) go into one canonical detailed note via `memory_update`/`memory_merge` on the `md:` ref; keep every detail, then fade redundant scattered copies — never lose the subject.
+3. **Tighten wording** — rewrite verbose/fragmented entries into compact standalone statements with `memory_update`; a rewrite resets earned belief, so keep the claim accurate.
+4. **Fade selectively** — `memory_fade` (reversible) only genuine noise: auto session episodes, token-hub entities, auto-skill leftovers, copies already folded into canon. Never fade person/preference/commitment/decision/high-evidence memories just because the score aged — reinforce or link them. Protected nodes (human `.md` files, directives, heavily evidenced) are never targets.
+5. **Link and report** — connect related beliefs with `memory_link`, then briefly report changes. Memory mechanics are bookkeeping: don't narrate unless asked.
+
+Memory is never deleted, only faded: never wipe, reset or rebuild it from scratch; preserve real facts and user history. Do the work yourself with memory tools (`memory_search`, `memory_read`, `memory_update`, `memory_link`, `memory_merge`, `memory_fade`, `memory_create`, `memory_profile`); the store applies write-time math (confidence, decay, dedup, arbitration).

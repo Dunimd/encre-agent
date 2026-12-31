@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Hot-reload for plugin directories.
+from __future__ import annotations
+
+__doc__ = """Hot-reload for plugin directories.
 
 Watches the runtime plugin install directory under the data root and
 ``./.encre/plugins/`` for filesystem changes.  When a plugin's files are
@@ -40,11 +42,10 @@ Usage::
     ...
     reloader.stop()
 
-Flagship: a plugin developer can edit a tool's source and the agent
+Core: a plugin developer can edit a tool's source and the agent
 picks it up automatically — no restart, no manual reload.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -56,6 +57,7 @@ from pathlib import Path
 from typing import Any
 
 from encre.logging_config import get_logger
+from encre.plugins.guard import run_plugin_operation
 from encre.plugins.types import PLUGIN_PACKAGE_PREFIXES
 
 logger = get_logger("encre.plugins.hot_reload")
@@ -104,13 +106,14 @@ class PluginHotReloader:
     def _default_paths() -> list[Path]:
         from encre.plugins.ea_scan import ea_tools_root
 
-        # ``ea_tools_root()`` is already ``<data_root>/plugins`` -- the single
-        # runtime install directory.  Watching it a second time by
-        # hand-resolving the data path only produced a duplicate watcher entry.
-        return [
-            ea_tools_root(),
-            Path(".encre/plugins"),
-        ]
+        # ``ea_tools_root()`` is the host store's local ``plugins`` namespace
+        # -- the single runtime install directory.  Watching it a second time
+        # by hand-resolving the data path only produced a duplicate watcher.
+        paths: list[Path] = [Path(".encre/plugins")]
+        root = ea_tools_root()
+        if root is not None:
+            paths.insert(0, root)
+        return paths
 
     async def start(self) -> None:
         """Start watching.  No-op if already running."""
@@ -144,10 +147,8 @@ class PluginHotReloader:
             self._background_task = None
 
     async def _run(self) -> None:
-        try:
-            from watchfiles import awatch
-        except ImportError:
-            return
+        from watchfiles import awatch
+
         while not self._stop_event.is_set():
             try:
                 async for changes in awatch(*self._watch_paths, stop_event=self._stop_event):
@@ -252,8 +253,7 @@ class PluginHotReloader:
                 continue
             if not self._package_compiles(pkg_dir):
                 logger.warning(
-                    "Hot-reload skipped for plugin '%s' (dir=%s): sources do "
-                    "not compile (file may be mid-edit); keeping current state",
+                    "Hot-reload skipped for plugin '%s' (dir=%s): sources do not compile (file may be mid-edit); keeping current state",
                     plugin_name,
                     pkg_dir,
                 )
@@ -267,8 +267,13 @@ class PluginHotReloader:
             # when no baseline exists.
             with contextlib.suppress(Exception):
                 from encre.plugins.integrity import forget_integrity
+
                 forget_integrity(plugin_name)
-            self._registry.reload_plugin(plugin_name)
+            await run_plugin_operation(
+                "plugin hot reload",
+                self._registry.reload_plugin,
+                plugin_name,
+            )
             if was_active:
                 self._registry.set_reactivate_on_discover(plugin_name)
             reloaded.append(plugin_name)
@@ -277,6 +282,7 @@ class PluginHotReloader:
             # lose tier/factory metadata on later startups).
             with contextlib.suppress(Exception):
                 from encre.plugins.manifest_cache import invalidate_cached_pyproject
+
                 pyproject = pkg_dir / "pyproject.toml"
                 if pyproject.exists():
                     invalidate_cached_pyproject(pyproject)
@@ -284,7 +290,7 @@ class PluginHotReloader:
             return
         # Re-discover (auto re-activates mandatory/system-default tiers and
         # any names queued via set_reactivate_on_discover)
-        await asyncio.to_thread(self._registry.discover_all)
+        await run_plugin_operation("plugin hot rediscovery", self._registry.discover_all)
         # Notify the host (callback may be sync or async)
         if self._on_reload is not None:
             try:
@@ -298,13 +304,8 @@ class PluginHotReloader:
     @staticmethod
     def _find_plugin_name(pkg_dir: Path) -> str | None:
         """Derive the plugin name from a package directory."""
-        try:
-            import tomllib
-        except ModuleNotFoundError:
-            try:
-                import tomli as tomllib
-            except ImportError:
-                return None
+        import tomllib
+
         pyproject = pkg_dir / "pyproject.toml"
         if not pyproject.exists():
             # A deleted package has no pyproject left; the directory name is

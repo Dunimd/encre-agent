@@ -45,7 +45,7 @@ import { lucideIcon, subagentGlyph, spinnerHtml } from "../ui/primitives.js";
 import { chipBodyHtml } from "../ui/chip.js";
 import { renderMarkdown, escapeHtml } from "./chat_markdown.js";
 import { decodeAttachName } from "../features/files.js";
-import { getToolSummary, getToolInlineSummary, getToolBodyText, getAgentName, formatAgentLabel, compactText, isOrchestrationToolCall } from "./chat_tool_display.js";
+import { getToolSummary, getToolInlineSummary, getToolBodyText, getAgentName, formatAgentLabel, compactText, isOrchestrationToolCall, toolFileLinkTarget } from "./chat_tool_display.js";
 import { iconFor, labelFor, metaFor, isPluginTool, toolSource, toolIconHtml } from "./tool_meta.js";
 import { isFirmianaMode } from "./firmiana_profile.js";
 import { renderPluginError } from "./plugin_error_card.js";
@@ -65,10 +65,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
         case "assistant_text": return this.renderAssistantText(item);
         case "error_card": return this.renderErrorCard(item);
         case "warning_card": return this.renderWarningCard(item);
-        case "compact_starting": return this.renderCompactStartingCard(item);
-        case "compact": return this.renderCompactCard(item);
-        case "compact_notice": return this.renderCompactNotice(item);
-        case "model_switch": return this.renderModelSwitchNotice(item);
+        case "compact": return this.renderCompact(item);
         case "retry_notice": return this.renderRetryNotice(item);
         case "system_message": return this.renderSystemMessage(item);
         case "spec_card": return this.renderSpecCard(item);
@@ -103,7 +100,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     const iconHtml = icon.startsWith("data:")
       ? `<img src="${icon}" class="chip-icon mode-card-icon">`
       : `${lucideIcon(icon, "lucide chip-icon mode-card-icon")}`;
-    return `<span class="mode-chip mode-card">${iconHtml}<span class="mode-card-label">${escapeHtml(label)}</span>${summary ? `<span class="mode-card-summary">· ${escapeHtml(summary)}</span>` : ""}</span>`;
+    return `<span class="mode-chip mode-card" title="${escapeHtml(label)}">${iconHtml}<span class="mode-card-label">${escapeHtml(label)}</span>${summary ? `<span class="mode-card-summary">· ${escapeHtml(summary)}</span>` : ""}</span>`;
   }
 
   /**
@@ -230,7 +227,8 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
       ? inlineBody
       : isSubAgent
         ? escapeHtml(bodyText)
-        : (bodyText.includes("<terminal>") || bodyText.includes("<mode>")) ? "" : escapeHtml(bodyText);
+        : (/^\s*<terminal>[\s\S]*<\/terminal>\s*$/.test(bodyText)
+          || /^\s*<mode>[\s\S]*<\/mode>\s*$/.test(bodyText)) ? "" : escapeHtml(bodyText);
     const bubble = `<div class="user-bubble">${modeBadge}${termCard}${headCards}${quoteHtml}${contentHtml}</div>`;
     return `${timeSepHtml(item.timeLabel, (item as { timeFull?: string }).timeFull)}<div class="user-item" data-user-idx="${item.index}">
       ${isFirmianaMode() ? `<div class="firmiana-msg-row">${this.firmianaReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
@@ -333,11 +331,9 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     if (item.otherCount > 0) parts.push(t("chat.timelineTools", { count: item.otherCount }));
     const label = parts.join(t("chat.timelineJoin"));
     const children = item.items.map((child) => this.renderItemHTML(child)).join("");
-    // The segment is deliberately NOT a `.strip-item`: its steps must keep the
-    // plain card rules they get anywhere else in the transcript. Nested inside a
-    // `.strip-item`, the global fold rules (`.strip-item.expanded .strip-body`)
-    // reached across the boundary and opened every step body at full height,
-    // which is the blank band this container exists to avoid.
+    // The segment is a `.tool-timeline` with its own head/body pair rather than
+    // a nested `.strip-item`, so its steps keep the plain card rules they get
+    // anywhere else in the transcript.
     return `<div class="tool-timeline${expanded ? " expanded" : ""}" data-id="${escapeHtml(item.id)}">
       <div class="tool-timeline-head">
         <span class="tool-timeline-label">${escapeHtml(label)}</span>
@@ -518,14 +514,23 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     const iconHtml = toolIconHtml(tc.name, "tool-item-icon");
     const name = labelFor(tc.name, term);
     const summary = getToolInlineSummary(tc);
-    return `<div class="tool-item" data-id="${id}" data-tool-state="${tc.status}">
+    const filePath = toolFileLinkTarget(tc);
+    const summaryHtml = summary
+      ? (filePath
+        ? `<a class="tool-file-link" href="${escapeHtml(filePath)}" title="${escapeHtml(filePath)}">${escapeHtml(summary)}</a>`
+        : escapeHtml(summary))
+      : "";
+    return `<div class="tool-item${filePath ? " tool-item--file-link" : ""}" data-id="${id}" data-tool-state="${tc.status}"${filePath ? ` data-file-path="${escapeHtml(filePath)}"` : ""}>
       ${iconHtml}
       <span class="strip-name">${name}</span>
-      <span class="strip-summary">${summary ? escapeHtml(summary) : ""}</span>
+      <span class="strip-summary">${summaryHtml}</span>
     </div>`;
   }
 
   export function renderAgentImpl(this: Chat, tc: ToolCallState, itemId: string): string {
+    // Workflow / team runs have no strip in the transcript at all; their
+    // progress and results live solely in the sidebar Sub-agents tab.
+    if (isOrchestrationToolCall(tc)) return "";
     // Tool cards are keyed by `tc-<tc.id>` everywhere (data-id, expandedItems,
     // patchToolItem); `itemId` is kept in the signature for the shared router.
     const id = `tc-${tc.id}`;
@@ -700,6 +705,8 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
   }
 
   export function renderErrorCardImpl(this: Chat, item: TimelineItem): string {
+    // Read-only failure report: unlike the yellow interrupted card, the red
+    // error card never offers a "Continue" button.
     return `<div class="turn-line turn-line--error">
       <div class="turn-line__title">${t("chat.abortedError")}</div>
       <div class="turn-line__body">${escapeHtml(item.errorMessage)}</div>
@@ -739,30 +746,26 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
     </span>`;
   }
 
-  /** Shared notice frame: centered text between two divider lines, with an
-   *  optional info icon (tooltip) -- the same visual language for context
-   *  compaction and model switches. */
-  function noticeFrame(textHtml: string, tipHtml: string, extraClass = ""): string {
-    const tip = tipHtml
-      ? `<span class="timeline-notice-info" data-tooltip="${tipHtml.replace(/"/g, "&quot;")}">${lucideIcon("info")}</span>`
-      : "";
-    return `<div class="timeline-notice${extraClass}">
-      <span class="timeline-notice-line"></span>
-      <span class="timeline-notice-text">${textHtml}</span>
-      ${tip}
-      <span class="timeline-notice-line"></span>
+  /** Non-expandable compaction row: same strip bar visual as the thinking
+   *  row, with icon + caption and no chevron/body/click target. */
+  function compactStrip(iconHtml: string, labelHtml: string, extraClass = ""): string {
+    return `<div class="strip-item compact-strip-item${extraClass}">
+      <div class="strip">
+        <span class="icon-wrap">${iconHtml}</span>
+        <span class="strip-name">${labelHtml}</span>
+      </div>
     </div>`;
   }
 
-  export function renderCompactStartingCardImpl(this: Chat, item: TimelineItem): string {
-    // Live "compressing" state of the notice line: same frame as the
-    // completed notice, caption only (no loading spinner).  It flips in
-    // place (same anchor) when the compaction finishes.
-    return `<div class="timeline-notice timeline-notice--compacting" data-id="${item.id}">
-      <span class="timeline-notice-line"></span>
-      <span class="timeline-notice-text">${t("chat.compressingContext")}</span>
-      <span class="timeline-notice-line"></span>
-    </div>`;
+  export function renderCompactItemImpl(this: Chat, item: TimelineItem): string {
+    // Single non-expandable compaction row: live "compressing" spinner while
+    // the summary is produced, flipping in place to the completed row.
+    const starting = item.kind === "compact" && !!item.starting;
+    return compactStrip(
+      starting ? spinnerHtml() : lucideIcon("fold-vertical", "semantic"),
+      escapeHtml(t(starting ? "chat.compressingContext" : "chat.contextCompacted")),
+      starting ? " compact-strip-item--compacting" : "",
+    );
   }
 
   // Transient retry line: a failed model call is being retried.  Same red
@@ -856,40 +859,6 @@ return `<div class="strip-item agent-strip" id="${id}" data-id="${id}" data-task
       </div>
       ${body}
     </div>`;
-  }
-
-  export function renderCompactCardImpl(this: Chat, item: TimelineItem): string {
-    // Legacy inline divider from a compact_marker message (kept for
-    // sessions persisted before notices were recorded).
-    return noticeFrame(t("chat.contextCompacted"), "");
-  }
-
-  export function renderCompactNoticeImpl(this: Chat, item: TimelineItem): string {
-    // Completed compaction record: plain caption only — no info icon/tooltip.
-    return noticeFrame(t("chat.contextCompacted"), "");
-  }
-
-  export function renderModelSwitchNoticeImpl(this: Chat, item: TimelineItem): string {
-    // Model-switch record, two distinct wordings:
-    // - manual selection: "Model changed from A to B" with a "switched
-    //   manually" tooltip;
-    // - automatic pool cycling: "Model pool automatically switched from A to
-    //   B", and the info
-    //   tooltip shows the SAME note the model-pool settings' info icon
-    //   shows (server-side prompt cache is isolated per model) -- one
-    //   consistent explanation in both places.
-    if (item.source === "pool") {
-      const text = t("chat.modelSwitchedPoolAuto", {
-        from: item.fromModel || "—",
-        to: item.toModel || "—",
-      });
-      return noticeFrame(escapeHtml(text), escapeHtml(t("settings.modelPoolFallbackCacheHint")));
-    }
-    const text = t("chat.modelSwitchedFrom", {
-      from: item.fromModel || "—",
-      to: item.toModel || "—",
-    });
-    return noticeFrame(escapeHtml(text), escapeHtml(t("chat.modelSwitchReasonManual")));
   }
 
   export function renderSystemMessageImpl(this: Chat, item: TimelineItem): string {

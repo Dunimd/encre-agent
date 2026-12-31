@@ -51,7 +51,6 @@ Windows rule that a ref must never pass through a shell.
 import asyncio
 import base64
 import json
-import logging
 import re
 import threading
 from pathlib import Path
@@ -72,8 +71,9 @@ from ea_tool_computer_use._binary import (
 )
 from ea_tool_computer_use._mcp import McpError, McpSession
 from ea_tool_computer_use._runner import AgentDesktopError, AgentDesktopRunner, Envelope
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger("ea_tool_computer_use.tool")
+logger = get_logger(__name__)
 
 #: Maximum number of element refs kept in a single observation digest.
 MAX_REFS = 200
@@ -645,7 +645,7 @@ def _attach_image(png_bytes: bytes) -> bool:
         )
         return True
     except Exception as exc:  # pragma: no cover - runtime not bound
-        logger.warning("[computer] could not attach screenshot: %s", exc)
+        logger.warning("could not attach screenshot: %s", exc)
         return False
 
 
@@ -929,7 +929,7 @@ async def computer_execute(**params: Any) -> str:
                 ensure_ascii=False,
             )
     except Exception:
-        logger.debug("[computer] device permission check skipped", exc_info=True)
+        logger.debug("device permission check skipped", exc_info=True)
 
     if action == "engine":
         return json.dumps(describe_binary(), ensure_ascii=False)
@@ -991,7 +991,7 @@ async def computer_execute(**params: Any) -> str:
         try:
             png = read_bytes(path) if path else b""
         except OSError as exc:
-            logger.warning("[computer] screenshot read failed: %s", exc)
+            logger.warning("screenshot read failed: %s", exc)
         if png:
             attached = _attach_image(png)
         result = {

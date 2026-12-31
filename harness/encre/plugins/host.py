@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin host capability object.
+from __future__ import annotations
+
+__doc__ = """Plugin host capability object.
 
 The :class:`PluginHost` is the *missing* piece that makes
 :class:`~encre.plugins.context.PluginContext` surfaces actually work.
@@ -816,6 +818,11 @@ class PluginHost:
                 _invoke_maybe_coro(handler, *args, **kwargs),
                 context=f"lifecycle hook for {event!r}",
             )
+
+    @property
+    def can_broadcast(self) -> bool:
+        """True when a transport broadcaster is attached to this host."""
+        return self._ws_broadcaster is not None
 
     async def broadcast(self, event_type: str, payload: dict[str, Any]) -> None:
         """Broadcast a WS event to all connected frontend clients.

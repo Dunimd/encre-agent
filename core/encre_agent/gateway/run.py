@@ -23,15 +23,17 @@
 
 from __future__ import annotations
 
-"""Gateway runner: adapter lifecycle manager and inbound message router.
+from encre.utils.task_tracking import track_task
+
+__doc__ = """Gateway runner: adapter lifecycle manager and inbound message router.
 
 This module is part of the Encre Agent product layer. It manages the lifecycle of
 every IM platform adapter registered in
-:data:`encre.gateway.platform_registry.platform_registry` and is the single
+:data:`encre_agent.gateway.platform_registry.platform_registry` and is the single
 entry point that turns an inbound platform message into a run of the agent
 core. Inbound traffic arrives here as adapter callbacks; the same agent core
 that desktop and headless clients drive over WebSocket is reached through
-:class:`encre.protocol.session_router.EventRouter`.
+:class:`encre_agent.protocol.session_router.EventRouter`.
 
 Inbound message lifecycle for one platform user message:
 
@@ -39,22 +41,22 @@ Inbound message lifecycle for one platform user message:
    ``BasePlatformAdapter.set_message_handler``, which is
    :meth:`GatewayRunner._handle_message`.
 2. Source resolution. Adapters that could not attach a
-   :class:`encre.gateway.session.SessionSource` get one synthesised from the
+   :class:`encre_agent.gateway.session.SessionSource` get one synthesised from the
    raw ``message_id`` so that no downstream step ever sees a ``None`` source.
-3. Authorization. :class:`encre.gateway.authz.AuthorizationChecker` is
-   consulted, backed by :class:`encre.gateway.pairing.PairingStore` for
+3. Authorization. :class:`encre_agent.gateway.authz.AuthorizationChecker` is
+   consulted, backed by :class:`encre_agent.gateway.pairing.PairingStore` for
    ``/pair`` codes, unless the adapter reports that it authorizes upstream.
-4. Session routing. :func:`encre.gateway.session.build_session_key` derives a
+4. Session routing. :func:`encre_agent.gateway.session.build_session_key` derives a
    stable key from the resolved source.
 5. Agent execution. :meth:`_handle_message_with_agent` resolves the session id,
    streams agent events through
-   :class:`encre.gateway.stream_consumer.GatewayStreamConsumer`, and finalises
+   :class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer`, and finalises
    delivery back through the adapter.
 
 Adapter lifecycle is managed by :meth:`start_adapter`, :meth:`stop_adapter`,
 and :meth:`apply_config`. Fatal transport errors surface through
 :meth:`_handle_adapter_fatal_error`; outbound delivery policy is delegated to
-:class:`encre.gateway.delivery.DeliveryRouter`.
+:class:`encre_agent.gateway.delivery.DeliveryRouter`.
 
 Public API (consumed by the desktop frontend and the WS bridge):
 
@@ -65,7 +67,6 @@ Public API (consumed by the desktop frontend and the WS bridge):
 """
 
 import asyncio
-import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -84,9 +85,11 @@ from encre_agent.gateway.session import SessionSource, SessionStore, build_sessi
 from encre_agent.gateway.stream_consumer import GatewayStreamConsumer, StreamConsumerConfig
 from encre_agent.file_store import install_storage
 from encre_agent.persona import install_persona_provider
+import encre_agent.firmiana  # noqa: F401 - registers the Firmiana host hooks before any engine start
 from encre import Finish
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.run")
+logger = get_logger("encre_agent.gateway.run")
 
 # The harness deploys and scans plugin packages but knows no product path;
 # this module is on every product entry path (server, gateway, daemon), so the
@@ -208,10 +211,10 @@ class GatewayRunner:
     accessors and ``get_status``.
 
     Attributes:
-        router: The :class:`encre.protocol.session_router.EventRouter`, or
+        router: The :class:`encre_agent.protocol.session_router.EventRouter`, or
             ``None`` when the runner was constructed without a session manager
             (e.g. in unit tests). All message routing fails closed without it.
-        delivery: The :class:`encre.gateway.delivery.DeliveryRouter`, created
+        delivery: The :class:`encre_agent.gateway.delivery.DeliveryRouter`, created
             lazily on first access.
         instances: Live adapter registry, keyed by registry name.
         running: Whether :meth:`start` has completed; guarded re-entry for
@@ -239,10 +242,10 @@ class GatewayRunner:
         ahead of :meth:`start`, because adapters are constructed one at a time
         by :meth:`start_adapter` and must be handed ready-made objects rather
         than making them construct their own: the routing
-        :class:`encre.gateway.session.SessionStore`, the shared
-        :class:`encre.gateway.pairing.PairingStore` behind the
-        :class:`encre.gateway.authz.AuthorizationChecker`, the channel
-        directory cache, and the process-wide :class:`encre.gateway.hooks.HookRegistry`.
+        :class:`encre_agent.gateway.session.SessionStore`, the shared
+        :class:`encre_agent.gateway.pairing.PairingStore` behind the
+        :class:`encre_agent.gateway.authz.AuthorizationChecker`, the channel
+        directory cache, and the process-wide :class:`encre_agent.gateway.hooks.HookRegistry`.
         The event router is built eagerly -- and only when both ``session_manager``
         and ``config`` are present -- because it is the single hop from an
         inbound platform message to the Rust agent core, and a runner without
@@ -338,6 +341,7 @@ class GatewayRunner:
         # disappeared (plugin disabled/uninstalled -> stop + unregister).
         self._plugin_host = plugin_host
         self._plugin_adapter_specs: dict[str, str] = {}
+        self._plugin_adapter_objects: dict[str, Any] = {}
         self._pending_plugin_stops: set[str] = set()
         self._plugin_adapter_tasks: set[asyncio.Task[None]] = set()
 
@@ -356,7 +360,7 @@ class GatewayRunner:
         visible gateway error instead of a silent drop.
 
         Returns:
-            The :class:`encre.protocol.session_router.EventRouter`, or ``None``.
+            The :class:`encre_agent.protocol.session_router.EventRouter`, or ``None``.
         """
         return self._router
 
@@ -364,12 +368,12 @@ class GatewayRunner:
     def session_store(self) -> SessionStore:
         """Return the shared session routing store.
 
-        Exposed for command handlers (:mod:`encre.gateway.commands`) that need
+        Exposed for command handlers (:mod:`encre_agent.gateway.commands`) that need
         to reset a conversation or read/write its preferences without touching
         runner internals.
 
         Returns:
-            The process-wide :class:`encre.gateway.session.SessionStore`.
+            The process-wide :class:`encre_agent.gateway.session.SessionStore`.
         """
         return self._session_store
 
@@ -393,7 +397,7 @@ class GatewayRunner:
         runner, and constructing it in ``__init__`` would be circular.
 
         Returns:
-            The shared :class:`encre.gateway.delivery.DeliveryRouter`.
+            The shared :class:`encre_agent.gateway.delivery.DeliveryRouter`.
         """
         if self._delivery is None:
             self._delivery = DeliveryRouter(self)
@@ -431,18 +435,25 @@ class GatewayRunner:
         try:
             specs = list(plugin_host.gateway_adapters)
         except Exception as e:
-            logger.warning("[gateway] plugin adapter sync failed: %s", e)
+            logger.warning("plugin adapter sync failed: %s", e)
             return
 
         from encre_agent.gateway.platform_registry import register_plugin_adapter
 
         seen: dict[str, str] = {}
+        seen_objects: dict[str, Any] = {}
         for spec in specs:
             try:
+                raw_name = str(getattr(spec, "name", "") or "").strip()
+                if raw_name and self._plugin_adapter_objects.get(raw_name) is spec:
+                    seen[raw_name] = self._plugin_adapter_specs.get(raw_name, str(getattr(spec, "plugin_name", "") or "plugin"))
+                    seen_objects[raw_name] = spec
+                    continue
                 name = register_plugin_adapter(spec, "plugin")
                 seen[name] = str(getattr(spec, "plugin_name", "") or "plugin")
+                seen_objects[name] = spec
             except Exception as e:
-                logger.warning("[gateway] plugin adapter registration failed: %s", e)
+                logger.warning("plugin adapter registration failed: %s", e)
         for name, plugin_name in seen.items():
             if name not in self._plugin_adapter_specs:
                 self._plugin_adapter_specs[name] = plugin_name
@@ -450,11 +461,13 @@ class GatewayRunner:
                 # an adapter configured before its plugin activated connects
                 # without waiting for the next frontend push.
                 self._spawn_plugin_start(name)
+        self._plugin_adapter_objects = seen_objects
 
         # Specs that vanished: their plugin was deactivated.  Stop any live
         # instance and drop the registry entry so the panel row disappears.
         for name in [n for n in self._plugin_adapter_specs if n not in seen]:
             self._plugin_adapter_specs.pop(name, None)
+            self._plugin_adapter_objects.pop(name, None)
             if name in self._instances:
                 self._spawn_plugin_stop(name)
             else:
@@ -492,8 +505,7 @@ class GatewayRunner:
         task = loop.create_task(_stop_and_unregister())
         # Keep a reference so the task is not garbage-collected mid-stop
         # (RUF006); the done-callback releases it when the stop finishes.
-        self._plugin_adapter_tasks.add(task)
-        task.add_done_callback(self._plugin_adapter_tasks.discard)
+        track_task(task, self._plugin_adapter_tasks)
 
     def _spawn_plugin_start(self, name: str) -> None:
         """Auto-start a newly bridged plugin adapter when a stored config
@@ -521,11 +533,10 @@ class GatewayRunner:
             try:
                 await self.start_adapter(name, dict(stored))
             except Exception as e:
-                logger.warning("[gateway] plugin adapter %s auto-start failed: %s", name, e)
+                logger.warning("plugin adapter %s auto-start failed: %s", name, e)
 
         task = loop.create_task(_start())
-        self._plugin_adapter_tasks.add(task)
-        task.add_done_callback(self._plugin_adapter_tasks.discard)
+        track_task(task, self._plugin_adapter_tasks)
 
     async def stop_plugin_adapters(self, plugin_name: str) -> None:
         """Stop and unregister every live adapter contributed by *plugin_name*.
@@ -539,6 +550,7 @@ class GatewayRunner:
         names = [n for n, p in self._plugin_adapter_specs.items() if p == plugin_name]
         for name in names:
             self._plugin_adapter_specs.pop(name, None)
+            self._plugin_adapter_objects.pop(name, None)
             if name in self._instances:
                 await self.stop_adapter(name)
             platform_registry.unregister(name)
@@ -585,10 +597,10 @@ class GatewayRunner:
         try:
             loaded = self._hooks.discover_and_load()
             if loaded:
-                logger.info("[gateway] loaded %d hook(s): %s", len(loaded), loaded)
+                logger.info("loaded %d hook(s): %s", len(loaded), loaded)
             await self._hooks.emit(GATEWAY_STARTUP, {"adapters": list(self._instances.keys())})
         except Exception as e:
-            logger.warning("[gateway] hook startup failed: %s", e)
+            logger.warning("hook startup failed: %s", e)
 
         # Register the adapter command hook after discovery: discover_and_load()
         # rebuilds the handler table, so a registration made in __init__ would
@@ -608,7 +620,7 @@ class GatewayRunner:
             if relay_is_configured():
                 await register_relay_adapter(self)
         except Exception as e:
-            logger.warning("[gateway] relay registration failed (non-fatal): %s", e)
+            logger.warning("relay registration failed (non-fatal): %s", e)
 
         # Replay submit requests that were queued (and persisted) when the
         # previous process ended.  The drain tasks manage their own router
@@ -617,9 +629,9 @@ class GatewayRunner:
             try:
                 await self._router.replay_queued_submits()
             except Exception as replay_err:
-                logger.warning("[gateway] queued submit replay failed: %s", replay_err)
+                logger.warning("queued submit replay failed: %s", replay_err)
 
-        logger.info("[gateway] Gateway started")
+        logger.info("Gateway started")
 
     async def stop(self) -> None:
         """Shut down every adapter, the WS bridge, and the session store.
@@ -639,7 +651,7 @@ class GatewayRunner:
         if self._session_store is not None:
             self._session_store.close()
         self._running = False
-        logger.info("[gateway] Gateway stopped")
+        logger.info("Gateway stopped")
 
     async def start_ws_bridge(self, host: str = "127.0.0.1", port: int = 18792) -> None:
         """Serve remote/plugin adapters on a local WebSocket endpoint.
@@ -662,7 +674,7 @@ class GatewayRunner:
             port=port,
         )
         await self._ws_bridge.start()
-        logger.info("[gateway] WS bridge started on ws://%s:%d", host, port)
+        logger.info("WS bridge started on ws://%s:%d", host, port)
 
     # -- Adapter management --
 
@@ -670,7 +682,7 @@ class GatewayRunner:
         """Build, validate, and connect one adapter by registry name.
 
         The adapter is looked up in
-        :data:`encre.gateway.platform_registry.platform_registry`, built by
+        :data:`encre_agent.gateway.platform_registry.platform_registry`, built by
         its factory, wired to this runner's handlers, and connected. Every
         failure path records a human-readable reason in ``_last_errors`` and
         pushes a status update, so the desktop adapter panel always reflects
@@ -764,13 +776,13 @@ class GatewayRunner:
             if ok:
                 self._instances[name] = adapter
                 self._last_errors.pop(name, None)
-                logger.info("[gateway] Adapter '%s' started", name)
+                logger.info("Adapter '%s' started", name)
                 # Deliver messages that were queued for this adapter when the
                 # previous process ended; a no-op when nothing was persisted.
                 try:
                     await adapter.replay_pending()
                 except Exception as replay_err:
-                    logger.warning("[gateway] Pending message replay failed for '%s': %s", name, replay_err)
+                    logger.warning("Pending message replay failed for '%s': %s", name, replay_err)
                 # The router advertises connected adapters into the router
                 # prompt, so this list must change together with _instances.
                 if self._router:
@@ -778,7 +790,7 @@ class GatewayRunner:
             else:
                 err = getattr(adapter, "_fatal_error_message", None) or "connect() returned False"
                 self._last_errors[name] = err
-                logger.warning("[gateway] Adapter '%s' connect failed: %s", name, err)
+                logger.warning("Adapter '%s' connect failed: %s", name, err)
 
             await self._notify_status()
             return ok
@@ -786,7 +798,7 @@ class GatewayRunner:
         except Exception as e:
             msg = f"{type(e).__name__}: {e}"
             self._last_errors[name] = msg
-            logger.error("[gateway] Failed to start adapter '%s': %s", name, msg)
+            logger.error("Failed to start adapter '%s': %s", name, msg)
             await self._notify_status()
             return False
 
@@ -806,9 +818,9 @@ class GatewayRunner:
         if instance:
             try:
                 await instance.disconnect()
-                logger.info("[gateway] Adapter '%s' stopped", name)
+                logger.info("Adapter '%s' stopped", name)
             except Exception as e:
-                logger.warning("[gateway] Error stopping adapter '%s': %s", name, e)
+                logger.warning("Error stopping adapter '%s': %s", name, e)
         if self._router:
             self._router.set_connected_adapters(list(self._instances.keys()))
         await self._notify_status()
@@ -887,28 +899,32 @@ class GatewayRunner:
                 await self.start_adapter(adapter_id, stored)
 
     def _resolve_adapter_target_models(self, adapter_id: str) -> list[str] | None:
-        """Return the model restriction configured for one adapter.
+        """Return the model-pool restriction configured for one adapter.
 
-        The ``models`` field is a JSON array of model ids selected in
-        Settings -> Gateway -> Target Models. When it is present but cannot be
-        parsed, the adapter silently falls back to unrestricted model
-        selection and a warning is logged rather than failing the message,
-        because an unusable model list must not take an adapter offline.
+        ``models`` is a JSON array (or decoded list) of model ids and
+        ``models_enabled`` is the master switch.  The return value has three
+        distinct meanings: ``None`` = pool off/unrestricted, a non-empty list =
+        restricted to those ids, and ``[]`` = pool explicitly enabled with no
+        models, which must refuse runs.  A malformed list while the pool is on
+        degrades to an empty pool rather than silently widening the restriction;
+        a warning is logged so the operator can find the bad value.
 
         Args:
             adapter_id: Registry name whose stored config is inspected.
 
         Returns:
-            The list of allowed model ids, or ``None`` when the adapter has no
-            restriction and the agent may pick any enabled model.
+            The list of allowed model ids (possibly empty), or ``None`` when
+            the pool is off and the agent may pick any enabled model.
         """
         from encre_agent.model_selection import target_models_from_config_dict
 
         stored = self._stored_configs.get(adapter_id, {})
-        raw = stored.get("models") or stored.get("model_ids")
+        raw = stored.get("models") if stored.get("models") is not None else stored.get("model_ids")
         ids = target_models_from_config_dict(stored)
-        if raw and ids is None:
-            logger.warning("[gateway] adapter '%s' has unparseable target models: %r", adapter_id, raw)
+        flag = stored.get("models_enabled")
+        disabled = flag is False or str(flag).strip().lower() in ("false", "0", "no", "off")
+        if not disabled and ids is None and raw not in (None, "", "[]", []):
+            logger.warning("adapter '%s' has unparseable target models: %r", adapter_id, raw)
         return ids
 
     def get_status(self) -> dict[str, Any]:
@@ -987,7 +1003,7 @@ class GatewayRunner:
     async def _handle_message(self, adapter: BasePlatformAdapter, event: MessageEvent) -> None:
         """Inbound platform message entry point, wired as the adapter callback.
 
-        Called by :class:`encre.gateway.platforms.base.BasePlatformAdapter`
+        Called by :class:`encre_agent.gateway.platforms.base.BasePlatformAdapter`
         when a user message arrives. It resolves the source, authorizes the
         sender, derives a session key, and hands off to
         :meth:`_handle_message_with_agent`.
@@ -1001,12 +1017,12 @@ class GatewayRunner:
         2. Authorization. Skipped for adapters with
            ``authorization_is_upstream`` because those platforms enforce
            access control themselves (e.g. an owner-only bot account).
-        3. Session key via :func:`encre.gateway.session.build_session_key`.
+        3. Session key via :func:`encre_agent.gateway.session.build_session_key`.
         4. Delegation to :meth:`_handle_message_with_agent`.
 
         Args:
             adapter: The adapter that received the message.
-            event: The inbound :class:`encre.gateway.platforms.base.MessageEvent`.
+            event: The inbound :class:`encre_agent.gateway.platforms.base.MessageEvent`.
 
         Raises:
             Exception: Never raised; an unauthorized message is answered with
@@ -1021,19 +1037,19 @@ class GatewayRunner:
                 chat_id=chat_id,
                 user_id=None,
             )
-            logger.warning("[gateway] Message received without source, constructed from event: chat_id=%s", chat_id)
+            logger.warning("Message received without source, constructed from event: chat_id=%s", chat_id)
 
         # Only gate when the platform does not already enforce access upstream.
         if not adapter.authorization_is_upstream and self._authz is not None:
             result = self._authz.is_authorized(source, adapter.name)
             if not result.authorized:
-                logger.info("[gateway] Unauthorized message from %s/%s: %s", source.platform, source.user_id, result.reason)
+                logger.info("Unauthorized message from %s/%s: %s", source.platform, source.user_id, result.reason)
                 # The rejection reply is best-effort: the platform may reject it
                 # for the same reason the message was unauthorized.
                 try:
                     await adapter.send(source.chat_id, "⛔ Not authorized. Please contact administrator or use /pair <code> to pair.")
                 except Exception as send_err:
-                    logger.warning("[gateway] Failed to send auth rejection notice: %s", send_err)
+                    logger.warning("Failed to send auth rejection notice: %s", send_err)
                 return
 
         # The key is stable per chat so a conversation resumes its history.
@@ -1084,11 +1100,11 @@ class GatewayRunner:
         # 2. Without a router there is nothing to run; tell the user rather
         # than silently dropping the message.
         if self._router is None:
-            logger.error("[gateway] No router configured, cannot process message from %s", source.chat_id)
+            logger.error("No router configured, cannot process message from %s", source.chat_id)
             try:
                 await adapter.send(source.chat_id, "⚠️ Gateway error: Router not configured. Please contact administrator.")
             except Exception as send_err:
-                logger.warning("[gateway] Failed to send router error notice: %s", send_err)
+                logger.warning("Failed to send router error notice: %s", send_err)
             return
 
         # 2b. Apply a mode requested via /goal // /spec while the session did
@@ -1121,6 +1137,16 @@ class GatewayRunner:
         # a hung backend cannot stall the adapter, the inner one bounds the lock
         # wait so one slow desktop session cannot starve platform messages.
         target_model_ids = self._resolve_adapter_target_models(adapter.name)
+        # An enabled-but-empty model pool means zero models are usable.  Block
+        # before the conversation-level /model pin: an empty pool is not a
+        # restriction that can be widened, it forbids the run outright.
+        if target_model_ids is not None and not target_model_ids:
+            logger.info("adapter '%s' has an empty model pool, refusing message", adapter.name)
+            try:
+                await adapter.send(source.chat_id, "⚠️ 该模型池中没有可用的模型，无法处理消息。")
+            except Exception as send_err:
+                logger.warning("Failed to send empty model pool notice: %s", send_err)
+            return
         # A conversation-level pin (via /model) takes priority: it becomes the
         # first target id, which is the candidate the run is pinned onto, while
         # the adapter-wide restriction stays behind it as fallback scope.
@@ -1162,16 +1188,16 @@ class GatewayRunner:
             # 6. The agent may intentionally stay silent; that must not surface
             # as an empty message on the platform.
             if is_intentional_silence_response(final_text):
-                logger.info("[gateway] Suppressed silence response for %s", session_key)
+                logger.info("Suppressed silence response for %s", session_key)
 
         except asyncio.TimeoutError:
-            logger.error("[gateway] Agent execution timed out for %s (session=%s)", session_key, session_id)
+            logger.error("Agent execution timed out for %s (session=%s)", session_key, session_id)
             try:
                 await adapter.send(source.chat_id, "⚠️ Agent execution timed out. Please try again.")
             except Exception as send_err:
-                logger.error("[gateway] Failed to send timeout notice: %s", send_err)
+                logger.error("Failed to send timeout notice: %s", send_err)
         except Exception as e:
-            logger.error("[gateway] Message processing error: %s %s", type(e).__name__, e, exc_info=True)
+            logger.error("Message processing error: %s %s", type(e).__name__, e, exc_info=True)
             error_msg = f"⚠️ Error processing message: {type(e).__name__}: {e}"
             try:
                 # A failed error reply is still an error, but only worth a log:
@@ -1179,9 +1205,9 @@ class GatewayRunner:
                 # will report it.
                 result = await adapter.send(source.chat_id, error_msg)
                 if not result.success:
-                    logger.warning("[gateway] Failed to send error notice: %s", result.error)
+                    logger.warning("Failed to send error notice: %s", result.error)
             except Exception as send_err:
-                logger.error("[gateway] Failed to send error notice: %s -> %s", send_err, type(send_err).__name__)
+                logger.error("Failed to send error notice: %s -> %s", send_err, type(send_err).__name__)
 
     # -- Fatal error handling --
 
@@ -1207,7 +1233,7 @@ class GatewayRunner:
         message = adapter._fatal_error_message or "Unknown error"
         retryable = adapter._fatal_error_retryable
 
-        logger.error("[gateway] Adapter '%s' fatal error [%s]: %s (retryable=%s)", name, code, message, retryable)
+        logger.error("Adapter '%s' fatal error [%s]: %s (retryable=%s)", name, code, message, retryable)
 
         # Remove from the active set first so the status snapshot is consistent.
         self._instances.pop(name, None)
@@ -1216,7 +1242,7 @@ class GatewayRunner:
         try:
             await self._notify_status()
         except Exception as e:
-            logger.warning("[gateway] Status callback error: %s", e)
+            logger.warning("Status callback error: %s", e)
 
         # Keep the router's advertised adapter list in step with _instances.
         if self._router:
@@ -1266,4 +1292,4 @@ class GatewayRunner:
                 if asyncio.iscoroutine(result):
                     await result
             except Exception as e:
-                logger.warning("[gateway] Status callback error: %s", e)
+                logger.warning("Status callback error: %s", e)

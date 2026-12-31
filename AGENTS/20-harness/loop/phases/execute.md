@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.loop.phases` |
-| Size | 1079 lines |
+| Size | 1184 lines |
 | Tag | LOOP PHASE |
 | `__all__` | — |
 | Source | [execute.py](../../../../harness/encre/loop/phases/execute.py) |
@@ -64,6 +64,8 @@ Visibility: **PUBLIC** · Turn-scoped phase: execute the prepared tool calls.
 |---|---|---|---|
 | `run` | `async def run(ctx: PhaseContext) -> PhaseResult` |  | PUBLIC |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Removed the dead legacy `_execute_tool_with_timeout` helper; tool timeouts are owned by the canonical execution path.
+- Cancellation / sibling-error convergence: every remaining prepared tool call in an assistant message receives a matching cancelled `tool_result` tombstone (and pending undo captures are discarded), so a Stop mid-tool never leaves orphan `tool_use` blocks.
+- Agent-tool cancel path only sets the cancelled result and lets the common tail persist/emit it once; it no longer double-adds `tool_result` / `tool_call_end`.

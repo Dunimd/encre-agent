@@ -22,6 +22,6 @@
 # Non-compliance may result in service termination or legal liability.
 
 from __future__ import annotations
+from encre.logging_config import get_logger
 
-import logging
-logger = logging.getLogger("encre.backends.google")
+logger = get_logger("encre.backends.google")

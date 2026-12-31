@@ -12,7 +12,9 @@
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
 
-"""Event-subscription -> OpenTelemetry span bridge (SPEC I.1).
+from __future__ import annotations
+
+__doc__ = """Event-subscription -> OpenTelemetry span bridge (SPEC I.1).
 
 Subscribes to loop domain events (``turn_trace_started``, ``turn_trace_ended``,
 ``trace_span``) on the unified event bus and materialises standard OpenTelemetry
@@ -23,7 +25,6 @@ Event handlers receive ``LedgerEvent`` (from ``EventSourcedBus``) or plain dict
 payloads, so both bus attach and direct unit invocation work.
 """
 
-from __future__ import annotations
 
 from contextvars import ContextVar
 from typing import Any
@@ -47,13 +48,10 @@ def _payload_of(event: Any) -> dict[str, Any]:
     return inner if isinstance(inner, dict) else {}
 
 
-def _otlp_kind(span_kind: str, fallback: str = "INTERNAL") -> Any:
-    try:
-        from opentelemetry.trace import SpanKind
+def _otlp_kind(span_kind: str) -> Any:
+    from opentelemetry.trace import SpanKind
 
-        return SpanKind.CLIENT if span_kind == "CLIENT" else SpanKind.INTERNAL
-    except ImportError:
-        return span_kind or fallback
+    return SpanKind.CLIENT if span_kind == "CLIENT" else SpanKind.INTERNAL
 
 
 class TelemetrySpanSubscriber:
@@ -116,9 +114,9 @@ class TelemetrySpanSubscriber:
             try:
                 span.end()
             except Exception as exc:
-                logger.debug("[telemetry.spans] turn span end failed: %s", exc)
+                logger.debug("turn span end failed: %s", exc)
         except Exception as exc:
-            logger.debug("[telemetry.spans] turn span end failed: %s", exc)
+            logger.debug("turn span end failed: %s", exc)
 
     def _on_turn_started(self, event: Any) -> None:
         try:
@@ -135,7 +133,12 @@ class TelemetrySpanSubscriber:
             span = tracer.start_span(
                 "agent.turn",
                 kind=_otlp_kind("INTERNAL"),
-                attributes={"session.id": sid, "turn": turn},
+                attributes={
+                    "session.id": sid,
+                    "turn": turn,
+                    "gen_ai.conversation.id": sid,
+                    "gen_ai.operation.name": "invoke_agent",
+                },
                 start_time=start_ns,
             )
             ctx = None
@@ -144,12 +147,12 @@ class TelemetrySpanSubscriber:
 
                 ctx = set_span_in_context(span)
             except Exception as exc:
-                logger.debug("[telemetry.spans] set_span_in_context failed: %s", exc)
+                logger.debug("set_span_in_context failed: %s", exc)
             _TURN_SPAN.set(span)
             _TURN_CTX.set(ctx)
             _TURN_START_NS.set(start_ns)
         except Exception as exc:
-            logger.debug("[telemetry.spans] on turn start failed: %s", exc)
+            logger.debug("on turn start failed: %s", exc)
 
     def _on_turn_ended(self, event: Any) -> None:
         try:
@@ -158,7 +161,7 @@ class TelemetrySpanSubscriber:
             payload = _payload_of(event)
             self._close_turn_span(int(payload.get("end_time_ns") or time.time_ns()))
         except Exception as exc:
-            logger.debug("[telemetry.spans] on turn end failed: %s", exc)
+            logger.debug("on turn end failed: %s", exc)
 
     def _on_trace_span(self, event: Any) -> None:
         try:
@@ -186,20 +189,17 @@ class TelemetrySpanSubscriber:
                 if attrs:
                     span.set_attributes(attrs)
                 if attrs.get("error"):
-                    try:
-                        from opentelemetry.trace import Status, StatusCode
+                    from opentelemetry.trace import Status, StatusCode
 
-                        span.set_status(Status(StatusCode.ERROR, str(attrs.get("exception.message") or "error")))
-                    except ImportError as exc:
-                        logger.debug("[telemetry.spans] Status unavailable: %s", exc)
+                    span.set_status(Status(StatusCode.ERROR, str(attrs.get("exception.message") or "error")))
                 if end_ns is not None:
                     try:
                         span.end(end_time=end_ns)
                         return
                     except TypeError as exc:
-                        logger.debug("[telemetry.spans] end(end_time) unsupported, fallback: %s", exc)
+                        logger.debug("end(end_time) unsupported, fallback: %s", exc)
                 span.end()
             except TypeError:
                 span.end()
         except Exception as exc:
-            logger.debug("[telemetry.spans] on trace_span failed: %s", exc)
+            logger.debug("on trace_span failed: %s", exc)

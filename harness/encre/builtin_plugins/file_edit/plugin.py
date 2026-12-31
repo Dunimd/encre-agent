@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Built-in file-edit plugin."""
-
 from __future__ import annotations
+
+__doc__ = """Built-in file-edit plugin."""
+
 
 from encre.builtin_plugins.file_edit.tool import file_edit_tool
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
@@ -51,6 +52,7 @@ class _FileEditPlugin(EncrePlugin):
         tags=["builtin", "filesystem"],
         provides_tools=["file_edit"],
         activation_events=[],
+        resources={"file_read": ["**"], "file_write": ["**"]},
         permissions=["tools:register"],
     )
 

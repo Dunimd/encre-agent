@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Unified error taxonomy for the agent platform.
+__doc__ = """Unified error taxonomy for the agent platform.
 
 Consolidates the three previously-independent classification systems
 (tool-level :class:`ErrorCategory`, loop-level :class:`RecoveryKind`,

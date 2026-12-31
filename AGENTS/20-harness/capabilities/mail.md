@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.capabilities` |
-| Size | 135 lines |
+| Size | 156 lines |
 | Tag | — |
 | `__all__` | imap_fetch_messages, imap_list_folders, smtp_send_message |
 | Source | [mail.py](../../../harness/encre/capabilities/mail.py) |

@@ -17,12 +17,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Runtime audit logging for plugin tool calls.
+from __future__ import annotations
+
+__doc__ = """Runtime audit logging for plugin tool calls.
 
 Every tool invocation through a :class:`~encre.plugins.transport.PluginTransport`
-is recorded as a JSONL entry in ``<data_root>/audit/audit.jsonl`` (resolved
-through :mod:`encre.paths`; ``ENCRE_AUDIT_DIR`` overrides it).  Each
-entry contains:
+is recorded as a JSONL entry under the logical key
+``telemetry/audit/plugins/audit.jsonl`` (``ENCRE_AUDIT_DIR`` overrides it with
+an explicit host path).  Each entry contains:
 
     timestamp   — ISO-8601 UTC
     plugin      — plugin name
@@ -40,7 +42,6 @@ Audit logging can be disabled by setting ``ENCRE_AUDIT_ENABLED=0`` in the
 environment.
 """
 
-from __future__ import annotations
 
 import json
 import os
@@ -49,13 +50,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from encre.capabilities.fs import open_append
 from encre.logging_config import get_logger
+from encre.storage.keys import storage_key
 
 logger = get_logger("encre.plugins.audit")
 
 _AUDIT_LOCK = threading.Lock()
-_AUDIT_FILE: Path | None = None
+_AUDIT_FILE: str | None = None
 _AUDIT_ENABLED: bool | None = None
 
 _MAX_ARG_LEN = 200
@@ -69,19 +70,15 @@ def _audit_enabled() -> bool:
     return _AUDIT_ENABLED
 
 
-def _audit_file() -> Path:
+def _audit_file() -> str:
     global _AUDIT_FILE
     if _AUDIT_FILE is not None:
         return _AUDIT_FILE
     env_dir = os.environ.get("ENCRE_AUDIT_DIR", "")
     if env_dir:
-        base = Path(env_dir)
+        _AUDIT_FILE = str(Path(env_dir) / "audit.jsonl")
     else:
-        from encre.paths import get_data_dir
-
-        base = get_data_dir("telemetry", "audit", "plugins")
-    base.mkdir(parents=True, exist_ok=True)
-    _AUDIT_FILE = base / "audit.jsonl"
+        _AUDIT_FILE = storage_key("telemetry", "audit", "plugins", "audit.jsonl")
     return _AUDIT_FILE
 
 
@@ -119,8 +116,11 @@ def log_tool_call(
         "args_summary": _summarise_args(args or {}),
     }
     try:
-        with _AUDIT_LOCK, open_append(_audit_file(), encoding="utf-8", newline="") as fh:
-            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        from encre.kernel.services import get_store
+
+        payload = json.dumps(entry, ensure_ascii=False).encode("utf-8")
+        with _AUDIT_LOCK:
+            get_store().append(_audit_file(), payload)
     except Exception:
         logger.debug("Failed to write audit log entry", exc_info=True)
 
@@ -161,7 +161,10 @@ def log_builtin_call(
         "args_summary": _summarise_args(args or {}),
     }
     try:
-        with _AUDIT_LOCK, open_append(_audit_file(), encoding="utf-8", newline="") as fh:
-            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        from encre.kernel.services import get_store
+
+        payload = json.dumps(entry, ensure_ascii=False).encode("utf-8")
+        with _AUDIT_LOCK:
+            get_store().append(_audit_file(), payload)
     except Exception:
         logger.debug("Failed to write builtin audit log entry", exc_info=True)

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Prompt phase: build (and cache) the per-run system prompt.
+from __future__ import annotations
+
+__doc__ = """Prompt phase: build (and cache) the per-run system prompt.
 
 Extracted verbatim from the original monolithic ``_run_impl`` preparation
 section.  ``_build_turn_system_prompt`` classifies intent, activates
@@ -56,7 +58,6 @@ logger = get_logger(__name__)
 
 from encre.loop.phases.prompt_build import (  # noqa: F401
     PromptBuildMixin,
-    _tool_names,
 )
 
 class PhasePromptMixin(PromptBuildMixin):
@@ -133,31 +134,15 @@ class PhasePromptMixin(PromptBuildMixin):
         if prefix:
             # The stored prefix already ends with "/" (validated on save); the
             # guidance enforces it so the AI never produces a bare branch name.
-            parts.append(
-                "Git branch naming: when you create a new git branch, you MUST "
-                "always prefix the branch name with `"
-                + prefix
-                + "` (the prefix already ends with a slash -- never omit it and "
-                "never add a second slash).  Example: `"
-                + prefix
-                + "feature-x`.  Never create a branch without this prefix."
-            )
+            parts.append(f"Git branches: prefix every new branch with `{prefix}` (e.g. `{prefix}feature-x`).")
 
         if commit_instr:
             parts.append("Git commit messages: " + commit_instr)
 
         if force_push:
-            parts.append(
-                "Git pushing: force-pushes (git push --force / --force-with-lease) "
-                "are PERMITTED for this workspace when the user asks for it."
-            )
+            parts.append("Git: force-pushes are permitted for this workspace when the user asks.")
         else:
-            parts.append(
-                "Git pushing: force-pushes (git push --force / --force-with-lease) "
-                "are FORBIDDEN -- never rewrite remote history.  Use a normal "
-                "`git push` (or --force-with-lease only if the user explicitly "
-                "overrides)."
-            )
+            parts.append("Git: never force-push (no --force); use a normal `git push`.")
 
         if not parts:
             return ""
@@ -239,7 +224,7 @@ class PhasePromptMixin(PromptBuildMixin):
                     try:
                         return await _h.collect_memory_fragments(query, top_k=3)
                     except Exception:
-                        logger.debug("[run] plugin memory store failed", exc_info=True)
+                        logger.debug("plugin memory store failed", exc_info=True)
                         return []
 
                 for _frags in await asyncio.gather(*(_recall_host(_h) for _h in _hosts)):
@@ -265,7 +250,7 @@ class PhasePromptMixin(PromptBuildMixin):
                         exclude_session=current_session,
                     )
                 except Exception:
-                    logger.debug("[run] graph session recall failed", exc_info=True)
+                    logger.debug("graph session recall failed", exc_info=True)
                     hits = []
                 _absorb(
                     [
@@ -283,7 +268,7 @@ class PhasePromptMixin(PromptBuildMixin):
             merged.sort(key=lambda f: f.score, reverse=True)
             return [fr for fr in merged[:3] if fr.doc_id != (self.session.id or "")]
         except Exception:
-            logger.debug("[run] session recall failed", exc_info=True)
+            logger.debug("session recall failed", exc_info=True)
             return []
 
 
@@ -324,7 +309,7 @@ class SessionStartPhase(LoopPhase):
         _t_hook = time.time()
         await loop.hook_system.emit_session_start()
         loop.event_stream.publish(SessionStarted(session_id=loop.session.id or ""))
-        logger.info("[run] emit_session_start done (%.2fs)", time.time() - _t_hook)
+        logger.info("emit_session_start done (%.2fs)", time.time() - _t_hook)
 
         # Standing-orders reminder: loaded once per ``run()`` and merged into
         # the LAST user message before the first model call of a fresh user
@@ -343,21 +328,6 @@ class SessionStartPhase(LoopPhase):
             else ""
         )
         t.standing_orders_injected = False
-
-        # Checkpoint hard-gate state: injected once per run() when the number
-        # of consecutive tool-call steps (since the last user message) crosses
-        # the threshold AND the user has not explicitly authorised a hands-off
-        # run.  The injected message hands control back to the user.
-        #
-        # This is the ONE place the pause policy lives.  It used to be stated
-        # four times (mandatory_constraints Gate 4, task_completion's "Boundary
-        # of Keep Going", standing-orders rule 3, sub-agent enforcement) on top
-        # of the code gate here, and the prompt copies -- being closer to the
-        # model and phrased as user messages -- out-weighed the system prompt's
-        # "finish the job" instruction.  The prompt now only speaks when the
-        # gate actually fires.
-        t.checkpoint_injected_this_run = False
-        t.checkpoint_text = ""
 
         # Sanitize session messages on every run -- old sessions loaded from
         # disk may contain broken tool_call groups (from crashes) that cause

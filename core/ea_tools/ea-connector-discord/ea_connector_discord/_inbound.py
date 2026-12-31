@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Inbound message handling, thread context, and attachment caching for Discord.
 """
 
-from __future__ import annotations
 
 import asyncio
 import discord
@@ -267,10 +268,10 @@ class DiscordInboundMixin:
             return "\n\n".join(blocks)
 
         except discord.Forbidden:
-            logger.debug("[%s] Missing permissions to fetch channel history", self.name)
+            logger.debug("Missing permissions to fetch channel history", self.name)
             return ""
         except Exception as e:
-            logger.warning("[%s] Failed to fetch channel history: %s", self.name, e)
+            logger.warning('%s Failed to fetch channel history: %s', self.name, e)
             return ""
 
     def _thread_parent_channel(self, channel: Any) -> Any:
@@ -416,7 +417,7 @@ class DiscordInboundMixin:
                         continue
 
         logger.warning(
-            "[%s] Auto-thread creation failed after retry. Direct error: %s. Fallback error: %s",
+            '%s Auto-thread creation failed after retry. Direct error: %s. Fallback error: %s',
             self.name,
             last_direct_error,
             last_fallback_error,
@@ -458,13 +459,13 @@ class DiscordInboundMixin:
             if thread is None:
                 thread = await self._client.fetch_channel(thread_id_int)
         except Exception:
-            logger.debug("[%s] Failed to resolve Discord thread %s for rename", self.name, thread_id, exc_info=True)
+            logger.debug('%s Failed to resolve Discord thread %s for rename', self.name, thread_id, exc_info=True)
             return False
 
         current_name = getattr(thread, "name", None)
         if only_if_current_name is not None and current_name != only_if_current_name:
             logger.info(
-                "[%s] Discord semantic thread rename skipped for %s: current name %r != expected %r",
+                '%s Discord semantic thread rename skipped for %s: current name %r != expected %r',
                 self.name,
                 thread_id,
                 current_name,
@@ -480,7 +481,7 @@ class DiscordInboundMixin:
         try:
             await edit(name=cleaned, reason="Encre semantic session title")
             logger.info(
-                "[%s] Renamed Discord thread %s from %r to %r",
+                '%s Renamed Discord thread %s from %r to %r',
                 self.name,
                 thread_id,
                 current_name,
@@ -488,7 +489,7 @@ class DiscordInboundMixin:
             )
             return True
         except Exception:
-            logger.debug("[%s] Failed to rename Discord thread %s", self.name, thread_id, exc_info=True)
+            logger.debug('%s Failed to rename Discord thread %s', self.name, thread_id, exc_info=True)
             return False
 
     async def create_handoff_thread(
@@ -518,7 +519,7 @@ class DiscordInboundMixin:
                 parent = await self._client.fetch_channel(parent_id)
         except Exception as exc:
             logger.warning(
-                "[%s] Handoff thread: cannot resolve parent %s: %s",
+                '%s Handoff thread: cannot resolve parent %s: %s',
                 self.name,
                 parent_chat_id,
                 exc,
@@ -528,7 +529,7 @@ class DiscordInboundMixin:
         # DMs, voice channels, and existing threads can't host child threads.
         if isinstance(parent, getattr(discord, "DMChannel", ())):
             logger.info(
-                "[%s] Handoff thread: parent %s is a DM; threads not supported here",
+                '%s Handoff thread: parent %s is a DM; threads not supported here',
                 self.name,
                 parent_chat_id,
             )
@@ -549,7 +550,7 @@ class DiscordInboundMixin:
                 return str(thread.id)
         except Exception as direct_error:
             logger.debug(
-                "[%s] Handoff thread: direct create failed (%s); trying seed-message fallback",
+                '%s Handoff thread: direct create failed (%s); trying seed-message fallback',
                 self.name,
                 direct_error,
             )
@@ -568,7 +569,7 @@ class DiscordInboundMixin:
             return str(thread.id)
         except Exception as fallback_error:
             logger.warning(
-                "[%s] Handoff thread: both create paths failed for parent %s: %s",
+                '%s Handoff thread: both create paths failed for parent %s: %s',
                 self.name,
                 parent_chat_id,
                 fallback_error,
@@ -654,7 +655,7 @@ class DiscordInboundMixin:
             raw_bytes = await reader()
         except Exception as e:
             logger.warning(
-                "[Discord] Authenticated attachment read failed for %s: %s",
+                "Authenticated attachment read failed for %s: %s",
                 getattr(att, "filename", None) or getattr(att, "url", "<unknown>"),
                 e,
             )
@@ -676,7 +677,7 @@ class DiscordInboundMixin:
                 return cache_image_from_bytes(raw_bytes, ext=ext)
             except Exception as e:
                 logger.debug(
-                    "[Discord] cache_image_from_bytes rejected att.read() data; falling back to URL: %s",
+                    "cache_image_from_bytes rejected att.read() data; falling back to URL: %s",
                     e,
                 )
         return await cache_image_from_url(att.url, ext=ext)
@@ -695,7 +696,7 @@ class DiscordInboundMixin:
                 return cache_audio_from_bytes(raw_bytes, ext=ext)
             except Exception as e:
                 logger.debug(
-                    "[Discord] cache_audio_from_bytes failed; falling back to URL: %s",
+                    "cache_audio_from_bytes failed; falling back to URL: %s",
                     e,
                 )
         return await cache_audio_from_url(att.url, ext=ext)
@@ -795,14 +796,14 @@ class DiscordInboundMixin:
             if allowed_channels_raw:
                 allowed_channels = {ch.strip() for ch in allowed_channels_raw.split(",") if ch.strip()}
                 if "*" not in allowed_channels and not (channel_keys & allowed_channels):
-                    logger.debug("[%s] Ignoring message in non-allowed channel: %s", self.name, channel_keys)
+                    logger.debug('%s Ignoring message in non-allowed channel: %s', self.name, channel_keys)
                     return False
 
             # Check ignored channels - never respond even when mentioned
             ignored_channels_raw = os.getenv("DISCORD_IGNORED_CHANNELS", "")
             ignored_channels = {ch.strip() for ch in ignored_channels_raw.split(",") if ch.strip()}
             if "*" in ignored_channels or (channel_keys & ignored_channels):
-                logger.debug("[%s] Ignoring message in ignored channel: %s", self.name, channel_keys)
+                logger.debug('%s Ignoring message in ignored channel: %s', self.name, channel_keys)
                 return False
 
             free_channels = self._discord_free_response_channels()
@@ -868,7 +869,7 @@ class DiscordInboundMixin:
                         )
                     except Exception as notify_error:
                         logger.warning(
-                            "[%s] Failed to notify user of auto-thread failure: %s",
+                            '%s Failed to notify user of auto-thread failure: %s',
                             self.name,
                             notify_error,
                         )
@@ -1009,7 +1010,7 @@ class DiscordInboundMixin:
                 max_doc_bytes = self._discord_max_attachment_bytes()
                 if max_doc_bytes and att.size and att.size > max_doc_bytes:
                     logger.warning(
-                        "[Discord] Document too large (%s bytes > cap %s), skipping: %s",
+                        "Document too large (%s bytes > cap %s), skipping: %s",
                         att.size,
                         max_doc_bytes,
                         att.filename,
@@ -1029,7 +1030,7 @@ class DiscordInboundMixin:
                         media_urls.append(cached_path)
                         media_types.append(doc_mime)
                         logger.info(
-                            "[Discord] Cached user %s: %s",
+                            "Cached user %s: %s",
                             "document" if in_allowlist else "attachment",
                             cached_path,
                         )
@@ -1064,7 +1065,7 @@ class DiscordInboundMixin:
                         # Docker/Modal terminal backends).
                     except Exception as e:
                         logger.warning(
-                            "[Discord] Failed to cache document %s: %s",
+                            "Failed to cache document %s: %s",
                             att.filename,
                             e,
                             exc_info=True,
@@ -1160,7 +1161,7 @@ class DiscordInboundMixin:
             # so reuse it rather than re-reading the now-stripped content.
             if mention_prefix and not media_urls and not pending_text_injection:
                 logger.info(
-                    "[%s] Ignoring mention-only message from %s in %s",
+                    '%s Ignoring mention-only message from %s in %s',
                     self.name,
                     getattr(message.author, "display_name", getattr(message.author, "name", "unknown")),
                     getattr(message.channel, "id", "unknown"),
@@ -1232,7 +1233,7 @@ class DiscordInboundMixin:
             if not event:
                 return
             logger.info(
-                "[Discord] Flushing text batch %s (%d chars)",
+                "Flushing text batch %s (%d chars)",
                 key,
                 len(event.text or ""),
             )

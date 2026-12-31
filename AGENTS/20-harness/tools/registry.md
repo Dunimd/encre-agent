@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.tools` |
-| Size | 119 lines |
+| Size | 131 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [registry.py](../../../harness/encre/tools/registry.py) |
@@ -39,6 +39,7 @@ Visibility: **PUBLIC** · Registry of executable tools; registration does not ex
 | `list_tools` | `def list_tools() -> dict[str, EncreTool]` | Return a copy of all registered tools keyed by name. | PUBLIC |
 | `all` | `def all() -> list[EncreTool]` | Return a list of all registered tools. | PUBLIC |
 | `count` | `@property def count() -> int` | Number of registered tools. | PUBLIC |
+| `revision` | `@property def revision() -> int` | Monotonic registration counter used to invalidate derived caches. | PUBLIC |
 
 ## Module-level functions
 

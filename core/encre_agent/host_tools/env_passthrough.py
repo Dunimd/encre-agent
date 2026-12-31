@@ -22,8 +22,9 @@
 # Non-compliance may result in service termination or legal liability.
 
 from __future__ import annotations
+from encre.logging_config import get_logger
 
-"""Environment-variable passthrough registration.
+__doc__ = """Environment-variable passthrough registration.
 
 Some adapters (notably Raft) need specific environment variables to survive
 into spawned subprocesses.  :func:`register_env_passthrough` records those
@@ -36,9 +37,8 @@ hosts a gateway or tool executor re-registers on startup from its adapters, so
 state does not need to be persisted across restarts.
 """
 
-import logging
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Environment variable names that must be forwarded to subprocesses.
 _passthrough: set[str] = set()
@@ -61,14 +61,3 @@ def register_env_passthrough(names: list[str] | tuple[str, ...] | str) -> None:
             _passthrough.add(str(name))
 
 
-def get_env_passthrough() -> frozenset[str]:
-    """Return the set of environment variables registered for passthrough.
-
-    Returned as an immutable :class:`frozenset` so downstream code cannot
-    mutate the shared registry through the reference.  If a caller needs to
-    add names, use :func:`register_env_passthrough` directly.
-
-    Returns:
-        The current passthrough variable name set.
-    """
-    return frozenset(_passthrough)

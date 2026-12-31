@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway` |
-| Size | 279 lines |
+| Size | 284 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [channel_directory.py](../../../core/encre_agent/gateway/channel_directory.py) |
@@ -15,6 +15,7 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `ChannelDirectory` | class | `class ChannelDirectory` | In-memory plus on-disk map of reachable channels per platform. | PUBLIC |
+| `get_directory_path` | function | `def get_directory_path() -> Path` | Resolve the snapshot path against the current product data root. | PUBLIC |
 | `get_channel_directory` | function | `def get_channel_directory() -> ChannelDirectory` | Return the process-wide directory instance (lazily loads the persisted snapshot) so readers and the gateway runner share one map. | PUBLIC |
 | `lookup_channel_type` | function | `def lookup_channel_type(platform: str, chat_id: str) -> Optional[str]` | Return the adapter-reported type of one chat (`type` / legacy `channel_type`), or `None` when unknown. | PUBLIC |
 
@@ -22,7 +23,6 @@
 
 | Name | Value |
 |---|---|
-| `DIRECTORY_PATH` | `Path(get_data_dir('gateway')) / 'channel_directory.json'` |
 
 ## Classes
 

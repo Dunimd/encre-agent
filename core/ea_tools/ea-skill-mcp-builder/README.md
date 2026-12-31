@@ -15,7 +15,7 @@ Protocol spec, framework docs, and SDK README links are listed inline in the ski
 
 ## How to use
 
-Trigger it when building an MCP server — connecting an LLM to a new API/service. Follow the four phases and finish with the evaluation suite. Verify `npm --version` before using the TypeScript stack or the MCP Inspector.
+Trigger it when building an MCP server — connecting an LLM to a new API/service. Follow the four phases and finish with the evaluation suite. The TypeScript stack and MCP Inspector need Node.js/npm.
 
 ## Configuration
 
@@ -24,5 +24,5 @@ Requires the target API's credentials and the MCP SDK for the chosen language.
 ## Requirements
 
 - Bundled with Encre Agent.
-- `requires_bins = ["npm"]`: activation bootstraps Node.js/npm when missing (`winget install --id OpenJS.NodeJS.LTS` on Windows, `brew install node` on macOS, `apt-get`/`dnf`/`pacman` on Linux). Manual fallback: install Node.js 20 LTS from https://nodejs.org, then verify with `npm --version`.
+- `requires_bins = ["npm"]`: activation and the runtime CLI readiness gate bootstrap Node.js/npm when missing (`winget install --id OpenJS.NodeJS.LTS` on Windows, `brew install node` on macOS, `apt-get`/`dnf`/`pacman` on Linux).
 - The MCP Inspector is run through `npx @modelcontextprotocol/inspector` and needs no global install.

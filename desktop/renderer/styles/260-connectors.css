@@ -10,8 +10,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  /* Shared glass material: `ui/glass.ts` marks this scrim as a sheet target
-     and owns its diffusion/tint through `[data-glass]`; this is fallback only. */
+  /* Shared Fluent modal scrim (canonical blur/tint in 000-foundation.css). */
   background: var(--glass-tint);
   opacity: 0;
   transition: var(--transition-control);
@@ -32,6 +31,7 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
+  position: relative;
   box-shadow: 0 18px 48px color-mix(in srgb, var(--bg-primary) 40%, rgba(0, 0, 0, 0.28));
   opacity: 0;
   /* Entrance = the shared overlay travel: up by `--motion-travel` on the
@@ -41,6 +41,25 @@
   transition: opacity var(--motion-enter), transform var(--motion-enter);
 }
 .connector-auth-overlay.open .connector-auth-card { opacity: 1; transform: none; }
+
+/* Config-only official-docs text link sits inline at the right edge of the
+   first field's label row, sharing the provider API-key link idiom. */
+.connector-auth-card--config .connector-auth-slot .model-form-label {
+  display: flex;
+  align-items: center;
+}
+.connector-auth-card--config .connector-auth-slot .model-form-label > .docs-link {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  margin-inline-end: 2px;
+}
+/* When this field is invalid, keep the docs link pinned at the far right and
+   let the validation message sit beside the field title instead of fighting
+   for the same auto-margin slot. */
+.connector-auth-card--config .connector-auth-slot .model-form-label:has(> .docs-link) > .field-error {
+  margin: 0 0 0 8px;
+  padding: 0;
+}
 
 /* Icon pair + flowing link: the connector hands off to the agent. */
 .connector-auth-icons {
@@ -92,7 +111,6 @@
   font-weight: 700;
   color: var(--text-primary);
 }
-
 .connector-auth-perms {
   width: 100%;
   max-width: 430px;
@@ -183,6 +201,13 @@
   padding: 24px 36px 20px;
   overflow: hidden;
 }
+/* Config stage keeps the same identity header (icons + title + optional
+   configured status) anchored above the form; compact spacing keeps the
+   scrollable configuration slot roomy inside the fixed-height card. */
+.connector-auth-card--config .connector-auth-icons {
+  margin-bottom: 18px;
+  flex-shrink: 0;
+}
 /* Wizard stepper header (display only — no click-to-jump). */
 .connector-auth-config-header {
   width: 100%;
@@ -250,11 +275,56 @@
 .connector-auth-config-header.is-second .connector-auth-step-line {
   background: color-mix(in srgb, var(--accent, var(--text-primary)) 55%, var(--border));
 }
+.connector-auth-error {
+  width: 100%;
+  max-width: 430px;
+  margin: -8px 0 12px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid color-mix(in srgb, var(--error) 26%, transparent);
+  background: color-mix(in srgb, var(--error) 8%, transparent);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--error);
+  text-align: left;
+  word-break: break-word;
+}
+.connector-auth-error[hidden] {
+  display: none;
+}
+.connector-auth-error-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.connector-auth-error-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.connector-auth-error-text {
+  min-width: 0;
+}
+.connector-auth-save:disabled {
+  opacity: 0.6;
+  cursor: default;
+  pointer-events: none;
+}
 .connector-auth-card--config .connector-auth-slot[data-slot="config"] {
+  /* Full-bleed scroll track: the scroll container spans the card's inner
+     width so the overlay scrollbar hugs the card edge; the horizontal inset
+     lives on the scroller as padding, keeping the 430px content column
+     centered. */
+  align-self: stretch;
+  width: auto;
+  max-width: none;
   flex: 1 1 auto;
   min-height: 0;
   margin-bottom: 16px;
-  padding: 2px 4px 2px 0;
+  padding: 2px max(0px, calc((100% - 430px) / 2));
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
@@ -265,11 +335,16 @@
   border-top: 0;
 }
 .connector-auth-card--config .connector-auth-cancel,
+.connector-auth-card--config .connector-auth-prev,
 .connector-auth-card--config .connector-auth-save,
 .connector-auth-card--config .connector-auth-next,
 .connector-auth-card--config .connector-auth-unbind {
-  height: 40px;
-  padding: 0 22px;
+  height: 30px;
+  padding: 0 14px;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 500;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
@@ -277,10 +352,7 @@
   line-height: 1;
   white-space: nowrap;
 }
-.connector-auth-card--config .connector-auth-cancel,
-.connector-auth-card--config .connector-auth-unbind { min-width: 88px; }
-.connector-auth-card--config .connector-auth-save,
-.connector-auth-card--config .connector-auth-next { min-width: 112px; }
+.connector-auth-card--config .connector-auth-save { font-weight: 600; }
 .connector-auth-card--config .connector-auth-unbind {
   border-color: transparent;
 }
@@ -414,8 +486,17 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+.connector-auth-footer-divider {
+  width: 1px;
+  height: 22px;
+  margin: 0 2px;
+  background: var(--border);
+  flex-shrink: 0;
 }
 .connector-auth-cancel,
+.connector-auth-prev,
 .connector-auth-save,
 .connector-auth-next {
   padding: 10px 22px;
@@ -425,12 +506,16 @@
   cursor: pointer;
   transition: var(--transition-control);
 }
-.connector-auth-cancel {
+.connector-auth-cancel,
+.connector-auth-prev,
+.connector-auth-next {
   background: transparent;
   border: 1px solid var(--border);
   color: var(--text-secondary);
 }
-.connector-auth-cancel:hover { filter: brightness(1.06); }
+.connector-auth-cancel:hover,
+.connector-auth-prev:hover,
+.connector-auth-next:hover { filter: brightness(1.06); }
 .connector-auth-unbind {
   color: #d93025;
   border-color: rgba(217, 48, 37, 0.4);
@@ -439,18 +524,13 @@
   filter: brightness(1);
   background: rgba(217, 48, 37, 0.08);
 }
-.connector-auth-save,
-.connector-auth-next {
+.connector-auth-save {
   border: none;
   background: var(--accent, var(--text-primary));
   color: var(--bg-primary);
 }
-.connector-auth-save--danger {
-  background: #d93025;
-  color: var(--control-on-accent);
-}
-.connector-auth-save:hover,
-.connector-auth-next:hover { filter: brightness(1.08); }
+.connector-auth-save:hover { filter: brightness(1.08); }
+.connector-auth-prev:active,
 .connector-auth-save:active,
 .connector-auth-next:active,
 .connector-auth-cancel:active { transform: scale(var(--control-press-scale)); }
@@ -467,7 +547,8 @@
 .connector-auth-card--config.connector-auth-card--success { padding: 20px; }
 .connector-auth-card--success .connector-auth-config-header,
 .connector-auth-card--success .connector-auth-footer { display: none; }
-.connector-auth-card--success .connector-auth-slot {
+.connector-auth-card--success .connector-auth-slot,
+.connector-auth-card--config.connector-auth-card--success .connector-auth-slot[data-slot="config"] {
   flex: 1 1 auto;
   display: flex;
   align-items: center;
@@ -563,3 +644,51 @@
   flex-shrink: 0;
 }
 
+
+/* ── Plugin CLI auth: method switch + interactive device-code view ──
+   Method switching uses the shared `.seg` component and the copy affordance
+   is the shared `.btn-icon.btn-icon--msg.code-copy` button; only the
+   centering and device-code layout live here. */
+.plugin-auth-config {
+  text-align: left;
+}
+.plugin-auth-tabs {
+  display: flex;
+  justify-content: center;
+}
+.plugin-auth-tabs[hidden] {
+  display: none;
+}
+.connector-auth-card--config .connector-auth-slot[data-slot="config"].plugin-auth-slot--device {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.plugin-auth-config.is-device {
+  width: 100%;
+  text-align: center;
+}
+.plugin-auth-device {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+}
+.plugin-auth-device-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.plugin-auth-device-code {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-primary);
+}
+.plugin-auth-device-status {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}

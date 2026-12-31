@@ -20,13 +20,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Generate ``encre/_native.pyi`` from the ``encre/native_api.py`` export list.
 
 The compiled Rust extension ships no stub; ``pyproject.toml`` packages
 ``_native.pyi`` so type checkers and IDEs resolve ``encre._native``.  The
 single source of truth is the ``_reexport("name")`` list in
-``encre/native_api.py`` (the canonical native facade; ``encre/native.py`` is
-only a compatibility forwarder) — regenerate after the native surface
+``encre/native_api.py`` (the canonical native facade, and the only native
+module) — regenerate after the native surface
 changes::
 
     python tools/gen_native_stub.py
@@ -38,7 +40,6 @@ Signatures are typed ``(*args, **kwargs) -> Any``: the real signatures live
 in Rust, and a coarse-but-present stub beats a missing one.
 """
 
-from __future__ import annotations
 
 import re
 import sys

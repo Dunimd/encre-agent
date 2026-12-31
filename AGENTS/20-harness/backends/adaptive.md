@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 491 lines |
+| Size | 799 lines |
 | Tag | — |
 | `__all__` | CapabilityPlan, apply_to_messages, apply_to_tools, compute_plan, tool_intent_fallback |
 | Source | [adaptive.py](../../../harness/encre/backends/adaptive.py) |
@@ -13,10 +13,13 @@
 ## Vision override
 
 `compute_plan` keeps `use_vision=True` when the active model config sets
-`multimodal=True` and the probe state is not `"unsupported"`, even if the
-static `ModelInfo` says otherwise. Relays and self-hosted aliases routinely
-serve vision models under unknown names, so the user toggle plus the live probe
-are authoritative; only a definitive probe negative strips image parts. The
+`multimodal=True` or its per-model `capabilities["multimodal_input"]` is
+`"supported"`, and the effective probe state is not `"unsupported"` (a
+`capabilities["multimodal_input"]` verdict takes precedence over the legacy
+`multimodal_support` field), even if the static `ModelInfo` says otherwise.
+Relays and self-hosted aliases routinely serve vision models under unknown
+names, so the model's own declared capability plus the live probe are
+authoritative; only a definitive probe negative strips image parts. The
 backend `supports_vision_input()` flag is a secondary AND constraint, but every
 in-tree backend now returns `True` there — the live probe decides, not a
 per-class declaration.
@@ -69,6 +72,6 @@ Visibility: **EXPOSED** · Four-axis degradation plan computed before a backend 
 | `compute_plan` | `def compute_plan(model_info: ModelInfo \| None, *, backend: Any=None, config: Any=None) -> CapabilityPlan` | Compute the pre-call degradation plan from the model capability matrix. | EXPOSED |
 | `apply_to_tools` | `def apply_to_tools(tools: list[dict[str, Any]] \| None, plan: CapabilityPlan) -> list[dict[str, Any]] \| None` | Trim the tools schema according to the plan. | EXPOSED |
 | `apply_to_messages` | `def apply_to_messages(messages: list[dict[str, Any]], plan: CapabilityPlan) -> list[dict[str, Any]]` | Strip image references from messages according to the plan. | EXPOSED |
-| `tool_intent_fallback` | `def tool_intent_fallback(tool_payload: list[dict[str, Any]] \| None) -> str` | Compress the tool catalogue into a plain-text instruction for the system prompt. | EXPOSED |
+| `tool_intent_fallback` | `def tool_intent_fallback(tool_payload: list[dict[str, Any]] \| None) -> str` | Compress the tool catalogue into a plain-text instruction for the system prompt (bare default specs render as the tool name alone). | EXPOSED |
 | `expand_tool_images` | `def expand_tool_images(messages: list[dict[str, Any]] \| None) -> list[dict[str, Any]] \| None` | Project the ``images`` side-key on tool messages into image content parts. | PUBLIC |
 | `relocate_tool_images` | `def relocate_tool_images(messages: list[dict[str, Any]] \| None, keep_in_place: bool=False) -> list[dict[str, Any]] \| None` | Re-home image parts inside tool messages per provider rules. | PUBLIC |

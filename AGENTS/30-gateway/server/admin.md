@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.server` |
-| Size | 996 lines |
+| Size | 1293 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [admin.py](../../../core/encre_agent/server/admin.py) |
@@ -15,6 +15,15 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `handle_admin` | function | `def handle_admin(path: str, manager: SessionManager, request_headers: Any=None) -> tuple[int, str, list[tuple[str, str]]] \| None` | Dispatch one admin HTTP path to its route handler. | PUBLIC |
+
+## Doctor route
+
+`/doctor` returns a read-only operational report built by `_doctor_report`:
+`status` (`ok` / `degraded` / `error`), agent `version`, Python/platform
+metadata, and a `checks` list covering `python`, `data_dir`, `logs`, `native`,
+`config_store`, and `plugins`. Each check carries an `id`, `status`
+(`ok` / `warn` / `fail`), and a concise `detail`; the endpoint never mutates
+state and never exposes configuration values.
 
 ## Evolution routes
 
@@ -37,6 +46,27 @@ validation.
   resolves `<data>/sessions/`, `<data>/sub_agents/` and workspace sessions via
   `_find_session_dir`.
 
+## Git routes
+
+`/git/status` returns `{"output": <porcelain status>, "in_repo": bool}` so the
+review panel can distinguish "not a Git repository" from an empty status.
+`/git/diff?workspace=&filter=all|unstaged|staged&file=&old_file=` forwards
+`filter` as `filter_type` to `EncreGitRepo.get_diff`.
+`/git/init?workspace=...` runs `EncreGitRepo(workspace).init()` (`git init`,
+VS Code-style "Initialize Repository") and returns `{"output", "branch"}`;
+an already-initialized workspace is left untouched.
+`/git/branch/switch` accepts `create=1` (`git checkout -b <name>`) and
+`/git/commit` accepts `amend=1`.
+`/git/stage`, `/git/unstage` and `/git/discard` take `paths` as a JSON array
+query parameter (empty/absent = every change in the repository) and map to
+`EncreGitRepo.stage` / `unstage` / `discard`.
+`/git/fetch` runs `fetch --all --prune`; `/git/undo-commit` runs
+`undo_last_commit()`; `/git/remotes` and `/git/tags` list remotes/tags;
+`/git/remote/add?name=&url=` and `/git/tag/create?name=&message=` add them.
+`/git/stash?action=list|push|pop|drop` (plus `message`,
+`include_untracked=1`, `index=`) drives the stash submenu. `/git/clone?url=&dest=`
+is repository-agnostic and clones into a new directory.
+
 ## Internal-only symbols
 
 Do not import these across components: `_start_time`, `_LOCAL_HOSTS`, `_SECRET_MARKERS`, `_redact_secrets`, `_origin_is_local`, `_json_response`, `_workspace_error`, `_build_compare_url`
@@ -58,3 +88,11 @@ Do not import these across components: `_start_time`, `_LOCAL_HOSTS`, `_SECRET_M
 | `handle_admin` | `def handle_admin(path: str, manager: SessionManager, request_headers: Any=None) -> tuple[int, str, list[tuple[str, str]]] \| None` | Dispatch one admin HTTP path to its route handler. | PUBLIC |
 | `_workspace_error` | `def _workspace_error(workspace: str \| None) -> str \| None` | Basic sanity checks for the user-supplied workspace path. | INTERNAL |
 | `_build_compare_url` | `def _build_compare_url(origin: str, branch: str) -> str` | Turn a git origin URL + branch into a web compare/pull-request URL. | INTERNAL |
+
+## Session search route
+
+- `GET /sessions/search?q=<terms>&limit=<1..100>` — searches persisted
+  conversations through `encre_agent.session_inventory.search_sessions` across
+  `SessionManager._all_sessions_dirs()`, returning
+  `{query, results: [{id, name, updated, archived, hits, store}], total}`
+  ordered by `updated` desc. Empty query returns an empty result list.

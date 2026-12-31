@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.transport` |
-| Size | 1810 lines |
+| Size | 1859 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [ws.py](../../../core/encre_agent/transport/ws.py) |
@@ -30,7 +30,7 @@ Do not import these across components: `_PLUGIN_HANDLER_TIMEOUT_S`, `_ENCRYPTION
 
 ## Classes
 
-### `EncreWSHandler` (HandlerBase, SessionsHandlers, RunHandlers, ChatHandlers, CommandHandlers, PermissionHandlers, SkillsHandlers, HistoryHandlers, WorkspacesHandlers, ProfileHandlers, DataCenterHandlers, AutomationHandlers, PluginHandlers, TerminalHandlers, SettingsHandlers, EventDispatchMixin)
+### `EncreWSHandler` (HandlerBase, SessionsHandlers, RunHandlers, ChatHandlers, CommandHandlers, PermissionHandlers, SkillsHandlers, HistoryHandlers, WorkspacesHandlers, ProfileHandlers, DataCenterHandlers, AutomationHandlers, PluginHandlers, TerminalHandlers, DocumentHandlers, TeamHandlers, SettingsHandlers, EventDispatchMixin)
 
 Visibility: **PUBLIC** · Per-connection handler for the Encre WebSocket protocol.
 
@@ -72,3 +72,7 @@ Plugin change pushes coalesce UI/tool sync (250ms quiet window) separately from 
 ## `plugin_configure` dispatch
 
 - Dispatch table maps `ClientPluginConfigure` to `PluginHandlers._h_plugin_configure`.
+
+## Agent task-center route
+
+`ClientGetAgentTasks` is mapped to `TeamHandlers._h_get_agent_tasks` alongside `ClientGetTeam`.

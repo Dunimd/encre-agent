@@ -1257,9 +1257,8 @@ impl DangerousTable {
                     category: category.clone(),
                     re,
                 }),
-                Err(err) => eprintln!(
-                    "[encre::permission] bad regex in dangerous_commands.txt \
-                     under [{tag}]: {err}"
+                Err(err) => crate::log_warn!(
+                    "bad regex in dangerous_commands.txt under [{tag}]: {err}"
                 ),
             }
         }

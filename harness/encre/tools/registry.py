@@ -21,6 +21,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 from typing import Any
 
 from encre.tools.base import EncreTool
@@ -75,6 +77,7 @@ class ToolRegistry:
 
     def __init__(self) -> None:
         self._tools: dict[str, EncreTool] = {}
+        self._revision = 0
 
     def _validate_tool(self, tool: EncreTool) -> None:
         """Validate that a tool has all required fields before registration."""
@@ -91,6 +94,7 @@ class ToolRegistry:
         """Register a tool. Validates requirements and replaces same-name tools."""
         self._validate_tool(tool)
         self._tools[tool.name] = tool
+        self._revision += 1
 
     def register_many(self, tools: list[EncreTool]) -> None:
         """Register multiple tools in sequence."""
@@ -99,7 +103,10 @@ class ToolRegistry:
 
     def unregister(self, name: str) -> EncreTool | None:
         """Remove a tool by name. Returns the removed tool, or None."""
-        return self._tools.pop(name, None)
+        removed = self._tools.pop(name, None)
+        if removed is not None:
+            self._revision += 1
+        return removed
 
     def get(self, name: str) -> EncreTool | None:
         """Look up a registered tool for execution."""
@@ -117,3 +124,8 @@ class ToolRegistry:
     def count(self) -> int:
         """Number of registered tools."""
         return len(self._tools)
+
+    @property
+    def revision(self) -> int:
+        """Monotonic registration counter used to invalidate derived caches."""
+        return self._revision

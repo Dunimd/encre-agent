@@ -297,23 +297,35 @@
 /* ── Turn Status Line: error / interrupted ────────────────────── */
 /* A rule on the leading edge replaces the old boxed card. No icon, no
    chevron, no collapse: an error always lays its detail out, and an
-   interrupted turn shows no detail at all · only the resume action. */
+   interrupted turn shows no detail at all · only the resume action.
+
+   Status hues are fixed semantics, NOT skin tokens: the error line must stay
+   red and the interrupted/warning line must stay yellow under every colour
+   skin (including monochrome ink, whose --error/--warning are greys). Only
+   light/dark mode picks a contrast-tuned shade. Do not swap these back to
+   var(--error)/var(--warning). */
 .turn-line {
+  --turn-line-error: #b42c32;
+  --turn-line-warning: #a56d1c;
   border-inline-start: 2px solid transparent;
   padding-inline-start: 12px;
   margin: 10px 0;
 }
+html[data-theme="dark"] .turn-line {
+  --turn-line-error: #e8666c;
+  --turn-line-warning: #e3b46c;
+}
 .turn-line--error {
-  border-inline-start-color: var(--error);
+  border-inline-start-color: var(--turn-line-error);
 }
 .turn-line--error .turn-line__title {
-  color: var(--error);
+  color: var(--turn-line-error);
 }
 .turn-line--warning {
-  border-inline-start-color: var(--warning);
+  border-inline-start-color: var(--turn-line-warning);
 }
 .turn-line--warning .turn-line__title {
-  color: var(--warning);
+  color: var(--turn-line-warning);
 }
 .turn-line__title {
   font-size: 12.5px;

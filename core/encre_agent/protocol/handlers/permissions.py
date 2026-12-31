@@ -23,12 +23,12 @@
 
 from __future__ import annotations
 
-"""Permission, mode and spec approval handlers.
+__doc__ = """Permission, mode and spec approval handlers.
 
 Owned client-message domain for every interactive consent surface between the
 agent and the client: tool permissions, spec documents, slash command modes,
 and third-party plugin activation.  :class:`PermissionHandlers` is mixed into
-:class:`encre.transport.ws.EncreWSHandler` and backs the
+:class:`encre_agent.transport.ws.EncreWSHandler` and backs the
 ``ClientRespondPermission`` / ``ClientSpec*`` / ``ClientSetMode`` /
 ``ClientSetCommand`` / ``ClientSetCdpUrl`` / ``ClientPluginConfirm`` /
 ``ClientEngineInstallResponse`` entries of that handler's ``_DISPATCH`` table.
@@ -43,7 +43,7 @@ the server-side state that observed the decision:
   ``RUNNING``, otherwise the session would report "waiting for consent"
   forever;
 - a mode or command change is pushed through the single entry points
-  (:meth:`~encre.protocol.handlers.base.HandlerBase._apply_mode` and
+  (:meth:`~encre_agent.protocol.handlers.base.HandlerBase._apply_mode` and
   ``_apply_command``) so config, session metadata and the UI broadcast can
   never disagree.
 
@@ -56,7 +56,6 @@ Public API:
 - :class:`PermissionHandlers`
 """
 
-import logging
 from typing import Any
 
 from encre_agent.server.protocol import (
@@ -73,14 +72,16 @@ from encre_agent.server.protocol import (
 from encre_agent.server.session_manager import SessionState
 from encre import clear_cdp_url, set_cdp_url
 from encre import set_browser_session_id as set_session_id
+from encre.plugins.guard import run_plugin_operation
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 
 class PermissionHandlers:
     """Consent and mode approval handlers for the agent loop.
 
-    Mixed into :class:`encre.transport.ws.EncreWSHandler`; holds no state of
+    Mixed into :class:`encre_agent.transport.ws.EncreWSHandler`; holds no state of
     its own and uses ``_manager``, ``_default_config``, ``_current_session_id``,
     ``_spec_engines`` and ``_send`` from the composed handler.
 
@@ -93,7 +94,7 @@ class PermissionHandlers:
 
     Args:
         None.  Inherits ``__init__`` from
-        :class:`~encre.protocol.handlers.base.HandlerBase` through the composed
+        :class:`~encre_agent.protocol.handlers.base.HandlerBase` through the composed
         handler.
     """
 
@@ -116,10 +117,7 @@ class PermissionHandlers:
             would otherwise keep reporting "waiting for consent" while the
             agent is already working.
         """
-        session = (
-            self._manager.get_session(self._current_session_id)
-            if self._current_session_id else None
-        )
+        session = self._manager.get_live_session(self._current_session_id) if self._current_session_id else None
         if session is None:
             session = self._get_or_create_session()
         self._manager.touch(session.session_id)
@@ -162,11 +160,15 @@ class PermissionHandlers:
 
         registry = shared_plugin_registry_raw()
         if msg.approved:
-            ok = registry.confirm_activation(msg.name, host=registry.default_host_dict())
+            ok = await run_plugin_operation(
+                "plugin activation",
+                registry.confirm_activation,
+                msg.name,
+                host=registry.default_host_dict(),
+            )
         else:
             ok = registry.deny_activation(msg.name)
-        logger.info("[plugin_confirm] plugin=%s approved=%s applied=%s",
-                    msg.name, msg.approved, ok)
+        logger.info("plugin=%s approved=%s applied=%s", msg.name, msg.approved, ok)
         await self.broadcast_plugin_changed(registry.snapshot_states())
         await self.broadcast_plugin_ui_sync()
 
@@ -183,7 +185,7 @@ class PermissionHandlers:
 
         Note:
             Every persistent-mode change goes through
-            :meth:`~encre.protocol.handlers.base.HandlerBase._apply_mode`, which
+            :meth:`~encre_agent.protocol.handlers.base.HandlerBase._apply_mode`, which
             normalises the value (anything outside ``""``/``goal``/``spec`` is
             treated as clearing), updates config plus the session metadata
             mirror and the derived goal-active flag, and broadcasts
@@ -191,10 +193,7 @@ class PermissionHandlers:
             chip and the mode dock cannot drift apart.
         """
         sid = msg.session_id or self._current_session_id
-        session = (
-            self._manager.get_session(sid)
-            if sid else None
-        )
+        session = self._manager.get_live_session(sid) if sid else None
         if session is None and sid:
             # The target session may sit in a parked per-directory pool or
             # only on disk (workspace switch, idle eviction).  Resolve it
@@ -205,17 +204,19 @@ class PermissionHandlers:
         if session is None:
             session = self._get_or_create_session()
         self._manager.touch(session.session_id)
-        logger.info("[set_mode] received mode='%s' session=%s",
-                    msg.mode, session.session_id[:8])
+        logger.info("received mode='%s' session=%s", msg.mode, session.session_id[:8])
         # Normalise, persist and broadcast through the single entry point so
         # the desktop chip and mode dock always reflect the applied mode.  The
         # drive is fixed by the mode (goal: one-sentence auto, spec: file); an
         # explicit prompt updates the goal drive sentence (mode editor).
         _mode = await self._apply_mode(
-            ws, session, msg.mode, prompt=getattr(msg, "prompt", None),
+            ws,
+            session,
+            msg.mode,
+            prompt=getattr(msg, "prompt", None),
         )
         if not _mode:
-            logger.info("[set_mode] mode cleared for session=%s", session.session_id[:8])
+            logger.info("mode cleared for session=%s", session.session_id[:8])
 
     async def _h_set_mode_run_state(self, ws: Any, msg: ClientSetModeRunState) -> None:
         """Pause or resume the goal/spec drive state machine for one session.
@@ -233,7 +234,7 @@ class PermissionHandlers:
         re-arms the drive; no second run is launched.
         """
         sid = msg.session_id or self._current_session_id
-        session = self._manager.get_session(sid) if sid else None
+        session = self._manager.get_live_session(sid) if sid else None
         if session is None and sid:
             session = self._manager.load_or_create_session(sid)
         if session is None:
@@ -260,13 +261,16 @@ class PermissionHandlers:
         try:
             await self._manager._save_session_async(session)
         except Exception:
-            logger.debug("[mode_run_state] failed to persist run state", exc_info=True)
-        logger.info("[mode_run_state] mode=%s paused=%s elapsed=%dms session=%s",
-                    mode, paused, elapsed_ms, session.session_id[:8])
+            logger.debug("failed to persist run state", exc_info=True)
+        logger.info("mode=%s paused=%s elapsed=%dms session=%s", mode, paused, elapsed_ms, session.session_id[:8])
         await self._send(
-            ws, "mode_changed",
-            mode=mode, session_id=session.session_id,
-            drive=_pm.drive, paused=paused, elapsed_ms=elapsed_ms,
+            ws,
+            "mode_changed",
+            mode=mode,
+            session_id=session.session_id,
+            drive=_pm.drive,
+            paused=paused,
+            elapsed_ms=elapsed_ms,
         )
         # The MSM never reaches the queue: queued prompts are SSM starts and
         # the superior machine keeps them moving.  Only the automatic rounds
@@ -299,10 +303,10 @@ class PermissionHandlers:
             set_session_id(sid)
         if msg.url:
             set_cdp_url(msg.url)
-            logger.info("[browser] CDP URL set to %s for session %s", msg.url, sid or "?")
+            logger.info("CDP URL set to %s for session %s", msg.url, sid or "?")
         else:
             clear_cdp_url()
-            logger.info("[browser] CDP URL cleared for session %s", sid or "?")
+            logger.info("CDP URL cleared for session %s", sid or "?")
 
     async def _h_set_command(self, ws: Any, msg: ClientSetCommand) -> None:
         """Set or clear the sticky slash command for a session.
@@ -319,23 +323,25 @@ class PermissionHandlers:
             A sticky command survives across turns and restarts, so it is
             stored in both config and session metadata and re-injected as a
             ``command_instructions`` block on every model call.
-            :meth:`~encre.protocol.handlers.base.HandlerBase._apply_command` is
+            :meth:`~encre_agent.protocol.handlers.base.HandlerBase._apply_command` is
             the single writer for all of that and broadcasts
             ``command_changed`` so the command chip in the toolbar stays in
             sync.  An empty name clears the command through the same path.
         """
         sid = msg.session_id or self._current_session_id
-        session = (
-            self._manager.get_session(sid)
-            if sid else None
-        )
+        session = self._manager.get_live_session(sid) if sid else None
         if session is None:
             session = self._get_or_create_session()
         self._manager.touch(session.session_id)
         # Empty name means clear; either way the single entry point writes
         # config, session metadata and the broadcast together.
         await self._apply_command(
-            ws, session, msg.name, msg.prompt, msg.icon, msg.title,
+            ws,
+            session,
+            msg.name,
+            msg.prompt,
+            msg.icon,
+            msg.title,
         )
 
     async def _h_engine_install_response(self, ws: Any, msg: ClientEngineInstallResponse) -> None:
@@ -359,15 +365,11 @@ class PermissionHandlers:
             install is optional plumbing; a build without it should still ack
             the frame rather than error.
         """
-        session = (
-            self._manager.get_session(self._current_session_id)
-            if self._current_session_id else None
-        )
+        session = self._manager.get_live_session(self._current_session_id) if self._current_session_id else None
         agent = getattr(session, "agent", None) if session is not None else None
         if agent is not None and hasattr(agent, "resolve_engine_install"):
             agent.resolve_engine_install(msg.request_id, msg.choice)
-        await self._send(ws, "engine_install_response_ack",
-            request_id=msg.request_id, choice=msg.choice)
+        await self._send(ws, "engine_install_response_ack", request_id=msg.request_id, choice=msg.choice)
 
     async def _h_spec_approve(self, ws: Any, msg: ClientSpecApprove) -> None:
         """Approve the current spec and tell the client it may proceed.
@@ -390,11 +392,14 @@ class PermissionHandlers:
         _spec_eng.approve()
         spec = _spec_eng.current_spec
         if spec:
-            logger.info("[spec] approved by user")
-            await self._send(ws, "spec_update",
-                             spec=spec.to_dict() if spec else None,
-                             status="approved",
-                             session_id=msg.session_id or self._current_session_id or "")
+            logger.info("approved by user")
+            await self._send(
+                ws,
+                "spec_update",
+                spec=spec.to_dict() if spec else None,
+                status="approved",
+                session_id=msg.session_id or self._current_session_id or "",
+            )
         # Approval is the single gate for spec mode: it both approves the spec
         # package AND wakes a blocked submit_review call so the same run can
         # proceed into implementation.  A stale card (no one waiting) is left
@@ -407,11 +412,8 @@ class PermissionHandlers:
             try:
                 _loop.resolve_review(str(_live.get("review_id", "")), approved=True)
             except Exception:
-                logger.warning("[spec] resolve_review failed", exc_info=True)
-            await self._send(ws, "review",
-                             review=_rev or {"review_id": _live.get("review_id", "")},
-                             status="approved",
-                             session_id=_sid)
+                logger.warning("resolve_review failed", exc_info=True)
+            await self._send(ws, "review", review=_rev or {"review_id": _live.get("review_id", "")}, status="approved", session_id=_sid)
 
     async def _h_spec_reject(self, ws: Any, msg: ClientSpecReject) -> None:
         """Reject the current spec and hand the feedback back to the loop.
@@ -434,12 +436,15 @@ class PermissionHandlers:
         _spec_eng.reject(feedback=msg.feedback or "")
         spec = _spec_eng.current_spec
         if spec:
-            logger.info("[spec] rejected by user: %s", msg.feedback[:80] if msg.feedback else "(no feedback)")
-            await self._send(ws, "spec_update",
-                             spec=spec.to_dict() if spec else None,
-                             status="rejected",
-                             feedback=msg.feedback or "",
-                             session_id=msg.session_id or self._current_session_id or "")
+            logger.info("rejected by user: %s", msg.feedback[:80] if msg.feedback else "(no feedback)")
+            await self._send(
+                ws,
+                "spec_update",
+                spec=spec.to_dict() if spec else None,
+                status="rejected",
+                feedback=msg.feedback or "",
+                session_id=msg.session_id or self._current_session_id or "",
+            )
         # Rejection wakes the blocked submit_review with the feedback so the
         # agent can revise the package and resubmit instead of stalling on it.
         _sid = msg.session_id or self._current_session_id or ""
@@ -448,19 +453,21 @@ class PermissionHandlers:
         if _live is not None:
             _rev = self._review_record(_loop, str(_live.get("review_id", "")))
             try:
-                _loop.resolve_review(str(_live.get("review_id", "")), approved=False,
-                                     feedback=msg.feedback or "")
+                _loop.resolve_review(str(_live.get("review_id", "")), approved=False, feedback=msg.feedback or "")
             except Exception:
-                logger.warning("[spec] resolve_review failed", exc_info=True)
+                logger.warning("resolve_review failed", exc_info=True)
             if _rev:
                 _rev = dict(_rev)
                 _rev["status"] = "rejected"
                 _rev["feedback"] = msg.feedback or ""
-            await self._send(ws, "review",
-                             review=_rev or {"review_id": _live.get("review_id", "")},
-                             status="rejected",
-                             feedback=msg.feedback or "",
-                             session_id=_sid)
+            await self._send(
+                ws,
+                "review",
+                review=_rev or {"review_id": _live.get("review_id", "")},
+                status="rejected",
+                feedback=msg.feedback or "",
+                session_id=_sid,
+            )
 
     # Spec mode is the single approval surface: both ``_h_spec_approve`` and
     # ``_h_spec_reject`` approve or reject the spec package AND wake a blocked

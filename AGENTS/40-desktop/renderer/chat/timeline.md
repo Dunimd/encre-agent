@@ -5,6 +5,24 @@
 | Size | 893 lines |
 | Source | [timeline.ts](../../../../desktop/renderer/src/chat/timeline.ts) |
 
+## Compaction is in-turn
+
+Frontend compaction records live in `Message` with the dedicated `notice` role
+(normalized from backend `compact_notice`), never as `user`-role sentinels.
+`buildTimeline()` maps them to the single `compact` item and skips notices when
+deciding `ai_header` insertion, assistant-group end (deferred action row/status
+cards) and branch/review anchors. Only a real `user` message opens a new round;
+a compaction strip between two assistant messages keeps them in the same turn
+with one header and one action row.
+
+A completed `notice` (and the live `compact_starting` indicator) is inserted at
+the recorded intra-message boundary `anchorMessageId` /
+`anchorSegmentIndex` first, falling back to the anchor message or tool-result
+item after it. Assistant items carry `segIndex` so post-tool compaction merges
+(post-compact continuation appended into the same assistant message) still place
+the strip between the pre-compact tool/output and the continuation instead of at
+the bottom of the turn. Text folding never crosses a recorded boundary.
+
 ## Execution segments
 
 `buildTimeline()` closes each run of consecutive `thinking` / `tool` items with
@@ -58,7 +76,7 @@ from the previous message is at least five minutes.
 
 ## INTERNAL — non-exported functions
 
-`buildStatusCards`, `_anchorInsertIndex`, `groupSubAgentTasks`, `groupToolSegments`, `toolDividerKey`
+`buildStatusCards`, `_compactInsertIndex`, `_advancePastCompact`, `groupSubAgentTasks`, `groupToolSegments`, `toolDividerKey`
 
 
-There is no transcript `workflow` timeline item / live workflow card: workflow and team runs appear only as their ordinary `agent` tool strip, while live task state is rendered by the sidebar orchestration tab.
+There is no transcript `workflow` timeline item or live workflow card, and workflow/team `agent` tool calls are filtered out of tool timeline items entirely (no transcript strip at all); their live state lives only in the sidebar orchestration tab and summary panel.

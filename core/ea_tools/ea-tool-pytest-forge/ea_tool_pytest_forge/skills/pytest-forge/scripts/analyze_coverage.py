@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Test-coverage blind-spot analyzer (pytest-forge sub-capability).
+from __future__ import annotations
+
+__doc__ = """Test-coverage blind-spot analyzer (pytest-forge sub-capability).
 
 Consumes a Python source file plus an optional existing test file or
 directory, and produces a blind-spot analysis report (report.md) plus a
@@ -42,7 +44,6 @@ Design principles:
 - All exceptions are swallowed into a readable hint; the tool itself never crashes.
 """
 
-from __future__ import annotations
 
 import ast
 import os

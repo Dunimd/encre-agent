@@ -23,10 +23,10 @@
 
 from __future__ import annotations
 
-"""HTTP transport stack for the server's client endpoints.
+__doc__ = """HTTP transport stack for the server's client endpoints.
 
-:mod:`encre.transport.http` holds the HTTP-based surface of
-:class:`encre.channels.base.Channel`: :mod:`encre.transport.http.channel` --
+:mod:`encre_agent.transport.http` holds the HTTP-based surface of
+:class:`encre.channels.base.Channel`: :mod:`encre_agent.transport.http.channel` --
 :class:`HTTPChannel`, the stdlib-only request/response channel. One TCP
 connection carries exactly one transaction, so the client must name the
 conversation itself with ``session_id`` rather than inheriting it from the
@@ -35,8 +35,8 @@ stream of deltas, and the ``/sessions`` endpoints mirror the
 session-management actions the desktop client performs over WebSocket.
 
 Data flow: :class:`HTTPChannel` parses the request and hands the prompt to
-:meth:`encre.protocol.session_router.EventRouter.submit` or
-:meth:`~encre.protocol.session_router.EventRouter.submit_stream`, tagged with
+:meth:`encre_agent.protocol.session_router.EventRouter.submit` or
+:meth:`~encre_agent.protocol.session_router.EventRouter.submit_stream`, tagged with
 ``channel.name == "http_api"``; events come back over the same writer.
 
 Public API:

@@ -29,7 +29,8 @@ from pathlib import Path
 from typing import Any
 from encre.memdir._memdir_models import MemoryEntry, MemoryType
 from encre.memdir.judgment import MemoryCandidate
-from encre.storage.io import read_text, write_text
+from encre.storage.io import local_path, read_text, write_text
+from encre.storage.keys import storage_key
 
 from ._layers_common import (
     INGESTED_MEMORY_IMPORTANCE as INGESTED_MEMORY_IMPORTANCE,
@@ -96,13 +97,13 @@ class _MemoryLayerStore_Part5:
                             sections.append(f"  - {edge.relation} -> {edge.target_id}")
                     sections.append("")
             text = "\n".join(sections).rstrip() + "\n"
-            target = self._root / "_graph.md"
+            target = self._join(self._root_key, "_graph.md")
             if text != read_text(target, default=""):
                 write_text(target, text)
             return text
         except Exception:
             logger.warning(
-                "[memdir.layers] markdown projection failed",
+                "markdown projection failed",
                 exc_info=True,
             )
             return ""
@@ -141,11 +142,16 @@ class _MemoryLayerStore_Part5:
         """
         from encre.memdir.system import EncreMemorySystem
 
-        target = Path(directory) if directory is not None else self._root
-        if not target.is_dir():
+        if directory is not None:
+            raw = str(directory).replace("\\", "/")
+            target_key = raw.rstrip("/") if Path(raw).is_absolute() else storage_key(raw)
+        else:
+            target_key = self._root_key
+        local = local_path(target_key)
+        if local is None or not local.is_dir():
             return 0
 
-        facade = EncreMemorySystem(str(target))
+        facade = EncreMemorySystem(str(local))
         changed = 0
         with self._lock:
             for header in facade.scan():
@@ -197,7 +203,7 @@ class _MemoryLayerStore_Part5:
     def _memory_file_content(file_path: str, description: str | None) -> str:
         """Return the retrievable content of one memory file.
 
-        The file is read through :mod:`encre.secure_io`, so an encrypted memory
+        The file is read through the storage seam ``encre.storage.io``, so an encrypted memory
         file is decrypted transparently while legacy plaintext is kept as-is.
         The front-matter block is stripped (it is metadata, not memory) and the
         human-written ``description`` is prepended: :class:`RecallEngine` scores
@@ -237,7 +243,7 @@ class _MemoryLayerStore_Part5:
             self._reg_subs[id(bus)] = token
             self._attached.add(id(bus))
         except Exception:
-            logger.warning("[memdir.layers] failed to subscribe to bus", exc_info=True)
+            logger.warning("failed to subscribe to bus", exc_info=True)
 
     def detach(self, bus: Any | None = None) -> None:
         """Detach from one bus (or all attached buses) via SubscriptionRegistry."""
@@ -259,4 +265,4 @@ class _MemoryLayerStore_Part5:
                 return
             self.intake(MemoryCandidate.from_dict(payload))
         except Exception:
-            logger.warning("[memdir.layers] candidate intake failed", exc_info=True)
+            logger.warning("candidate intake failed", exc_info=True)

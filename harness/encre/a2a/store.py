@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Durable task, event and push-config stores for the A2A adapter.
+from __future__ import annotations
+
+__doc__ = """Durable task, event and push-config stores for the A2A adapter.
 
 The in-memory store is the default for tests and ephemeral agents.  The file
 store persists each task together with its event log and push-notification
@@ -29,7 +31,6 @@ configs as one atomically written JSON record, keyed by a SHA-256 of the task
 id so arbitrary client-supplied ids can never escape the data directory.
 """
 
-from __future__ import annotations
 
 import hashlib
 import json

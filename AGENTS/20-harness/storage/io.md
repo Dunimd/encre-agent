@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.storage` |
-| Size | 118 lines |
+| Size | 147 lines |
 | Tag | — |
 | `__all__` | append_jsonl, read_bytes, read_json, read_jsonl, read_jsonl_lines, read_text, write_bytes, write_json, write_text |
 | Source | [io.py](../../../harness/encre/storage/io.py) |

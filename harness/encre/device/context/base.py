@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Device context provider framework.
+__doc__ = """Device context provider framework.
 
 A :class:`DeviceProvider` abstracts a single device-information source
 (platform, hardware, GPU, display, network, location, sensor, battery).

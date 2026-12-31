@@ -75,7 +75,7 @@ class _GoogleChatMediaMixin:
         download_uri = attachment.get("downloadUri") or ""
 
         if source == "DRIVE_FILE" and not resource_name:
-            logger.info("[GoogleChat] Skipping Drive-picker attachment (no resourceName, would need user-OAuth Drive scope)")
+            logger.info("Skipping Drive-picker attachment (no resourceName, would need user-OAuth Drive scope)")
             return None, mime
 
         data: Optional[bytes] = None
@@ -98,7 +98,7 @@ class _GoogleChatMediaMixin:
                 data = await asyncio.to_thread(_fetch_media)
             except Exception as exc:
                 logger.warning(
-                    "[GoogleChat] media.download_media failed: %s",
+                    "media.download_media failed: %s",
                     _redact_sensitive(str(exc)),
                 )
                 data = None
@@ -106,7 +106,7 @@ class _GoogleChatMediaMixin:
         # Path 2: downloadUri fallback (rarely succeeds with SA tokens, but try).
         if data is None and download_uri:
             if not _is_google_owned_host(download_uri):
-                logger.warning("[GoogleChat] Rejecting attachment fetch: non-Google host")
+                logger.warning("Rejecting attachment fetch: non-Google host")
                 return None, mime
 
             def _fetch_uri() -> bytes:
@@ -119,7 +119,7 @@ class _GoogleChatMediaMixin:
                 data = await asyncio.to_thread(_fetch_uri)
             except Exception as exc:
                 logger.warning(
-                    "[GoogleChat] downloadUri fetch failed (SA tokens often "
+                    "downloadUri fetch failed (SA tokens often "
                     "lack access here; this is expected for user-uploaded "
                     "content): %s",
                     _redact_sensitive(str(exc)),
@@ -318,7 +318,7 @@ class _GoogleChatMediaMixin:
             await self._consume_typing_card_with_text(chat_id, caption or " ")
         except Exception:
             logger.debug(
-                "[GoogleChat] _send_file pre-patch typing-card failed",
+                "_send_file pre-patch typing-card failed",
                 exc_info=True,
             )
 
@@ -340,7 +340,7 @@ class _GoogleChatMediaMixin:
             status = getattr(getattr(exc, "resp", None), "status", None)
             if status in {401, 403}:
                 logger.warning(
-                    "[GoogleChat] media.upload auth failure for identity=%s "
+                    "media.upload auth failure for identity=%s "
                     "(token revoked or scope missing); falling back to "
                     "text notice. Status=%s",
                     identity,
@@ -394,7 +394,7 @@ class _GoogleChatMediaMixin:
                     self._thread_count_store.incr(chat_id, resp_thread)
                 except Exception:
                     logger.debug(
-                        "[GoogleChat] outbound thread-count incr failed",
+                        "outbound thread-count incr failed",
                         exc_info=True,
                     )
             return SendResult(
@@ -435,7 +435,7 @@ class _GoogleChatMediaMixin:
             await self._create_message(chat_id, body)
         except Exception:
             logger.debug(
-                "[GoogleChat] attachment fallback notice send failed",
+                "attachment fallback notice send failed",
                 exc_info=True,
             )
         return SendResult(

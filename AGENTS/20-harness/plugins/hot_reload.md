@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 320 lines |
+| Size | 329 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [hot_reload.py](../../../harness/encre/plugins/hot_reload.py) |
@@ -42,5 +42,5 @@ Visibility: **PUBLIC** · Watch plugin directories and reload on change.
 | `_find_package_dir` | `@staticmethod def _find_package_dir(path: Path) -> Path \| None` | Walk up from *path* to the containing plugin package directory (recognises `ea-tool-*`, `ea-skill-*`, `ea-connector-*`, `ea-plugin-*`, or a direct child of a plugins root). | INTERNAL |
 | `_is_transient` | `@staticmethod def _is_transient(path: Path) -> bool` | Return True for cache/editor noise files that never warrant a reload. | INTERNAL |
 | `_package_compiles` | `@staticmethod def _package_compiles(pkg_dir: Path) -> bool` | Return True when every ``.py`` under *pkg_dir* compiles cleanly (compiled in memory; no temp file, safe on Windows). | INTERNAL |
-| `_reload_affected` | `async def _reload_affected(pkg_dirs: set[str]) -> None` | Deactivate, re-discover, and re-activate changed plugins. | INTERNAL |
+| `_reload_affected` | `async def _reload_affected(pkg_dirs: set[str]) -> None` | Deactivate, re-discover, and re-activate changed plugins through `run_plugin_operation` bounded calls. | INTERNAL |
 | `_find_plugin_name` | `@staticmethod def _find_plugin_name(pkg_dir: Path) -> str \| None` | Derive the plugin name from a package directory (falls back to the EA directory name when pyproject was removed). | INTERNAL |

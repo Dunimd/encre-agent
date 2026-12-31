@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.improve.evolution` |
-| Size | 480 lines |
+| Size | 494 lines |
 | Tag | — |
 | `__all__` | AnswerLesson, AnswerLessonStore, PendingRejection, fingerprint_request |
 | Source | [answer_lessons.py](../../../../harness/encre/improve/evolution/answer_lessons.py) |
@@ -94,4 +94,4 @@ Visibility: **EXPOSED** · Bounded store of rejected/accepted answer pairs with 
 |---|---|---|---|
 | `fingerprint_request` | `def fingerprint_request(request_text: str) -> str` | Stable fingerprint of a user request, used to pair answers. | EXPOSED |
 | `describe_difference` | `def describe_difference(rejected: str, accepted: str) -> str` | Describe, without a model, how the accepted answer differs. | PUBLIC |
-| `get_shared_lesson_store` | `def get_shared_lesson_store() -> AnswerLessonStore` | Return the process-wide :class:`AnswerLessonStore`. | PUBLIC |
+| `get_shared_lesson_store` | `def get_shared_lesson_store() -> AnswerLessonStore` | Return the process-wide :class:`AnswerLessonStore`, persisted at `memory/evolution/answer_lessons.json` (lessons survive restarts). | PUBLIC |

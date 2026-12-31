@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.loop.phases` |
-| Size | 97 lines |
+| Size | 99 lines |
 | Tag | LOOP PHASE |
 | `__all__` | — |
 | Source | [tools.py](../../../../harness/encre/loop/phases/tools.py) |

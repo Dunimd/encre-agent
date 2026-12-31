@@ -1,7 +1,29 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-"""Shared session metadata key constants (single source, zero loop imports).
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """Shared session metadata key constants (single source, zero loop imports).
 
 Keys persisted in ``EncreSession.metadata`` and read by the loop's turn-state
 manager.  Defined in the session layer so ``session`` never imports ``loop``.
@@ -18,7 +40,6 @@ __all__ = [
     "META_STUCK_EVENTS",
     "META_TASK_STAGE",
     "META_TASK_STAGE_HISTORY",
-    "META_TEMP_CHAT",
     "META_TOOL_SEMANTICS",
     "META_TURN_SUMMARIES",
     "META_USER_REQ_SUMMARY",
@@ -27,7 +48,6 @@ __all__ = [
 ]
 
 META_CHANNEL = "channel"
-META_TEMP_CHAT = "temp_chat"
 META_WORKSPACE = "workspace"
 META_TASK_STAGE = "task_stage"
 META_TASK_STAGE_HISTORY = "task_stage_history"

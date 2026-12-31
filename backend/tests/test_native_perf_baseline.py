@@ -26,7 +26,7 @@ from __future__ import annotations
 """Performance baseline for the native hot path (Task 10.4).
 
 This module establishes a **measured** performance baseline for the hot-path
-functions exported by ``harness/encre/native.py``: for **identical inputs**,
+functions exported by ``harness/encre/native_api.py``: for **identical inputs**,
 ``time.perf_counter`` measures the native implementation against a pure-Python
 fallback (the minimum over several rounds is taken to suppress scheduling
 noise), and the native path is asserted not to be slower than the fallback

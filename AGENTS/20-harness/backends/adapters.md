@@ -49,3 +49,11 @@ Visibility: **PUBLIC** · Adapter for the composite failover backend.
 | `create` | `def create(config: BackendConfig) -> BaseBackend` | Delegate to the failover constructor (children built lazily). | PUBLIC |
 | `model_info` | `def model_info(model_name: str, config: BackendConfig \| None=None) -> ModelInfo \| None` | Decline: failover delegates capability queries to its primary. | PUBLIC |
 
+## Built-in protocol adapters
+
+`BUILTIN_ADAPTERS` registers `openai_compatible`, `anthropic_compatible` and
+`google_compatible` alongside the native protocols. Anthropic-compatible resolves to
+`AnthropicBackend` with the `anthropic` thinking envelope; Gemini-compatible resolves to
+`GoogleBackend` with the `google` envelope, so custom relays inherit the same probe and
+runtime behavior as the first-party backends.
+

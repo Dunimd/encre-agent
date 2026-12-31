@@ -17,7 +17,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Filesystem seam: the only way the agent writes to disk.
+from __future__ import annotations
+
+__doc__ = """Filesystem seam: the only way the agent writes to disk.
 
 Docker gives a container a read-only root filesystem plus a small set of
 mounted writable volumes; a process cannot escape those mounts because the
@@ -49,7 +51,6 @@ is not a privileged seam.  This module is privileged by construction; code
 elsewhere must call it rather than ``open``.
 """
 
-from __future__ import annotations
 
 import contextlib
 import errno
@@ -64,7 +65,14 @@ from pathlib import Path
 from typing import Any
 
 from encre.logging_config import get_logger
-from encre.paths import data_root
+from encre.capabilities.fs_guard import (
+    _active_guard_policy,
+    _normcase,
+    _normalise,
+    _within,
+    is_safe_plugin_write_root,
+    protected_plugin_write_reason,
+)
 
 logger = get_logger(__name__)
 
@@ -74,10 +82,14 @@ __all__ = [
     "atomic_write",
     "confine",
     "copy_file",
+    "compute_diff",
     "copy_tree",
     "ensure_private_dir",
     "exists",
     "file_lock",
+    "file_size",
+    "is_dir",
+    "is_file",
     "is_safe_plugin_write_root",
     "is_writable",
     "iter_bytes",
@@ -182,25 +194,16 @@ _LOCKS_GUARD = threading.Lock()
 
 
 def _default_roots() -> list[str]:
+    from encre.storage.io import local_path
+
     roots: list[str] = []
     env_workspace = os.environ.get("ENCRE_WORKSPACE", "").strip()
     roots.append(env_workspace or os.getcwd())
-    for name in ("ENCRE_DATA_DIR", "ENCRE_HOME"):
-        value = os.environ.get(name, "").strip()
-        if not value:
-            continue
-        roots.append(value)
-    roots.append(str(data_root()))
+    host_root = local_path("")
+    if host_root is not None:
+        roots.append(str(host_root))
     roots.append(tempfile.gettempdir())
     return roots
-
-
-def _normalise(path: str | os.PathLike[str]) -> str:
-    return os.path.realpath(os.path.abspath(os.fspath(path)))
-
-
-def _normcase(path: str) -> str:
-    return os.path.normcase(path).replace("\\", "/")
 
 
 def writable_roots() -> tuple[str, ...]:
@@ -228,7 +231,7 @@ def set_roots(paths: Iterable[str | os.PathLike[str]]) -> None:
     roots = [_normalise(p) for p in paths]
     with _ROOTS_LOCK:
         _ROOTS[:] = roots
-    logger.debug("[capabilities.fs] writable roots: {}", roots)
+    logger.debug("writable roots: {}", roots)
 
 
 @contextlib.contextmanager
@@ -283,7 +286,7 @@ def add_root(path: str | os.PathLike[str]) -> bool:
         if any(_within(real, mount) for mount in _ROOTS):
             return False
         _ROOTS.append(real)
-    logger.debug("[capabilities.fs] mounted extra root: {}", real)
+    logger.debug("mounted extra root: {}", real)
     return True
 
 
@@ -295,12 +298,6 @@ def remove_root(path: str | os.PathLike[str]) -> bool:
         removed = len(remaining) != len(_ROOTS)
         _ROOTS[:] = remaining
     return removed
-
-
-def _within(path: str, root: str) -> bool:
-    a = _normcase(path).rstrip("/")
-    b = _normcase(root).rstrip("/")
-    return a == b or a.startswith(b + "/")
 
 
 def _check_device(path: str) -> None:
@@ -319,147 +316,6 @@ def _check_device(path: str) -> None:
             stem = part.split(".", 1)[0].upper()
             if stem in _WINDOWS_DEVICE_NAMES:
                 raise FsDenied(f"refusing to touch Windows device: {path}")
-
-
-_PROTECTED_DATA_SUBTREES: dict[str, str] = {
-    "plugins": "installed plugin code and host plugin metadata are read-only",
-    "plugin_trust": "host plugin trust store is protected",
-    "cache": "host integrity and manifest caches are protected",
-    "config": "host configuration directory is protected",
-    "safety": "host safety policy directory is protected",
-    "skills": "host skills directory is protected",
-    "hooks": "host hooks directory is protected",
-    "prompts": "host prompts directory is protected",
-    "agents": "host agents directory is protected",
-}
-_SECRET_FALLBACK_DIRS = frozenset({".ssh", ".gnupg", ".aws", ".kube", ".azure"})
-_PERSISTENCE_BASENAMES = frozenset({
-    ".bashrc",
-    ".zshrc",
-    ".bash_profile",
-    ".zprofile",
-    ".profile",
-    ".gitconfig",
-    ".npmrc",
-    ".pypirc",
-    ".netrc",
-    "authorized_keys",
-})
-
-
-def _active_guard_policy() -> Any:
-    """Current guard policy object via ``sys.modules`` (no import edge to guard)."""
-    guard = sys.modules.get("encre.sandbox.guard")
-    singleton = getattr(guard, "guard", None) if guard is not None else None
-    return getattr(singleton, "policy", None) if singleton is not None else None
-
-
-def protected_plugin_write_reason(path: Any) -> str | None:
-    """Why *path* is off-limits for plugin/guard writes, or ``None``.
-
-    Protects the host control plane (``<data>/plugins`` code + metadata,
-    ``<data>/plugin_trust``, integrity/manifest caches under ``<data>/cache``,
-    and config/safety/skills/hooks/prompts/agents directories), built-in plugin
-    sources, credential stores/keys and shell/git persistence files.  Both
-    ``realpath`` and ``normcase`` are used so symlinks, junctions and ``..``
-    traversal cannot disguise a protected target.
-    """
-    if path is None or isinstance(path, int):
-        return None
-    try:
-        raw = os.fspath(path)
-    except TypeError:
-        return None
-    text = os.fsdecode(raw).strip() if isinstance(raw, (str, bytes)) else ""
-    if not text or "\x00" in text:
-        return None
-    try:
-        real = _normalise(text)
-        folded = _normcase(real)
-        base = _normcase(_normalise(data_root()))
-    except (OSError, ValueError, TypeError) as exc:
-        logger.debug("[capabilities.fs] write target normalisation failed: %s", exc)
-        return "unresolvable write target"
-    for sub, reason in _PROTECTED_DATA_SUBTREES.items():
-        if _within(folded, f"{base}/{sub}"):
-            return reason
-    if folded == f"{base}/plugin_data":
-        return "plugin data root is shared across plugins"
-    parts = [part for part in folded.split("/") if part]
-    lower_parts = [part.lower() for part in parts]
-    if ".git" in lower_parts:
-        return "git repository metadata and hooks are protected"
-    if any(part in (".claude", ".codex") for part in lower_parts[:-1]):
-        return "agent configuration directories are protected"
-    if lower_parts and lower_parts[-1] in _PERSISTENCE_BASENAMES:
-        return "shell or git persistence file is protected"
-    guard = sys.modules.get("encre.sandbox.guard")
-    secret_dirs = (
-        getattr(guard, "_SECRET_DIR_NAMES", _SECRET_FALLBACK_DIRS)
-        if guard is not None
-        else _SECRET_FALLBACK_DIRS
-    )
-    if any(part in secret_dirs for part in lower_parts):
-        return "credential directory is protected from plugin writes"
-    if guard is not None:
-        is_secret = getattr(guard, "_is_sensitive_secret_path", None)
-        if callable(is_secret) and is_secret(real):
-            return "credential or private-key file is protected from plugin writes"
-    elif lower_parts:
-        last = lower_parts[-1]
-        if last in (".env", "id_rsa", "id_ed25519") or last.endswith((".key", ".p12", ".pfx")):
-            return "credential or private-key file is protected from plugin writes"
-    builtin_root = _normcase(_normalise(Path(__file__).resolve().parent.parent / "builtin_plugins"))
-    if _within(folded, builtin_root):
-        return "built-in plugin source directory is protected"
-    if _normcase(os.path.dirname(real)) == base and not os.path.isdir(real):
-        return "files directly in the host data root are protected"
-    locator = getattr(sys.modules.get("encre.plugins.ea_scan"), "_bundled_source", None)
-    shipped = locator() if callable(locator) else None
-    if shipped is not None and _within(folded, _normcase(_normalise(shipped))):
-        return "host shipped plugin source tree is protected"
-    return None
-
-
-def is_safe_plugin_write_root(root: Any, *, own_data_dir: str = "") -> bool:
-    """True when *root* may be mounted as a plugin writable directory root.
-
-    Rejects filesystem roots, home, existing regular files, the host data root
-    or its ancestors, any root containing protected control subtrees, any root
-    inside protected control subtrees, and any ``plugin_data`` root outside the
-    caller's own ``own_data_dir``.
-    """
-    try:
-        raw = os.fspath(root)
-    except TypeError:
-        return False
-    text = os.fsdecode(raw).strip() if isinstance(raw, (str, bytes)) else ""
-    if not text or "\x00" in text:
-        return False
-    candidate = Path(text)
-    if candidate.is_file():
-        return False
-    try:
-        real = _normalise(text)
-        folded = _normcase(real)
-        base = _normcase(_normalise(data_root()))
-        home_folded = _normcase(_normalise(Path.home()))
-    except (OSError, RuntimeError, ValueError, TypeError) as exc:
-        logger.debug("[capabilities.fs] write-root normalisation failed: %s", exc)
-        return False
-    if candidate.parent == candidate or folded == home_folded:
-        return False
-    protected_dirs = (base, *(f"{base}/{sub}" for sub in _PROTECTED_DATA_SUBTREES))
-    if any(_within(protected, folded) for protected in protected_dirs):
-        return False
-    if protected_plugin_write_reason(real) is not None:
-        return False
-    plugin_data_base = f"{base}/plugin_data"
-    if _within(folded, plugin_data_base):
-        own_folded = _normcase(_normalise(own_data_dir)) if own_data_dir else ""
-        if not own_folded or folded == plugin_data_base or not _within(folded, own_folded):
-            return False
-    return True
 
 
 def _precheck_write_parent(parent: str, target: str) -> None:
@@ -562,6 +418,36 @@ def read_bytes(path: str | os.PathLike[str]) -> bytes:
         return handle.read()
 
 
+def is_file(path: str | os.PathLike[str]) -> bool:
+    """True when *path* resolves to an existing regular file."""
+    try:
+        return os.path.isfile(_normalise(path))
+    except (OSError, ValueError):
+        return False
+
+
+def is_dir(path: str | os.PathLike[str]) -> bool:
+    """True when *path* resolves to an existing directory."""
+    try:
+        return os.path.isdir(_normalise(path))
+    except (OSError, ValueError):
+        return False
+
+
+def file_size(path: str | os.PathLike[str]) -> int:
+    """Size of *path* in bytes (raises ``OSError`` when missing or unreadable)."""
+    real = _normalise(path)
+    _check_device(real)
+    return os.path.getsize(real)
+
+
+def compute_diff(before: str, after: str) -> str:
+    """Unified diff body between two text snapshots (headerless hunks)."""
+    from encre import native_api as _native
+
+    return _native.compute_diff(before, after)
+
+
 def _clear_stray_directory(dst: str) -> None:
     if not os.path.isdir(dst):
         return
@@ -603,7 +489,7 @@ def _fsync_directory(path: str) -> None:
     try:
         os.fsync(fd)
     except OSError as exc:
-        logger.debug("[capabilities.fs] directory fsync skipped for %s: %s", path, exc)
+        logger.debug("directory fsync skipped for %s: %s", path, exc)
     finally:
         os.close(fd)
 

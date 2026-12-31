@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.memdir` |
-| Size | 470 lines |
+| Size | 466 lines |
 | Tag | — |
 | `__all__` | CLASS_MATCH_JACCARD, COMPETENCE_EWMA_ALPHA, DEMOTION_CUT, DEMOTION_X, TIER_AUTONOMOUS, TIER_GUIDED, TIER_SEMI, CompetenceTracker |
 | Source | [competence.py](../../../harness/encre/memdir/competence.py) |

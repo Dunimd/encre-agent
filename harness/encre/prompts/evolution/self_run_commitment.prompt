@@ -1,6 +1,6 @@
 ---
 name: self_run_commitment
-version: 1
+version: 0.5.1
 priority: 0
 condition: ~
 ---

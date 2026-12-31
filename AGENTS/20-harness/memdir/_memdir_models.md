@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.memdir` |
-| Size | 524 lines |
+| Size | 525 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_memdir_models.py](../../../harness/encre/memdir/_memdir_models.py) |

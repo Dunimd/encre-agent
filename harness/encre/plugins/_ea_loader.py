@@ -18,7 +18,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Explicit, ``sys.path``-free loader for EA plugin packages.
+from __future__ import annotations
+
+__doc__ = """Explicit, ``sys.path``-free loader for EA plugin packages.
 
 Packages are loaded straight from their verified ``pkg_dir`` via
 ``importlib.util.spec_from_file_location`` with ``submodule_search_locations``
@@ -30,7 +32,6 @@ top-level execution and the plugin factory run inside a minimal ``guard``
 policy scope.
 """
 
-from __future__ import annotations
 
 import importlib
 import importlib.machinery

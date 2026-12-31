@@ -30,7 +30,6 @@ import asyncio
 import base64
 
 
-import logging
 
 import mimetypes
 
@@ -59,12 +58,13 @@ from encre.pluginapi.gateway import (
 
 from encre.pluginapi.web import EncreSSRFGuard
 
+from encre.pluginapi.system import get_logger
 from .chunked_upload import (
     ChunkedUploader,
 )
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _QQMediaMixin:
@@ -90,7 +90,7 @@ class _QQMediaMixin:
         """
         # 1. Use QQ's built-in ASR text if available
         if asr_refer_text:
-            logger.debug("[%s] STT: using QQ asr_refer_text: %r", self._log_tag, asr_refer_text[:100])
+            logger.debug('%s STT: using QQ asr_refer_text: %r', self._log_tag, asr_refer_text[:100])
             return asr_refer_text
 
         # Determine which URL to download (prefer voice_wav_url -- already WAV)
@@ -101,21 +101,21 @@ class _QQMediaMixin:
                 voice_wav_url = f"https:{voice_wav_url}"
             download_url = voice_wav_url
             is_pre_wav = True
-            logger.debug("[%s] STT: using voice_wav_url (pre-converted WAV)", self._log_tag)
+            logger.debug("STT: using voice_wav_url (pre-converted WAV)", self._log_tag)
 
         if not EncreSSRFGuard().validate_url(download_url):
-            logger.warning("[QQ] STT blocked unsafe URL: %s", download_url[:80])
+            logger.warning("STT blocked unsafe URL: %s", download_url[:80])
             return None
 
         try:
             # 2. Download audio (QQ CDN requires Authorization header)
             if not self._http_client:
-                logger.warning("[%s] STT: no HTTP client", self._log_tag)
+                logger.warning("STT: no HTTP client", self._log_tag)
                 return None
 
             download_headers = self._qq_media_headers()
             logger.debug(
-                "[%s] STT: downloading voice from %s (pre_wav=%s, headers=%s)",
+                '%s STT: downloading voice from %s (pre_wav=%s, headers=%s)',
                 self._log_tag,
                 download_url[:80],
                 is_pre_wav,
@@ -130,7 +130,7 @@ class _QQMediaMixin:
             resp.raise_for_status()
             audio_data = resp.content
             logger.debug(
-                "[%s] STT: downloaded %d bytes, content_type=%s",
+                '%s STT: downloaded %d bytes, content_type=%s',
                 self._log_tag,
                 len(audio_data),
                 resp.headers.get("content-type", "unknown"),
@@ -138,7 +138,7 @@ class _QQMediaMixin:
 
             if len(audio_data) < 10:
                 logger.warning(
-                    "[%s] STT: downloaded data too small (%d bytes), skipping",
+                    '%s STT: downloaded data too small (%d bytes), skipping',
                     self._log_tag,
                     len(audio_data),
                 )
@@ -150,19 +150,19 @@ class _QQMediaMixin:
                     tmp.write(audio_data)
                     wav_path = tmp.name
                 logger.debug(
-                    "[%s] STT: using pre-converted WAV directly (%d bytes)",
+                    '%s STT: using pre-converted WAV directly (%d bytes)',
                     self._log_tag,
                     len(audio_data),
                 )
             else:
-                logger.debug("[%s] STT: converting to wav, filename=%r", self._log_tag, filename)
+                logger.debug('%s STT: converting to wav, filename=%r', self._log_tag, filename)
                 wav_path = await self._convert_audio_to_wav_file(audio_data, filename)
                 if not wav_path or not Path(wav_path).exists():
-                    logger.warning("[%s] STT: ffmpeg conversion produced no output", self._log_tag)
+                    logger.warning("STT: ffmpeg conversion produced no output", self._log_tag)
                     return None
 
             # 4. Call STT API
-            logger.debug("[%s] STT: calling ASR on %s", self._log_tag, wav_path)
+            logger.debug('%s STT: calling ASR on %s', self._log_tag, wav_path)
             transcript = await self._call_stt(wav_path)
 
             # 5. Cleanup temp file
@@ -172,13 +172,13 @@ class _QQMediaMixin:
                 pass
 
             if transcript:
-                logger.debug("[%s] STT success: %r", self._log_tag, transcript[:100])
+                logger.debug('%s STT success: %r', self._log_tag, transcript[:100])
             else:
-                logger.warning("[%s] STT: ASR returned empty transcript", self._log_tag)
+                logger.warning("STT: ASR returned empty transcript", self._log_tag)
             return transcript
         except (httpx.HTTPStatusError, httpx.TransportError, IOError) as exc:
             logger.warning(
-                "[%s] STT failed for voice attachment: %s: %s",
+                '%s STT failed for voice attachment: %s: %s',
                 self._log_tag,
                 type(exc).__name__,
                 exc,
@@ -195,7 +195,7 @@ class _QQMediaMixin:
         """
         ext = Path(filename).suffix.lower() if Path(filename).suffix else self._guess_ext_from_data(audio_data)
         logger.info(
-            "[%s] STT: audio_data size=%d, ext=%r, first_20_bytes=%r",
+            '%s STT: audio_data size=%d, ext=%r, first_20_bytes=%r',
             self._log_tag,
             len(audio_data),
             ext,
@@ -263,14 +263,14 @@ class _QQMediaMixin:
             pilk.silk_to_wav(src_path, wav_path, rate=16000)
             if Path(wav_path).exists() and Path(wav_path).stat().st_size > 44:
                 logger.debug(
-                    "[%s] pilk converted %s to wav (%d bytes)",
+                    '%s pilk converted %s to wav (%d bytes)',
                     self._log_tag,
                     Path(src_path).name,
                     Path(wav_path).stat().st_size,
                 )
                 return wav_path
         except Exception as exc:
-            logger.debug("[%s] pilk direct conversion failed: %s", self._log_tag, exc)
+            logger.debug('%s pilk direct conversion failed: %s', self._log_tag, exc)
 
         # Try renaming to .silk and converting (pilk checks the extension)
         silk_path = src_path.rsplit(".", 1)[0] + ".silk"
@@ -279,14 +279,14 @@ class _QQMediaMixin:
             pilk.silk_to_wav(silk_path, wav_path, rate=16000)
             if Path(wav_path).exists() and Path(wav_path).stat().st_size > 44:
                 logger.debug(
-                    "[%s] pilk converted %s (as .silk) to wav (%d bytes)",
+                    '%s pilk converted %s (as .silk) to wav (%d bytes)',
                     self._log_tag,
                     Path(src_path).name,
                     Path(wav_path).stat().st_size,
                 )
                 return wav_path
         except Exception as exc:
-            logger.debug("[%s] pilk .silk conversion failed: %s", self._log_tag, exc)
+            logger.debug('%s pilk .silk conversion failed: %s', self._log_tag, exc)
         finally:
             try:
                 remove(silk_path)
@@ -311,7 +311,7 @@ class _QQMediaMixin:
                 wf.writeframes(audio_data)
             return wav_path
         except Exception as exc:
-            logger.debug("[%s] raw PCM fallback failed: %s", self._log_tag, exc)
+            logger.debug('%s raw PCM fallback failed: %s', self._log_tag, exc)
             return None
 
     async def _convert_ffmpeg_to_wav(self, src_path: str, wav_path: str) -> Optional[str]:
@@ -334,25 +334,25 @@ class _QQMediaMixin:
             if proc.returncode != 0:
                 stderr = await proc.stderr.read() if proc.stderr else b""
                 logger.warning(
-                    "[%s] ffmpeg failed for %s: %s",
+                    '%s ffmpeg failed for %s: %s',
                     self._log_tag,
                     Path(src_path).name,
                     stderr[:200].decode(errors="replace"),
                 )
                 return None
         except (asyncio.TimeoutError, FileNotFoundError) as exc:
-            logger.warning("[%s] ffmpeg conversion error: %s", self._log_tag, exc)
+            logger.warning('%s ffmpeg conversion error: %s', self._log_tag, exc)
             return None
 
         if not Path(wav_path).exists() or Path(wav_path).stat().st_size <= 44:
             logger.warning(
-                "[%s] ffmpeg produced no/small output for %s",
+                '%s ffmpeg produced no/small output for %s',
                 self._log_tag,
                 Path(src_path).name,
             )
             return None
         logger.debug(
-            "[%s] ffmpeg converted %s to wav (%d bytes)",
+            '%s ffmpeg converted %s to wav (%d bytes)',
             self._log_tag,
             Path(src_path).name,
             Path(wav_path).stat().st_size,
@@ -431,7 +431,7 @@ class _QQMediaMixin:
         stt_cfg = self._resolve_stt_config()
         if not stt_cfg:
             logger.warning(
-                "[%s] STT not configured (no stt config or QQ_STT_API_KEY)",
+                "STT not configured (no stt config or QQ_STT_API_KEY)",
                 self._log_tag,
             )
             return None
@@ -463,7 +463,7 @@ class _QQMediaMixin:
             return None
         except (httpx.HTTPStatusError, IOError) as exc:
             logger.warning(
-                "[%s] STT API call failed (model=%s, base=%s): %s",
+                '%s STT API call failed (model=%s, base=%s): %s',
                 self._log_tag,
                 model,
                 base_url[:50],
@@ -501,7 +501,7 @@ class _QQMediaMixin:
 
             if not result:
                 logger.warning(
-                    "[%s] audio conversion failed for %s (format=%s)",
+                    '%s audio conversion failed for %s (format=%s)',
                     self._log_tag,
                     source_url[:60],
                     ext,
@@ -521,7 +521,7 @@ class _QQMediaMixin:
             remove(wav_path)
             return cache_document_from_bytes(wav_data, "qq_voice.wav")
         except Exception as exc:
-            logger.debug("[%s] Failed to read converted wav: %s", self._log_tag, exc)
+            logger.debug('%s Failed to read converted wav: %s', self._log_tag, exc)
             return None
 
     async def _upload_local_file(

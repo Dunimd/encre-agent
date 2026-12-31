@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_cloud_storage
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_cloud_storage
 
 Public entry points for the ``ea-tool-cloud-storage`` plugin.
 
@@ -32,7 +34,6 @@ SDKs are imported lazily inside the executor functions only when the
 respective provider is actually requested.
 """
 
-from __future__ import annotations
 
 from ea_tool_cloud_storage.tool import cloud_storage_tool
 from ea_tool_cloud_storage.plugin import create_plugin

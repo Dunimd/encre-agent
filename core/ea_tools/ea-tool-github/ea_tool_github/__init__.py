@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_github.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_github.
 
 Public entry point for the ``ea-tool-github`` plugin. The package init
 re-exports the ``create_plugin`` factory so the harness can register the
 CLI-backed GitHub skill without importing sub-modules directly.
 """
 
-from __future__ import annotations
 
 from ea_tool_github.plugin import create_plugin
 

@@ -202,8 +202,7 @@
 #rename-dialog-overlay:not(.hidden) {
   animation: ea-motion-in var(--motion-enter) both;
 }
-#search-overlay:not(.hidden),
-#review-commit-overlay:not(.hidden) {
+#search-overlay:not(.hidden) {
   animation: ea-motion-in var(--motion-enter) both;
 }
 /* ── Exit animation for floating surfaces ───────────────────────
@@ -214,24 +213,19 @@
    encre-exit keyframes can actually play. Once the animation ends · or
    the token-based fallback fires - .closing is dropped and the element stays
    .hidden, i.e. display:none. */
-.context-menu.closing {
-  display: flex !important;
-  animation: ea-motion-out var(--motion-exit) both;
-  pointer-events: none;
-}
-
+/* Glass flyouts hide immediately on .hidden: never override display with
+   !important here — an overridden display without a running exit animation
+   keeps the menu painted over its own dismissal click. */
+.context-menu.closing,
 .tab-add-dropdown.closing,
 .mention-dropdown.closing {
-  display: block !important;
-  animation: ea-motion-out var(--motion-exit) both;
   pointer-events: none;
 }
 
 /* Full-screen backdrops fade out (a backdrop never slides). */
 .toast-overlay.closing,
 #rename-dialog-overlay.closing,
-#search-overlay.closing,
-#review-commit-overlay.closing {
+#search-overlay.closing {
   display: flex !important;
   animation: ea-motion-out var(--motion-exit) both;
   pointer-events: none;
@@ -248,21 +242,12 @@
    The shell (#app flex row · sidebar mirrors to the right) and most
    panels now use logical properties, so dir="rtl" mirrors them with no
    further work. Physical-direction spots that need explicit fixes here:
-   the toggle knob travel, toast slide-in, the session-inner sidebar
-   hide/slide transform (slides to the inline-end side, which is LEFT
-   under rtl), and the session-inner editor workspace staying LTR
-   (code, terminals). */
+   the toggle knob travel, toast slide-in, and the session-inner editor
+   workspace staying LTR (code, terminals). */
 html[dir="rtl"] .toggle-switch input:checked + .toggle-slider::before {
   transform: translateX(-18px);
 }
 
-
-/* Sidebar hide/slide transforms are authored for LTR (sidebar on the
-   right slides right). Under rtl the sidebar sits on the left, so it
-   must slide LEFT · otherwise it lands on top of the chat content. */
-html[dir="rtl"] #main-body.sidebar-hidden #session-inner-sidebar {
-  transform: translateX(-100%);
-}
 
 html[dir="rtl"] #session-inner-sidebar {
   direction: ltr;

@@ -1,6 +1,6 @@
 # Encre Agent
 
-Flagship product layer built on the [`encre-harness`](../harness) agent
+Core product layer built on the [`encre-harness`](../harness) agent
 base: wire protocol, transports, and gateway platform adapters.
 
 - **Wire protocol** — versioned agent event stream between the runtime and

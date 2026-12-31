@@ -30,7 +30,6 @@ import asyncio
 
 import json
 
-import logging
 
 
 import uuid
@@ -47,6 +46,7 @@ import httpx
 from encre_agent.gateway.platforms.connector_common import table_backoff
 
 
+from encre.pluginapi.system import get_logger
 from .common import (
     APP_CMD_SUBSCRIBE,
     APP_CMD_EVENT_CALLBACK,
@@ -60,7 +60,7 @@ from .common import (
     RECONNECT_BACKOFF,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _WeComConnectionMixin:
@@ -87,7 +87,7 @@ class _WeComConnectionMixin:
         if not self._bot_id or not self._secret:
             message = "WeCom startup failed: WECOM_BOT_ID and WECOM_SECRET are required"
             self._set_fatal_error("wecom_missing_credentials", message, retryable=True)
-            logger.warning("[%s] %s", self.name, message)
+            logger.warning('%s %s', self.name, message)
             return False
 
         try:
@@ -106,12 +106,12 @@ class _WeComConnectionMixin:
             self._mark_connected()
             self._listen_task = asyncio.create_task(self._listen_loop())
             self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
-            logger.info("[%s] Connected to %s", self.name, self._ws_url)
+            logger.info('%s Connected to %s', self.name, self._ws_url)
             return True
         except Exception as exc:
             message = f"WeCom startup failed: {exc}"
             self._set_fatal_error("wecom_connect_error", message, retryable=True)
-            logger.error("[%s] Failed to connect: %s", self.name, exc, exc_info=True)
+            logger.error('%s Failed to connect: %s', self.name, exc, exc_info=True)
             await self._cleanup_ws()
             if self._http_client:
                 await self._http_client.aclose()
@@ -164,7 +164,7 @@ class _WeComConnectionMixin:
             self._http_client = None
 
         self._dedup.clear()
-        logger.info("[%s] Disconnected", self.name)
+        logger.info("Disconnected", self.name)
 
     async def _cleanup_ws(self) -> None:
         """Close the live WebSocket and its parent client session.
@@ -265,7 +265,7 @@ class _WeComConnectionMixin:
                     continue
                 if self._payload_req_id(payload) == req_id:
                     return payload
-                logger.debug("[%s] Ignoring pre-auth payload: %s", self.name, payload.get("cmd"))
+                logger.debug('%s Ignoring pre-auth payload: %s', self.name, payload.get("cmd"))
             elif msg.type in {aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR}:
                 raise RuntimeError("WeCom websocket closed during authentication")
 
@@ -291,7 +291,7 @@ class _WeComConnectionMixin:
             except Exception as exc:
                 if not self._running:
                     return
-                logger.warning("[%s] WebSocket error: %s", self.name, exc)
+                logger.warning('%s WebSocket error: %s', self.name, exc)
                 self._fail_pending_responses(RuntimeError("WeCom connection interrupted"))
 
                 # Clamp the index into the backoff table so a prolonged outage
@@ -306,9 +306,9 @@ class _WeComConnectionMixin:
                     self._last_pong_at = asyncio.get_running_loop().time()
                     backoff_idx = 0
                     self._mark_connected()
-                    logger.info("[%s] Reconnected", self.name)
+                    logger.info("Reconnected", self.name)
                 except Exception as reconnect_exc:
-                    logger.warning("[%s] Reconnect failed: %s", self.name, reconnect_exc)
+                    logger.warning('%s Reconnect failed: %s', self.name, reconnect_exc)
 
     async def _read_events(self) -> None:
         """Read WebSocket frames until the connection closes.
@@ -355,7 +355,7 @@ class _WeComConnectionMixin:
                 now = asyncio.get_running_loop().time()
                 if self._last_pong_at and now - self._last_pong_at > HEARTBEAT_INTERVAL_SECONDS * 2.5:
                     logger.warning(
-                        "[%s] Heartbeat acknowledgement missing for %.0fs; reconnecting",
+                        '%s Heartbeat acknowledgement missing for %.0fs; reconnecting',
                         self.name,
                         now - self._last_pong_at,
                     )
@@ -370,7 +370,7 @@ class _WeComConnectionMixin:
                         }
                     )
                 except Exception as exc:
-                    logger.debug("[%s] Heartbeat send failed: %s", self.name, exc)
+                    logger.debug('%s Heartbeat send failed: %s', self.name, exc)
         except asyncio.CancelledError:
             pass
 
@@ -407,7 +407,7 @@ class _WeComConnectionMixin:
             self._last_pong_at = asyncio.get_running_loop().time()
             return
 
-        logger.debug("[%s] Ignoring websocket payload: %s", self.name, cmd or payload)
+        logger.debug('%s Ignoring websocket payload: %s', self.name, cmd or payload)
 
     def _fail_pending_responses(self, exc: Exception) -> None:
         """Fail every outstanding request future.

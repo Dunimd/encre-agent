@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Declarative model for triggers and subscriptions.
+from __future__ import annotations
+
+__doc__ = """Declarative model for triggers and subscriptions.
 
 A *trigger source* produces events; a *subscription* declares what one
 listener cares about and what to do about it.  The model is deliberately
@@ -29,7 +31,6 @@ and the :class:`SubscriptionRegistry` uses that key to guarantee that the
 same logical subscription is never wired twice.
 """
 
-from __future__ import annotations
 
 import enum
 from dataclasses import dataclass, field
@@ -69,7 +70,7 @@ class TriggerSource(enum.Enum):
 class Action(enum.Enum):
     """What a subscription does when its event fires."""
 
-    WAKE_AGENT = "wake_agent"    # hand the event to Firmiana for reasoning
+    WAKE_AGENT = "wake_agent"    # hand the event to the agent for reasoning
     NOTIFY_USER = "notify_user"  # voice to the user (through the gate)
     RUN_WORKFLOW = "run_workflow"  # execute a bound workflow / job
     OBSERVE = "observe"          # passive internal observer (no wake, no user voice)

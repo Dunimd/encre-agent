@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package namespace for ``ea-skill-chargeback-assistant``.
+from __future__ import annotations
+
+__doc__ = """Package namespace for ``ea-skill-chargeback-assistant``.
 
 This subpackage is the import surface of the chargeback-assistant skill
 plugin. It re-exports the :func:`create_plugin` factory from
@@ -30,7 +32,6 @@ loader has a single, stable entry point regardless of how the underlying
 plugin class is structured.
 """
 
-from __future__ import annotations
 
 from ea_skill_chargeback_assistant.plugin import create_plugin
 

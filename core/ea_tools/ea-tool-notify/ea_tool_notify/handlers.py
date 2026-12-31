@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Async execution dispatch for the ``notify`` tool."""
-
 from __future__ import annotations
+
+__doc__ = """Async execution dispatch for the ``notify`` tool."""
+
 
 import asyncio
 from collections.abc import Callable

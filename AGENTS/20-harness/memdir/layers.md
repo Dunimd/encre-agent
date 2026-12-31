@@ -34,7 +34,7 @@
 | `PROMOTION_CONFIRMATION_THRESHOLD` | `2` (confirmed outcomes, never retrievals) |
 | `PROVISIONAL_CONFIDENCE` | `0.5` (a rewritten statement restarts here — it may not inherit the belief the old wording earned) |
 | `PROMOTION_OBSERVATION_SESSIONS` | `2` (distinct non-machine sessions before repetition alone promotes) |
-| `_MACHINE_ORIGINS` | `autonomy`, `dream_distill`, `dream_curate`, `deep_learning`, `environment`, `viola`, `study_user`, `memory_groom` |
+| `_MACHINE_ORIGINS` | `autonomy`, `insight_distill`, `insight_curate`, `deep_learning`, `environment`, `viola`, `study_user`, `memory_groom` |
 | `RETIRE_CONTRADICTIONS` | `2` |
 | `RETIRE_CONFIDENCE` | `0.4` |
 | `ARCHIVE_DECAY_THRESHOLD` | `0.05` |

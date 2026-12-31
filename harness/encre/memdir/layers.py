@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Layered memory: five kinds of memory on one unified entry schema.
+from __future__ import annotations
+
+__doc__ = """Layered memory: five kinds of memory on one unified entry schema.
 
 Core principle (project-wide, non-negotiable): **context != memory**.
 
@@ -71,11 +73,10 @@ entrypoint-skip rules and its front-matter parser) and turns every memory file
 into one :class:`MemoryEntry`, so retrieval goes only through
 :class:`~encre.memdir.recall.RecallEngine`.
 
-Everything is written through :mod:`encre.secure_io`, so every layer file is
+Everything is written through the storage seam ``encre.storage.io``, so every layer file is
 AES-256-GCM ciphertext at rest, and the store is fully offline-capable.
 """
 
-from __future__ import annotations
 
 import contextlib
 import contextvars
@@ -89,7 +90,6 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any, ClassVar
-from encre.capabilities.fs import atomic_write
 from encre.kernel.services import get_store
 from encre.logging_config import get_logger
 from encre.memdir._memdir_models import (  # noqa: F401
@@ -120,7 +120,7 @@ from encre.memdir._memdir_models import (  # noqa: F401
 )
 from encre.memdir.judgment import MemoryCandidate
 from encre.memdir.semantic import MemoryConsolidator, SemanticMemorySearch, WorkingMemory
-from encre.paths import get_data_dir
+from encre.storage.keys import storage_key
 from encre.storage.io import (
     append_jsonl,
     read_json,
@@ -222,11 +222,11 @@ class MemoryLayerStore(
     Candidates enter through :meth:`intake` (short-term buffer).  They become
     long-term graph nodes only when repeated or referenced (:meth:`link` /
     :meth:`record_access`), or during a :meth:`consolidate` sweep; otherwise
-    they are evicted.  All persistence goes through :mod:`encre.secure_io`.
+    they are evicted.  All persistence goes through the storage seam ``encre.storage.io``.
 
     Args:
-        root: Data root; defaults to ``get_data_dir("memory")``.  Layer files
-            live under ``<root>/layers/``.
+        root: Logical data namespace; defaults to ``memory``.  Layer files
+            live under ``<root>/layers/`` in the active host store.
         consolidator: Optional :class:`MemoryConsolidator`; one bound to the
             layers directory is created when omitted.
         buffer_capacity: Maximum short-term buffer size.
@@ -292,11 +292,9 @@ _REEXPORTED_IMPORTS = (
     SemanticMemorySearch,
     WorkingMemory,
     append_jsonl,
-    atomic_write,
     contextlib,
     contextvars,
     dataclass,
-    get_data_dir,
     get_logger,
     get_store,
     hashlib,
@@ -306,6 +304,7 @@ _REEXPORTED_IMPORTS = (
     read_jsonl,
     read_jsonl_lines,
     read_text,
+    storage_key,
     threading,
     time,
     write_json,

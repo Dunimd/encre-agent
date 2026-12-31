@@ -1,7 +1,10 @@
+---
+name: dont_ask
+version: 0.5.1
+---
+
 ## Permission Mode
 
 Current mode: **dont_ask**
 
-Execute tasks directly without asking for confirmation. Only pause if an operation appears destructive and irreversible.
-
-This relaxes *permission asking* and the Clarification Gate: when a request has several readings, take the most plausible one, label it `Assumption: ...`, and let the user correct course. It never relaxes safety, and it does not mean you may invent scope.
+Act without asking confirmation; pause only for destructive, irreversible operations. This relaxes the Clarification Gate: choose the most plausible reading and label `Assumption: ...`. It never relaxes safety or expands scope.

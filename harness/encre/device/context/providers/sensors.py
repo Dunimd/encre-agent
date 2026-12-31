@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Sensor info provider — accelerometer, gyroscope, magnetometer, ambient light.
+__doc__ = """Sensor info provider — accelerometer, gyroscope, magnetometer, ambient light.
 
 ``collect_async`` is the primary entry point and is non-blocking on the
 event loop: the Windows path uses WinRT directly with ``await``, while

@@ -30,7 +30,6 @@ No adapter state lives here: this module is imported by every Matrix mixin.
 
 """
 
-import logging
 import mimetypes
 import os
 import re
@@ -40,9 +39,10 @@ from urllib.parse import urlsplit, urlunsplit
 
 
 from encre.pluginapi.system import get_data_dir
+from encre.pluginapi.system import get_logger
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Outbound chunk size. Matrix permits very large events (~65 KB), but some
 # clients render oversized bodies poorly, so long messages are split here.

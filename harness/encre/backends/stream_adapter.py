@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Unified SSE (Server-Sent Events) stream adapter shared by LLM backends.
 
 Every provider backend used to hand-roll its own streaming loop: iterate
@@ -58,7 +60,6 @@ The provider owns:
   frame that replaces the normal Finish emission).
 """
 
-from __future__ import annotations
 
 import json
 from collections.abc import AsyncGenerator, Callable

@@ -7,7 +7,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.events` |
-| Size | 97 lines |
+| Size | 98 lines |
 | Tag | — |
 | `__all__` | BusEventPort |
 | Source | [port.py](../../../harness/encre/events/port.py) |

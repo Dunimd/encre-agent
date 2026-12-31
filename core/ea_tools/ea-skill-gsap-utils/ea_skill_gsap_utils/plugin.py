@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA gsap-utils skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA gsap-utils skill plugin.
 
 This plugin registers the ``gsap-utils`` skill with the Encre Agent plugin
 system. The skill documents ``gsap.utils`` — clamp, mapRange, normalize,
@@ -30,7 +32,6 @@ and unit parsing — so the agent can reuse a consistent set of animation
 helpers instead of re-deriving them per component.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.memdir` |
-| Size | 719 lines |
+| Size | 720 lines |
 | Tag | — |
 | `__all__` | DEFAULT_RELATION_WEIGHTS, EmbeddingBackend, RecallEngine, RecallHit |
 | Source | [recall.py](../../../harness/encre/memdir/recall.py) |

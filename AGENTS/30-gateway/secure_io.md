@@ -1,11 +1,11 @@
 # `core/encre_agent/secure_io.py`
 
-**Purpose** — No module docstring.
+**Purpose** — Product-facing encrypted file adapter delegating to the base `FileStore` (single cipher/atomic implementation).
 
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent` |
-| Size | 264 lines |
+| Size | 147 lines |
 | Tag | — |
 | `__all__` | append_jsonl, is_encrypted, read_bytes, read_json, read_jsonl, read_text, write_bytes, write_json, write_text |
 | Source | [secure_io.py](../../core/encre_agent/secure_io.py) |
@@ -27,13 +27,12 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_decrypt_or_none`
+Do not import these across components: `_key`
 
 ## Module-level functions
 
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `_decrypt_or_none` | `def _decrypt_or_none(raw: str) -> str \| None` | Return the decrypted text, or ``None`` when *raw* is not ciphertext. | INTERNAL |
 | `is_encrypted` | `def is_encrypted(raw: str) -> bool` | Return True when *raw* decrypts with the active master key. | EXPOSED |
 | `read_text` | `def read_text(path: Any, *, encoding: str='utf-8', default: str='') -> str` | Read *path*, decrypting when it holds ciphertext. | EXPOSED |
 | `write_text` | `def write_text(path: Any, content: str, *, encoding: str='utf-8') -> None` | Encrypt *content* and write it to *path* atomically. | EXPOSED |

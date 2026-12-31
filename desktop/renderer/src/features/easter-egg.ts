@@ -44,8 +44,8 @@
  * settles on the surface instead of bouncing back). Velocity-Verlet integration
  * and exact inverse-square gravity from every natural body keep combined-field
  * trajectories smooth. Minimal monospace HUD telemetry reports the nearest
- * body, AU position, live velocity and zoom; the glass controls borrow the
- * app's glass-blur tokens and the active theme accent colour while pinning
+ * body, AU position, live velocity and zoom; the pane controls borrow the
+ * app's Fluent blur tokens and the active theme accent colour while pinning
  * their surfaces to a dark palette independent of the host theme.
  *
  * Hidden extras: Apollo 11 on the Moon, Halley's comet tail, Voyager 1 and its
@@ -431,10 +431,9 @@ const STYLE_CSS = `
   --ee-accent: #c59a6b;
   --ee-accent-2: #e2c4a4;
   /* The easter egg is always a dark starfield instrument, independent of the
-     host app's light/dark appearance: pin the liquid-glass tint dark so a
+     host app's light/dark appearance: pin the dark pane tint so a
      light app theme cannot wash the floating surfaces out into pale grey. */
-  --glass-tint: rgba(20, 24, 34, .58);
-  --ee-glass-surface: color-mix(in srgb, rgba(20, 24, 34, .58) 42%, rgba(4, 7, 15, .56));
+  --ee-pane-surface: color-mix(in srgb, rgba(20, 24, 34, .58) 42%, rgba(4, 7, 15, .56));
   --ee-hold: 0;
 }
 .ee-root *,
@@ -520,10 +519,10 @@ const STYLE_CSS = `
   touch-action: none;
   outline: none;
   border: 0;
-  background: var(--ee-glass-surface);
+  background: var(--ee-pane-surface);
   color: #f7f9ff;
-  -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(var(--glass-saturate, 180%));
-  backdrop-filter: blur(var(--glass-blur, 28px)) saturate(var(--glass-saturate, 180%));
+  -webkit-backdrop-filter: blur(var(--fluent-blur-flyout, 28px)) saturate(var(--fluent-saturate, 180%));
+  backdrop-filter: blur(var(--fluent-blur-flyout, 28px)) saturate(var(--fluent-saturate, 180%));
   box-shadow:
     0 20px 54px -20px rgba(0, 0, 0, .85),
     0 0 46px -16px color-mix(in srgb, var(--ee-accent) 64%, transparent);
@@ -825,7 +824,7 @@ const STYLE_CSS = `
 .ee-axis-x { --axis-color: var(--ee-accent); }
 .ee-axis-y { --axis-color: var(--ee-accent-2); }
 .ee-axis-z { --axis-color: color-mix(in srgb, var(--ee-accent) 48%, #f4f7ff); }
-/* Navigation: a glass bar with two hit targets — the bearing arrow itself is
+/* Navigation: a floating pane bar with two hit targets — the bearing arrow itself is
    the autopilot toggle, while the target readout opens the body picker. No
    separate AUTO label. */
 .ee-nav {
@@ -851,9 +850,9 @@ const STYLE_CSS = `
   padding-block: 5px;
   padding-inline: 5px 11px;
   border-radius: 24px;
-  background: var(--ee-glass-surface);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(var(--glass-saturate, 180%));
-  backdrop-filter: blur(var(--glass-blur, 28px)) saturate(var(--glass-saturate, 180%));
+  background: var(--ee-pane-surface);
+  -webkit-backdrop-filter: blur(var(--fluent-blur-flyout, 28px)) saturate(var(--fluent-saturate, 180%));
+  backdrop-filter: blur(var(--fluent-blur-flyout, 28px)) saturate(var(--fluent-saturate, 180%));
   box-shadow: 0 18px 44px -26px rgba(0, 0, 0, .86);
 }
 .ee-nav-go,
@@ -1026,9 +1025,9 @@ const STYLE_CSS = `
   padding-block: 13px;
   padding-inline: 14px 16px;
   border-radius: 20px;
-  background: var(--ee-glass-surface);
-  -webkit-backdrop-filter: blur(var(--glass-blur, 28px)) saturate(var(--glass-saturate, 180%));
-  backdrop-filter: blur(var(--glass-blur, 28px)) saturate(var(--glass-saturate, 180%));
+  background: var(--ee-pane-surface);
+  -webkit-backdrop-filter: blur(var(--fluent-blur-flyout, 28px)) saturate(var(--fluent-saturate, 180%));
+  backdrop-filter: blur(var(--fluent-blur-flyout, 28px)) saturate(var(--fluent-saturate, 180%));
   box-shadow: 0 24px 60px -32px rgba(0, 0, 0, .86);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1625,7 +1624,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
   const bodies: Body[] = [
     {
       id: "sun",
-      name: "SUN",      kind: "star",      cls: "G2V",
+      name: "SUN",
+      kind: "star",
+      cls: "G2V",
       radiusDisp: "696340 km",
       mass: "1.989e30 kg",
       orbitDisp: "GALACTIC · 230 Myr",
@@ -1636,7 +1637,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 0,
       peri: 0,
       color: "#ffcf6e",
-      light: "#fff8e6",      discovered: false,
+      light: "#fff8e6",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1644,7 +1646,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "mercury",
-      name: "MERCURY",      kind: "planet",      cls: "TERRESTRIAL",
+      name: "MERCURY",
+      kind: "planet",
+      cls: "TERRESTRIAL",
       radiusDisp: "2439.7 km",
       mass: "3.301e23 kg",
       orbitDisp: "0.387 AU · 87.97 d",
@@ -1655,7 +1659,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 252.25084,
       peri: 77.45645,
       color: "#a49c92",
-      light: "#d6cec2",      discovered: false,
+      light: "#d6cec2",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1663,7 +1668,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "venus",
-      name: "VENUS",      kind: "planet",      cls: "TERRESTRIAL",
+      name: "VENUS",
+      kind: "planet",
+      cls: "TERRESTRIAL",
       radiusDisp: "6051.8 km",
       mass: "4.867e24 kg",
       orbitDisp: "0.723 AU · 224.7 d",
@@ -1674,7 +1681,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 181.97973,
       peri: 131.53298,
       color: "#d9b47a",
-      light: "#f6e6bb",      discovered: false,
+      light: "#f6e6bb",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1682,7 +1690,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "earth",
-      name: "EARTH",      kind: "planet",      cls: "TERRESTRIAL",
+      name: "EARTH",
+      kind: "planet",
+      cls: "TERRESTRIAL",
       radiusDisp: "6371 km",
       mass: "5.972e24 kg",
       orbitDisp: "1.000 AU · 365.26 d",
@@ -1693,7 +1703,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 100.46435,
       peri: 102.94719,
       color: "#2f78d0",
-      light: "#7fc4ff",      discovered: false,
+      light: "#7fc4ff",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1701,7 +1712,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "moon",
-      name: "MOON",      kind: "moon",      cls: "NATURAL SATELLITE",
+      name: "MOON",
+      kind: "moon",
+      cls: "NATURAL SATELLITE",
       radiusDisp: "1737 km",
       mass: "7.342e22 kg",
       orbitDisp: "0.003 AU · 27.32 d",
@@ -1714,7 +1727,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       parent: "earth",
       moonOrbitPx: 7.5,
       color: "#b9bdc6",
-      light: "#eef1f6",      discovered: false,
+      light: "#eef1f6",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1722,7 +1736,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "mars",
-      name: "MARS",      kind: "planet",      cls: "TERRESTRIAL",
+      name: "MARS",
+      kind: "planet",
+      cls: "TERRESTRIAL",
       radiusDisp: "3389.5 km",
       mass: "6.417e23 kg",
       orbitDisp: "1.524 AU · 686.98 d",
@@ -1733,7 +1749,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 355.45332,
       peri: 336.04084,
       color: "#a54a2d",
-      light: "#e08a62",      discovered: false,
+      light: "#e08a62",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1741,7 +1758,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "ceres",
-      name: "CERES",      kind: "dwarf",      cls: "DWARF PLANET",
+      name: "CERES",
+      kind: "dwarf",
+      cls: "DWARF PLANET",
       radiusDisp: "473 km",
       mass: "9.39e20 kg",
       orbitDisp: "2.77 AU · 4.60 y",
@@ -1752,7 +1771,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 95.99,
       peri: 153.88,
       color: "#8d8073",
-      light: "#c6b7a6",      discovered: false,
+      light: "#c6b7a6",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1760,7 +1780,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "jupiter",
-      name: "JUPITER",      kind: "planet",      cls: "GAS GIANT",
+      name: "JUPITER",
+      kind: "planet",
+      cls: "GAS GIANT",
       radiusDisp: "69911 km",
       mass: "1.898e27 kg",
       orbitDisp: "5.20 AU · 11.86 y",
@@ -1771,7 +1793,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 34.40438,
       peri: 14.75385,
       color: "#c49a70",
-      light: "#ecd9bd",      discovered: false,
+      light: "#ecd9bd",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1779,7 +1802,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "saturn",
-      name: "SATURN",      kind: "planet",      cls: "GAS GIANT",
+      name: "SATURN",
+      kind: "planet",
+      cls: "GAS GIANT",
       radiusDisp: "58232 km",
       mass: "5.683e26 kg",
       orbitDisp: "9.54 AU · 29.46 y",
@@ -1790,7 +1815,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 49.94432,
       peri: 92.43194,
       color: "#c9ab7a",
-      light: "#f1e0b8",      discovered: false,
+      light: "#f1e0b8",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1798,7 +1824,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "uranus",
-      name: "URANUS",      kind: "planet",      cls: "ICE GIANT",
+      name: "URANUS",
+      kind: "planet",
+      cls: "ICE GIANT",
       radiusDisp: "25362 km",
       mass: "8.681e25 kg",
       orbitDisp: "19.19 AU · 84.01 y",
@@ -1809,7 +1837,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 313.23218,
       peri: 170.96424,
       color: "#7fc4cf",
-      light: "#cbf3f6",      discovered: false,
+      light: "#cbf3f6",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1817,7 +1846,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "neptune",
-      name: "NEPTUNE",      kind: "planet",      cls: "ICE GIANT",
+      name: "NEPTUNE",
+      kind: "planet",
+      cls: "ICE GIANT",
       radiusDisp: "24622 km",
       mass: "1.024e26 kg",
       orbitDisp: "30.07 AU · 164.8 y",
@@ -1828,7 +1859,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 304.88003,
       peri: 44.97135,
       color: "#3f6fd6",
-      light: "#8ab6ff",      discovered: false,
+      light: "#8ab6ff",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1836,7 +1868,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "pluto",
-      name: "PLUTO",      kind: "dwarf",      cls: "DWARF PLANET",
+      name: "PLUTO",
+      kind: "dwarf",
+      cls: "DWARF PLANET",
       radiusDisp: "1188.3 km",
       mass: "1.303e22 kg",
       orbitDisp: "39.48 AU · 248 y",
@@ -1847,7 +1881,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 238.92881,
       peri: 224.06676,
       color: "#b08a6a",
-      light: "#e3c4a6",      discovered: false,
+      light: "#e3c4a6",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1855,7 +1890,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "halley",
-      name: "1P/HALLEY",      kind: "comet",      cls: "PERIODIC COMET",
+      name: "1P/HALLEY",
+      kind: "comet",
+      cls: "PERIODIC COMET",
       radiusDisp: "11 km",
       mass: "2.2e14 kg",
       orbitDisp: "17.83 AU · 75.3 y",
@@ -1869,7 +1906,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       L0: 236.15,
       peri: 169.75,
       color: "#bfe9ff",
-      light: "#f2fbff",      discovered: false,
+      light: "#f2fbff",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1877,7 +1915,9 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     },
     {
       id: "voyager1",
-      name: "VOYAGER 1",      kind: "probe",      cls: "INTERSTELLAR PROBE",
+      name: "VOYAGER 1",
+      kind: "probe",
+      cls: "INTERSTELLAR PROBE",
       radiusDisp: "3.7 m",
       mass: "722 kg",
       orbitDisp: "167 AU · escaping",
@@ -1893,7 +1933,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       escapeRate: 3.57,
       escapeAngleDeg: 205,
       color: "#ffd98a",
-      light: "#fff3cf",      discovered: false,
+      light: "#fff3cf",
+      discovered: false,
       lastBump: -10000,
       wx: 0,
       wy: 0,
@@ -1907,7 +1948,8 @@ export function mountEasterEgg(container: HTMLElement): () => void {
     id: string; name: string; kind: BodyKind; cls: string;
     radiusDisp: string; mass: string; orbitDisp: string; radius: number; color: string; light: string;
     periodDays: number; L0: number;
-    aAU?: number; e?: number; peri?: number; parent?: string; moonOrbitPx?: number;  }): Body => ({
+    aAU?: number; e?: number; peri?: number; parent?: string; moonOrbitPx?: number;
+  }): Body => ({
     aAU: 0, e: 0, peri: 0,
     discovered: false, lastBump: -10000, wx: 0, wy: 0, rAU: 0,
     ...b,
@@ -1917,102 +1959,122 @@ export function mountEasterEgg(container: HTMLElement): () => void {
       id: "phobos", name: "PHOBOS", kind: "moon",
       cls: "MARTIAN MOON", radiusDisp: "11.3 km", mass: "1.066e16 kg", orbitDisp: "9,376 km · 7.66 h",
       radius: 0.5, color: "#7d6a5f", light: "#c4ada0", parent: "mars", moonOrbitPx: 4.2,
-      periodDays: 0.31891, L0: 40,      },
+      periodDays: 0.31891, L0: 40,
+      },
     {
       id: "deimos", name: "DEIMOS", kind: "moon",
       cls: "MARTIAN MOON", radiusDisp: "6.2 km", mass: "1.476e15 kg", orbitDisp: "23,463 km · 1.26 d",
       radius: 0.44, color: "#8a7767", light: "#cbb6a4", parent: "mars", moonOrbitPx: 5.4,
-      periodDays: 1.263, L0: 210,      },
+      periodDays: 1.263, L0: 210,
+      },
     {
       id: "vesta", name: "VESTA", kind: "dwarf",
       cls: "MAIN-BELT ASTEROID", radiusDisp: "262.7 km", mass: "2.59e20 kg", orbitDisp: "2.36 AU · 3.63 y",
       radius: 0.8, aAU: 2.3615, e: 0.0887, periodDays: 1325.75, L0: 307, peri: 150.8,
-      color: "#8f877b", light: "#cfc5b4",      },
+      color: "#8f877b", light: "#cfc5b4",
+      },
     {
       id: "pallas", name: "PALLAS", kind: "dwarf",
       cls: "MAIN-BELT ASTEROID", radiusDisp: "256 km", mass: "2.04e20 kg", orbitDisp: "2.77 AU · 4.62 y",
       radius: 0.72, aAU: 2.773, e: 0.231, periodDays: 1687, L0: 280, peri: 310.9,
-      color: "#777d80", light: "#c2cbd0",      },
+      color: "#777d80", light: "#c2cbd0",
+      },
     {
       id: "hygiea", name: "HYGIEA", kind: "dwarf",
       cls: "MAIN-BELT ASTEROID", radiusDisp: "216.5 km", mass: "8.67e19 kg", orbitDisp: "3.14 AU · 5.56 y",
       radius: 0.68, aAU: 3.14, e: 0.112, periodDays: 2038, L0: 285, peri: 312.3,
-      color: "#5f5f66", light: "#a9abb5",      },
+      color: "#5f5f66", light: "#a9abb5",
+      },
     {
       id: "io", name: "IO", kind: "moon",
       cls: "GALILEAN MOON", radiusDisp: "1821.6 km", mass: "8.932e22 kg", orbitDisp: "421,700 km · 1.77 d",
       radius: 1.15, color: "#d6b65a", light: "#fff0a8", parent: "jupiter", moonOrbitPx: 11.8,
-      periodDays: 1.769, L0: 120,      },
+      periodDays: 1.769, L0: 120,
+      },
     {
       id: "europa", name: "EUROPA", kind: "moon",
       cls: "GALILEAN MOON", radiusDisp: "1560.8 km", mass: "4.800e22 kg", orbitDisp: "671,034 km · 3.55 d",
       radius: 1.05, color: "#cfdbe2", light: "#f2fbff", parent: "jupiter", moonOrbitPx: 15.0,
-      periodDays: 3.551, L0: 250,      },
+      periodDays: 3.551, L0: 250,
+      },
     {
       id: "ganymede", name: "GANYMEDE", kind: "moon",
       cls: "GALILEAN MOON", radiusDisp: "2634.1 km", mass: "1.482e23 kg", orbitDisp: "1,070,412 km · 7.15 d",
       radius: 1.45, color: "#9a8b7d", light: "#d6c8b8", parent: "jupiter", moonOrbitPx: 19.0,
-      periodDays: 7.155, L0: 30,      },
+      periodDays: 7.155, L0: 30,
+      },
     {
       id: "callisto", name: "CALLISTO", kind: "moon",
       cls: "GALILEAN MOON", radiusDisp: "2410.3 km", mass: "1.076e23 kg", orbitDisp: "1,882,700 km · 16.69 d",
       radius: 1.35, color: "#6f6259", light: "#b8a898", parent: "jupiter", moonOrbitPx: 24.2,
-      periodDays: 16.689, L0: 170,      },
+      periodDays: 16.689, L0: 170,
+      },
     {
       id: "enceladus", name: "ENCELADUS", kind: "moon",
       cls: "SATURNIAN MOON", radiusDisp: "252.1 km", mass: "1.080e20 kg", orbitDisp: "237,948 km · 1.37 d",
       radius: 0.7, color: "#e6edf2", light: "#ffffff", parent: "saturn", moonOrbitPx: 9.6,
-      periodDays: 1.370, L0: 85,      },
+      periodDays: 1.370, L0: 85,
+      },
     {
       id: "titan", name: "TITAN", kind: "moon",
       cls: "SATURNIAN MOON", radiusDisp: "2574.7 km", mass: "1.345e23 kg", orbitDisp: "1,221,870 km · 15.95 d",
       radius: 1.35, color: "#d39a55", light: "#ffd9a0", parent: "saturn", moonOrbitPx: 15.2,
-      periodDays: 15.945, L0: 300,      },
+      periodDays: 15.945, L0: 300,
+      },
     {
       id: "miranda", name: "MIRANDA", kind: "moon",
       cls: "URANIAN MOON", radiusDisp: "235.8 km", mass: "6.59e19 kg", orbitDisp: "129,390 km · 1.41 d",
       radius: 0.58, color: "#9aa0a8", light: "#d4dbe4", parent: "uranus", moonOrbitPx: 7.0,
-      periodDays: 1.413, L0: 20,      },
+      periodDays: 1.413, L0: 20,
+      },
     {
       id: "ariel", name: "ARIEL", kind: "moon",
       cls: "URANIAN MOON", radiusDisp: "578.9 km", mass: "1.353e21 kg", orbitDisp: "191,020 km · 2.52 d",
       radius: 0.8, color: "#aab0b8", light: "#e0e6ee", parent: "uranus", moonOrbitPx: 8.8,
-      periodDays: 2.520, L0: 140,      },
+      periodDays: 2.520, L0: 140,
+      },
     {
       id: "titania", name: "TITANIA", kind: "moon",
       cls: "URANIAN MOON", radiusDisp: "788.4 km", mass: "3.527e21 kg", orbitDisp: "435,910 km · 8.71 d",
       radius: 1.0, color: "#938a83", light: "#cbc2ba", parent: "uranus", moonOrbitPx: 11.2,
-      periodDays: 8.706, L0: 270,      },
+      periodDays: 8.706, L0: 270,
+      },
     {
       id: "oberon", name: "OBERON", kind: "moon",
       cls: "URANIAN MOON", radiusDisp: "761.4 km", mass: "3.014e21 kg", orbitDisp: "583,520 km · 13.46 d",
       radius: 0.95, color: "#7d746e", light: "#b9afa7", parent: "uranus", moonOrbitPx: 13.4,
-      periodDays: 13.463, L0: 70,      },
+      periodDays: 13.463, L0: 70,
+      },
     {
       id: "triton", name: "TRITON", kind: "moon",
       cls: "NEPTUNIAN MOON", radiusDisp: "1353.4 km", mass: "2.139e22 kg", orbitDisp: "354,759 km · 5.88 d ↺",
       radius: 1.2, color: "#b6a9ac", light: "#eadde0", parent: "neptune", moonOrbitPx: 9.8,
-      periodDays: -5.877, L0: 190,      },
+      periodDays: -5.877, L0: 190,
+      },
     {
       id: "charon", name: "CHARON", kind: "moon",
       cls: "PLUTONIAN MOON", radiusDisp: "606 km", mass: "1.586e21 kg", orbitDisp: "19,591 km · 6.39 d",
       radius: 0.72, color: "#9c9a98", light: "#d4d2cf", parent: "pluto", moonOrbitPx: 4.4,
-      periodDays: 6.387, L0: 100,      },
+      periodDays: 6.387, L0: 100,
+      },
     {
       id: "haumea", name: "HAUMEA", kind: "dwarf",
       cls: "KUIPER-BELT DWARF", radiusDisp: "~780 km", mass: "4.006e21 kg", orbitDisp: "43.1 AU · 284 y",
       radius: 1.05, aAU: 43.13, e: 0.191, periodDays: 103660, L0: 248, peri: 239.0,
-      color: "#b9c4cf", light: "#e2ecf5",      },
+      color: "#b9c4cf", light: "#e2ecf5",
+      },
     {
       id: "makemake", name: "MAKEMAKE", kind: "dwarf",
       cls: "KUIPER-BELT DWARF", radiusDisp: "~715 km", mass: "3.1e21 kg", orbitDisp: "45.4 AU · 306 y",
       radius: 1.05, aAU: 45.43, e: 0.159, periodDays: 112900, L0: 79, peri: 295.0,
-      color: "#a97a63", light: "#e2b69b",      },
+      color: "#a97a63", light: "#e2b69b",
+      },
     {
       id: "eris", name: "ERIS", kind: "dwarf",
       cls: "SCATTERED-DISC DWARF", radiusDisp: "1163 km", mass: "1.646e22 kg", orbitDisp: "67.8 AU · 558 y",
       radius: 1.35, aAU: 67.78, e: 0.4407, periodDays: 203830, L0: 358.0, peri: 187.4,
-      color: "#b7c0ca", light: "#e4edf5",      },
+      color: "#b7c0ca", light: "#e4edf5",
+      },
   ].map((d) => minor(d as Parameters<typeof minor>[0])));
   // Localize body names, classifications, taglines, discovery titles and orbit
   // summaries from the complete per-locale table before HUD, toast and canvas

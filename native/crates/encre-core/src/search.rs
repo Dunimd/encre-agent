@@ -87,7 +87,7 @@ pub fn search_codebase(query: &str, path: &str) -> Vec<SearchResult> {
         let entry = match entry {
             Ok(e) => e,
             Err(err) => {
-                eprintln!("[encre] search_codebase: walk error: {err}");
+                crate::log_warn!("search_codebase: walk error: {err}");
                 continue;
             }
         };
@@ -104,7 +104,7 @@ pub fn search_codebase(query: &str, path: &str) -> Vec<SearchResult> {
         let content = match std::fs::read(entry.path()) {
             Ok(c) => c,
             Err(err) => {
-                eprintln!("[encre] search_codebase: read error {}: {err}", entry.path().display());
+                crate::log_warn!("search_codebase: read error {}: {err}", entry.path().display());
                 continue;
             }
         };
@@ -173,7 +173,7 @@ pub fn grep(
     let re = match re_builder.build() {
         Ok(r) => r,
         Err(err) => {
-            eprintln!("[encre] grep: invalid regex: {err}");
+            crate::log_warn!("grep: invalid regex: {err}");
             return results;
         }
     };
@@ -201,7 +201,7 @@ pub fn grep(
         let entry = match entry {
             Ok(e) => e,
             Err(err) => {
-                eprintln!("[encre] grep: walk error: {err}");
+                crate::log_warn!("grep: walk error: {err}");
                 continue;
             }
         };
@@ -224,7 +224,7 @@ pub fn grep(
         let content = match std::fs::read(entry.path()) {
             Ok(c) => c,
             Err(err) => {
-                eprintln!("[encre] grep: read error {}: {err}", entry.path().display());
+                crate::log_warn!("grep: read error {}: {err}", entry.path().display());
                 continue;
             }
         };
@@ -323,7 +323,7 @@ pub fn glob(pattern: &str, path: &str) -> Vec<String> {
         let entry = match entry {
             Ok(e) => e,
             Err(err) => {
-                eprintln!("[encre] glob: walk error: {err}");
+                crate::log_warn!("glob: walk error: {err}");
                 continue;
             }
         };

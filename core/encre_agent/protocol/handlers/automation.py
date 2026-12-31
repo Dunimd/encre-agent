@@ -23,11 +23,11 @@
 
 from __future__ import annotations
 
-"""Automation domain handlers: scheduled-job CRUD, execution history, broadcasts.
+__doc__ = """Automation domain handlers: scheduled-job CRUD, execution history, broadcasts.
 
 Owned client-message domain: every ``ClientAutomation*`` message type that the
 desktop automation panel emits. :class:`AutomationHandlers` is composed into
-:class:`encre.transport.ws.EncreWSHandler` by mixin inheritance and its methods
+:class:`encre_agent.transport.ws.EncreWSHandler` by mixin inheritance and its methods
 are the values of the automation entries in that handler's ``_DISPATCH`` table,
 so a ``ClientAutomationCreateJob`` frame always lands here and nowhere else.
 
@@ -51,7 +51,7 @@ desktop window left open should see the automation panel move.
 
 Routing into the rest of Encre: the CRUD handlers go straight to the scheduler
 (they never open a session, they only call ``self._get_or_create_session()``
-plus :meth:`encre.server.session_manager.SessionManager.touch` so the
+plus :meth:`encre_agent.server.session_manager.SessionManager.touch` so the
 connection's session entry stays warm against idle cleanup). The agent-side
 model is not resolved from the active session's config but from
 ``self._default_config.models`` and snapshotted per job, so a job keeps running
@@ -63,11 +63,10 @@ Public API:
 """
 
 import json
-import logging
-from encre.capabilities.fs import remove_tree
 from typing import Any
 
 from encre import ModelConfig
+from encre.logging_config import get_logger
 from encre_agent.server.protocol import (
     ClientAutomationCancelJob,
     ClientAutomationCreateJob,
@@ -80,15 +79,15 @@ from encre_agent.server.protocol import (
     ClientAutomationUpdateJob,
 )
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 
 class AutomationHandlers:
     """Scheduled-job CRUD, execution-history serialisation and broadcast mixin.
 
-    Mixed into :class:`encre.transport.ws.EncreWSHandler`; the class declares no
+    Mixed into :class:`encre_agent.transport.ws.EncreWSHandler`; the class declares no
     state of its own and relies entirely on the collaborators installed by
-    :class:`~encre.protocol.handlers.base.HandlerBase` and
+    :class:`~encre_agent.protocol.handlers.base.HandlerBase` and
     :class:`encre_agent.server.app.EncreServer`:
 
     - ``_scheduler`` — the automation scheduler holding job definitions, the
@@ -122,7 +121,7 @@ class AutomationHandlers:
 
     Args:
         None. Inherits ``__init__`` from
-        :class:`~encre.protocol.handlers.base.HandlerBase` through the composed
+        :class:`~encre_agent.protocol.handlers.base.HandlerBase` through the composed
         handler.
     """
 
@@ -270,7 +269,7 @@ class AutomationHandlers:
             for i, mc in enumerate(models):
                 if getattr(mc, "enabled", True):
                     logger.info(
-                        "[automation] requested model_index=%d disabled/unavailable, falling back to enabled model index=%d",
+                        "requested model_index=%d disabled/unavailable, falling back to enabled model index=%d",
                         model_index,
                         i,
                     )
@@ -321,71 +320,6 @@ class AutomationHandlers:
             model_index=effective_index,
             push_gateways=list(push_gateways or []),
         )
-
-    def _load_sub_agent_messages(self, session_id: str) -> list[dict[str, Any]] | None:
-        """Re-read the conversation produced by one automation sub-agent run.
-
-        Each automation firing executes as a sub-agent whose turns are persisted
-        by the loop under ``<data_dir>/sub_agents/<session_id>/`` as one file per
-        turn — the same on-disk layout a regular session uses, just in a
-        different root. There is deliberately no live
-        :class:`~encre.server.session_manager.SessionInfo` for these, so the only
-        way to show the automation's output in the UI is to reconstruct the
-        message list from those files with
-        :func:`encre.session.EncreSession.load_from_dir`.
-
-        Args:
-            session_id: The sub-agent session id recorded on the execution or
-                job, or an empty string when the run never got one.
-
-        Returns:
-            The flat list of message dicts for that run, ``dict`` copies so
-            callers can serialize them without touching the loader's objects, or
-            ``None`` when there is nothing to load.
-
-        Note:
-            ``None`` is returned rather than raising for every failure mode —
-            unknown id, missing directory, unreadable files — because this is
-            called while serialising a list that is also used in a broadcast,
-            and one corrupt sub-agent directory must not take down the whole
-            history payload. Callers treat ``None`` as "no messages to show".
-        """
-        if not session_id:
-            return None
-        # The history builder runs on every broadcast and loads one transcript
-        # per past run. A finished sub-agent directory never changes again, so
-        # memoise the parsed list keyed by the directory mtime: repeated
-        # broadcasts then cost one stat instead of re-reading every turn file.
-        cache = getattr(self, "_automation_messages_cache", None)
-        if cache is None:
-            cache = {}
-            self._automation_messages_cache = cache
-        try:
-            from encre import EncreConfig
-            from encre import get_data_dir
-            from encre import EncreSession
-
-            sess_dir = get_data_dir() / "sub_agents" / session_id
-            if not sess_dir.is_dir():
-                return None
-            try:
-                stamp = sess_dir.stat().st_mtime_ns
-            except OSError:
-                stamp = 0
-            hit = cache.get(session_id)
-            if hit is not None and hit[0] == stamp:
-                return hit[1]
-            cfg = EncreConfig()
-            session = EncreSession.load_from_dir(str(sess_dir), config=cfg)
-            messages = [dict(m) for m in session.messages]
-            cache[session_id] = (stamp, messages)
-            if len(cache) > 256:
-                for stale_key in list(cache)[:-256]:
-                    cache.pop(stale_key, None)
-            return messages
-        except Exception:
-            logger.warning("[automation] failed to load sub-agent session %s", session_id, exc_info=True)
-            return None
 
     def _build_automation_history(self) -> list[dict[str, Any]]:
         """Serialise the global execution history for the UI.
@@ -441,9 +375,9 @@ class AutomationHandlers:
                 # Messages are loaded from persisted JSON, so they are already
                 # serializable; re-running json.dumps on the whole transcript
                 # for every history row was pure broadcast overhead.
-                messages = self._load_sub_agent_messages(execution.session_id)
-                if messages:
-                    entry["messages"] = messages
+                loaded = self._load_sub_agent_transcript(execution.session_id)
+                if loaded and loaded[1]:
+                    entry["messages"] = [dict(m) for m in loaded[1]]
             history.append(entry)
         history.sort(key=lambda entry: entry["time"] or 0, reverse=True)
         return history
@@ -489,12 +423,14 @@ class AutomationHandlers:
         if job and job.last_result:
             messages: list[dict[str, Any]] | None = None
             if getattr(job, "session_id", None):
-                messages = self._load_sub_agent_messages(job.session_id)
+                loaded = self._load_sub_agent_transcript(job.session_id)
+                if loaded and loaded[1]:
+                    messages = [dict(m) for m in loaded[1]]
                 if messages:
                     try:
                         json.dumps(messages, ensure_ascii=False)
                     except (TypeError, ValueError) as e:
-                        logger.warning("[automation] result messages not serializable for session %s: %s", job.session_id, e)
+                        logger.warning("result messages not serializable for session %s: %s", job.session_id, e)
                         messages = None
             execution_failed = job.last_result.startswith("Error:")
             result_data = {
@@ -534,12 +470,12 @@ class AutomationHandlers:
             try:
                 router = self._adapter_manager.delivery
                 self._spawn_background(router.deliver(push_text, list(job.push_gateways)))
-                logger.debug("[automation] routed push to %s via DeliveryRouter", job.push_gateways)
+                logger.debug("routed push to %s via DeliveryRouter", job.push_gateways)
             except Exception as exc:
-                logger.warning("[automation] DeliveryRouter push failed: %s", exc)
+                logger.warning("DeliveryRouter push failed: %s", exc)
 
         logger.debug(
-            "[broadcast_automation_update] job=%s state=%s connections=%s history_len=%s",
+            "job=%s state=%s connections=%s history_len=%s",
             getattr(job, "id", None) if job else None,
             getattr(job, "state", None) if job else None,
             len(self._connections),
@@ -615,8 +551,7 @@ class AutomationHandlers:
             None. Sends ``automation_jobs_list`` with the current flattened job
             list.
         """
-        info = self._get_or_create_session()
-        self._manager.touch(info.session_id)
+        self._touch_active_session()
         await self._send(ws, "automation_jobs_list", jobs=self._build_automation_jobs())
 
     async def _h_automation_create_job(self, ws: Any, msg: ClientAutomationCreateJob) -> None:
@@ -650,8 +585,7 @@ class AutomationHandlers:
             ``list()`` so the scheduler holds its own copy of a mutable client
             field.
         """
-        info = self._get_or_create_session()
-        self._manager.touch(info.session_id)
+        self._touch_active_session()
         if self._scheduler is None:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
             return
@@ -668,7 +602,7 @@ class AutomationHandlers:
             )
             await self._send(ws, "automation_job_created", job_id=job_id, name=msg.name)
         except Exception as e:
-            await self._send(ws, "error", message=f"Failed to create job: {e}", code="create_job_error")
+            await self._send_internal_error(ws, e, operation="create_job", code="create_job_error")
 
     async def _h_automation_cancel_job(self, ws: Any, msg: ClientAutomationCancelJob) -> None:
         """Cancel a job so it no longer fires on its schedule.
@@ -686,8 +620,7 @@ class AutomationHandlers:
             place, so the scheduler still owns it and the execution history keeps
             referencing its id.
         """
-        info = self._get_or_create_session()
-        self._manager.touch(info.session_id)
+        self._touch_active_session()
         if self._scheduler is None:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
             return
@@ -717,8 +650,7 @@ class AutomationHandlers:
             The scheduler reports ``None`` for an unknown id, so ``None`` serves
             as the not-found sentinel instead of raising.
         """
-        info = self._get_or_create_session()
-        self._manager.touch(info.session_id)
+        self._touch_active_session()
         if self._scheduler is None:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
             return
@@ -753,8 +685,7 @@ class AutomationHandlers:
             ``agent_config=None`` and the scheduler falls back to the active
             model at fire time.
         """
-        info = self._get_or_create_session()
-        self._manager.touch(info.session_id)
+        self._touch_active_session()
         if self._scheduler is None:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
             return
@@ -793,8 +724,7 @@ class AutomationHandlers:
             retained history is broadcast immediately so all windows drop the job
             from the list at the same moment.
         """
-        info = self._get_or_create_session()
-        self._manager.touch(info.session_id)
+        self._touch_active_session()
         if self._scheduler is None:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
             return
@@ -826,8 +756,7 @@ class AutomationHandlers:
             ``<data_dir>/sub_agents/<sid>/`` as well. Both stores are then
             broadcast so the panel refreshes in one frame.
         """
-        info = self._get_or_create_session()
-        self._manager.touch(info.session_id)
+        self._touch_active_session()
         if self._scheduler is None:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
             return
@@ -836,11 +765,12 @@ class AutomationHandlers:
             # The execution record alone is not sufficient: the sub-agent's turn
             # files would survive on disk and be re-read into the next history
             # snapshot, resurrecting a deleted entry.
-            from encre import get_data_dir as _get_data_dir
+            from encre.kernel.services import get_store
+            from encre.storage.keys import storage_key
 
-            sub_agent_dir = _get_data_dir() / "sub_agents" / sid
-            if sub_agent_dir.is_dir():
-                remove_tree(str(sub_agent_dir))
+            sub_agent_key = storage_key("sub_agents", sid)
+            if get_store().is_dir(sub_agent_key):
+                get_store().delete_tree(sub_agent_key)
             self.broadcast_automation_update()
             await self._send(ws, "automation_execution_deleted", entry_id=msg.entry_id)
         else:
@@ -865,8 +795,7 @@ class AutomationHandlers:
             manual rename is the only per-entry label override and it is stored
             on the execution rather than on the job.
         """
-        info = self._get_or_create_session()
-        self._manager.touch(info.session_id)
+        self._touch_active_session()
         if self._scheduler is None:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
             return
@@ -898,8 +827,7 @@ class AutomationHandlers:
             a legitimate empty state, not a failure, and the panel is written to
             render either shape.
         """
-        info = self._get_or_create_session()
-        self._manager.touch(info.session_id)
+        self._touch_active_session()
         if self._scheduler is None:
             await self._send(ws, "automation_job_history", history=[])
             return

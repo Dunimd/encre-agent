@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.triggers` |
-| Size | 152 lines |
+| Size | 153 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [model.py](../../../harness/encre/triggers/model.py) |

@@ -62,6 +62,7 @@ def build_user_content_blocks(
     max_images: int = _MAX_IMAGES_PER_MESSAGE,
     text_formatter: Any = None,
     allowed_media: frozenset[str] | None = None,
+    notes: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Build a multimodal user content array from a prompt and attachments.
 
@@ -84,11 +85,23 @@ def build_user_content_blocks(
         allowed_media: Media kinds the active backend accepts
             (:func:`declared_multimodal_kinds`).  ``None`` accepts every
             kind, which is the historical behaviour.
+        notes: Optional sink for attachment-derived text notes (unreadable /
+            omitted / unsupported images and media, plus the rendered
+            non-image attachment body).  When provided, those notes are
+            appended there instead of to the returned blocks, so the caller
+            can inject them as machine context rather than user content.
 
     Returns:
         A content array starting with the prompt text, followed by image
-        blocks and one text block for the remaining attachments.
+        blocks and one text block for the remaining attachments (or the
+        notes sink when supplied).
     """
+    def _add_note(text: str) -> None:
+        if notes is not None:
+            notes.append(text)
+        else:
+            blocks.append({"type": "text", "text": text})
+
     blocks: list[dict[str, Any]] = []
     if prompt:
         # Strict providers reject an empty text part, so an attachment-only
@@ -127,35 +140,22 @@ def build_user_content_blocks(
                 blocks.append(block)
                 image_count += 1
                 continue
-            blocks.append(
-                {
-                    "type": "text",
-                    "text": describe_image_attachment(att, payload=payload),
-                }
-            )
+            _add_note(describe_image_attachment(att, payload=payload))
             continue
         if is_image:
-            blocks.append(
-                {
-                    "type": "text",
-                    "text": f"[Attached image omitted: {name} at `{path}` (per-message image limit reached)]",
-                }
+            _add_note(
+                f"[Attached image omitted: {name} at `{path}` (per-message image limit reached)]"
             )
             continue
         media_type = media_mime_for_attachment(att, declared, payload)
         if media_type is not None:
             kind = media_kind_of(media_type)
             if allowed_media is not None and kind is not None and kind not in allowed_media:
-                blocks.append(
-                    {
-                        "type": "text",
-                        "text": (
-                            f"[Attached {name} ({media_type}) at `{path}` — the "
-                            "active endpoint does not accept this media type "
-                            "inline. If you need to inspect the file, use the "
-                            "available file tools.]"
-                        ),
-                    }
+                _add_note(
+                    f"[Attached {name} ({media_type}) at `{path}` — the "
+                    "active endpoint does not accept this media type "
+                    "inline. If you need to inspect the file, use the "
+                    "available file tools.]"
                 )
                 continue
             if payload is not None and len(payload[1]) <= _MAX_MEDIA_BYTES:
@@ -169,18 +169,15 @@ def build_user_content_blocks(
                     media_block["_path"] = path
                 blocks.append(media_block)
             else:
-                blocks.append(
-                    {
-                        "type": "text",
-                        "text": f"[Attached {name} ({media_type}) at `{path}` — too large to inline; "
-                        "ask the user to upload a smaller file or use a file tool]",
-                    }
+                _add_note(
+                    f"[Attached {name} ({media_type}) at `{path}` — too large to inline; "
+                    "ask the user to upload a smaller file or use a file tool]"
                 )
             continue
         non_images.append(att)
     rendered = _render_non_images(non_images, text_formatter)
     if rendered:
-        blocks.append({"type": "text", "text": rendered})
+        _add_note(rendered)
     if not blocks:
         blocks.append({"type": "text", "text": ""})
     return blocks
@@ -531,20 +528,82 @@ def _vision_answer_verdict(answer: str) -> str:
     return "unknown"
 
 
+def _message_text(message: Any) -> str:
+    """Extract visible text from one OpenAI-style assistant message."""
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content", "")
+    if isinstance(content, list):
+        text = " ".join(
+            str(part.get("text", ""))
+            for part in content
+            if isinstance(part, dict)
+        )
+    else:
+        text = str(content or "")
+    # Reasoning models that default to thinking can exhaust a small budget
+    # before emitting ``content``; the reasoning trace still proves the model
+    # saw the probe image when it names the digits.
+    if not text.strip():
+        reasoning = message.get("reasoning_content") or message.get("reasoning")
+        if isinstance(reasoning, list):
+            text = " ".join(
+                str(part.get("text", ""))
+                for part in reasoning
+                if isinstance(part, dict)
+            )
+        elif isinstance(reasoning, str):
+            text = reasoning
+    return text
+
+
 def _openai_answer_text(data: dict[str, Any]) -> str:
     """Extract assistant text from an OpenAI chat-completions response body."""
     try:
         choices = data.get("choices") or []
-        content = choices[0].get("message", {}).get("content", "")
-        if isinstance(content, list):
-            return " ".join(
-                str(part.get("text", ""))
-                for part in content
-                if isinstance(part, dict)
-            )
-        return str(content or "")
+        return _message_text(choices[0].get("message", {}))
     except Exception:
         return ""
+
+
+def _openai_responses_answer_text(data: dict[str, Any]) -> str:
+    """Extract assistant text from an OpenAI Responses API response body."""
+    try:
+        direct = data.get("output_text")
+        if isinstance(direct, str) and direct.strip():
+            return direct
+        parts: list[str] = []
+        for item in data.get("output") or []:
+            if not isinstance(item, dict):
+                continue
+            content = item.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and str(part.get("type", "")) in (
+                        "output_text",
+                        "text",
+                        "summary_text",
+                    ):
+                        parts.append(str(part.get("text", "")))
+            # Reasoning summaries are a fallback for models whose final text
+            # was empty or truncated; a hit still proves image comprehension.
+            if item.get("type") == "reasoning":
+                for part in item.get("summary") or []:
+                    if isinstance(part, dict):
+                        parts.append(str(part.get("text", "")))
+        return " ".join(part for part in parts if part)
+    except Exception:
+        return ""
+
+
+def _is_deepseek_backend(backend: Any) -> bool:
+    """Whether *backend* targets DeepSeek's OpenAI-compatible endpoint."""
+    base_url = (
+        str(getattr(backend, "api_base_url", "") or "")
+        or str(getattr(backend, "base_url", "") or "")
+    ).lower()
+    model = str(getattr(backend, "model", "") or "").lower()
+    return "deepseek" in base_url or model.startswith("deepseek")
 
 
 def _google_answer_text(data: dict[str, Any]) -> str:
@@ -578,13 +637,25 @@ def _anthropic_headers(backend: Any) -> dict[str, str]:
     return headers
 
 
-async def _probe_openai_protocol(backend: Any) -> str:
+_VISION_PROBE_MAX_TOKENS = 512
+
+
+def _apply_probe_sampling(backend: Any, payload: dict[str, Any]) -> None:
+    """Merge configured sampling overrides into a probe body when available."""
+    merge = getattr(backend, "_merge_sampling_overrides", None)
+    if callable(merge):
+        merge(payload)
+
+
+async def _probe_openai_chat_protocol(backend: Any) -> str:
+    """Probe vision through ``POST /chat/completions``."""
     payload: dict[str, Any] = {
         "model": backend.model,
-        # Reasoning models spend part of the completion budget on hidden
-        # reasoning, so a tiny cap can come back with an empty answer and a
-        # false "unknown".  32 leaves room for "42" on every model family.
-        "max_tokens": 32,
+        # DeepSeek defaults thinking mode to enabled; a tiny cap spends the
+        # whole budget on reasoning and returns empty content.  Leave enough
+        # room for reasoning models and explicitly disable thinking when the
+        # provider supports that switch.
+        "max_tokens": _VISION_PROBE_MAX_TOKENS,
         "messages": [
             {
                 "role": "user",
@@ -600,14 +671,48 @@ async def _probe_openai_protocol(backend: Any) -> str:
             }
         ],
     }
+    if _is_deepseek_backend(backend):
+        payload["thinking"] = {"type": "disabled"}
+    _apply_probe_sampling(backend, payload)
+    data = await backend._post_json_async("/chat/completions", payload)
+    return _vision_answer_verdict(_openai_answer_text(data))
+
+
+async def _probe_openai_responses_protocol(backend: Any) -> str:
+    """Probe vision through ``POST /responses`` for Responses-API providers."""
+    payload: dict[str, Any] = {
+        "model": backend.model,
+        "max_output_tokens": _VISION_PROBE_MAX_TOKENS,
+        "input": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": "Reply with only the number in the image."},
+                    {
+                        "type": "input_image",
+                        "image_url": f"data:image/png;base64,{_vision_probe_png_b64()}",
+                    },
+                ],
+            }
+        ],
+    }
+    if _is_deepseek_backend(backend):
+        payload["reasoning"] = {"effort": "none"}
+    _apply_probe_sampling(backend, payload)
+    data = await backend._post_json_async("/responses", payload)
+    return _vision_answer_verdict(_openai_responses_answer_text(data))
+
+
+async def _probe_openai_protocol(backend: Any) -> str:
+    """Probe whether an OpenAI-protocol backend accepts and reads an image.
+
+    Uses the provider's selected wire protocol (Chat Completions or
+    Responses) so the probe exercises the same endpoint runtime will use.
+    """
+    protocol = str(getattr(backend, "protocol", "") or "").lower()
     try:
-        # Some relays force-require sampling fields; merge the configured
-        # overrides so the probe is not rejected for a reason unrelated to
-        # media support.
-        merge = getattr(backend, "_merge_sampling_overrides", None)
-        if callable(merge):
-            merge(payload)
-        data = await backend._post_json_async("/chat/completions", payload)
-        return _vision_answer_verdict(_openai_answer_text(data))
+        if protocol == "openai-responses":
+            return await _probe_openai_responses_protocol(backend)
+        return await _probe_openai_chat_protocol(backend)
     except Exception as exc:
         return _probe_error_verdict(exc)

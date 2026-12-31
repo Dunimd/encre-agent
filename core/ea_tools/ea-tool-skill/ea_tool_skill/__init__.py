@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the ``ea-tool-skill`` plugin.
+from __future__ import annotations
+
+__doc__ = """Package entry point for the ``ea-tool-skill`` plugin.
 
 Re-exports the ``EncreTool`` instance used to activate a domain or
 tool-guide skill by name, plus the ``create_plugin`` factory used by
@@ -34,7 +36,6 @@ with no runtime dependencies -- importing it eagerly keeps the
 ``tool.py`` module readable while adding no measurable startup cost.
 """
 
-from __future__ import annotations
 
 from ea_tool_skill.tool import skill_tool
 from ea_tool_skill.plugin import create_plugin

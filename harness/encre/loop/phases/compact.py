@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Compaction phase: pre-API compression and post-tool compression.
+from __future__ import annotations
+
+__doc__ = """Compaction phase: pre-API compression and post-tool compression.
 
 The only automatic compaction entry point is ``_phase_pre_model_compact``:
 it runs the unified pipeline (decision -> preventive cleanup) and, when the
@@ -55,7 +57,7 @@ from encre.loop.stability import (
 )
 from encre.loop.state import LoopState as LoopRunState
 from encre.loop.turn_ctx import TurnContext
-from encre.session import compact_notice_anchor
+from encre.session import compact_notice_anchor, compact_notice_position
 from encre.utils.tokens import count_message_tokens, estimate_request_overhead
 from encre.utils.types import CompactFailed, CompactNotification, CompactStarting
 
@@ -66,6 +68,11 @@ logger = get_logger(__name__)
 # turn would burn a summary call that the next turn's fingerprint immediately
 # invalidates.
 _PRECOMPUTE_MIN_INTERVAL_SECONDS = 45.0
+
+# Preventive pipeline cleanup (tool-result budget / microcompact) runs below the
+# autocompact trigger and is invisible to the user: only threshold-triggered or
+# manually requested model compaction is surfaced as a "context compacted"
+# notice.
 
 
 class PreModelCompactPhase(LoopPhase):
@@ -103,7 +110,6 @@ class PhaseCompactMixin:
         self,
         t: TurnContext | None,
         messages: list[dict[str, Any]],
-        message_tokens: int | None = None,
     ) -> None:
         """Refresh the cached context-usage breakdown after a context change.
 
@@ -125,16 +131,45 @@ class PhaseCompactMixin:
                 usage,
                 messages,
                 getattr(self.config, "model", ""),
-                message_tokens=message_tokens,
             )
             if not updated:
                 return
+            anchor = getattr(self, "_usage_anchor", None)
+            if anchor is not None and anchor.valid:
+                total = anchor.calibrate(int(updated.get("total_tokens", 0) or 0))
+                updated["total_tokens"] = total
+                window = int(updated.get("context_window", 0) or 0)
+                updated["free_tokens"] = (window - total) if window > 0 else None
+                updated["usage_anchor"] = anchor.to_dict()
             if t is not None:
                 t.context_usage = updated
             self.last_context_usage = updated
             self.session.metadata["context_usage"] = updated
         except Exception:
-            logger.debug("[compact] context usage refresh failed", exc_info=True)
+            logger.debug("context usage refresh failed", exc_info=True)
+
+    def _request_overhead(
+        self,
+        t: TurnContext | None,
+        messages: list[dict[str, Any]],
+    ) -> int:
+        """Fixed per-request tokens not part of the message list.
+
+        The tool schemas always travel outside the message list.  The frozen
+        system prompt normally lives *inside* the list as the ``system``
+        message, so it is already counted by ``count_message_tokens``; adding
+        it again through :func:`estimate_request_overhead` inflated every
+        compaction trigger by a whole system prompt.  Only when the list has
+        no system message (e.g. a custom prompt that was not persisted) is the
+        system prompt counted as extra.
+        """
+        has_system = any(
+            isinstance(m, dict) and m.get("role") == "system" for m in messages
+        )
+        system_prompt = "" if has_system else (getattr(t, "system_prompt", "") or "")
+        return estimate_request_overhead(
+            system_prompt, getattr(t, "backend_tools", None),
+        )
 
     def _apply_compaction_result(
         self,
@@ -166,17 +201,29 @@ class PhaseCompactMixin:
             reason=reason,
             source_count=len(source),
         )
+        anchor = getattr(self, "_usage_anchor", None)
+        if anchor is not None:
+            anchor.reset(reason=reason)
+            self.session.metadata.pop("usage_anchor", None)
         # Tell the engine how large the installed view is: automatic
         # compaction refuses to re-run until the context grows past it again
         # (see ``CompactEngine.should_skip_recompaction``).
-        self.compact_engine.note_compacted_tokens(count_message_tokens(compacted))
+        new_tokens = count_message_tokens(compacted)
+        self.compact_engine.note_compacted_tokens(new_tokens)
         self._compacted_this_turn = True
+        self._publish_compaction_event(
+            old_tokens=old_tokens,
+            new_tokens=new_tokens,
+            old_count=len(source),
+            new_count=len(compacted),
+            reason=reason,
+        )
         self._update_user_requirements(compacted)
         self.session.record_ui_notice(
             "compact",
             {
                 "old_tokens": old_tokens,
-                "new_tokens": count_message_tokens(compacted),
+                "new_tokens": new_tokens,
                 "old_count": len(source),
                 "new_count": len(compacted),
             },
@@ -190,6 +237,53 @@ class PhaseCompactMixin:
         self._refresh_context_usage(t, context_msgs)
         if rebuild_live and t is not None:
             self._rebuild_live_messages(t)
+
+    def _publish_compaction_event(
+        self,
+        *,
+        old_tokens: int,
+        new_tokens: int,
+        old_count: int,
+        new_count: int,
+        reason: str,
+    ) -> None:
+        """Publish the durable compaction boundary to the session ledger."""
+        stream = getattr(self, "event_stream", None)
+        if stream is None:
+            return
+        try:
+            view = getattr(self.session, "compacted_view", None) or {}
+            boundary = view.get("boundary") or {}
+            boundary_id = str(
+                boundary.get("boundary_id")
+                or view.get("boundary_id")
+                or getattr(self.session, "active_branch_id", "")
+                or ""
+            )
+            branch_id = str(
+                boundary.get("branch_id")
+                or view.get("branch_id")
+                or getattr(self.session, "active_branch_id", "")
+                or ""
+            )
+            strategy = str(view.get("strategy") or "summary")
+            from encre.events.lifecycle import CompactionCompleted
+
+            stream.publish(
+                CompactionCompleted(
+                    session_id=str(getattr(self.session, "id", "") or ""),
+                    branch_id=branch_id,
+                    boundary_id=boundary_id,
+                    reason=str(reason or "unknown"),
+                    strategy=strategy,
+                    old_tokens=int(old_tokens or 0),
+                    new_tokens=int(new_tokens or 0),
+                    old_count=int(old_count or 0),
+                    new_count=int(new_count or 0),
+                )
+            )
+        except Exception:
+            logger.debug("failed to publish compaction event", exc_info=True)
 
     def _rebuild_live_messages(self, t: TurnContext) -> None:
         """Rebuild ``t.backend_messages`` after the context view changed.
@@ -213,8 +307,6 @@ class PhaseCompactMixin:
             t.backend_messages.append({"role": "user", "content": t.steer_text})
         if getattr(t, "standing_orders_text", ""):
             append_to_last_user_message(t.backend_messages, t.standing_orders_text)
-        if getattr(t, "checkpoint_text", ""):
-            t.backend_messages.append({"role": "user", "content": t.checkpoint_text})
         t.backend_messages = repair_messages(t.backend_messages)
         t.backend_messages = self.compact_engine.sanitize(t.backend_messages)
 
@@ -288,11 +380,11 @@ class PhaseCompactMixin:
                 return
             exc = done.exception()
             if exc is not None:
-                logger.info("[compact] background precompute failed: %s", exc)
+                logger.info("background precompute failed: %s", exc)
                 return
             if done.result():
                 logger.info(
-                    "[compact] background precompute ready session=%s",
+                    "background precompute ready session=%s",
                     session_id or "-",
                 )
 
@@ -319,6 +411,9 @@ class PhaseCompactMixin:
         self._compact_epoch += 1
         self._cancel_summary_precompute()
         notice_id, anchor_id = compact_notice_anchor(messages)
+        anchor_message_id, anchor_segment_index = compact_notice_position(
+            self.session.messages, anchor_id,
+        )
         upto = max((m.get("seq_in_branch", -1) for m in messages), default=-1)
         phase = "post_tool_compact" if rebuild_live else "pre_model_compact"
         self._transition_loop(
@@ -326,7 +421,12 @@ class PhaseCompactMixin:
             {"phase": phase, "turn": self.session.turn_count},
         )
         try:
-            yield CompactStarting(notice_id=notice_id, anchor_id=anchor_id)
+            yield CompactStarting(
+                notice_id=notice_id,
+                anchor_id=anchor_id,
+                anchor_message_id=anchor_message_id,
+                anchor_segment_index=anchor_segment_index,
+            )
             compacted = await self._compact_and_apply_context(
                 messages,
                 turn_ctx=t,
@@ -349,11 +449,13 @@ class PhaseCompactMixin:
                     new_tokens=count_message_tokens(compacted),
                     notice_id=notice_id,
                     anchor_id=anchor_id,
+                    anchor_message_id=anchor_message_id,
+                    anchor_segment_index=anchor_segment_index,
                 )
             else:
                 yield CompactFailed(reason="no compaction applied", notice_id=notice_id)
         except Exception as exc:
-            logger.warning("[compact] %s failed turn=%d: %s", reason, self.session.turn_count, exc)
+            logger.warning("%s failed turn=%d: %s", reason, self.session.turn_count, exc)
             yield CompactFailed(reason=str(exc), notice_id=notice_id)
         finally:
             self._transition_loop(
@@ -521,27 +623,21 @@ class PhaseCompactMixin:
         # Keep the usage gauge honest across tool rounds: the prompt phase
         # measured once per run, so without this refresh every later turn
         # under-reported the live context size.
-        self._refresh_context_usage(t, context_msgs, message_tokens=est_tokens)
-        logger.info(
-            "[run] turn={turn} msgs={msgs} tokens={est_k}dk/{window_k}dk ({pct:.0f}%)",
-            turn=self.session.turn_count, msgs=len(context_msgs),
-            est_k=est_tokens // 1000, window_k=window // 1000,
-            pct=100 * est_tokens / window if window else 0,
-        )
+        self._refresh_context_usage(t, context_msgs)
+        logger.info('turn=%s msgs=%s tokens=%sk/%sk (%.0f%%)', self.session.turn_count, len(context_msgs), est_tokens // 1000, window // 1000, 100 * est_tokens / window if window else 0)
 
         # ── Unified compression pipeline ───────────────────────────
         # The pipeline decides first and only applies preventive cleanup
-        # (budget → collapse → microcompact) when no compaction is needed.
-        # When it reports needs_compact, the summariser below receives the
-        # ORIGINAL context -- never an already-stripped view.
+        # (image offload → session memory → budget → microcompact) when no
+        # compaction is needed.  When it reports needs_compact, the summariser
+        # below receives the ORIGINAL context -- never an already-stripped view.
         _notice_id = ""
         try:
-            # Include the fixed per-request overhead (system prompt + tool
-            # schemas) in the autocompact trigger so it compares the REAL
-            # request size against the window, not just the message list.
-            _overhead = estimate_request_overhead(
-                t.system_prompt, getattr(t, "backend_tools", None),
-            )
+            # Include the fixed per-request overhead (tool schemas, and the
+            # system prompt only when it is not already a message entry) in
+            # the autocompact trigger so it compares the REAL request size
+            # against the window without counting anything twice.
+            _overhead = self._request_overhead(t, context_msgs)
             # The pipeline may rewrite message dicts in place (e.g.
             # microcompact truncating tool outputs).  Feed it deep copies so
             # the persisted branch history is NEVER touched -- compression is
@@ -568,8 +664,12 @@ class PhaseCompactMixin:
                 protected_texts=_pipeline_protected or None,
             )
             if pipeline_report.changed:
-                # Install the compressed list as the model-context overlay:
-                # the persisted branch history stays append-only and intact.
+                # Install the cleaned list as the model-context overlay: the
+                # persisted branch history stays append-only and intact.  This
+                # preventive cleanup is silent -- it is not model compaction,
+                # so it never records a compact notice nor emits a
+                # CompactNotification (those belong only to threshold-triggered
+                # or manual model compaction).
                 upto = max(
                     (m.get("seq_in_branch", -1) for m in context_msgs),
                     default=-1,
@@ -586,13 +686,13 @@ class PhaseCompactMixin:
                 t.context_msgs = context_msgs
                 est_tokens = count_message_tokens(context_msgs)
                 t.est_tokens = est_tokens
-                self._refresh_context_usage(t, context_msgs, message_tokens=est_tokens)
+                self._refresh_context_usage(t, context_msgs)
 
             # Log any stages that did work
             for s in pipeline_report.stages:
                 if s.did_work:
                     logger.info(
-                        "[pipeline] %s turn=%d msgs %d->%d tokens %dk->%dk %s",
+                        "%s turn=%d msgs %d->%d tokens %dk->%dk %s",
                         s.name, self.session.turn_count,
                         s.msgs_before, s.msgs_after,
                         s.tokens_before // 1000, s.tokens_after // 1000,
@@ -635,7 +735,7 @@ class PhaseCompactMixin:
                 and not _over_window
             ):
                 logger.info(
-                    "[compact] skipping turn=%d -- removable headroom %dk "
+                    "skipping turn=%d -- removable headroom %dk "
                     "too small (floor %dk / est %dk); keep-window dominates",
                     self.session.turn_count, max(_headroom, 0) // 1000,
                     _floor_tokens // 1000, est_tokens // 1000,
@@ -643,7 +743,7 @@ class PhaseCompactMixin:
                 pipeline_report.needs_compact = False
             elif pipeline_report.needs_compact and _over_window:
                 logger.warning(
-                    "[compact] turn=%d est %dk >= window %dk -- compacting "
+                    "turn=%d est %dk >= window %dk -- compacting "
                     "regardless of headroom %dk (window shrank or context "
                     "overflowed)",
                     self.session.turn_count, est_tokens // 1000,
@@ -661,7 +761,7 @@ class PhaseCompactMixin:
                 and self.compact_engine.should_skip_recompaction(context_msgs)
             ):
                 logger.warning(
-                    "[compact] skipping turn=%d -- context did not grow since "
+                    "skipping turn=%d -- context did not grow since "
                     "the last compaction (est %dk); re-compacting would drop "
                     "the same content again",
                     self.session.turn_count, est_tokens // 1000,
@@ -670,7 +770,7 @@ class PhaseCompactMixin:
 
             if pipeline_report.needs_compact:
                 logger.info(
-                    "[compact] starting turn=%d tokens=%dk window=%dk",
+                    "starting turn=%d tokens=%dk window=%dk",
                     self.session.turn_count, est_tokens // 1000, window // 1000,
                 )
                 # Pre-compact hook runs before entering COMPACTING: a veto
@@ -680,7 +780,7 @@ class PhaseCompactMixin:
                 )
                 if isinstance(_pre_compact, dict) and _pre_compact.get("block"):
                     logger.info(
-                        "[compact] plugin vetoed compaction turn=%d",
+                        "plugin vetoed compaction turn=%d",
                         self.session.turn_count,
                     )
                     t.turn_events += 1
@@ -720,7 +820,7 @@ class PhaseCompactMixin:
                         context_msgs = self.session.get_context_messages()
                         est_tokens = _compact_event.new_tokens
                         logger.info(
-                            "[compact] done turn=%d msgs %d->%d tokens %dk->%dk",
+                            "done turn=%d msgs %d->%d tokens %dk->%dk",
                             self.session.turn_count, len(context_msgs),
                             _compact_event.new_count, est_tokens // 1000,
                             _compact_event.new_tokens // 1000,
@@ -735,7 +835,7 @@ class PhaseCompactMixin:
                 self._schedule_summary_precompute(t, context_msgs, _overhead)
 
         except Exception as _pe:
-            logger.warning("[pipeline] failed turn=%d: %s", self.session.turn_count, _pe)
+            logger.warning("failed turn=%d: %s", self.session.turn_count, _pe)
             # Never leave the runtime state stuck in compacting when the
             # pipeline blows up mid-compaction; running -> running is an
             # idempotent no-op when we never entered compacting.
@@ -773,23 +873,21 @@ class PhaseCompactMixin:
             _post_tool_msgs,
             self.backend.context_window_size(),
             self.config.max_tokens,
-            extra_tokens=estimate_request_overhead(
-                t.system_prompt, getattr(t, "backend_tools", None),
-            ),
+            extra_tokens=self._request_overhead(t, _post_tool_msgs),
         )
         # Same re-compaction guard as the pre-model phase: one user turn can
         # run many tool rounds, and a compaction whose result is still above
         # the trigger must not re-fire on each of them.
         if _post_tool_over and self.compact_engine.should_skip_recompaction(_post_tool_msgs):
             logger.info(
-                "[run] post-tool compression skipped turn=%d -- no growth since "
+                "post-tool compression skipped turn=%d -- no growth since "
                 "the last compaction (msgs=%d)",
                 self.session.turn_count, len(_post_tool_msgs),
             )
             _post_tool_over = False
         if _post_tool_over:
             logger.info(
-                "[run] post-tool compression triggered turn=%d msgs=%d",
+                "post-tool compression triggered turn=%d msgs=%d",
                 self.session.turn_count, len(_post_tool_msgs),
             )
             _pre_tokens = count_message_tokens(_post_tool_msgs)
@@ -802,11 +900,11 @@ class PhaseCompactMixin:
                 yield _compact_event
                 if isinstance(_compact_event, CompactNotification):
                     logger.info(
-                        "[run] post-tool compact succeeded turn=%d",
+                        "post-tool compact succeeded turn=%d",
                         self.session.turn_count,
                     )
                     if self.memory_system is not None:
                         try:
                             self.memory_system.refresh()
                         except Exception:
-                            logger.warning("[run] post-tool memory refresh failed", exc_info=True)
+                            logger.warning("post-tool memory refresh failed", exc_info=True)

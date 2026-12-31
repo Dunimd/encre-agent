@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Telemetry as a subscriber of the unified event stream.
+from __future__ import annotations
+
+__doc__ = """Telemetry as a subscriber of the unified event stream.
 
 Telemetry no longer receives direct calls from the turn engine.  The engine
 publishes domain and metrics events onto the append-only backbone, and
@@ -41,7 +43,6 @@ not offer:
   never abort a turn.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

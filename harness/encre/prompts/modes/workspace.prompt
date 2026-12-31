@@ -1,6 +1,6 @@
 ---
 name: workspace_mode_gain
-version: 1
+version: 0.5.1
 priority: 0
 condition: ~
 ---

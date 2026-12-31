@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Versioned tool specification (ToolSpec v1).
+from __future__ import annotations
+
+__doc__ = """Versioned tool specification (ToolSpec v1).
 
 The harness has three tool sources -- builtins, EA plugins, and MCP servers --
 and historically each described itself slightly differently.  :class:`ToolSpec`
@@ -38,7 +40,6 @@ Invariants enforced by :meth:`ToolSpec.validate`:
   so the executor can serialise conflicting calls deterministically.
 """
 
-from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field

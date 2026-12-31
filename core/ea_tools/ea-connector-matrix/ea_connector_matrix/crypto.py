@@ -28,7 +28,6 @@ Matrix end-to-end encryption helpers: E2EE mode, key verification and state stor
 
 """
 
-import logging
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -46,7 +45,9 @@ from encre.pluginapi.fs import (
     write_exclusive,
 )
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 from .common import _CRYPTO_DB_PATH, _E2EE_INSTALL_HINT, _STORE_DIR
 

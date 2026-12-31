@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin lifecycle handlers: install, uninstall, enable and disable.
+from __future__ import annotations
+
+__doc__ = """Plugin lifecycle handlers: install, uninstall, enable and disable.
 
 Every install path lands under ``<data_dir>/plugins/``, the root the
 ``encre.plugins.ea_scan`` directory scanner reads, as a standard EA Python
@@ -48,12 +50,9 @@ third-party plugins inert until the dynamic-authorisation flow approves them,
 exactly like directory-scanned plugins.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
-from encre.capabilities.fs import remove_tree
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +63,9 @@ from encre_agent.server.protocol import (
     ClientPluginEnable,
     ClientPluginAuthClear,
     ClientPluginAuthGet,
+    ClientPluginAuthLoginCancel,
+    ClientPluginAuthLoginPoll,
+    ClientPluginAuthLoginStart,
     ClientPluginAuthSave,
     ClientPluginConfigure,
     ClientPluginInstall,
@@ -73,8 +75,10 @@ from encre_agent.server.protocol import (
     ClientPluginSystemSetAutoActivate,
     ClientPluginUninstall,
 )
+from encre.plugins.guard import run_plugin_operation
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 
 def _log_resync_failure(task: asyncio.Future[Any]) -> None:
@@ -91,7 +95,7 @@ def _log_resync_failure(task: asyncio.Future[Any]) -> None:
         return
     exc = task.exception()
     if exc is not None:
-        logger.warning("[plugin_handlers] background agent resync failed: %s", exc)
+        logger.warning("background agent resync failed: %s", exc)
 
 
 def _user_plugins_dir() -> Path:
@@ -254,7 +258,7 @@ def _read_catalog_readme(name: str) -> str:
 class PluginHandlers:
     """Plugin install/uninstall handlers.
 
-    Mixed into :class:`encre.transport.ws.EncreWSHandler`; holds no state of
+    Mixed into :class:`encre_agent.transport.ws.EncreWSHandler`; holds no state of
     its own and uses ``_manager``, ``_send`` and the plugin broadcast helpers
     from the composed handler.
 
@@ -310,40 +314,23 @@ class PluginHandlers:
         try:
             from encre.plugins.packaging import install_uploaded_package
 
-            target, plugin_name, version, digest = await asyncio.to_thread(install_uploaded_package, msg.data_b64, msg.filename or "")
-            # A re-upload of the same plugin identity replaces the package on
-            # disk; drop the stale registration first so discovery re-reads
-            # the new package instead of skipping it as already registered.
-            if registry.get_manifest(plugin_name) is not None or registry.get(plugin_name) is not None:
-                try:
-                    registry.unregister(plugin_name)
-                except Exception:
-                    logger.debug("[plugin_install] stale unregister failed", exc_info=True)
-            await registry.adiscover_all()
-            # Record the authoritative installed.json ledger entry: version
-            # tracking plus the persisted enabled flag (survives restarts).
-            registry.record_installed(
-                plugin_name,
-                version,
-                source="user",
-                pkg_dir=str(target),
-                sha256=digest,
+            result = await run_plugin_operation(
+                "plugin installation",
+                install_uploaded_package,
+                registry,
+                msg.data_b64,
+                msg.filename or "",
             )
-            # The install click IS the user approval: confirm the PENDING
-            # package now (the only point its code is imported); a failed
-            # activation rolls the ledger entry back, same as market flow.
-            approved = registry.confirm_activation(plugin_name, host=registry.default_host_dict())
-            if not approved:
-                registry.record_uninstalled(plugin_name)
-                reason = registry.list_failed().get(plugin_name, "activation failed")
-                raise ValueError(f"plugin '{plugin_name}' failed to activate: {reason}")
-            logger.info("[plugin_install] installed '%s' from upload", plugin_name)
+            if not result.ok:
+                raise ValueError(f"plugin '{result.plugin_name}' failed to install: {result.reason}")
+            plugin_name = result.plugin_name
+            logger.info("installed '%s' from upload", plugin_name)
             self._schedule_agent_resync(mcp_changed=True)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_installed", name=plugin_name)
         except Exception as e:
-            logger.error("[plugin_install] failed: %s", e)
+            logger.error("failed: %s", e)
             await self._send(ws, "plugin_install_error", message=str(e))
 
     async def _h_market_install(self, ws: Any, msg: ClientMarketInstall) -> None:
@@ -390,7 +377,7 @@ class PluginHandlers:
             else:
                 manifest = registry.get_manifest(name)
                 if manifest is None:
-                    await registry.adiscover_all()
+                    await run_plugin_operation("plugin discovery", registry.discover_all)
                     manifest = registry.get_manifest(name)
                 if manifest is not None:
                     # Installed-but-stale: when the index pins a newer version
@@ -398,7 +385,7 @@ class PluginHandlers:
                     # of re-activating the copy sitting on disk.
                     from encre_agent.market_catalog import has_update
 
-                    if await asyncio.to_thread(has_update, name, str(manifest.version or "")):
+                    if await run_plugin_operation("market update check", has_update, name, str(manifest.version or "")):
                         manifest = (await self._install_from_central_index(registry, name)) or manifest
                 if manifest is None:
                     manifest = await self._install_from_central_index(registry, name)
@@ -410,7 +397,12 @@ class PluginHandlers:
                 source="market",
                 pkg_dir=str(getattr(manifest, "pkg_dir", "") or ""),
             )
-            if not registry.confirm_activation(name, host=registry.default_host_dict()):
+            if not await run_plugin_operation(
+                "plugin activation",
+                registry.confirm_activation,
+                name,
+                host=registry.default_host_dict(),
+            ):
                 registry.record_uninstalled(name)
                 reason = registry.list_failed().get(name, "activation failed")
                 raise ValueError(f"plugin '{name}' failed to activate: {reason}")
@@ -419,7 +411,7 @@ class PluginHandlers:
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "market_installed", name=name)
         except Exception as e:
-            logger.error("[market_install] failed: %s", e)
+            logger.error("failed: %s", e)
             await self._send(ws, "market_install_error", name=name, message=str(e))
 
     async def _install_from_central_index(self, registry: Any, name: str, version: str = "") -> Any:
@@ -443,7 +435,7 @@ class PluginHandlers:
         """
         from encre_agent.market_catalog import catalog_entry, install_from_index
 
-        entry = await asyncio.to_thread(catalog_entry, name)
+        entry = await run_plugin_operation("market catalog lookup", catalog_entry, name)
         if entry is None:
             return None
         version = (version or "").strip()
@@ -455,8 +447,8 @@ class PluginHandlers:
             if rel is None:
                 return None
             entry = {**entry, "version": version, "artifacts": rel.get("artifacts") or {}}
-        await asyncio.to_thread(install_from_index, entry)
-        await registry.adiscover_all()
+        await run_plugin_operation("market plugin installation", install_from_index, entry)
+        await run_plugin_operation("plugin discovery", registry.discover_all)
         return registry.get_manifest(name)
 
     @staticmethod
@@ -481,7 +473,7 @@ class PluginHandlers:
             await self._send(ws, "plugin_auth_error", name=msg.name, message=str(exc))
             return
         except Exception as exc:  # noqa: BLE001 - convert to protocol error
-            logger.error("[plugin_auth_get] failed for '%s': %s", msg.name, exc)
+            logger.error("failed for '%s': %s", msg.name, exc)
             await self._send(ws, "plugin_auth_error", name=msg.name, message="auth status lookup failed")
             return
         await self._send(ws, "plugin_auth_loaded", name=msg.name, status=status)
@@ -492,12 +484,17 @@ class PluginHandlers:
             from encre.plugins.auth import set_auth_config
 
             manifest = await asyncio.to_thread(self._plugin_auth_manifest, msg.name)
-            status = await asyncio.to_thread(set_auth_config, manifest, msg.values)
+            status = await asyncio.to_thread(
+                set_auth_config,
+                manifest,
+                msg.values,
+                method_id=msg.method_id or None,
+            )
         except ValueError as exc:
             await self._send(ws, "plugin_auth_error", name=msg.name, message=str(exc))
             return
         except Exception as exc:  # noqa: BLE001 - convert to protocol error
-            logger.error("[plugin_auth_save] failed for '%s': %s", msg.name, exc)
+            logger.error("failed for '%s': %s", msg.name, exc)
             await self._send(ws, "plugin_auth_error", name=msg.name, message="auth save failed")
             return
         await self._send(ws, "plugin_auth_saved", name=msg.name, status=status)
@@ -510,15 +507,16 @@ class PluginHandlers:
     async def _h_plugin_auth_clear(self, ws: Any, msg: ClientPluginAuthClear) -> None:
         """Logout and remove the encrypted Encre credential copy."""
         try:
-            from encre.plugins.auth import clear_auth_config
+            from encre.plugins.auth import cancel_plugin_login_sessions, clear_auth_config
 
             manifest = await asyncio.to_thread(self._plugin_auth_manifest, msg.name)
+            await cancel_plugin_login_sessions(msg.name)
             status = await asyncio.to_thread(clear_auth_config, manifest)
         except ValueError as exc:
             await self._send(ws, "plugin_auth_error", name=msg.name, message=str(exc))
             return
         except Exception as exc:  # noqa: BLE001 - convert to protocol error
-            logger.error("[plugin_auth_clear] failed for '%s': %s", msg.name, exc)
+            logger.error("failed for '%s': %s", msg.name, exc)
             await self._send(ws, "plugin_auth_error", name=msg.name, message="auth clear failed")
             return
         await self._send(ws, "plugin_auth_cleared", name=msg.name, status=status)
@@ -527,6 +525,53 @@ class PluginHandlers:
 
             registry = shared_plugin_registry_raw()
             await self.broadcast_plugin_changed(registry.snapshot_states())
+
+    async def _h_plugin_auth_login_start(self, ws: Any, msg: ClientPluginAuthLoginStart) -> None:
+        """Start one declared interactive login method (device-code flow)."""
+        try:
+            from encre.plugins.auth import start_login_session
+
+            manifest = await asyncio.to_thread(self._plugin_auth_manifest, msg.name)
+            session = await start_login_session(manifest, msg.method_id, msg.options)
+        except ValueError as exc:
+            await self._send(ws, "plugin_auth_error", name=msg.name, message=str(exc))
+            return
+        except Exception as exc:  # noqa: BLE001 - convert to protocol error
+            logger.error("failed for '%s': %s", msg.name, exc)
+            await self._send(ws, "plugin_auth_error", name=msg.name, message="login start failed")
+            return
+        await self._send(ws, "plugin_auth_login_state", name=msg.name, session=session)
+
+    async def _h_plugin_auth_login_poll(self, ws: Any, msg: ClientPluginAuthLoginPoll) -> None:
+        """Return the current snapshot of an interactive login session."""
+        from encre.plugins.auth import poll_login_session
+
+        session = poll_login_session(msg.name, msg.session_id)
+        if session is None:
+            await self._send(ws, "plugin_auth_error", name=msg.name, message="login session not found")
+            return
+        await self._send(ws, "plugin_auth_login_state", name=msg.name, session=session)
+        if session.get("state") == "success":
+            with contextlib.suppress(Exception):
+                from encre import shared_plugin_registry_raw
+
+                registry = shared_plugin_registry_raw()
+                await self.broadcast_plugin_changed(registry.snapshot_states())
+
+    async def _h_plugin_auth_login_cancel(self, ws: Any, msg: ClientPluginAuthLoginCancel) -> None:
+        """Cancel one active interactive login session."""
+        try:
+            from encre.plugins.auth import cancel_login_session
+
+            session = await cancel_login_session(msg.name, msg.session_id)
+        except Exception as exc:  # noqa: BLE001 - convert to protocol error
+            logger.error("failed for '%s': %s", msg.name, exc)
+            await self._send(ws, "plugin_auth_error", name=msg.name, message="login cancel failed")
+            return
+        if session is None:
+            await self._send(ws, "plugin_auth_error", name=msg.name, message="login session not found")
+            return
+        await self._send(ws, "plugin_auth_login_state", name=msg.name, session=session)
 
     async def _h_plugin_configure(self, ws: Any, msg: ClientPluginConfigure) -> None:
         """Persist one plugin capability switch and make it effective live.
@@ -550,24 +595,24 @@ class PluginHandlers:
                         registry.deactivate(msg.name)
                         return bool(registry.activate(msg.name))
 
-                    if not await asyncio.to_thread(_restart):
+                    if not await run_plugin_operation("plugin reconfiguration", _restart):
                         logger.warning(
-                            "[plugin_configure] plugin '%s' failed to reactivate with updated grants",
+                            "plugin '%s' failed to reactivate with updated grants",
                             msg.name,
                         )
         except ValueError as exc:
-            logger.warning("[plugin_configure] rejected: %s", exc)
+            logger.warning("rejected: %s", exc)
             await self._send(ws, "plugin_config_error", message=str(exc))
         except Exception as exc:
-            logger.error("[plugin_configure] failed: %s", exc)
+            logger.error("failed: %s", exc)
 
     async def _h_plugin_uninstall(self, ws: Any, msg: ClientPluginUninstall) -> None:
         """Uninstall a plugin by name, removing both its registry entry and files.
 
-        Deregisters the plugin from the shared registry -- which deactivates it
-        first if it is live -- then deletes whichever plugin directory
-        :func:`_find_plugin_dir` resolves, and broadcasts the resulting
-        lifecycle snapshot and UI sync.
+        Delegates the whole teardown to the canonical
+        :func:`encre.plugins.packaging.uninstall_package` (deactivate,
+        unregister, ledger removal, package-directory cleanup) and broadcasts
+        the resulting lifecycle snapshot and UI sync.
 
         Args:
             ws: The originating connection, used for the success and error
@@ -598,23 +643,25 @@ class PluginHandlers:
                 raise ValueError("missing plugin name")
             if registry.is_builtin(name):
                 raise ValueError(f"plugin '{name}' is built in: it cannot be uninstalled; use plugin_reload to update it")
-            # Drop from the registry first (deactivating when needed) so no
-            # live code references the directory being removed.
-            manifest = registry.get_manifest(name)
-            removed_registry = registry.unregister(name)
-            registry.record_uninstalled(name)
-            plugin_dir = _find_plugin_dir(name, str(getattr(manifest, "pkg_dir", "") or ""))
-            if plugin_dir is not None:
-                await asyncio.to_thread(remove_tree, str(plugin_dir), ignore_errors=True)
-                logger.info("[plugin_uninstall] removed directory %s", plugin_dir)
-            elif not removed_registry:
+            if registry.get_manifest(name) is None:
                 raise ValueError(f"plugin '{name}' is not installed")
+            from encre.plugins.packaging import uninstall_package
+
+            removed_registry = await run_plugin_operation(
+                "plugin uninstall",
+                uninstall_package,
+                registry,
+                name,
+            )
+            if not removed_registry:
+                raise ValueError(f"plugin '{name}' is not installed")
+            logger.info("uninstalled %s", name)
             self._schedule_agent_resync(mcp_changed=True)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_uninstalled", name=name)
         except Exception as e:
-            logger.error("[plugin_uninstall] failed: %s", e)
+            logger.error("failed: %s", e)
             await self._send(ws, "plugin_uninstall_error", name=name, message=str(e))
 
     async def _h_get_plugin_readme(self, ws: Any, msg: ClientGetPluginReadme) -> None:
@@ -649,7 +696,7 @@ class PluginHandlers:
                 body = await asyncio.to_thread(_read_catalog_readme, name)
             await self._send(ws, "plugin_readme", name=name, body=body)
         except Exception as e:
-            logger.error(f"[get_plugin_readme] failed: {e}")
+            logger.error('failed: %s', e)
             await self._send(ws, "plugin_readme", name=name, body="", error=str(e))
 
     # -- Enable / disable (persisted in installed.json) ---------------------
@@ -713,7 +760,7 @@ class PluginHandlers:
             if mcp_changed:
                 await info.agent.reconnect_mcp()
         except Exception as e:
-            logger.warning("[plugin_handlers] agent resync failed: %s", e)
+            logger.warning("agent resync failed: %s", e)
 
     async def _h_plugin_enable(self, ws: Any, msg: ClientPluginEnable) -> None:
         """Enable an installed plugin and make its features live.
@@ -739,7 +786,12 @@ class PluginHandlers:
                 raise ValueError("missing plugin name")
             if registry.is_builtin(name):
                 raise ValueError(f"plugin '{name}' is built in: it is always active and cannot be enabled/disabled")
-            if not registry.set_plugin_enabled(name, True):
+            if not await run_plugin_operation(
+                "plugin enable",
+                registry.set_plugin_enabled,
+                name,
+                True,
+            ):
                 reason = registry.list_failed().get(name) or "not installed or activation failed"
                 raise ValueError(f"plugin '{name}' could not be enabled: {reason}")
             self._schedule_agent_resync(mcp_changed=True)
@@ -747,7 +799,7 @@ class PluginHandlers:
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_enabled", name=name)
         except Exception as e:
-            logger.error("[plugin_enable] failed: %s", e)
+            logger.error("failed: %s", e)
             await self._send(ws, "plugin_enable_error", name=name, message=str(e))
 
     async def _h_plugin_disable(self, ws: Any, msg: ClientPluginDisable) -> None:
@@ -773,14 +825,19 @@ class PluginHandlers:
                 raise ValueError("missing plugin name")
             if registry.is_builtin(name):
                 raise ValueError(f"plugin '{name}' is built in: it is always active and cannot be enabled/disabled")
-            if not registry.set_plugin_enabled(name, False):
+            if not await run_plugin_operation(
+                "plugin disable",
+                registry.set_plugin_enabled,
+                name,
+                False,
+            ):
                 raise ValueError(f"plugin '{name}' is not installed")
             self._schedule_agent_resync(mcp_changed=True)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_disabled", name=name)
         except Exception as e:
-            logger.error("[plugin_disable] failed: %s", e)
+            logger.error("failed: %s", e)
             await self._send(ws, "plugin_disable_error", name=name, message=str(e))
 
     async def _h_plugin_system_get_settings(self, ws: Any, _msg: ClientPluginSystemGetSettings) -> None:
@@ -795,7 +852,7 @@ class PluginHandlers:
                 auto_activate=registry.plugin_system_auto_activate(),
             )
         except Exception as e:
-            logger.error("[plugin_system_get_settings] failed: %s", e)
+            logger.error("failed: %s", e)
             await self._send(ws, "plugin_system_settings_error", message=str(e))
 
     async def _h_plugin_system_set_auto_activate(self, ws: Any, msg: ClientPluginSystemSetAutoActivate) -> None:
@@ -812,13 +869,17 @@ class PluginHandlers:
         registry = shared_plugin_registry_raw()
         auto = bool(msg.auto_activate)
         try:
-            registry.set_plugin_system_auto_activate(auto)
+            await run_plugin_operation(
+                "plugin auto-activation switch",
+                registry.set_plugin_system_auto_activate,
+                auto,
+            )
             self._schedule_agent_resync(mcp_changed=True)
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_system_settings", auto_activate=auto)
         except Exception as e:
-            logger.error("[plugin_system_auto_activate] failed: %s", e)
+            logger.error("failed: %s", e)
             await self._send(ws, "plugin_system_settings_error", message=str(e))
 
     # -- Unified install pipeline: spec plugins (connector / agent) ---------
@@ -862,7 +923,7 @@ class PluginHandlers:
             if kind == "mcp" and (not isinstance(msg.config, dict) or not msg.config):
                 raise ValueError("missing MCP connector config")
             spec = connector_spec(kind, name, msg.config, source="user")
-            result = install_package(registry, spec)
+            result = await run_plugin_operation("connector plugin installation", install_package, registry, spec)
             if not result.ok:
                 raise ValueError(result.reason or f"plugin '{spec.plugin_name}' install failed")
             self._schedule_agent_resync(mcp_changed=(kind == "mcp"))
@@ -875,7 +936,7 @@ class PluginHandlers:
                 name=name,
             )
         except Exception as e:
-            logger.error("[plugin_install_connector] failed: %s", e)
+            logger.error("failed: %s", e)
             await self._send(
                 ws,
                 "plugin_install_connector_error",
@@ -911,7 +972,7 @@ class PluginHandlers:
             if not name:
                 raise ValueError("sub-agent definition requires a 'name'")
             spec = agent_spec(agent, source="user")
-            result = install_package(registry, spec)
+            result = await run_plugin_operation("agent plugin installation", install_package, registry, spec)
             if not result.ok:
                 raise ValueError(result.reason or f"plugin '{spec.plugin_name}' install failed")
             self._schedule_agent_resync(mcp_changed=False)
@@ -919,5 +980,5 @@ class PluginHandlers:
             await self.broadcast_plugin_ui_sync()
             await self._send(ws, "plugin_installed_agent", name=name)
         except Exception as e:
-            logger.error("[plugin_install_agent] failed: %s", e)
+            logger.error("failed: %s", e)
             await self._send(ws, "plugin_install_agent_error", name="", message=str(e))

@@ -17,6 +17,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from __future__ import annotations
+
 """Blocking-call-in-async gate for the agent harness.
 
 Strengths over the legacy checker:
@@ -44,7 +46,6 @@ Usage::
 Exit code 0 = clean (within shrink-only ratchet), 1 = unapproved blocking call.
 """
 
-from __future__ import annotations
 
 import ast
 import sys

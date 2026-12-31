@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import json
 
-import logging
 
 
 import time
@@ -37,6 +36,7 @@ import time
 from typing import Dict, Optional
 
 
+from encre.pluginapi.system import get_logger
 from .common import (
     check_wecom_requirements,
     _QR_GENERATE_URL,
@@ -46,7 +46,7 @@ from .common import (
     _QR_POLL_TIMEOUT,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def qr_scan_for_bot_info(
@@ -228,7 +228,7 @@ def interactive_setup() -> None:
     Returns:
         None
     """
-    logger.info("[wecom] interactive_setup stub (encre not available)")
+    logger.info("interactive_setup stub (encre not available)")
 
 
 def _is_connected(config) -> bool:

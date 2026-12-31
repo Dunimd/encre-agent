@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin registration for the ``ea-connector-webhook`` connector.
+from __future__ import annotations
+
+__doc__ = """Plugin registration for the ``ea-connector-webhook`` connector.
 
 This module defines ``_WebhookConnectorPlugin``, which extends ``EncrePlugin``
 to declare its manifest metadata and register the Webhook adapter spec through
@@ -33,7 +35,6 @@ fully configured plugin instance so callers never need to reference the
 internal ``_WebhookConnectorPlugin`` class directly.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import (
     ConnectorKind,

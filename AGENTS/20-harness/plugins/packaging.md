@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 143 lines |
+| Size | 164 lines |
 | Tag | — |
-| `__all__` | KIND_CONTRIBUTES_KEY, InstallResult, PackageSpec, agent_spec, connector_spec, install_package, install_uploaded_package, package_name, plugins_root, remove_conflicting_installs, skill_spec, uninstall_package, write_package |
+| `__all__` | KIND_CONTRIBUTES_KEY, InstallResult, PackageSpec, agent_spec, connector_spec, install_local_package, install_package, install_uploaded_package, package_name, plugins_root, remove_conflicting_installs, skill_spec, uninstall_package, write_package |
 | Source | [packaging.py](../../../harness/encre/plugins/packaging.py) |
 
 ## Exposed / public API
@@ -23,8 +23,9 @@
 | `plugins_root` | function | `def plugins_root() -> Path` | The single plugin install root (shared with discovery). | PUBLIC |
 | `write_package` | function | `def write_package(spec: PackageSpec, root: Path \| None=None) -> Path` | Materialise *spec* as a standard EA Python package directory; returns the directory. | PUBLIC |
 | `install_package` | function | `def install_package(registry: Any, spec: PackageSpec, *, root: Path \| None=None) -> InstallResult` | Write *spec* and run it through the registry's single install path. | PUBLIC |
+| `install_local_package` | function | `def install_local_package(registry: Any, source: str \| Path, *, root: Path \| None=None) -> InstallResult` | Install an authored local standard EA package directory. | PUBLIC |
 | `uninstall_package` | function | `def uninstall_package(registry: Any, plugin_name: str, *, root: Path \| None=None) -> bool` | Remove a plugin's ledger record, runtime registration and package directory. | PUBLIC |
-| `install_uploaded_package` | function | `def install_uploaded_package(data_b64: str, filename: str='') -> tuple[Path, str, str, str]` | Install an uploaded wheel or standard EA Python package zip. | PUBLIC |
+| `install_uploaded_package` | function | `def install_uploaded_package(registry: Any, data_b64: str, filename: str='') -> InstallResult` | Install an uploaded wheel or standard EA Python package zip through the canonical install finalization. | PUBLIC |
 
 ## Internal-only symbols
 
@@ -79,6 +80,8 @@ Visibility: **PUBLIC** · Outcome of :func:`install_package`.
 | `plugin_name` | `str` | `` |
 | `pkg_dir` | `str` | `''` |
 | `reason` | `str` | `''` |
+| `version` | `str` | `''` |
+| `sha256` | `str` | `''` |
 
 ## Module-level functions
 
@@ -91,8 +94,9 @@ Visibility: **PUBLIC** · Outcome of :func:`install_package`.
 | `plugins_root` | `def plugins_root() -> Path` | The single plugin install root (shared with discovery). | PUBLIC |
 | `write_package` | `def write_package(spec: PackageSpec, root: Path \| None=None) -> Path` | Replace the target package: drop its integrity baseline, write ``pyproject.toml``, ``<module>/__init__.py``, ``<module>/plugin.py`` and the static payload (skill payload under ``<module>/skills/<name>/``). | PUBLIC |
 | `install_package` | `def install_package(registry: Any, spec: PackageSpec, *, root: Path \| None=None) -> InstallResult` | Unregister a same-name plugin, write, discover, record the ledger entry and confirm activation; any failure rolls the entry and directory back. | PUBLIC |
+| `install_local_package` | `def install_local_package(registry: Any, source: str \| Path, *, root: Path \| None=None) -> InstallResult` | Validate an authored local package directory, stage-copy it into the plugin root, discover, record the ledger entry and confirm activation; failure rolls back the staged/target directory and registration. | PUBLIC |
 | `uninstall_package` | `def uninstall_package(registry: Any, plugin_name: str, *, root: Path \| None=None) -> bool` | Drop the ledger entry, unregister (deactivating), then delete the package directory if it resolves inside the plugin root. | PUBLIC |
-| `install_uploaded_package` | `def install_uploaded_package(data_b64: str, filename: str='') -> tuple[Path, str, str, str]` | Accept a ``.whl``, a standard EA Python package zip, a plain ``SKILL.md`` zip or a legacy ``encre-plugin.json`` zip (the latter two converted into generated standard packages); drops the integrity baseline and returns ``(dir, name, version, sha256)``. | PUBLIC |
+| `install_uploaded_package` | `def install_uploaded_package(registry: Any, data_b64: str, filename: str='') -> InstallResult` | Accept a ``.whl``, a standard EA Python package zip, a plain ``SKILL.md`` zip or a legacy ``encre-plugin.json`` zip (the latter two converted into generated standard packages); lands the package and runs `_finalize_install` (discovers only that package, writes ledger, confirms activation). | PUBLIC |
 
 ## Archive conversion notes
 

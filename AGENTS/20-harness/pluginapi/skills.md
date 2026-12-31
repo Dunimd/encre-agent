@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 11 lines |
+| Size | 33 lines |
 | Tag | FROZEN PLUGIN API |
 | `__all__` | 1 names (dynamic: `sorted(_EXPORTS)`) |
 | Source | [skills.py](../../../harness/encre/pluginapi/skills.py) |

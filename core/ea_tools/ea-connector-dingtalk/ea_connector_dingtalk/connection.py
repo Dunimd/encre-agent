@@ -26,7 +26,6 @@ from __future__ import annotations
 """Stream transport mixin for ``DingTalkAdapter``."""
 
 import asyncio
-import logging
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -41,8 +40,9 @@ from .common import (
     _install_safe_log_filter,
 )
 from .inbound import _IncomingHandler
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _DingTalkConnectionMixin:
@@ -51,7 +51,7 @@ class _DingTalkConnectionMixin:
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         """Connect to DingTalk via Stream Mode."""
         if not self._client_id or not self._client_secret:
-            logger.warning("[%s] DINGTALK_CLIENT_ID and DINGTALK_CLIENT_SECRET required", self.name)
+            logger.warning("DINGTALK_CLIENT_ID and DINGTALK_CLIENT_SECRET required", self.name)
             return False
 
         # Guard against dingtalk-stream 0.24.3's malformed logger.exception()
@@ -83,13 +83,13 @@ class _DingTalkConnectionMixin:
                 self._card_sdk = dingtalk_card_client.Client(sdk_config)
                 self._robot_sdk = dingtalk_robot_client.Client(sdk_config)
                 logger.info(
-                    "[%s] Card SDK initialized with template: %s",
+                    '%s Card SDK initialized with template: %s',
                     self.name,
                     self._card_template_id,
                 )
             else:
                 self._robot_sdk = dingtalk_robot_client.Client(sdk_config)
-                logger.info("[%s] Robot SDK initialized (media download)", self.name)
+                logger.info("Robot SDK initialized (media download)", self.name)
 
             # Capture the current event loop for cross-thread dispatch
             loop = asyncio.get_running_loop()
@@ -98,10 +98,10 @@ class _DingTalkConnectionMixin:
 
             self._stream_task = asyncio.create_task(self._run_stream())
             self._mark_connected()
-            logger.info("[%s] Connected via Stream Mode", self.name)
+            logger.info("Connected via Stream Mode", self.name)
             return True
         except Exception as e:
-            logger.error("[%s] Failed to connect: %s", self.name, e)
+            logger.error('%s Failed to connect: %s', self.name, e)
             return False
 
     async def _run_stream(self) -> None:
@@ -109,20 +109,20 @@ class _DingTalkConnectionMixin:
         backoff_idx = 0
         while self._running:
             try:
-                logger.debug("[%s] Starting stream client...", self.name)
+                logger.debug("Starting stream client...", self.name)
                 await self._stream_client.start()
             except asyncio.CancelledError:
                 return
             except Exception as e:
                 if not self._running:
                     return
-                logger.warning("[%s] Stream client error: %s", self.name, e)
+                logger.warning('%s Stream client error: %s', self.name, e)
 
             if not self._running:
                 return
 
             delay = RECONNECT_BACKOFF[min(backoff_idx, len(RECONNECT_BACKOFF) - 1)]
-            logger.info("[%s] Reconnecting in %ds...", self.name, delay)
+            logger.info('%s Reconnecting in %ds...', self.name, delay)
             await asyncio.sleep(delay)
             backoff_idx += 1
 
@@ -139,7 +139,7 @@ class _DingTalkConnectionMixin:
             try:
                 await websocket.close()
             except Exception as e:
-                logger.debug("[%s] websocket close during disconnect failed: %s", self.name, e)
+                logger.debug('%s websocket close during disconnect failed: %s', self.name, e)
 
         if self._stream_task:
             # Try graceful close first if SDK supports it. The SDK's close()
@@ -154,7 +154,7 @@ class _DingTalkConnectionMixin:
             try:
                 await asyncio.wait_for(self._stream_task, timeout=5.0)
             except (asyncio.CancelledError, asyncio.TimeoutError):
-                logger.debug("[%s] stream task did not exit cleanly during disconnect", self.name)
+                logger.debug("stream task did not exit cleanly during disconnect", self.name)
             self._stream_task = None
 
         # Cancel any in-flight background tasks (emoji reactions, etc.)
@@ -169,7 +169,7 @@ class _DingTalkConnectionMixin:
                 await self._close_streaming_siblings(_chat_id)
             except Exception as _exc:
                 logger.debug(
-                    "[%s] Failed to finalize streaming card on disconnect for %s: %s",
+                    '%s Failed to finalize streaming card on disconnect for %s: %s',
                     self.name,
                     _chat_id,
                     _exc,
@@ -185,7 +185,7 @@ class _DingTalkConnectionMixin:
         self._streaming_cards.clear()
         self._done_emoji_fired.clear()
         self._dedup.clear()
-        logger.info("[%s] Disconnected", self.name)
+        logger.info("Disconnected", self.name)
 
     async def _get_access_token(self) -> Optional[str]:
         """Get access token using SDK's cached token."""
@@ -196,7 +196,7 @@ class _DingTalkConnectionMixin:
             token = await asyncio.to_thread(self._stream_client.get_access_token)
             return token
         except Exception as e:
-            logger.error("[%s] Failed to get access token: %s", self.name, e)
+            logger.error('%s Failed to get access token: %s', self.name, e)
             return None
 
     def _get_valid_webhook(self, chat_id: str) -> Optional[tuple[str, int]]:

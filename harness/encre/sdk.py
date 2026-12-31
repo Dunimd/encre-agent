@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""The Encre embedding SDK: one object that owns a fully wired agent runtime.
+from __future__ import annotations
+
+__doc__ = """The Encre embedding SDK: one object that owns a fully wired agent runtime.
 
 `EncreAgent` is the desktop/gateway entry point; it also loads plugins, MCP
 servers, soul/profile memory, slash commands and the learning engine.  An
@@ -58,7 +60,6 @@ For a batch caller that only wants the final answer, :meth:`EncreSDK.collect`
 drains the same stream into a :class:`SDKRunResult`.
 """
 
-from __future__ import annotations
 
 from collections.abc import AsyncGenerator, Iterable
 from dataclasses import dataclass, field
@@ -68,6 +69,7 @@ from encre.config import EncreConfig
 from encre.events import EventSourcedBus
 from encre.logging_config import get_logger
 from encre.loop import EncreLoop
+from encre.loop.control import _resolve_loop_permission
 from encre.modes.mode_profiles import AgentMode
 from encre.session import EncreSession
 from encre.tools.base import EncreTool
@@ -169,6 +171,8 @@ class EncreSDK:
         evolution: Any = None,
         recovery: Any = None,
         feedback: Any = None,
+        store: Any = None,
+        storage_root: Any | None = None,
     ) -> None:
         """Assemble the runtime around ``session``.
 
@@ -197,10 +201,37 @@ class EncreSDK:
             evolution: Optional evolution configuration.
             recovery: Optional error recovery engine.
             feedback: Optional feedback learner.
+            store: Host-supplied durable ``StorePort`` (e.g. a product's
+                encrypted file store or a remote object store).  The harness
+                never chooses a directory itself; the host decides where data
+                lives.
+            storage_root: Convenience for hosts that want the built-in
+                :class:`~encre.storage.file_store.FileStore`: a directory
+                (or zero-argument callable) the host chooses.  Mutually
+                exclusive with ``store``.
 
         Raises:
             TypeError: If ``tools`` is of an unsupported type.
+            ValueError: If both ``store`` and ``storage_root`` are given, or
+                if ``storage_root`` is not a path-like value or callable.
+
+        Notes:
+            Without ``store`` / ``storage_root`` (and with no store installed
+            by the host beforehand) the SDK runs on the in-memory default and
+            logs a warning: sessions end with the process.  Callers that want
+            durability pass their own store, or let the product layer install
+            one before constructing the SDK.
         """
+        if store is not None and storage_root is not None:
+            raise ValueError("pass either store or storage_root, not both")
+        if store is not None:
+            from encre.kernel.services import set_store
+
+            set_store(store)
+        elif storage_root is not None:
+            from encre.storage.file_store import install_storage
+
+            install_storage(root=storage_root)
         self.session = session
         self.config: EncreConfig = session.config
         self.tool_registry = _coerce_tool_registry(tools)
@@ -231,6 +262,16 @@ class EncreSDK:
         from encre.tools.runtime import set_parent_loop
 
         set_parent_loop(self.loop)
+
+        from encre.storage.file_store import storage_is_durable
+
+        self.durable_storage = storage_is_durable()
+        if not self.durable_storage:
+            logger.warning(
+                "ephemeral storage active: sessions/memory are not persisted. "
+                "Pass store=<StorePort> or storage_root=<dir> to EncreSDK, or let "
+                "the host product install its own store before construction."
+            )
 
     # ------------------------------------------------------------------
     # Construction helpers
@@ -394,17 +435,9 @@ class EncreSDK:
         approve: bool | None = None,
     ) -> None:
         """Resolve a pending in-process permission prompt (``True`` = allow)."""
-        if decision is None and approve is None:
-            raise TypeError("resolve_permission requires a decision (or approve=)")
-        effective = approve if decision is None else decision
-        if not isinstance(effective, bool) or not isinstance(remember, bool):
-            raise TypeError("resolve_permission requires boolean decision and remember values")
-        try:
-            self.loop.resolve_permission(effective, remember, rule=rule)
-        except TypeError as exc:
-            if "rule" not in str(exc):
-                raise
-            self.loop.resolve_permission(effective, remember)
+        _resolve_loop_permission(
+            self.loop, decision, remember, rule=rule, approve=approve
+        )
 
     async def resume_approval(
         self,
@@ -450,6 +483,9 @@ class EncreSDK:
             None.
         """
         await self.loop.aclose()
+        from encre.capabilities._loop_context import _clear_parent_loop
+
+        _clear_parent_loop(self.loop)
 
 
 __all__ = [

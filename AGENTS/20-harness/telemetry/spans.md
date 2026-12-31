@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.telemetry` |
-| Size | 205 lines |
+| Size | 206 lines |
 | Tag | — |
 | `__all__` | TelemetrySpanSubscriber |
 | Source | [spans.py](../../../harness/encre/telemetry/spans.py) |

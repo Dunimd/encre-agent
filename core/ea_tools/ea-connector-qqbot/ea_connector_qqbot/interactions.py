@@ -26,7 +26,6 @@ from __future__ import annotations
 """Inline-keyboard interaction and approval prompt mixin for ``QQAdapter``."""
 
 
-import logging
 
 
 from typing import Any, Awaitable, Callable, Dict, Optional
@@ -59,11 +58,12 @@ from .keyboards import (
     parse_update_prompt_button_data,
 )
 
+from encre.pluginapi.system import get_logger
 from .utils import (
     build_user_agent,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _QQInteractionMixin:
@@ -97,11 +97,11 @@ class _QQInteractionMixin:
         try:
             event = parse_interaction_event(d)
         except Exception as exc:
-            logger.warning("[%s] Failed to parse INTERACTION_CREATE: %s", self._log_tag, exc)
+            logger.warning('%s Failed to parse INTERACTION_CREATE: %s', self._log_tag, exc)
             return
 
         if not event.id:
-            logger.warning("[%s] INTERACTION_CREATE missing id, skipping ACK", self._log_tag)
+            logger.warning("INTERACTION_CREATE missing id, skipping ACK", self._log_tag)
             return
 
         # ACK the interaction promptly -- per the QQ docs the client will show
@@ -110,14 +110,14 @@ class _QQInteractionMixin:
             await self._acknowledge_interaction(event.id)
         except Exception as exc:
             logger.warning(
-                "[%s] Failed to ACK interaction %s: %s",
+                '%s Failed to ACK interaction %s: %s',
                 self._log_tag,
                 event.id,
                 exc,
             )
 
         logger.info(
-            "[%s] Interaction: scene=%s button_data=%r operator=%s",
+            '%s Interaction: scene=%s button_data=%r operator=%s',
             self._log_tag,
             event.scene,
             event.button_data,
@@ -127,7 +127,7 @@ class _QQInteractionMixin:
         callback = self._interaction_callback
         if callback is None:
             logger.debug(
-                "[%s] No interaction callback registered; dropping button click %r",
+                '%s No interaction callback registered; dropping button click %r',
                 self._log_tag,
                 event.button_data,
             )
@@ -136,7 +136,7 @@ class _QQInteractionMixin:
             await callback(event)
         except Exception as exc:
             logger.error(
-                "[%s] Interaction callback raised: %s",
+                '%s Interaction callback raised: %s',
                 self._log_tag,
                 exc,
                 exc_info=True,
@@ -223,7 +223,7 @@ class _QQInteractionMixin:
             choice = self._APPROVAL_BUTTON_TO_CHOICE.get(decision)
             if choice is None:
                 logger.warning(
-                    "[%s] Unknown approval decision %r (session=%s)",
+                    '%s Unknown approval decision %r (session=%s)',
                     self._log_tag,
                     decision,
                     session_key,
@@ -231,7 +231,7 @@ class _QQInteractionMixin:
                 return
             if not self._is_authorized_interaction_for_session(event, session_key):
                 logger.warning(
-                    "[%s] Rejected unauthorized approval click for session %s (operator=%s)",
+                    '%s Rejected unauthorized approval click for session %s (operator=%s)',
                     self._log_tag,
                     session_key,
                     event.operator_openid,
@@ -240,7 +240,7 @@ class _QQInteractionMixin:
             try:
                 count = self.resolve_exec_approval(session_key, choice)
                 logger.info(
-                    "[%s] Button approval resolved %d approval(s) for session %s (choice=%s, operator=%s)",
+                    '%s Button approval resolved %d approval(s) for session %s (choice=%s, operator=%s)',
                     self._log_tag,
                     count,
                     session_key,
@@ -249,7 +249,7 @@ class _QQInteractionMixin:
                 )
             except Exception as exc:
                 logger.error(
-                    "[%s] resolve_gateway_approval failed for session %s: %s",
+                    '%s resolve_gateway_approval failed for session %s: %s',
                     self._log_tag,
                     session_key,
                     exc,
@@ -261,7 +261,7 @@ class _QQInteractionMixin:
             update_session_key = f"agent:main:qqbot:{event.scene}:{event.group_openid or event.guild_id or event.user_openid}"
             if not self._is_authorized_interaction_for_session(event, update_session_key):
                 logger.warning(
-                    "[%s] Rejected unauthorized update prompt click (operator=%s)",
+                    '%s Rejected unauthorized update prompt click (operator=%s)',
                     self._log_tag,
                     event.operator_openid,
                 )
@@ -270,7 +270,7 @@ class _QQInteractionMixin:
             return
 
         logger.debug(
-            "[%s] Unrecognised button_data %r from interaction %s",
+            '%s Unrecognised button_data %r from interaction %s',
             self._log_tag,
             button_data,
             event.id,
@@ -341,7 +341,7 @@ class _QQInteractionMixin:
                 retryable=False,
             )
         except Exception as exc:
-            logger.error("[%s] send_with_keyboard failed: %s", self._log_tag, exc)
+            logger.error('%s send_with_keyboard failed: %s', self._log_tag, exc)
             return SendResult(success=False, error=str(exc))
 
     async def send_approval_request(

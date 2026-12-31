@@ -26,9 +26,10 @@ import { connect, send, sendRetry, sendSwitchBranch, sendRollback, abortConnect 
 import { removeChipWithSeparator, wireChipClose, isChipSeparator, buildChip, ensureChipSeparator, chipLeadingSentinel, ensureChipSentinels, rememberComposerCaret, rememberedComposerRange, insertChip, pruneChipSeparators, MODE_CHIP_SELECTOR, resourceChipSelectorForCommand, pruneResourceChips, pruneExclusiveChips, chipCaretNeighbors, restoreComposerCaretAfterClose } from "./ui/chip.js";
 import { COMPOSER_CLIPBOARD_MIME, COMPOSER_CHIP_SELECTOR, serializeComposerSelection, parseComposerClipboard, type ComposerClipboardSegment, type ClipboardChipRecord } from "./ui/composer-clipboard.js";
 import { CONNECTOR_ICON, lucideIcon, modelFormRow, subagentGlyph, isCustomIcon, emptyState, emptyCenter, emptyTitle, loadingCenter } from "./ui/primitives.js";
-import { handleEvent, init as streamInit, onAutomationShowResult, setRequestedSessionId, onAutomationStreamEvent, refreshAllData, pullBootData, holdNonCriticalPlanes, releaseNonCriticalPlanes, sessionsArrived } from "./core/stream.js";
+import { handleEvent, init as streamInit, onAutomationShowResult, setRequestedSessionId, onAutomationStreamEvent, refreshAllData, pullBootData, holdNonCriticalPlanes, releaseNonCriticalPlanes, sessionsArrived, getSessionLoadPhase, onSessionLoadChange } from "./core/stream.js";
 import { installUiErrorBoundaries, reportUiFault } from "./core/ui_boundary.js";
 import { initMotionPolicy, noteMotionLoad, playEnterAnim } from "./core/motion.js";
+import { initCompactMode, isCompactMode } from "./core/compact.js";
 import { scheduleRender, runScheduledRenderNow, RENDER_PRIORITY } from "./core/render_scheduler.js";
 import {
   addUserMessage,
@@ -54,12 +55,9 @@ import {
   addAttachments,
   clearQueuedPrompts,
   removeLastMessage,
-  setTempChat,
-  markTempChatSession,
   setSubAgentView,
   clearSubAgentBreadcrumb,
   restoreMessages,
-  getTraySessions,
   removeBranchMessages,
   realUserMessages,
   clearAllNotifications,
@@ -71,10 +69,11 @@ import {
 } from "./core/state.js";
 import { Chat, formatAgentLabel, getAgentName } from "./chat/chat.js";
 import { registerQueueSource } from "./chat/queue-panel.js";
+import { registerBackgroundTerminalSource } from "./chat/background-terminals.js";
 import { isFirmianaSession, isFirmianaMode, setFirmianaMode, FIRMIANA_SESSION_ID, FIRMIANA_DISPLAY_NAME } from "./chat/firmiana_profile.js";
 import { initTooltip } from "./ui/tooltip.js";
-import { initDynamicGlass } from "./ui/glass.js";
 import { initScrollbarReveal } from "./ui/scrollbar-reveal.js";
+import { initDynamicGlass } from "./ui/glass.js";
 import { installSelectionActionBar, getComposerQuote, setComposerQuote } from "./ui/selection-action-bar.js";
 import { renderCrumbs, type CrumbLevel } from "./ui/crumbs.js";
 import { SplashScreen } from "./ui/splash.js";
@@ -99,12 +98,12 @@ import { SessionInner, TabDef } from "./session/session_inner.js";
 import { t, getLocale, onLocaleChange, applyI18n, setLocale, initLocale, LOCALES, getIntlLocale, ensureLocale } from "./features/i18n.js";
 import { ensureComputerControlOverlay } from "./features/computer-control.js";
 import { Dialog } from "./ui/dialog.js";
-import { closeEphemeralSurfaces, registerSurface, unregisterSurface } from "./core/scope.js";
+import { closeEphemeralSurfaces, isChatContentVisible, registerSurface, unregisterSurface } from "./core/scope.js";
 import { applyTabTooltip } from "./ui/tab-tooltip.js";
 import { lookupShortcut, augmentTitle, formatShortcut, platformLabel } from "./ui/shortcut-display.js";
 import { scopeAllows } from "./ui/keybind-scope.js";
 import type { Message } from "./core/types.js";
-import { SLASH_COMMANDS, matchingSlashCommands, parseSlashInput, commandChipLabel, type SlashCommand } from "./ui/slash-commands.js";
+import { SLASH_COMMANDS, matchingSlashCommands, parseSlashInput, commandChipLabel, isSlashCommandAvailable, type SlashCommand, type SlashCommandRuntime } from "./ui/slash-commands.js";
 import { SESSION_MODES, findSessionMode, parseSessionModeInput, modeChipLabel } from "./ui/session-modes.js";
 import { pluginContributionReady, pluginAgentsCatalog, pluginSkillsCatalog, PLUGIN_STATES_CHANGED } from "./core/plugin_info.js";
 import { FLOAT_MARGIN, showAnchoredDropdown, showContextMenu, renderContextMenuItems, clearContextTargets } from "./ui/context-menu.js";
@@ -112,10 +111,11 @@ import { pluginMenuSpecs } from "./features/plugin_contributions.js";
 import { initDocks, registerDock, registerDockSource, resetDocks, refreshDocks, setDockOpen, getActiveDockMode, startModeTicker, setConfirmedMode, type ModeRunState } from "./features/pending-dock.js";
 import type { SlashDriveConfig } from "./core/types.js";
 import { escapeHtml } from "./core/text.js";
-import { hideAnimated, showAnimated, hideViewAnimated, showViewAnimated, removeAnimated } from "./ui/animate.js";
+import { animateWidthPanelState, readPanelExpandedWidth, hideAnimated, showAnimated, hideViewAnimated, showViewAnimated, removeAnimated } from "./ui/animate.js";
 import { mountPanelEditor, type PanelEditorHandle } from "./ui/panel_editor.js";
 import { resetDemoLabels, isDemoMode, demoTaskName } from "./features/demo_mode.js";
 import { parseJsonArray } from "./core/json.js";
+import { EALoader } from "./features/ealoader.js";
 import { runFold, newFoldState, settleFold, type FoldSurface } from "./ui/input-fold.js";
 import { bindSummaryPanelImpl, isSummaryPanelOpenImpl, showSummaryPanelImpl, openSummaryPanelImpl, closeSummaryPanelImpl, renderSummaryPanelImpl, spFmtTokensImpl, spCtxSegmentsImpl, spCtxBarHtmlImpl, renderContextRingImpl, renderSummaryContextImpl, renderSummaryContextDetailImpl, renderSummaryProgressImpl, renderSummaryArtifactsImpl, renderSummaryReferencesImpl } from "./app-summary-panel.js";
 import { initKeybindActionsImpl, applyShortcutHintsImpl, toggleShortcutsCardImpl, bindKeyboardShortcutsImpl } from "./app-keybinds.js";
@@ -146,8 +146,11 @@ class App {
   private automation!: Automation;
   private market!: Market;
   private modeTransition!: ModeTransitionManager;
+  private _contentLoading = false;
+  private _contentLoadingSid: string | null = null;
   private sessionInner!: SessionInner;
   private search!: Search;
+  private agents!: Agents;
   private input: HTMLTextAreaElement;
   private btnSend: HTMLButtonElement;
   private btnStop: HTMLButtonElement;
@@ -277,6 +280,22 @@ class App {
     // always invoke the bound method even after hot-reloads.
     (window as any).__appCleanupContentArea = (opts?: { keepAutomationFlag?: boolean }) =>
       this.cleanupContentArea(opts);
+    // Single entry for other modules (search results, etc.) to open a session
+    // through the ordinary sidebar-switch contract (close sibling sidebar
+    // views, reset the transcript, resume the target).
+    (window as any).__appResumeSession = (sid: string) => this.resumeSession(sid);
+    // Re-clicking the already-active task row must still close a sidebar
+    // overlay (automation page / plugin market) covering that conversation.
+    (window as any).__appRevealChatView = () => {
+      this.closeAutomationPage(true);
+      this.market?.close(true);
+      this.syncContentLoading();
+    };
+    // Session-content loading has one owner: stream's pending-resume phase
+    // drives App.syncContentLoading; Chat only decides whether to blank its
+    // tape behind the overlay. No renderer→app callback bridge is needed.
+    subscribe(() => this.syncContentLoading(), ["sessionId", "messages"]);
+    onSessionLoadChange(() => this.syncContentLoading());
     // The backend deletes a conversation on its own when its last remaining
     // turn is removed (`session_deleted`). stream.ts only owns state, so it
     // routes the chrome teardown through this hook —leaving the dead session
@@ -314,6 +333,8 @@ class App {
     // and on viewport width so a genuinely narrow window stays collapsed
     // (the sidebar would only overlay content there anyway).
     (window as any).__appRestoreSidebar = () => this.restoreAppSidebar();
+    (window as any).__appSetSidebarCollapsed = (collapsed: boolean) =>
+      this.setAppSidebarCollapsed(collapsed);
     // The market's "Installed" button hands over to settings' "Plugins" panel: installed
     // management lives there (one list, one set of rules), so the market does
     // not grow a second copy of it.  Exposed as a window hook because the
@@ -416,7 +437,7 @@ this.settings = new Settings();
       if (changed && changed.size === 1 && changed.has("messages") && count === barMsgCount) return;
       barMsgCount = count;
       this.updateSessionBarName();
-    }, ["messages", "subAgentView", "subAgentBreadcrumb", "tempChat", "sessionsList", "sessionId"]);
+    }, ["messages", "subAgentView", "subAgentBreadcrumb", "sessionsList", "sessionId"]);
     subscribe(() => this.updatePlaceholder(), ["workspaceMode", "inputMode"]);
     // Firmiana presentation follows the selected session immediately. Waiting
     // for session_ready left `firmiana-mode` on while a history/workspace row
@@ -425,26 +446,19 @@ this.settings = new Settings();
       if (!isFirmianaSession(getState().sessionId)) setFirmianaMode(false);
     }, ["sessionId"]);
     // The dock row (squares above the composer) registers the execution dock
-    // (submit queue today; terminal tabs and scheduled jobs are wired by
-    // their own modules) and the mode dock (persistent display + run-state
-    // machine for goal / spec / model-pool). Sources register through
-    // registerDockSource() and never touch the dock internals.
+    // (submit queue + terminal-tool background shells) and the mode dock
+    // (persistent display + run-state machine for goal / spec / model-pool).
+    // Sources register through registerDockSource() and never touch the dock
+    // internals.
     this.setupDocks();
     registerQueueSource({
       loadForEdit: (text, mode) => this.loadQueuedPromptForEdit(text, mode),
     });
+    registerBackgroundTerminalSource();
 
-    // Sync temp chat button active state
     onLocaleChange(() => {
       if (!this.summaryPanel.classList.contains("hidden")) this.renderSummaryPanel();
     });
-
-    subscribe(() => {
-      const btn = document.getElementById("btn-temp-chat");
-      if (btn) {
-        btn.classList.toggle("active", getState().tempChat);
-      }
-    }, ["tempChat"]);
 
     // Child window mode —detect ?child=VIEW_NAME from URL
     const params = new URLSearchParams(window.location.search);
@@ -537,7 +551,7 @@ this.settings = new Settings();
     this.viewManager = new ViewManager();
     this.search = new Search();
     this.registerCommandActions();
-    new Agents();
+    this.agents = new Agents();
     this.market = new Market();
     this.notifications = new Notifications();
     // Keep the Encre menu's unread counter in sync (viewing/dismissing changes it).
@@ -568,7 +582,10 @@ this.settings = new Settings();
         const data = event_data as any;
         const autoOpen = isEnabled(getState().settings?.automation_auto_open_view);
         if (!autoOpen) return;
-        this.automationPanel.show();
+        // Automation is exclusive with every other sidebar content view: open
+        // it through the same entry as the sidebar button so a live session /
+        // Firmiana / plugin market is left first.
+        this.openAutomationPage();
         this.automation.openExecution({
           id: job_id, job_id, name: data.name || t("app.automationDefaultName"),
           prompt: data.prompt || "", result: "", tag: "", state: "RUNNING",
@@ -590,7 +607,6 @@ this.settings = new Settings();
       // slide. Only the chat-side switch (normal ⇒workspace) needs one.
       const viaAutomation = this.automationPanel.isActive;
       this.automationPanel.hide();
-      this.exitTempChat();
       this.closeSessionInnerSidebar();
       this.cleanupContentArea({ keepAutomationFlag: false });
       // Mode switches (normal →workspace →automation) never trigger session_ready,
@@ -642,6 +658,11 @@ this.settings = new Settings();
     // "Continue" on an interrupted turn: send the resume prompt as the user would.
     this.chat.onResume = () => this.resumeInterrupted();
     (window as any).__sessionInner = this.sessionInner;
+    // Sidebar panels (Team member detail) reuse the chat timeline renderer so
+    // sub-agent transcripts look identical to the normal conversation view.
+    (window as any).__renderSubAgentInto = (container: HTMLElement, messages: any[], isRunning: boolean) => {
+      this.chat.renderSubAgentInto(container, messages, isRunning);
+    };
     (window as any).__openOrchestrationSidebar = (toolCallId?: string) => {
       this.sessionInner.openOrchestrationTab(toolCallId);
     };
@@ -651,16 +672,6 @@ this.settings = new Settings();
     // buttons), so the hosted page starts directly below it.
     this.hostTabStripInHeader();
     this.mountInitialChildView();
-
-    // Mirror sidebar collapse state to body
-    const appEl = document.getElementById("app");
-    if (appEl) {
-      const observer = new MutationObserver(() => {
-        document.body.classList.toggle("sidebar-collapsed", appEl.classList.contains("sidebar-collapsed"));
-      });
-      observer.observe(appEl, { attributes: true, attributeFilter: ["class"] });
-      document.body.classList.toggle("sidebar-collapsed", appEl.classList.contains("sidebar-collapsed"));
-    }
 
     // Forward locale to tray
     let lastTrayLocale = "";
@@ -908,13 +919,12 @@ this.settings = new Settings();
         this.settings.close();
         const st = getState();
         if (!sessionId || sessionId === st.sessionId) return;
-        const tray = getTraySessions();
         const entry =
-          tray.workspace.find((s: any) => s.session_id === sessionId) ||
-          tray.normal.find((s: any) => s.session_id === sessionId);
-        const isWorkspaceSession = tray.workspace.some((s: any) => s.session_id === sessionId);
+          st.allSessions.find((s) => s.session_id === sessionId) ||
+          st.sessionsList.find((s) => s.session_id === sessionId);
+        const isWorkspaceSession = entry?.channel === "workspace";
         const wsPath: string =
-          (entry && (entry.metadata?.workspace || (entry.metadata as any)?.workspace_path)) || "";
+          (entry && ((entry.metadata?.workspace || (entry.metadata as any)?.workspace_path) as string)) || "";
         const requestId = crypto.randomUUID();
         if (isWorkspaceSession && wsPath) {
           (window as any).__pendingTrayResume = { sessionId, requestId };
@@ -993,30 +1003,18 @@ this.settings = new Settings();
 
     // Session menu toggle
     document.getElementById("btn-session-menu")?.addEventListener("click", () => {
-      const panel = document.getElementById("session-inner-sidebar");
-      const app = document.getElementById("app");
-      const mainBody = document.getElementById("main-body");
-      if (!panel || !app || !mainBody) return;
-      if (panel.classList.contains("hidden")) {
+      if (this.sessionInner.isSidebarHidden()) {
         this.sessionInner.restoreWidth();
-        panel.classList.remove("hidden");
-        mainBody.classList.remove("sidebar-hidden");
-        app.classList.add("sidebar-collapsed");
-        this.sessionInner.renderForce();
-        this.sessionInner.saveSidebarVisibility();
+        this.sessionInner.openSidebar({ render: true });
         // Manual restore clears the browser-tool auto-open suppression.
         this.sessionInner.markUserSidebarCollapsed(false);
       } else {
-        this.sessionInner.saveWidth();
-        panel.classList.add("hidden");
-        mainBody.classList.add("sidebar-hidden");
-        this.sessionInner.saveSidebarVisibility();
+        // Closing exits fullscreen, saves width/visibility and re-expands the
+        // app sidebar when appropriate via the single close path.
+        this.sessionInner.closeSidebar({ saveWidth: true, saveVisibility: true, restoreAppSidebar: true });
         // Manual collapse suppresses browser-tool auto-open until the user
         // restores the sidebar by hand.
         this.sessionInner.markUserSidebarCollapsed(true);
-        // The inner sidebar's open state collapsed the app sidebar; undo
-        // that so closing the inner sidebar re-expands the app sidebar.
-        this.restoreAppSidebar();
       }
     });
 
@@ -1146,8 +1144,6 @@ this.settings = new Settings();
       ? FIRMIANA_DISPLAY_NAME
       : isAutomationView
       ? t("automation.title")
-      : s.tempChat
-      ? t("session.tempChatActive")
       : (() => {
           const entry = s.sessionsList.find((x) => x.session_id === s.sessionId);
           if (s.sessionId && isDemoMode()) return demoTaskName(s.sessionId);
@@ -1276,6 +1272,9 @@ this.settings = new Settings();
     // saturation); must land before the first paint so no surface ever
     // animates under a level the user's machine cannot afford.
     initMotionPolicy();
+    // Resolve the compact (phone-style) layout from the setting + window
+    // width before the first paint; pages read the root `compact-mode` class.
+    initCompactMode();
 
     // Surface main-thread stalls during startup. A "longtask" entry is any
     // synchronous block over 50 ms; logging the heavy ones makes the exact
@@ -1479,10 +1478,14 @@ this.settings = new Settings();
       if (isSendKey) {
         e.preventDefault();
         const text = this.getPlainText();
+        // Slash triggers are parsed from the editable text only — an existing
+        // skill/file/mode chip serializes as <command>/<attach> in
+        // getPlainText() and would prepend tokens to the typed `/goal`.
+        const triggerText = this.composerTriggerText();
 
         // Session-mode slash triggers are parsed by the mode layer first; the
         // command registry never contains Goal/Spec.
-        const parsedMode = parseSessionModeInput(text);
+        const parsedMode = parseSessionModeInput(triggerText);
         if (parsedMode) {
           this.activateSessionMode(parsedMode.mode.id, parsedMode.rest);
           return;
@@ -1490,7 +1493,7 @@ this.settings = new Settings();
         // Resource triggers (skills:, subagents:, rules:, /skill, /skills ...)
         // take precedence over built-in slash commands: they open the matching
         // More sub-page instead of turning into a command chip.
-        const resTrigger = this.parseResourceTrigger(text);
+        const resTrigger = this.parseResourceTrigger(triggerText);
         if (resTrigger) {
           if (resTrigger.kind === "attach") {
             const rst = getState();
@@ -1509,7 +1512,7 @@ this.settings = new Settings();
         }
         // An exact typed slash command (including trailing arguments) always
         // wins; internal spaces in the command token make it invalid.
-        const parsed = parseSlashInput(text);
+        const parsed = parseSlashInput(triggerText);
         if (parsed) {
           this.activateSlashCommand(parsed.command, parsed.rest);
           return;
@@ -1519,13 +1522,13 @@ this.settings = new Settings();
         // Enter commits it whether the panel was opened by typing `/`, by the
         // "+" button, or by a resource / slash sub-page.
         const activeRow = this.activeMentionRow();
-        if (activeRow && this.commitMentionRow(activeRow, text)) return;
+        if (activeRow && this.commitMentionRow(activeRow, triggerText)) return;
 
         // A resource sub-page reached by clicking More: live-filter it with
         // what the user types and let Enter commit the highlighted row.
         const openResPage = this.currentMoreResourcePage();
         if (openResPage && openResPage.kind !== "attach") {
-          if (this.selectTypedResource(openResPage.kind, text)) return;
+          if (this.selectTypedResource(openResPage.kind, triggerText)) return;
         }
 
         // If slash menu is active but nothing could be committed, close it
@@ -1542,7 +1545,7 @@ this.settings = new Settings();
         // A typed `/...` token that matched no mode, resource or command is an
         // invalid slash invocation (e.g. `/go al` with a space inside the
         // command name): never fall through and submit it as plain text.
-        if (/^\s*\//.test(text)) return;
+        if (/^\s*\//.test(triggerText)) return;
 
         this.submit();
       }
@@ -2099,7 +2102,7 @@ this.settings = new Settings();
     const panel = document.getElementById("mention-dropdown");
     if (!panel || panel.classList.contains("hidden")) return null;
     const active = panel.querySelector<HTMLElement>(".mention-page:not(.hidden) .mention-dropdown-item.mention-active");
-    return active && active.style.display !== "none" ? active : null;
+    return active && active.style.display !== "none" && !active.hasAttribute("disabled") ? active : null;
   }
 
   /** ArrowUp/ArrowDown palette navigation; returns true when handled. */
@@ -2345,6 +2348,7 @@ this.settings = new Settings();
   /** Commits one highlighted More row for Enter, reusing the exact click
    *  semantics where clicking already owns the behavior. */
   private commitMentionRow(row: HTMLElement, text: string): boolean {
+    if (row.hasAttribute("disabled")) return false;
     const action = row.getAttribute("data-action") || "";
     if (action === "back-main") {
       this.showMoreMainPage();
@@ -2373,7 +2377,10 @@ this.settings = new Settings();
     }
     const pickedMode = action ? findSessionMode(action) : undefined;
     if (pickedMode) {
-      if (pickedMode.id === this.getSessionMode()) return true;
+      // Already the active mode: no-op must not swallow Enter — otherwise a
+      // More row still highlighted under the pointer blocks sending the
+      // prompt with the goal/spec mode chip.
+      if (pickedMode.id === this.getSessionMode()) return false;
       this.activateSessionMode(pickedMode.id, undefined, true);
       return true;
     }
@@ -2398,14 +2405,7 @@ this.settings = new Settings();
     if (!mentionDropdown) return;
     // Keep raw trailing spaces so `/ ` is distinguishable from a bare `/`:
     // whitespace after the slash makes the trigger undecidable and closes More.
-    const parts: string[] = [];
-    this._collectText(this.input, parts);
-    const raw = parts
-      .join("")
-      .replace(/\u200B/g, "")
-      .replace(/<command>[^<]*<\/command>/g, "")
-      .replace(/<attach\b[^>]*\/>/g, "")
-      .trimStart();
+    const raw = this.composerRawTriggerText().trimStart();
     const text = raw.trim();
 
     // Input without a leading slash can no longer drive More: close a
@@ -2481,8 +2481,8 @@ this.settings = new Settings();
     }
     commandActions["keyboard-shortcuts"] = () => {
     };
-    commandActions["automation"] = () => { this.automationPanel.show(); };
-    commandActions["workflow"] = () => { this.automationPanel.show(); };
+    commandActions["automation"] = () => { this.openAutomationPage(); };
+    commandActions["workflow"] = () => { this.openAutomationPage(); };
   }
 
   private bindGlobalLinkInterceptor(): void {
@@ -2511,8 +2511,7 @@ this.settings = new Settings();
   private bindToolbarButtons(): void {
     const toggleSidebar = document.getElementById("btn-toggle-sidebar");
     toggleSidebar?.addEventListener("click", () => {
-      this.userToggledSidebar = true;
-      document.getElementById("app")?.classList.toggle("sidebar-collapsed");
+      this.toggleAppSidebar();
     });
 
     // Automation back button: returns to the automation panel
@@ -2560,19 +2559,20 @@ this.settings = new Settings();
     // opens the dedicated content-area market view (features/market.ts).
     const sidebarAutomationBtn = document.getElementById("btn-sidebar-automation");
     sidebarAutomationBtn?.addEventListener("click", () => {
-      if (this.market?.active) this.market.close();
       this.toggleAutomationPage();
+    });
+    const sidebarAgentsBtn = document.getElementById("btn-sidebar-agents");
+    sidebarAgentsBtn?.addEventListener("click", () => {
+      if (!this.agents?.isOpen()) {
+        this.closeAutomationPage(true);
+        this.market?.close(true);
+        this.syncContentLoading();
+      }
+      this.agents?.toggle();
     });
     const sidebarMarketBtn = document.getElementById("btn-sidebar-market");
     sidebarMarketBtn?.addEventListener("click", () => {
-      if (this.automationPanel.isActive) {
-        void this.automationPanel.hide();
-      }
-      // Same contract as automation: entering the market from inside a
-      // session exits the session first; closing the market later reveals
-      // the fresh new-task state, not the old transcript.
-      if (!this.market.active) this.exitSessionForOverlay();
-      this.market.toggle();
+      this.toggleMarketPage();
     });
 
     // ── Sidebar ESD quick launcher ──────────────────────────────────────
@@ -2581,6 +2581,7 @@ this.settings = new Settings();
     // button sits between the plugin market and All tasks and is fully
     // removed from the layout when disabled (hidden class, not disabled).
     const esdSection = document.getElementById("sidebar-esd-section");
+    const esdDivider = document.getElementById("sidebar-esd-divider");
     const esdBtn = document.getElementById("btn-sidebar-esd");
     esdBtn?.addEventListener("click", () => {
       // Reuse the standard child-window bridge: opens the ESD subwindow (or
@@ -2594,6 +2595,7 @@ this.settings = new Settings();
       const raw = getState().settings.esd_sidebar_launcher;
       const enabled = raw === undefined || raw === null || raw === "" || isEnabled(raw);
       esdSection?.classList.toggle("hidden", !enabled);
+      esdDivider?.classList.toggle("hidden", !enabled);
     };
     syncEsdLauncher();
     subscribe(syncEsdLauncher, ["settings"]);
@@ -2609,10 +2611,6 @@ this.settings = new Settings();
       this.toggleFirmianaOverlay();
     });
     document.getElementById("btn-sidebar-firmiana")?.addEventListener("click", () => {
-      if (this.market?.active) this.market.close();
-      if (this.automationPanel.isActive) {
-        void this.automationPanel.hide();
-      }
       this.toggleFirmianaOverlay();
     });
     const syncFirmianaLauncher = () => {
@@ -2644,44 +2642,16 @@ this.settings = new Settings();
 
 
     const newTaskBtn = document.querySelector('.nav-item[data-view="chat"]');
-    newTaskBtn?.addEventListener("click", async () => {
-      // Leaving Firmiana must be immediate; closeFirmianaOverlay() below only runs
-      // when the Firmiana session id is already the active one.
-      setFirmianaMode(false);
-      // Hide automation view if active (no mode switch - just clean up)
-      if (this.automationPanel.isActive) {
-        await this.automationPanel.hide();
-      }
-      // Closing Firmiana already resets to a fresh backend-backed task view.
+    newTaskBtn?.addEventListener("click", () => {
+      // Closing Firmiana already resets to a fresh backend-backed task view
+      // (and closes the other sidebar views through cleanupContentArea).
       if (isFirmianaSession(getState().sessionId)) {
         this.closeFirmianaOverlay();
         return;
       }
-      this.exitTempChat();
-      this.cleanupContentArea({ keepAutomationFlag: false });
-      resetChat();
-      // A deliberate new chat is the only path allowed to raise the welcome
-      // screen and shrink the composer.
-      this.chat.expectNewChat = true;
-      const requestId = crypto.randomUUID();
-      setRequestedSessionId("", requestId);
-      send({ type: "new_session", request_id: requestId });
-    });
-
-    const tempChatBtn = document.getElementById("btn-temp-chat");
-    tempChatBtn?.addEventListener("click", () => {
-      if (getState().tempChat) return;
-      // Temp chat is a normal-mode feature; ignore in workspace mode.
-      if (getState().workspaceMode === "workspace") return;
-      // Temp chat starts a new ordinary conversation: leave Firmiana now.
       setFirmianaMode(false);
-      this.automationPanel.hide();
-      this.exitTempChat();
       this.cleanupContentArea({ keepAutomationFlag: false });
       resetChat();
-      this.chat.expectNewChat = true;
-      setTempChat(true);
-      tempChatBtn?.classList.add("active");
       const requestId = crypto.randomUUID();
       setRequestedSessionId("", requestId);
       send({ type: "new_session", request_id: requestId });
@@ -2773,6 +2743,21 @@ this.settings = new Settings();
       if (dp.startsWith("res-")) this.renderResPage(visible, dp.slice(4));
     };
     subscribe(repaintOpenResPage, ["skillsList", "subAgents", "globalRules", "libraryTree", "gatewayStatus", "mcpServers", "settings"]);
+    // Availability of runtime slash commands (stop / steer / approve / deny /
+    // compact) follows live turn, permission and transcript state while the
+    // slash page is visible. Skip streaming message deltas that cannot flip it.
+    let lastSlashStateKey = "";
+    const repaintOpenSlashPage = (): void => {
+      if (!mentionDropdown || mentionDropdown.classList.contains("hidden")) return;
+      const slashPage = mentionDropdown.querySelector('[data-page="slash"]');
+      if (!slashPage || slashPage.classList.contains("hidden")) return;
+      const runtime = this.slashRuntime();
+      const key = `${getState().sessionId}|${runtime.workspaceMode}|${runtime.running}|${runtime.pendingPermission}|${runtime.hasMessages}`;
+      if (key === lastSlashStateKey) return;
+      lastSlashStateKey = key;
+      this.renderSlashDropdown();
+    };
+    subscribe(repaintOpenSlashPage, ["running", "pendingPermission", "messages", "sessionId", "workspaceMode"]);
     // Plugin enable/disable/uninstall changes which plugin-provided entries
     // are eligible — repaint the open sub-page as soon as the snapshot lands.
     window.addEventListener(PLUGIN_STATES_CHANGED, repaintOpenResPage);
@@ -2783,7 +2768,7 @@ this.settings = new Settings();
     mentionDropdown?.addEventListener("mouseover", (e) => {
       const row = (e.target as HTMLElement)?.closest?.(".mention-dropdown-item") as HTMLElement | null;
       if (!row || !mentionDropdown.contains(row)) return;
-      if (row.closest(".mention-page.hidden") || row.style.display === "none") return;
+      if (row.closest(".mention-page.hidden") || row.style.display === "none" || row.hasAttribute("disabled")) return;
       if (!row.classList.contains("mention-active")) this.setActiveMentionRow(row, false);
     });
     mentionDropdown?.addEventListener("mouseleave", () => {
@@ -2798,7 +2783,7 @@ this.settings = new Settings();
       const item = (e.target as HTMLElement).closest(
         ".mention-dropdown-item, [data-action], [data-resource-kind]",
       ) as HTMLElement | null;
-      if (!item) return;
+      if (!item || item.hasAttribute("disabled")) return;
       const action = item.getAttribute("data-action");
 
       // User-defined resource pick (sub-agent / skill / rule / library
@@ -2989,12 +2974,27 @@ this.settings = new Settings();
 
   private bindInputModelSelector(): void { bindInputModelSelectorImpl.call(this); }
 
+  private slashRuntime(): SlashCommandRuntime {
+    const st = getState();
+    return {
+      running: !!st.running,
+      pendingPermission: !!(st.pendingPermission && st.pendingPermission.trim()),
+      hasMessages: st.messages.some((m) => m.role === "user" || m.role === "assistant"),
+      workspaceMode: st.workspaceMode || "normal",
+    };
+  }
+
+  private isSlashCommandActionable(cmd: SlashCommand): boolean {
+    return isSlashCommandAvailable(cmd, this.slashRuntime());
+  }
+
   /**
    * Workspace selection lives inside the model selector as a sub-page
    * (renderWorkspacePage) -- the standalone workspace indicator was merged
    * into it and is gone.
    */
   private activateSlashCommand(cmd: SlashCommand, restText?: string, fromMore = false): void {
+    if (!this.isSlashCommandActionable(cmd)) return;
     if (!fromMore) this.setMorePanelOpen(false);
     this._slashActive = false;
 
@@ -3499,7 +3499,6 @@ this.settings = new Settings();
       type: "run",
       prompt,
       session_id: st.sessionId || undefined,
-      temp_chat: st.tempChat || undefined,
       mode: modeId,
       // The state machine continuing is the SAME user turn: the backend
       // records this prompt as synthetic and the renderer draws no user
@@ -3752,6 +3751,24 @@ this.settings = new Settings();
       return;
     }
     insertChip(this.input, chip, { placement: "caret" });
+  }
+
+  /** Editable composer text with chip placeholders stripped (zero-width
+   *  sentinels and `<command>` / `<attach>` serializations removed), preserving
+   *  trailing whitespace for trigger detection. */
+  private composerRawTriggerText(): string {
+    const parts: string[] = [];
+    this._collectText(this.input, parts);
+    return parts
+      .join("")
+      .replace(/\u200B/g, "")
+      .replace(/<command>[^<]*<\/command>/g, "")
+      .replace(/<attach\b[^>]*\/>/g, "");
+  }
+
+  /** Trimmed editable text used to parse typed slash/mode/resource triggers. */
+  private composerTriggerText(): string {
+    return this.composerRawTriggerText().trim();
   }
 
   private getPlainText(): string {
@@ -4047,7 +4064,11 @@ this.settings = new Settings();
   /* ── Command chip (additive slash command / resource, NOT a mode) ── */
 
   private hasCommandChip(): boolean {
-    return !!this.input.querySelector('.command-chip[data-command]');
+    // Session-mode chips also carry `data-command` for the shared chip builder,
+    // but they are NOT additive commands: `hasCommandChip` gates command-only
+    // behavior (Escape, safe-guard parsing, placeholder/border mode), so it
+    // must never match goal/spec chips.
+    return !!this.input.querySelector('.command-chip[data-command]:not([data-session-mode])');
   }
 
   /** Every command/resource chip currently in the composer, in DOM order. */
@@ -4486,10 +4507,7 @@ this.settings = new Settings();
   }
 
   private updateWelcomeTitle(mode: string): void {
-    const st = getState();
-    const newText = st.tempChat ? t("session.tempChatActive") :
-                    mode === "workspace" ? t("welcome.workspace") :
-                    t("welcome.title");
+    const newText = mode === "workspace" ? t("welcome.workspace") : t("welcome.title");
 
     // If an animation is in progress, skip setting text here
     if (this._welcomeTitleAnimating) return;
@@ -4528,7 +4546,7 @@ this.settings = new Settings();
       content.classList.add(next);
     }
 
-    // Only the history rows travel —the nav row (New task / temp-chat /
+    // Only the history rows travel —the nav row (New task /
     // workspace), the "All tasks" heading and the batch button stay put, so
     // the chrome never appears to shift while the list content changes.
     const list = document.getElementById("session-list");
@@ -4560,18 +4578,7 @@ this.settings = new Settings();
 
   /** Programmatically close the session inner sidebar if it's open */
   private closeSessionInnerSidebar(): void {
-    const panel = document.getElementById("session-inner-sidebar");
-    const mainBody = document.getElementById("main-body");
-    if (!panel || !mainBody) return;
-    if (!panel.classList.contains("hidden")) {
-      this.sessionInner.saveSidebarVisibility();
-      this.sessionInner.saveWidth();
-      panel.classList.add("hidden");
-      mainBody.classList.add("sidebar-hidden");
-    }
-    // The inner sidebar collapsing the app sidebar was an automatic side
-    // effect, not a user choice —undo it so the app sidebar re-expands.
-    this.restoreAppSidebar();
+    this.sessionInner.closeSidebar({ saveWidth: true, restoreAppSidebar: true, preserveFullscreen: true });
   }
 
   /**
@@ -4609,7 +4616,57 @@ this.settings = new Settings();
   private restoreAppSidebar(): void {
     if (this.userToggledSidebar) return;
     if (window.innerWidth <= 920) return;
-    document.getElementById("app")?.classList.remove("sidebar-collapsed");
+    this.setAppSidebarCollapsed(false);
+  }
+
+  /** Single writer for `#app.sidebar-collapsed`: flips the class and lets the
+   *  shared width-panel motion controller keep `#sidebar` content opacity
+   *  locked to its live rendered width. */
+  public setAppSidebarCollapsed(collapsed: boolean): void {
+    const appEl = document.getElementById("app");
+    if (!appEl) return;
+    const sidebar = document.getElementById("sidebar");
+    if (!sidebar) {
+      appEl.classList.toggle("sidebar-collapsed", collapsed);
+      return;
+    }
+    if (isCompactMode()) {
+      appEl.classList.toggle("sidebar-collapsed", collapsed);
+      return;
+    }
+    animateWidthPanelState(sidebar, () => {
+      appEl.classList.toggle("sidebar-collapsed", collapsed);
+    }, {
+      targetWidth: () =>
+        appEl.classList.contains("sidebar-collapsed")
+          ? 0
+          : readPanelExpandedWidth(sidebar),
+      channels: [
+        {
+          el: sidebar,
+          property: "--panel-content-opacity",
+          target: () => appEl.classList.contains("sidebar-collapsed") ? 0 : 1,
+        },
+        {
+          el: sidebar,
+          property: "--panel-content-shift",
+          unit: "px",
+          target: () =>
+            appEl.classList.contains("sidebar-collapsed")
+              ? -readPanelExpandedWidth(sidebar)
+              : 0,
+        },
+      ],
+    });
+  }
+
+  /** Toolbar / keybind toggle entry for the app sidebar. */
+  public toggleAppSidebar(): void {
+    if (isCompactMode()) return;
+    this.userToggledSidebar = true;
+    const appEl = document.getElementById("app");
+    if (!appEl) return;
+    this.setAppSidebarCollapsed(!appEl.classList.contains("sidebar-collapsed"));
   }
 
   /**
@@ -4670,17 +4727,16 @@ this.settings = new Settings();
    * @param opts - Optional flags controlling cleanup behaviour.
    */
   private cleanupContentArea(opts?: { keepAutomationFlag?: boolean }): void {
-    // ── 0. Automation in-panel sub-agent detail ─────────────────────
-    // Tear down an open execution detail (breadcrumb, activeExecution,
-    // header buttons) first so it cannot leak into the next mode/session.
-    // The mode-switch path already closes it via ModeTransitionManager's
-    // onLeaveAutomation before the panel slides away; this is the safety
-    // net for every other caller (tray switch, new session, temp chat—.
+    // ── 0. Sidebar overlay views + automation in-panel detail ───────
+    // Automation and the plugin market both own the content slot. Close them
+    // synchronously (no exit fade) before anything else renders, so neither
+    // can stay painted above the incoming view. closeAutomationPage tears down
+    // an open execution detail through ModeTransition's onLeaveAutomation; the
+    // explicit check below is the safety net for an orphaned detail.
+    this.closeAutomationPage(true);
+    this.market?.close(true);
+    this.agents?.close();
     if (this.automation.isDetailVisible()) this.automation.hideDetail();
-
-    // Plugin market occupies the same content slot —close it so a session
-    // switch / new task never repaints "underneath" the open market view.
-    this.market?.close();
 
     // ── 1. Sub-agent view + breadcrumb ──────────────────────────────
     // These gate the inline "sub-agent" overlay in #message-list and the
@@ -4699,6 +4755,9 @@ this.settings = new Settings();
     // agent.
     setSubAgentView(null);
     clearSubAgentBreadcrumb();
+    (window as any).__pendingSubAgentView = undefined;
+    (window as any).__pendingSubAgentBreadcrumb = undefined;
+    (window as any).__activeSubAgentSessionId = undefined;
 
     // ── 2. Automation panel state ──────────────────────────────────
     if (!opts?.keepAutomationFlag) {
@@ -4710,12 +4769,7 @@ this.settings = new Settings();
     // The aside is a sibling of #main-content; it is hidden when no active
     // tool id is set, but the id itself sticks around.  Wipe both.
     setActiveToolId(null);
-    const detailPanel = document.getElementById("detail-panel");
-    if (detailPanel) {
-      detailPanel.classList.add("hidden");
-      const detailContent = document.getElementById("detail-content");
-      if (detailContent) detailContent.innerHTML = "";
-    }
+    this.tools.hidePanel(true);
 
     // ── 4. Mention / @ dropdown (More dock panel; above the prompt input) ──
     const mentionDropdown = document.getElementById("mention-dropdown");
@@ -4804,17 +4858,10 @@ this.settings = new Settings();
     // sitting on top of the workspace tree —which is wrong.  Force-hide
     // the container here so the content area is fully reset, regardless
     // of whatever state the previous view left it in.
-    const sessionInnerSidebar = document.getElementById("session-inner-sidebar");
-    if (sessionInnerSidebar) {
-      if (!sessionInnerSidebar.classList.contains("hidden")) {
-        this.sessionInner?.saveSidebarVisibility?.();
-      }
-      this.sessionInner?.saveWidth?.();
-      sessionInnerSidebar.classList.add("hidden");
-    }
-    // Keep tabs alive across session switches (like browser tabs).
-    const mainBody = document.getElementById("main-body");
-    if (mainBody) mainBody.classList.add("sidebar-hidden");
+    // Keep tabs alive across session switches (like browser tabs). Fullscreen
+    // is global persistent chrome state, so programmatic cleanup must preserve
+    // it instead of collapsing the panel; an explicit user close exits it.
+    this.sessionInner?.closeSidebar({ saveWidth: true, preserveFullscreen: true });
 
     // ── 13. Welcome screen transition guard ────────────────────────
     // Force-reset the animation latch so the next mode switch re-animates
@@ -4822,10 +4869,12 @@ this.settings = new Settings();
     // ``_welcomeTitleAnimating=true`` and the title text never updates.
     this._welcomeTitleAnimating = false;
 
-    // ── 14. Leave #message-list + welcome screen alone ──────
-    // chat.render() will repaint #message-list, but it does not always
-    // run synchronously with this cleanup.  Clear it eagerly so we never
-    // show a stale message bubble for one frame after switching modes.
+    // ── 14. Clear the rendered transcript ──────────────────────────
+    // chat.render() is scheduled asynchronously and the next session may be
+    // empty or still loading; leaving the previous conversation's DOM in
+    // #message-list lets it be painted under the next view/session (e.g. an
+    // ordinary chat shown with Firmiana's messenger skin).
+    this.chat.clearTranscript();
 
     // ── 15. Force-reset #placeholder visibility ────────────────────
     // The placeholder is hidden while the user types or has a chip; the
@@ -4834,15 +4883,9 @@ this.settings = new Settings();
     const placeholder = document.getElementById("prompt-placeholder");
     if (placeholder) placeholder.classList.remove("hidden");
 
-    // ── 16. Force-hide #automation-view ────────────────────────────
-    // AutomationPanel.hide() also does this, but doing it here makes the
-    // cleanup robust to races where a mode change lands before the panel
-    // has reacted. There are no inline styles to unwind any more: the
-    // panel's visibility is a single class, and the move itself is CSS.
-    const automationView = document.getElementById("automation-view");
-    if (automationView) {
-      automationView.classList.add("hidden");
-    }
+    // ── 16. Restore chrome owned by the automation page ────────────
+    // The view itself was closed synchronously in step 0; its header controls
+    // only need the chat-mode visibility restored.
     const sidebarToggle = document.getElementById("btn-toggle-sidebar");
     const searchBtn = document.getElementById("btn-sidebar-search");
     const autoBackBtn = document.getElementById("btn-automation-back");
@@ -4911,33 +4954,16 @@ this.settings = new Settings();
     this.chat.resetScrollIndicator();
     this.chat.resetScrollButton();
 
-    // ── 23. Reset temp-chat button + clear any temp flags ─────────
-    const tempBtn = document.getElementById("btn-temp-chat");
-    if (tempBtn) tempBtn.classList.remove("active");
+    // ── 23. Mark the new-task button active ───────────────────────
     const btnNewTask = document.querySelector('.nav-item[data-view="chat"]');
     if (btnNewTask) btnNewTask.classList.add("active");
 
     // ── 24. Clear pending rollout animation classes on #app ────────
-    // The body sometimes gets a "sidebar-collapsed" class from the
-    // responsive collapse code; if the previous view left it stale
-    // and we are NOT in a small viewport, the layout breaks.  Let the
-    // responsive observer re-evaluate, but force-clear transient mode
-    // classes here.
+    // #app carries one transient view-scoped marker; sidebar-collapsed is
+    // owned by setAppSidebarCollapsed() and never cleared here.
     const appEl = document.getElementById("app");
     if (appEl) {
       appEl.classList.remove("sub-agent-active");
-    }
-  }
-
-  /** Exit temp chat: delete the temporary session from server. */
-  private exitTempChat(): void {
-    if (!getState().tempChat) return;
-    const sid = getState().sessionId;
-    setTempChat(false);
-    if (sid) {
-      // Poison the id first so in-flight events can never re-show it.
-      markTempChatSession(sid);
-      send({ type: "delete_session", session_id: sid });
     }
   }
 
@@ -5274,6 +5300,7 @@ this.settings = new Settings();
     </button>`;
 
     const mode = getState().workspaceMode;
+    const runtime = this.slashRuntime();
     const visible = matchingSlashCommands("", mode);
 
     // Goal / Spec are session modes, not slash commands: they live only in
@@ -5298,8 +5325,9 @@ this.settings = new Settings();
 
     const items = visible.map(cmd => {
       const icon = this.resolveIcon(cmd.icon);
+      const disabled = !isSlashCommandAvailable(cmd, runtime);
       return `
-      <button class="mention-dropdown-item" data-action="${cmd.id}" data-slash="${cmd.name}" data-kind="command">
+      <button class="mention-dropdown-item" data-action="${cmd.id}" data-slash="${cmd.name}" data-kind="command"${disabled ? ' disabled aria-disabled="true"' : ""}>
         ${icon ? lucideIcon(icon, `lucide mention-icon-${cmd.id}`) : ""}
         <span class="settings-dropdown-item-label">${this.esc(commandChipLabel(cmd))}</span>
         <span class="settings-dropdown-item-hint">/${this.esc(cmd.name)}</span>
@@ -5798,6 +5826,9 @@ this.settings = new Settings();
     const collapsed = () => app.classList.contains("sidebar-collapsed");
 
     const check = () => {
+      // Compact layout replaces the sidebar/main split with a single-column
+      // page stack; the desktop auto-collapse breakpoints do not apply.
+      if (isCompactMode()) return;
       // When the window grows well past EXPAND_BP, clear the user-toggle
       // latch so future shrinks can auto-collapse again. Without this, a
       // single explicit click could permanently freeze the sidebar state.
@@ -5811,9 +5842,9 @@ this.settings = new Settings();
       // leave a 1px gray zone where the sidebar flips to absolute but is
       // still considered "expanded".
       if (w <= COLLAPSE_BP && !collapsed()) {
-        app.classList.add("sidebar-collapsed");
+        this.setAppSidebarCollapsed(true);
       } else if (w >= EXPAND_BP && collapsed()) {
-        app.classList.remove("sidebar-collapsed");
+        this.setAppSidebarCollapsed(false);
       }
       // Inside the dead band (COLLAPSE_BP, EXPAND_BP), keep current state.
     };
@@ -5841,10 +5872,12 @@ this.settings = new Settings();
     new ResizeObserver(check).observe(document.documentElement);
 
     // Initial state: align with viewport size, override persisted state.
-    if (window.innerWidth <= COLLAPSE_BP) {
-      app.classList.add("sidebar-collapsed");
-    } else if (window.innerWidth >= EXPAND_BP) {
-      app.classList.remove("sidebar-collapsed");
+    if (!isCompactMode()) {
+      if (window.innerWidth <= COLLAPSE_BP) {
+        this.setAppSidebarCollapsed(true);
+      } else if (window.innerWidth >= EXPAND_BP) {
+        this.setAppSidebarCollapsed(false);
+      }
     }
     check();
     // Intentionally NO click handler on main-area: clicking the content
@@ -5854,6 +5887,7 @@ this.settings = new Settings();
 
   private submit(): void {
     let text = this.getPlainText();
+    const triggerText = this.composerTriggerText();
     const st = getState();
     const hasAttachments = st.attachments.length > 0;
 
@@ -5861,7 +5895,7 @@ this.settings = new Settings();
 
     // Typed resource trigger submitted via the send button: behave the same as
     // Enter on the filtered More page.
-    const submitResTrigger = this.parseResourceTrigger(text);
+    const submitResTrigger = this.parseResourceTrigger(triggerText);
     if (submitResTrigger) {
       if (submitResTrigger.kind === "attach") {
         if (st.workspaceMode === "workspace") {
@@ -5878,29 +5912,28 @@ this.settings = new Settings();
 
     // Bare `/query` on the More main page never submits as a built-in slash
     // command; clicking send commits the highlighted entry instead.
-    if (this._resourceTriggerActive && /^\s*\//.test(text)) {
+    if (this._resourceTriggerActive && /^\s*\//.test(triggerText)) {
       const active = this.activeMentionRow();
-      if (active) this.commitMentionRow(active, text);
+      if (active) this.commitMentionRow(active, triggerText);
       return;
     }
     const submitResPage = this.currentMoreResourcePage();
     if (submitResPage && submitResPage.kind !== "attach") {
-      if (this.selectTypedResource(submitResPage.kind, text)) return;
+      if (this.selectTypedResource(submitResPage.kind, triggerText)) return;
     }
 
-    // Safety net: if the input text is a slash trigger but no chip is active
-    // yet (e.g. user clicked the send button instead of Enter), activate it first.
-    if (!this.hasModeCommandChip() && !this.hasCommandChip()) {
-      const parsedMode = parseSessionModeInput(text);
-      if (parsedMode) {
-        this.activateSessionMode(parsedMode.mode.id, parsedMode.rest);
-        return;
-      }
-      const parsed = parseSlashInput(text);
-      if (parsed) {
-        this.activateSlashCommand(parsed.command, parsed.rest);
-        return;
-      }
+    // Safety net: typed slashes are parsed from the editable text alone, so a
+    // `/goal` or `/spec` typed after existing skill/file chips still enters the
+    // mode (and still replaces an already-active goal/spec chip).
+    const parsedMode = parseSessionModeInput(triggerText);
+    if (parsedMode) {
+      this.activateSessionMode(parsedMode.mode.id, parsedMode.rest);
+      return;
+    }
+    const parsed = parseSlashInput(triggerText);
+    if (parsed) {
+      this.activateSlashCommand(parsed.command, parsed.rest);
+      return;
     }
 
     const isQueued = st.running;
@@ -5995,46 +6028,24 @@ this.settings = new Settings();
       echo.pendingEcho = true;
     }
 
-    // Attachments carry their payload in exactly one place.  The backend
-    // resolves every attachment (inline base64 or absolute path) through one
-    // normalizer, so the renderer must not strip media merely because the
-    // active model's multimodal toggle looks off — the harness decides that
-    // with the probe result and degrades to a file reference instead.
-    // Binary payloads that have a stable path are sent by path only: inlining
-    // megabytes of base64 bloated every WS frame, the durable queue row and
-    // the session JSON.  Path-less binaries (clipboard paste) keep their
-    // base64 because that is their only carrier.
-    const isBinaryAttachment = (a: { mime_type?: string; is_binary?: boolean }): boolean =>
-      a.is_binary === true
-      || !!a.mime_type?.startsWith("image/")
-      || !!a.mime_type?.startsWith("video/")
-      || !!a.mime_type?.startsWith("audio/")
-      || a.mime_type === "application/pdf"
-      || a.mime_type === "application/zip";
+    // Attachments are staged before they reach the composer: files and images
+    // copied in from outside live under the session's files/tmp/ and travel by
+    // path only (binary content is never inlined). Text attachments keep their
+    // body; terminal captures are wrapped in the terminal block the backend
+    // parses. The backend resolves each entry at its single normalizer, so the
+    // renderer never strips media based on the model's multimodal toggle.
     const attachments = st.attachments.length > 0 ? st.attachments.map((a) => {
       if (a.mime_type === "text/x-terminal") {
         return { ...a, content: `<terminal>\n${a.content}\n</terminal>` };
       }
-      const binary = isBinaryAttachment(a);
-      const dropPayload = binary && !!a.path;
-      return {
-        ...a,
-        content: dropPayload ? "" : a.content,
-        is_binary: binary,
-      };
+      return { ...a, content: a.is_binary ? "" : a.content };
     }) : undefined;
     const payload: Record<string, any> = {
       type: "run",
       prompt: outgoingText,
       session_id: st.sessionId || undefined,
       attachments: attachments as any,
-      temp_chat: st.tempChat || undefined,
     };
-    // Poison the session id the moment a temp-chat run starts, so no
-    // late rename/broadcast/stream event can ever surface it in the sidebar.
-    if (st.tempChat && st.sessionId) {
-      markTempChatSession(st.sessionId);
-    }
     if (sendMode) {
       payload.mode = sendMode;
     }
@@ -6107,7 +6118,6 @@ this.settings = new Settings();
       type: "run",
       prompt: CONTINUE_PROMPT,
       session_id: st.sessionId || undefined,
-      temp_chat: st.tempChat || undefined,
     };
     if (sendMode) payload.mode = sendMode;
     addUserMessage(CONTINUE_PROMPT, sendMode);
@@ -6147,9 +6157,82 @@ this.settings = new Settings();
     }
   }
 
-  /** Resume an existing session into the regular chat view. */
-  private resumeSession(sid: string): void {
-    if (sid !== FIRMIANA_SESSION_ID) setFirmianaMode(false);
+  /** Whether the content slot currently belongs to the chat view (so the
+   *  whole-content loading overlay may cover it). */
+  private contentSlotIsChat(): boolean {
+    return isChatContentVisible();
+  }
+
+  /** Show the whole content-area loading overlay for the active session. */
+  private showContentLoading(sid: string): void {
+    this._contentLoadingSid = sid;
+    if (this._contentLoading) return;
+    const el = document.getElementById("content-loading");
+    if (!el) return;
+    this._contentLoading = true;
+    el.classList.remove("hidden");
+    EALoader.mountCentered(el);
+  }
+
+  private hideContentLoading(): void {
+    this._contentLoadingSid = null;
+    if (!this._contentLoading) return;
+    this._contentLoading = false;
+    const el = document.getElementById("content-loading");
+    if (!el) return;
+    EALoader.destroyMounted(el);
+    el.classList.add("hidden");
+  }
+
+  /**
+   * The single session-content loading coordinator.
+   *
+   * Phase `loading` (pending resume, no cached transcript) shows the one
+   * whole-content EALoader ring. A cached revisit (`refreshing` with no
+   * overlay yet) stays overlay-free and paints immediately. A load whose
+   * transcript just arrived (`refreshing` while the overlay still belongs to
+   * this sid) keeps the ring until stream clears the pending marker after the
+   * transcript render has been committed to the DOM. Any non-chat content slot
+   * always hides it.
+   */
+  private syncContentLoading(): void {
+    const st = getState();
+    if (!st.sessionId || !this.contentSlotIsChat()) {
+      this.hideContentLoading();
+      return;
+    }
+    const phase = getSessionLoadPhase(st.sessionId);
+    if (phase === "loading") {
+      this.showContentLoading(st.sessionId);
+      return;
+    }
+    if (phase === "ready") {
+      this.hideContentLoading();
+      return;
+    }
+    // refreshing: keep the ring only for the sid whose load is being painted;
+    // a different cached sid takes over without a spinner flash.
+    if (this._contentLoading && this._contentLoadingSid !== st.sessionId) {
+      this.hideContentLoading();
+    }
+  }
+
+  /**
+   * Resume a session into the regular chat view.
+   *
+   * This is the single "open a conversation" contract: unless the caller has
+   * already prepared the slot (`prepared`, used by openFirmianaOverlay), it
+   * closes every other sidebar view immediately, tears down the outgoing
+   * content area (including its rendered transcript), and switches the active
+   * session id up front so the incoming session can never inherit the previous
+   * view's DOM or skin.
+   */
+  private resumeSession(sid: string, opts?: { prepared?: boolean }): void {
+    if (!opts?.prepared) {
+      this.cleanupContentArea({ keepAutomationFlag: false });
+      setSessionId(sid);
+    }
+    setFirmianaMode(sid === FIRMIANA_SESSION_ID);
     const requestId = crypto.randomUUID();
     // Opening any session — including a sub-agent chat opened from the
     // automation page — restores the conversation layout.
@@ -6160,20 +6243,59 @@ this.settings = new Settings();
     send({ type: "resume", session_id: sid, request_id: requestId });
   }
 
+  /** Closes the automation page synchronously (`immediate`) or with its fade.
+   *  Also snaps away a lingering exit animation so sibling views never paint
+   *  on top of each other. */
+  private closeAutomationPage(immediate = false): void {
+    if (this.modeTransition) {
+      this.modeTransition.closeAutomation({ immediate });
+    } else {
+      this.automationPanel?.hide({ immediate });
+    }
+    this.syncContentLoading();
+  }
+
+  /** Opens the automation page as the sole content view: plugin market off,
+   *  live / Firmiana conversation left for a fresh new-task view. */
+  private openAutomationPage(): void {
+    if (this.automationPanel.isActive) return;
+    this.market?.close(true);
+    this.agents?.close();
+    this.exitSessionForOverlay();
+    this.modeTransition.openAutomation();
+    this.syncContentLoading();
+  }
+
+  /** Opens/closes the plugin market as the sole content view. */
+  private toggleMarketPage(): void {
+    if (this.market?.active) {
+      this.market.close();
+      this.syncContentLoading();
+      return;
+    }
+    this.closeAutomationPage(true);
+    this.agents?.close();
+    this.exitSessionForOverlay();
+    this.market?.open();
+    this.syncContentLoading();
+  }
+
   /**
    * Exits the currently open session (if any) exactly like the "New task"
    * button does, so the automation page / plugin market never opens on top
    * of a live session and closing them later lands on the fresh new-task
-   * state. No-op when the welcome screen is already up (not inside a
-   * session) —that also avoids firing redundant `new_session` round-trips.
+   * state. A fresh ordinary new-task view is left alone (no redundant
+   * new_session round-trip); Firmiana is always a real conversation even
+   * when its transcript is empty, so it is always left.
    */
   private exitSessionForOverlay(): void {
     // Automation / plugin market replace the conversation. Leave Firmiana at the
     // click, not when the replacement session's session_ready lands.
+    const firmiana = isFirmianaSession(getState().sessionId);
     setFirmianaMode(false);
     const welcome = document.getElementById("welcome-screen");
-    if (!welcome || !welcome.classList.contains("hidden")) return;
-    this.exitTempChat();
+    const welcomeVisible = !!welcome && !welcome.classList.contains("hidden");
+    if (welcomeVisible && !firmiana) return;
     this.cleanupContentArea({ keepAutomationFlag: false });
     resetChat();
     const requestId = crypto.randomUUID();
@@ -6190,7 +6312,9 @@ this.settings = new Settings();
    * out of the task list while still letting it be loaded and streamed.
    */
   private openFirmianaOverlay(): void {
-    this.exitTempChat();
+    // Closes the automation page / plugin market synchronously and clears the
+    // outgoing transcript, so the previous conversation can never remain
+    // painted under Firmiana's messenger skin while firmiana-main loads.
     this.cleanupContentArea({ keepAutomationFlag: false });
     resetChat();
     setSessionId(FIRMIANA_SESSION_ID);
@@ -6199,11 +6323,14 @@ this.settings = new Settings();
     this.updateSessionBarName();
     this.updatePlaceholder();
     this.updateSendButton();
-    this.chat.render();
     // Ordinary session open: the backend replays the persisted transcript and
     // answers with session_ready, so the conversation survives a restart and
     // proactive messages that arrived while Firmiana was closed are visible.
-    this.resumeSession(FIRMIANA_SESSION_ID);
+    // Request it before the synchronous render so the renderer sees the
+    // inbound-resume state (blank tape) instead of flashing the welcome screen
+    // over the outgoing conversation's slot.
+    this.resumeSession(FIRMIANA_SESSION_ID, { prepared: true });
+    this.chat.render();
   }
 
   /** Closes Firmiana and leaves a fresh backend-backed normal task view. */
@@ -6236,14 +6363,17 @@ this.settings = new Settings();
 
   /**
    * Single entry for opening/closing the automation PAGE (sidebar entry,
-   * keyboard shortcuts, tray). Exits an open session first so the page —
-   * like the plugin market —always reveals the new-task state on close.
-   * NOT used by the startup-session restore path, which must not kill an
-   * existing session.
+   * keyboard shortcuts, tray, command palette, auto-open). Opening exits any
+   * other sidebar view first so the page always owns the content slot and
+   * closing it reveals the new-task state. NOT used by the startup-session
+   * restore path, which must not kill an existing session.
    */
   private toggleAutomationPage(): void {
-    if (!this.automationPanel.isActive) this.exitSessionForOverlay();
-    this.modeTransition.toggleAutomation();
+    if (this.automationPanel.isActive) {
+      this.modeTransition.closeAutomation();
+      return;
+    }
+    this.openAutomationPage();
   }
 
   private initKeybindActions(): void { initKeybindActionsImpl.call(this); }
@@ -6444,6 +6574,11 @@ this.settings = new Settings();
         }
       });
 
+    // Sync nativeTheme (which drives Win11 Mica / macOS vibrancy) immediately at
+    // boot — waiting for the later backend settings push made native window
+    // materials render light for ~1s and then flip dark in place.
+    window.electronAPI?.trayThemeUpdate?.(getState().themePreference);
+
     // Glass surfaces sample their real backdrop at runtime; start the engine
     // once the initial theme/skin is on <html>.
     initDynamicGlass();
@@ -6480,27 +6615,21 @@ try {
   showFatalBootError(e);
 }
 
-/** Normalized dedupe key for a summary-panel reference.  Memory-file
- *  references collapse onto their file name so create/read/update/delete on
- *  the same memory render as a single row.  Web-fetch URLs are normalized
- *  (protocol/www/trailing-slash stripped) so the same page fetched via
- *  slightly different URLs still collapses.  Web-search and memory-search
- *  queries are whitespace-normalized so repeated identical queries dedupe.
- *  MCP calls collapse onto the tool name so the same MCP tool invoked
- *  repeatedly renders as a single row. */
+/** Normalized dedupe key for a summary-panel reference.  Web-fetch URLs are
+ *  normalized (protocol/www/trailing-slash stripped) so the same page fetched
+ *  via slightly different URLs still collapses.  Web-search queries are
+ *  whitespace-normalized so repeated identical queries dedupe.  MCP calls
+ *  collapse onto the tool name so the same MCP tool invoked repeatedly renders
+ *  as a single row. */
 export function refDedupeKey(r: { tool: string; summary: string }): string {
   const t = (r.tool || "").toLowerCase();
-  if (t.startsWith("memory_") && t !== "memory_search" && t !== "memory_profile") {
-    const text = stripRefTypePrefix(r.tool, r.summary).trim().toLowerCase();
-    if (text) return "memory:" + (text.endsWith(".md") ? text : text + ".md");
-  }
   if (t === "web_fetch") {
     const url = extractRefUrl(r.summary);
     if (url) return "url:" + normalizeUrlForDedup(url);
   }
-  if (t === "web_search" || t === "memory_search") {
+  if (t === "web_search") {
     const q = stripRefTypePrefix(r.tool, r.summary).trim().toLowerCase().replace(/\s+/g, " ");
-    if (q) return (t === "web_search" ? "search:" : "memsearch:") + q;
+    if (q) return "search:" + q;
   }
   if (t.startsWith("mcp__")) return "mcp:" + t;
   return `${r.tool}\u0000${r.summary}`;
@@ -6543,22 +6672,14 @@ export function extractRefUrl(summary: string): string {
 }
 
 /** Strip the type prefix that backend `_extract_ref_summary` prepends to a
- *  reference summary (e.g. "Memory:", "Web search:", "Fetched:").  The
- *  summary panel already groups references under a typed header, so repeating
- *  the type on every row is redundant. */
+ *  reference summary (e.g. "Web search:", "Fetched:").  The summary panel
+ *  already groups references under a typed header, so repeating the type on
+ *  every row is redundant. */
 export function stripRefTypePrefix(tool: string, summary: string): string {
   const t = (tool || "").toLowerCase();
   let s = (summary || "").trim();
   if (t.startsWith("mcp__")) {
     return s.replace(/^mcp\s*:\s*/i, "").replace(/^mcp\s+/i, "");
-  }
-  if (t.includes("memory") || t.includes("profile")) {
-    s = s.replace(/^read\s+memory:\s*/i, "");
-    s = s.replace(/^deleted\s+memory:\s*/i, "");
-    s = s.replace(/^searched\s+memory:\s*/i, "");
-    s = s.replace(/^memory:\s*/i, "");
-    s = s.replace(/^profile\s*:\s*/i, "");
-    return s;
   }
   if (t.startsWith("web_")) {
     s = s.replace(/^web\s+search:\s*/i, "");

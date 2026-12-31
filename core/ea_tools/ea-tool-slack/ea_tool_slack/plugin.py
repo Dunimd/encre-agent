@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA slack tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA slack tool plugin.
 
 Registers the bundled slack tool. This is a system-default tool: it
 ships with the product and is always available, so users can send and
 read Slack messages without an extra install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

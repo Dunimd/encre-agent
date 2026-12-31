@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.improve.feedback` |
-| Size | 292 lines |
+| Size | 323 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [learner.py](../../../../harness/encre/improve/feedback/learner.py) |
@@ -17,6 +17,7 @@
 | `CorrectionRecord` | class | `class CorrectionRecord` | A user-supplied correction for a specific tool error. | PUBLIC |
 | `EncreFeedbackLearner` | class | `class EncreFeedbackLearner` | Remembers user corrections and recalls them when a tool fails again. | PUBLIC |
 | `cut_str` | function | `def cut_str(s: str, max_len: int) -> str` | Truncate a string to ``max_len`` characters with an ellipsis. | PUBLIC |
+| `get_shared_feedback_learner` | function | `def get_shared_feedback_learner() -> EncreFeedbackLearner` | Process-wide learner persisted at `memory/evolution/feedback_corrections.json`; the agent default when no learner is injected. | PUBLIC |
 
 ## Classes
 

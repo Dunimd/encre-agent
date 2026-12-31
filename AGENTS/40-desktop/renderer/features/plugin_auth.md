@@ -1,0 +1,25 @@
+# `desktop/renderer/src/features/plugin_auth.ts`
+
+| Field | Value |
+|---|---|
+| Size | 668 lines |
+| Source | [plugin_auth.ts](../../../../desktop/renderer/src/features/plugin_auth.ts) |
+
+## Exports
+
+| Symbol | Kind | Declaration | Visibility |
+|---|---|---|---|
+| `PluginAuthCardOptions` | interface | `export interface PluginAuthCardOptions {` | PUBLIC |
+| `openPluginAuthCard` | function | `export async function openPluginAuthCard(options: PluginAuthCardOptions): Promise<void> {` | PUBLIC |
+
+## Notes
+
+- `PluginAuthCardOptions.docsUrl` / `host` are forwarded to the shared connector-auth card; the config form renders the shared `.docs-link` text link in the first field/option label row of the active method.
+- Plugin login reuses `ui/connector_auth.ts` (`startAtConfig: false`, preview stage first, config stage with method tabs, footer driven by the active method). `configured` is passed when Encre has stored values or the live probe reports `authenticated`; the preview then swaps the privacy line for `connector.configuredHint` and shows `connector.reconfigure`; the config page shows no status line.
+- Status requests use `plugin_auth_get` / `plugin_auth_save` / `plugin_auth_clear`; interactive login uses `plugin_auth_login_start` / `plugin_auth_login_poll` and fire-and-forget `plugin_auth_login_cancel`. Replies arrive through the `encre-plugin-auth` DOM event that `core/stream.ts` dispatches; pending requests are matched by plugin `name` (status vs. session kind), with 30s status and 20s login-request timeouts.
+- `status.methods` drives the UI: multiple methods render the shared `.seg` / `.seg-item` tablist (`fields` and/or `device`) centered above the form; switching methods re-renders the active panel and rebuilds the shared `fieldRules` object in place. A legacy `status.fields`-only response falls back to a single `fields` method. Method/option descriptions are intentionally not rendered.
+- `fields` methods reuse `modelFormRow` / `modelFormLabel`: secret fields render empty with `pluginAuth.secretSignedIn` placeholder only when an Encre-stored value exists; non-secret fields prefill saved/default values. Saving posts `method_id` + collected values and only resolves after `plugin_auth_saved`, so inline errors stay visible in the card.
+- `device` methods render option rows (`text`, `password`, and shared `ui/dropdown.ts` `renderDropdownImpl` / `bindDropdownImpl` for `select`, with a hidden value input for form collection) and, on save, call `plugin_auth_login_start` with `method_id` + option values, then poll every 700 ms. As soon as the login session starts, the config slot switches to a centered device-code view: the method tabs and form rows are cleared, leaving the card's top identity icons and footer buttons in place; only the one-time `code` (with the shared `.btn-icon.btn-icon--msg.code-copy` button handled by `chat/chat_markdown.ts` `handleCodeCopyClick`) and a `.docs-link` anchor to the verification URL (routed through the shared global link interceptor / `openRoutedLink`, honoring the user's ESD/system-browser link setting with browser fallback and failure notification) are shown. Success resolves the save promise so the shared card flashes green-check and closes; failure/cancel restores the editable form and surfaces the error inline. Status load failures reuse the default preview surface (icon pair, permissions, one footer CTA relabeled Retry, shared inline alert via `previewError`; no separate Cancel and no bespoke layout). Pending auth requests are queued per plugin instead of superseding earlier ones (overlapping requests no longer reject with a false `loadFailed`); status timeout uses `pluginAuth.loadTimeout`. Closing/dismissing the card sends `plugin_auth_login_cancel`.
+- Logout uses the card's Unbind button, asks with `Dialog.confirm`, awaits `plugin_auth_clear` (backend also cancels active login sessions), then closes. Delegated `mcp` auth routes to `__encreOpenMcpServer(connector.name)`; other delegated kinds show `pluginAuth.delegatedHint`; no methods and no config show `pluginAuth.noFields`.
+- Auto-open contract: `bindAutoAuthRequired()` listens for DOM event `encre-plugin-auth-required` (dispatched by `core/stream.ts` from the server frame `plugin_auth_required` emitted by the CLI readiness gate). It resolves display name/icon/docs/permissions from `pluginStates()`/`pluginInfo(name)` and opens the same `openPluginAuthCard` surface used by the market detail action; skips when a `.connector-auth-card` is already mounted.
+- Locale keys used: `pluginAuth.{sectionTitle,login,manage,logout,logoutTitle,logoutConfirm,signedIn,configured,signedOut,delegated,delegatedHint,loadFailed,noFields,secretSignedIn,cliMissing,githubTokenLabel,githubTokenPlaceholder,browserLogin,tokenLogin,githubHostLabel,githubHostPlaceholder,githubProtocolLabel,githubProtocolHttps,githubProtocolSsh,startBrowserLogin,waitingForBrowser,startingLogin,openBrowserPage,copyCode,loginFailed,loadTimeout,retry}`, `connector.saveFailed`, plus existing `connector.save`, `connector.cancel`, `settings.revealSecret`.

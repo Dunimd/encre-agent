@@ -1,4 +1,26 @@
-"""Lazy adapters for the feature packages.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """Lazy adapters for the feature packages.
 
 Symbols the loop needs at runtime, mapped to the module that owns them.  The
 imports are performed on first access (PEP 562 ``__getattr__``) so importing
@@ -20,7 +42,6 @@ package.  Every entry is a reviewed change, and
 feature package directly instead.
 """
 
-from __future__ import annotations
 
 from typing import Any
 
@@ -42,25 +63,15 @@ SOURCES: dict[str, tuple[str, str]] = {
         "encre.improve.evolution.engine",
         "get_shared_evolution_engine",
     ),
-    "DreamDistiller": ("encre.improve.evolution.distiller", "DreamDistiller"),
-    "EvolutionToolHost": ("encre.improve.evolution.tool_host", "EvolutionToolHost"),
-    "DefaultEvolutionPort": ("encre.improve.evolution.port", "DefaultEvolutionPort"),
-    "EvolutionWriteGate": ("encre.improve.evolution.port", "EvolutionWriteGate"),
-    "ProbationLedger": ("encre.improve.evolution.port", "ProbationLedger"),
-    "ToolExperienceStrategy": ("encre.improve.evolution.port", "ToolExperienceStrategy"),
-    # -- diurnal autonomy / Firmiana persona (encre.improve.autonomy) ----------
+    "AutonomyGovernor": ("encre.improve.autonomy.governor", "AutonomyGovernor"),
     "get_shared_autonomy_governor": (
         "encre.improve.autonomy.governor",
         "get_shared_autonomy_governor",
     ),
-    "FIRMIANA_SESSION_ID": ("encre.improve.autonomy.bus", "FIRMIANA_SESSION_ID"),
-    "get_shared_proactive_report_bus": (
-        "encre.improve.autonomy.bus",
-        "get_shared_proactive_report_bus",
-    ),
-    "persona_brief": ("encre.improve.autonomy.persona", "persona_brief"),
-    "self_run_brief": ("encre.improve.autonomy.persona", "self_run_brief"),
-    "steward_brief": ("encre.improve.autonomy.persona", "steward_brief"),
+    "DefaultEvolutionPort": ("encre.improve.evolution.port", "DefaultEvolutionPort"),
+    "EvolutionWriteGate": ("encre.improve.evolution.port", "EvolutionWriteGate"),
+    "ProbationLedger": ("encre.improve.evolution.port", "ProbationLedger"),
+    "ToolExperienceStrategy": ("encre.improve.evolution.port", "ToolExperienceStrategy"),
     # -- layered memory (encre.memdir) -------------------------------------
     "MemoryCurator": ("encre.memdir.curator", "MemoryCurator"),
     "MemoryEntry": ("encre.memdir.layers", "MemoryEntry"),
@@ -78,11 +89,10 @@ SOURCES: dict[str, tuple[str, str]] = {
     "CompetenceTracker": ("encre.memdir.competence", "CompetenceTracker"),
     "SessionStyleTracker": ("encre.memdir.observe", "SessionStyleTracker"),
     "EnvironmentObserver": ("encre.memdir.observe", "EnvironmentObserver"),
-    "NightlyConsolidator": ("encre.memdir.consolidation", "NightlyConsolidator"),
+    "ConsolidationPass": ("encre.memdir.consolidation", "ConsolidationPass"),
     "load_evolution_config": ("encre.memdir.consolidation", "load_evolution_config"),
     "assess_memory_groom": ("encre.memdir.groom", "assess_memory_groom"),
     "evolution_snapshot": ("encre.memdir.consolidation", "evolution_snapshot"),
-    "AnswerLessonStore": ("encre.improve.evolution.answer_lessons", "AnswerLessonStore"),
     "get_shared_lesson_store": ("encre.improve.evolution.answer_lessons", "get_shared_lesson_store"),
     # -- device context (encre.device) -------------------------------------
     "DeviceContextManager": ("encre.device.context", "DeviceContextManager"),
@@ -114,28 +124,16 @@ def _load_module(module_path: str) -> Any:
         from encre.improve.evolution import engine as module
 
         return module
-    if module_path == "encre.improve.evolution.distiller":
-        from encre.improve.evolution import distiller as module
-
-        return module
-    if module_path == "encre.improve.evolution.tool_host":
-        from encre.improve.evolution import tool_host as module
-
-        return module
-    if module_path == "encre.improve.evolution.port":
-        from encre.improve.evolution import port as module
-
-        return module
     if module_path == "encre.improve.autonomy.governor":
         from encre.improve.autonomy import governor as module
 
         return module
-    if module_path == "encre.improve.autonomy.bus":
-        from encre.improve.autonomy import bus as module
 
         return module
-    if module_path == "encre.improve.autonomy.persona":
-        from encre.improve.autonomy import persona as module
+
+        return module
+    if module_path == "encre.improve.evolution.port":
+        from encre.improve.evolution import port as module
 
         return module
     if module_path == "encre.memdir.curator":

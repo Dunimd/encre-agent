@@ -85,7 +85,7 @@ _MAX_CURATE_STATEMENT_CHARS = 6000
 
 
 #: Distilled hypotheses start below the solid band no matter how confident the
-#: model claims to be: a nightly guess must *earn* belief through verification
+#: model claims to be: a periodic guess must *earn* belief through verification
 #: (outcome feedback), never buy it on admission.  The cap is the ceiling the
 #: math gate clamps to; the floor below which the model's answer counts as a
 #: veto (the hypothesis is dropped with zero writes).
@@ -110,5 +110,5 @@ _DISTILL_CROSSCHECK_TOLERANCE = 0.25
 
 #: Node kinds a distilled hypothesis may enter the graph as.  Entities are the
 #: curator's statistical business and episodes are lived events -- neither is
-#: ever a nightly inference.
+#: ever a periodic inference.
 _DISTILL_TYPE_WHITELIST = ("fact", "preference", "decision", "lesson")

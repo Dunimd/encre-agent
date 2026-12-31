@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Model-assisted arbitration: the single second-look funnel.
+from __future__ import annotations
+
+__doc__ = """Model-assisted arbitration: the single second-look funnel.
 
 Three producers across the memory system keep hitting questions the offline
 math cannot settle on its own:
@@ -34,7 +36,7 @@ math cannot settle on its own:
 * **Contradiction pairs** (:mod:`encre.memdir.curator`) -- a newer candidate
   that directly covered an older belief; the per-turn weakening is the safe
   immediate action, but *which side is actually right* is a judgement call.
-* **Dream hypotheses** (:mod:`encre.improve.evolution.distiller`) -- nightly
+* **Consolidation hypotheses** (the product-layer insight miner) -- periodic
   distillation mines statistical patterns (entity pairs, recurring themes,
   strategy gaps) the per-turn math can only *count*, never *name*.  The model
   turns each counted pattern into one candidate belief with evidence attached.
@@ -63,7 +65,6 @@ The queue is the audit trail: tasks and verdicts are append-only, so every
 model intervention on the graph is traceable after the fact.
 """
 
-from __future__ import annotations
 
 import asyncio
 import hashlib
@@ -78,8 +79,8 @@ from typing import Any
 from encre.logging_config import get_logger
 from encre.memdir.judgment import REPLAY_SIGNIFICANCE_LO
 from encre.memdir.layers import PROVISIONAL_CONFIDENCE
-from encre.paths import get_data_dir
 from encre.storage.io import append_jsonl, read_jsonl
+from encre.storage.keys import storage_key
 
 from ._arbitration_common import (
     ARBITRATION_MAX_PENDING as ARBITRATION_MAX_PENDING,
@@ -149,7 +150,7 @@ class ArbitrationQueue(_ArbitrationQueue_Part1):
     latest snapshot per ``task_id`` wins; tasks whose latest status is
     ``pending`` survive a restart.
 
-    Thread-safe: producers run on turn threads, the nightly consolidator
+    Thread-safe: producers run on turn threads, the periodic consolidator
     thread and bus observers concurrently.
 
     Args:
@@ -191,7 +192,7 @@ class ArbitrationExecutor(
     )
 
     _DISTILL_SYSTEM_PROMPT = (
-        "You are the nightly distiller of an agent's persistent memory graph. "
+        "You are the insight miner of an agent's persistent memory graph. "
         "You receive one statistically mined pattern (counts, co-occurrences, "
         "evidence snippets -- the math already decided it is worth a look) and "
         "must turn it into EXACTLY ONE candidate belief, answering with one "
@@ -207,7 +208,7 @@ class ArbitrationExecutor(
     )
 
     _CURATE_SYSTEM_PROMPT = (
-        "You are the nightly curator of an agent's persistent memory graph. "
+        "You are the periodic curator of an agent's persistent memory graph. "
         "You receive ONE cluster of memory nodes the math flagged as "
         "overlapping or fragmentary (buffered candidates never fully judged, "
         "or near-duplicate beliefs).  Decide whether they say ONE thing, and "
@@ -256,12 +257,12 @@ _REEXPORTED_IMPORTS = (
     dataclass,
     deque,
     field,
-    get_data_dir,
     get_logger,
     hashlib,
     json,
     re,
     read_jsonl,
+    storage_key,
     threading,
     time,
 )

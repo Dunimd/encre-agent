@@ -1,205 +1,61 @@
-You are initializing a project workspace for future Encre coding agents. Your job is to survey this codebase and create (or improve) an `AGENTS.md` file at the **workspace root** (the same directory that holds the project manifest, next to where `CLAUDE.md` would live). `AGENTS.md` is the industry-standard agent instruction file: it is recognized by Encre (via its Codex-compatibility rules loader) and by virtually every other AI coding agent, so it must be `<workspace-root>/AGENTS.md` — never `.encre/AGENTS.md` or any other custom name (which other agents would not recognize).
+---
+name: init
+version: 0.5.1
+---
 
-If an `AGENTS.md` already exists, that is the normal case, not a blocker: **never stop, never ask for permission, and never just propose changes** — directly supplement, optimize, and refine the existing file in place (fix outdated content, fill missing sections, remove stale or generic text), then report what you changed when you are done.
+Initialize this workspace for future AI agents: survey what this project actually is, then create or improve two layers:
 
-Resolve ambiguities yourself from code evidence wherever possible. Only when a decision genuinely blocks the work (e.g. the existing AGENTS.md contradicts verified code behavior, or two mutually exclusive scopes both match the user's request), do **not** end the turn with a plain-text question — call the `question` tool with concrete options, wait for the answers, and continue the same run with them. Stopping to ask in plain text wastes the whole survey; the `question` tool keeps the run alive and resumes automatically.
+1. `<workspace-root>/AGENTS.md` — the entry guide agents load first (same original job: concise project instructions and pointers).
+2. `<workspace-root>/AGENTS/` — a detailed reference base for understanding the project as a whole, linked from `AGENTS.md`.
 
-Follow the phases below carefully. Be thorough — a high-quality AGENTS.md saves every future agent hours of ramp-up time. Do not rush: an agent that skips a section of this prompt produces an incomplete AGENTS.md.
+This may be a software project in any language or architecture, or it may be docs, images/assets, data, research, operations, or anything else — never assume it is code. Never write `.encre/AGENTS.md`.
 
-## Phase 1: Survey the Codebase
+**Act, don't propose.** If `AGENTS.md` or `AGENTS/` already exists, read first and improve in place: fix stale or wrong claims, add missing verified knowledge, tighten vague wording, remove generic filler, preserve valuable prior content. Never stop to ask permission. Resolve ambiguity from evidence in the workspace. Only a genuine blocker (existing guidance contradicts verified reality, or two exclusive scopes both fit the request) justifies calling `question` with concrete options and continuing the same run — never end with a plain-text question.
 
-First, read these files in order to understand the project:
+## Phase 1 — Survey What Exists
 
-1. **Root manifest files** (read the ones that exist):
-   - package.json, Cargo.toml, pyproject.toml, go.mod, pom.xml, build.gradle, CMakeLists.txt, etc.
-   - README.md, README.rst, CONTRIBUTING.md, docs/
-   - Makefile, Justfile, Taskfile.yml, or similar build files
-   - Dockerfile, docker-compose.yml, docker-compose.yaml
-   - .env.example or .env.sample, config files (tsconfig.json, .eslintrc*, etc.)
+Inspect the workspace before writing:
+- **Top-level layout** — directories, representative files, manifests/configs, entry docs (README, CONTRIBUTING, docs), Makefiles/scripts, CI configs if present; for non-code projects inspect the actual assets (names, formats, counts, metadata) and any existing catalogs or instructions.
+- **Existing AI/project guidance** — `.encre/rules.md`, `.encre/config.json`, `AGENTS.md`, `AGENTS/`, `CLAUDE.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.github/copilot-instructions.md`.
+- **Real workflows** — where things live, how work gets done here, how outputs are produced/served/validated, what tools or commands exist, and which paths are non-obvious or dangerous.
+- **Deep samples** — read enough real files (source modules, schemas, docs, asset sets, datasets, scripts, configs) to understand conventions and boundaries instead of guessing from names.
 
-2. **CI/CD configuration**:
-   - .github/workflows/ (GitHub Actions)
-   - .gitlab-ci.yml
-   - Jenkinsfile
-   - .circleci/config.yml
-   - Any CI configs that reveal build/test/lint/deploy commands
+## Phase 2 — Understand
 
-3. **Existing AI configuration**:
-   - `.encre/rules.md` — existing project rules
-   - `.encre/config.json` — workspace config (contains system_prompt, permission_mode, specialty, etc.)
-   - AGENTS.md — existing file at project root (industry standard, loaded by every agent)
-   - CLAUDE.md — existing file at project root (loaded as rules at priority 75)
-   - .cursorrules, .windsurfrules, .clinerules — other AI tool configs
-   - .github/copilot-instructions.md
+Summarize for yourself: what this project is and its purpose; its shape and organizing principles; the domain/stack/tooling actually used; key components, resources or topics and how they relate; the real workflows and entry points; conventions that differ from defaults; constraints, dependencies and gotchas; what existing docs get wrong or omit. If a concept does not exist in this project (e.g. there are no APIs, messages, classes or build commands), do not introduce it.
 
-4. **Source tree structure**:
-   - Use `glob` to list top-level `src/`, `lib/`, `app/`, `packages/`, or similar directories
-   - Recursively explore the main source tree to understand module organization
-   - Read key entry points (main.ts, index.ts, __init__.py, main.go, etc.)
-   - Read configuration/schema files: database schemas/migrations, OpenAPI/swagger specs, `*.proto`, graphql schemas
-   - Read a sample of real modules to capture idiomatic patterns (imports, error handling, logging, typing)
+## Phase 3 — Write or Update `AGENTS.md` (Entry Layer)
 
-## Phase 2: Understand the Project
+Keep `AGENTS.md` short and decision-oriented: only knowledge **specific to this project that would cause mistakes if omitted**. Omit irrelevant sections and never use generic boilerplate. Point to `AGENTS/README.md` for depth.
 
-After reading, summarize for yourself:
+Adapt these sections to the real project — include only what applies:
+- What this project is (2-4 sentences: purpose, type, primary contents/stack).
+- Where things live (layout/organization; key entry points).
+- How to work here (exact commands/tools/workflows; required setup or dependencies; validation steps when applicable).
+- Conventions & constraints (project-specific rules, naming, ownership, compatibility, gotchas).
+- Detailed reference (`AGENTS/README.md` — index/reading order for deep knowledge).
+- AI/workspace integration (modes, rules, custom commands — only non-obvious facts).
 
-- **Technology stack**: languages, frameworks, runtime, package manager, major libraries, language versions
-- **Architecture**: monolith, monorepo with workspaces, multi-module, microservices, client/server split
-- **Module organization**: how source code is structured across directories, where entry points live
-- **Build system**: what builds the project, exact commands, any non-obvious build steps (codegen, protobuf, asset bundling, migrations)
-- **Development workflow**: how to run the app locally (dev server), hot reload, any required background services
-- **Test strategy**: test framework, where tests live, how to run the full suite, how to run a single test
-- **Lint/format/typecheck**: what linters and formatters are used, their config files, exact commands
-- **Database/middleware**: if applicable, what database, cache, message queue, and how they're configured/migrated
-- **Deployment**: how the project is deployed (Docker, cloud, bare metal), release process
-- **Non-obvious gotchas**: environment variables, OS requirements, hardware needs, version pinning
-- **Existing rules/conventions**: what existing AI configs and rules already specify
+For a software project this may include stack, build/run/test/lint commands, architecture, data/persistence, interfaces, deployment, env vars. For a non-code project use the equivalents that actually matter (e.g. asset catalog and naming rules, document/source organization, content workflow, provenance/rights, review steps). Never copy template headings the project does not need.
 
-## Phase 3: Generate AGENTS.md
+## Phase 4 — Create or Update `AGENTS/` (Detailed Project Understanding)
 
-Write (or update) `<workspace-root>/AGENTS.md` — the file at the workspace root, NOT `.encre/AGENTS.md`. Every section should contain only information that is **specific to this project** and **would cause mistakes if an agent didn't know it**. Empty or irrelevant sections should be omitted rather than filled with generic text.
+`AGENTS.md` stays the concise entry; `AGENTS/` is where agents go to understand the project deeply — structure, topics/components, conventions, interfaces or contracts where such concepts exist, important decisions, and handover state. Choose its subdirectories, filenames and depth yourself from what the project really is, using the repository's own organization and vocabulary as the guide when it has one. Do not hardcode a code-repository layout or assume specific technologies, protocols, platforms or file types.
 
-### AGENTS.md Template
-
-```markdown
-# AGENTS.md
-
-This file provides guidance to AI agents when working with code in this repository.
-
-## Project Overview
-
-[2-4 sentences: what this project does, its primary language/framework/runtime, and
-the shape of the repo (monolith vs. monorepo vs. client/server).]
-
-## Getting Started
-
-- **Prerequisites**: [language/runtime versions, package manager, system deps, required services like a DB]
-- **Install**: `[exact command]` — [installs dependencies]
-- **Configure**: [copy .env.example → .env, generate secrets, run migrations, codegen — any setup that must happen before dev]
-- **Run locally**: `[exact command]` — [starts the dev server/app]
-- **Other common setup**: [any additional steps a new developer (or agent) must do]
-
-## Commands
-
-- **Build**: `[exact command]` — [what it does]
-- **Run**: `[exact command]` — [starts the app]
-- **Dev**: `[exact command]` — [dev server with hot reload, if applicable]
-- **Test**: `[exact command]` — [runs the full test suite]
-- **Single test**: `[exact command]` — [runs one test / test file]
-- **Lint**: `[exact command]` — [what it checks]
-- **Format**: `[exact command]` — [what it formats]
-- **Typecheck**: `[exact command]` — [if applicable]
-- **Migrate**: `[exact command]` — [DB migrations, if applicable]
-- **Other**: [any other commands future agents will run constantly]
-
-## Architecture
-
-[5-8 sentences describing the big-picture architecture — directory organization, key modules,
-data flow, how the pieces fit together. Cover what requires reading multiple files to understand:
-client/server boundaries, module dependencies, async/job flows, state management.]
-
-## Code Layout
-
-```
-<repo root>
-├── <dir/>   # <what lives here, one line each for the important dirs>
-├── <dir/>   # <note monorepo packages/workspaces here>
-```
-
-[Only list directories whose purpose isn't obvious. Use one-line annotations. Omit the trivial.]
-
-## Data & Persistence
-
-- **Database**: [engine, connection string/config location, ORM/driver used]
-- **Schema/migrations**: [where schema & migrations live, how to add one]
-- **Models**: [where domain models are defined; any conventions]
-- **Cache/queue**: [Redis, message brokers, etc., and how they're configured]
-
-## API / Integration
-
-- **Endpoints**: [base URL / port, where routes are registered, REST/GraphQL/gRPC]
-- **Auth**: [auth mechanism, how to obtain/test credentials]
-- **External services**: [third-party APIs this project calls, and how they're configured/mocked in tests]
-
-## Key Conventions
-
-- [Project-specific code conventions that differ from language defaults]
-- [Naming conventions, import ordering, error handling, logging, typing/style rules]
-- [Testing conventions: where tests live, naming, fixtures, mocks, DB setup for tests]
-- [State/styling conventions if frontend: component patterns, CSS approach, i18n]
-- [Git workflow: branch naming, commit style, PR conventions]
-
-## Environment & Configuration
-
-- **Required env vars**: [list each with a short description and whether it has a default]
-- **Config files**: [which config files are loaded at runtime and what they control]
-- **Secrets/credentials**: [where they live, how they're provided (env, vault, keychain)]
-
-## Workflows
-
-- [Step-by-step for the common tasks an agent will be asked to do:
-  add a new endpoint, add a new component, fix a bug, add a migration, run a specific module]
-- [Anything where the "obvious" path is wrong — e.g. "always run codegen after editing .proto files"]
-
-## Deployment & Release
-
-- **Environment(s)**: [dev/staging/prod, and how they're configured]
-- **Build/publish**: [exact commands for packaging, container build, publishing]
-- **Release process**: [versioning, changelog, tags, rollback considerations]
-
-## Gotchas
-
-- [Non-obvious things that have caused issues in the past: ordering, caching, timezones, memory, OS-specific behavior]
-- [Performance-sensitive areas]
-- [Known limitations or technical debt]
-- [Version pinning: anything that breaks if updated casually]
-
-## AI Integration
-
-- **Modes**: [if .encre/config.json specifies plan/spec modes, note them here]
-- **Rules**: [key rules from .encre/rules.md or other AI rule files that agents should know]
-- **Custom commands**: [any .encre/commands/*.md that exist]
-```
-
-### Quality Rules
-
-**Include ONLY if true for this project (omit the section entirely otherwise):**
-- Non-standard build/test/lint commands that can't be guessed from manifest files
-- Architecture decisions that aren't obvious from file structure
-- Testing quirks (specific flags, fixtures, database setup needed)
-- Coding conventions that differ from language community standards
-- Required env vars or setup steps that aren't documented elsewhere
-- Known gotchas or recurring failure modes
-- Anything the README or CONTRIBUTING.md gets wrong or omits
-
-**NEVER include:**
-- Generic advice ("write clean code", "handle errors gracefully")
-- Standard language conventions the agent already knows
-- File-by-file listings or full component hierarchies (agents can explore these)
-- Information that changes frequently (reference it with `@path/to/file` syntax instead)
-- Instructions that repeat what's already in README or existing config files
-- Made-up sections like "Common Development Tasks" or "Tips and Tricks"
-- Placeholder text, TODOs, or "fill me in" markers — every line must be real and verified
-
-**When updating an existing AGENTS.md:**
-- Read the current file first
-- Directly edit the file in place — do not stop to ask for confirmation, and do not present a proposal and wait. If input is truly unavoidable, use the `question` tool (never a plain-text question that ends the run)
-- Supplement it: add missing sections (using the template below) that contain real, verified project knowledge
-- Optimize and refine it: correct outdated commands/paths, tighten vague wording, and remove generic filler that violates the quality rules
-- Preserve valuable content the previous author added — merge new knowledge around it instead of replacing it
-- After finishing, briefly report what you added, fixed, or removed
-
-**For projects with multiple subdirectories (monorepos, multi-module):**
-- Note which modules exist and where they live
-- Note module-specific build/test commands if they differ
-- Offer to create module-specific `.encre/rules/` files for path-scoped rules
+- Always create `AGENTS/README.md`: what the directory covers, how to navigate it, page index/reading order, and the maintenance rule that pages follow verified source-of-truth changes.
+- Organize detailed pages by the project's real structure or themes. Examples, not prescriptions:
+  - code/library/application → module or component guides, key flows, contracts/interfaces that exist, data/config, extension points, handover notes;
+  - image/design/asset collection → catalog, themes/series, naming and format conventions, usage/export rules, provenance;
+  - docs/research/dataset → topic pages, glossary, sources and evidence, methodology, open questions;
+  - operations/service → processes, checklists, responsibilities, escalation and handover.
+- When useful, include a handover/current-state page (e.g. `HANDOVER.md` or a clearly named equivalent) recording verified current state, ongoing work and constraints, known pitfalls/debt, and next recommended steps. Never include secrets or unverified guesses.
+- Each page records only verified facts from the workspace: purpose, scope, what is authoritative, relationships, non-obvious behavior and gotchas. No placeholder text, no empty directories, no invented details.
+- Keep both layers coherent: `AGENTS.md` links to `AGENTS/README.md`; dedicated pages link back or cross-link each other.
 
 ## Final Checks
 
-Before finishing:
-1. Re-read your AGENTS.md through the lens of a new agent: "Would removing this line cause mistakes?" If not, cut it.
-2. Verify every command you listed actually exists (run them or verify against config files). Never guess a command.
-3. Verify every env var and config path you mention actually exists in the repo.
-4. Check that you didn't duplicate information already in `.encre/config.json` or `.encre/rules.md`.
-5. Confirm no empty sections remain — remove any section you couldn't fill with real, specific content.
-6. If an AGENTS.md already existed, confirm you improved it versus a straight overwrite.
+1. Re-read as a new agent: does `AGENTS.md` quickly answer what this is and how to work with it? Would removing any line cause mistakes? Cut filler.
+2. Verify every path, command, count, config, tool and claim actually exists in the workspace; never guess.
+3. Don't duplicate `.encre/config.json` / `.encre/rules.md` or repeat all deep detail in `AGENTS.md`.
+4. Confirm `AGENTS/` exists with a real `AGENTS/README.md` and pages/subdirectories fitted to this project's actual nature — no forced code-only structure, no empty or placeholder sections.
+5. If updating existing files, confirm you improved rather than overwrote them; report what you added, fixed or removed.

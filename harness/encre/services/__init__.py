@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Service seams of the agent loop (see :mod:`encre.services.registry`)."""
+__doc__ = """Service seams of the agent loop (see :mod:`encre.services.registry`)."""
 
 
 from encre.services.registry import ServiceRef, ServiceRegistry

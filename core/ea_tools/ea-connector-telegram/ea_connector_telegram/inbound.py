@@ -85,9 +85,9 @@ class TelegramInboundMixin:
                 bot_commands = [BotCommand(name, desc) for name, desc in menu_commands]
                 await self._bot.set_my_commands(bot_commands, scope=BotCommandScopeChat(chat_id=chat_id))
                 self._forum_command_registered.add(chat_id)
-                logger.info("[%s] Lazy-registered %d commands for forum chat %s", self.name, len(bot_commands), chat_id)
+                logger.info('%s Lazy-registered %d commands for forum chat %s', self.name, len(bot_commands), chat_id)
             except Exception as e:
-                logger.warning("[%s] Forum command lazy-registration failed: %s", self.name, _redact_telegram_error_text(e))
+                logger.warning('%s Forum command lazy-registration failed: %s', self.name, _redact_telegram_error_text(e))
 
     def _effective_update_message(self, update: Update) -> Optional[Message]:
         """Return the message-like payload for normal messages and channel posts.
@@ -115,7 +115,7 @@ class TelegramInboundMixin:
         # into the agent path or the observed transcript context.
         if not self._is_user_authorized_from_message(msg):
             logger.warning(
-                "[Telegram] Blocked unauthorized user %s in chat %s",
+                "Blocked unauthorized user %s in chat %s",
                 getattr(getattr(msg, "from_user", None), "id", None),
                 getattr(getattr(msg, "chat", None), "id", None),
             )
@@ -141,7 +141,7 @@ class TelegramInboundMixin:
             return
         if not self._is_user_authorized_from_message(msg):
             logger.warning(
-                "[Telegram] Blocked unauthorized user %s in chat %s",
+                "Blocked unauthorized user %s in chat %s",
                 getattr(getattr(msg, "from_user", None), "id", None),
                 getattr(getattr(msg, "chat", None), "id", None),
             )
@@ -161,7 +161,7 @@ class TelegramInboundMixin:
             return
         if not self._is_user_authorized_from_message(msg):
             logger.warning(
-                "[Telegram] Blocked unauthorized user %s in chat %s",
+                "Blocked unauthorized user %s in chat %s",
                 getattr(getattr(msg, "from_user", None), "id", None),
                 getattr(getattr(msg, "chat", None), "id", None),
             )
@@ -237,10 +237,10 @@ class TelegramInboundMixin:
             if not event:
                 return
             if self._should_drop_delayed_delivery():
-                logger.debug("[Telegram] Dropping text batch flush after disconnect started")
+                logger.debug("Dropping text batch flush after disconnect started")
                 return
             logger.info(
-                "[Telegram] Flushing text batch %s (%d chars)",
+                "Flushing text batch %s (%d chars)",
                 key,
                 len(event.text or ""),
             )
@@ -272,9 +272,9 @@ class TelegramInboundMixin:
             if not event:
                 return
             if self._should_drop_delayed_delivery():
-                logger.debug("[Telegram] Dropping photo batch flush after disconnect started")
+                logger.debug("Dropping photo batch flush after disconnect started")
                 return
-            logger.info("[Telegram] Flushing photo batch %s with %d image(s)", batch_key, len(event.media_urls))
+            logger.info("Flushing photo batch %s with %d image(s)", batch_key, len(event.media_urls))
             await self.handle_message(event)
         finally:
             if self._pending_photo_batch_tasks.get(batch_key) is current_task:
@@ -283,7 +283,7 @@ class TelegramInboundMixin:
     def _enqueue_photo_event(self, batch_key: str, event: MessageEvent) -> None:
         """Merge photo events into a pending batch and schedule flush."""
         if self._should_drop_delayed_delivery():
-            logger.debug("[Telegram] Dropping photo batch enqueue after disconnect started")
+            logger.debug("Dropping photo batch enqueue after disconnect started")
             return
 
         existing = self._pending_photo_batches.get(batch_key)
@@ -307,7 +307,7 @@ class TelegramInboundMixin:
             return
         if not self._is_user_authorized_from_message(update.message):
             logger.info(
-                "[Telegram] Blocked media from unauthorized user %s in chat %s",
+                "Blocked media from unauthorized user %s in chat %s",
                 getattr(getattr(update.message, "from_user", None), "id", None),
                 getattr(getattr(update.message, "chat", None), "id", None),
             )
@@ -364,7 +364,7 @@ class TelegramInboundMixin:
                 cached_path = cache_image_from_bytes(bytes(image_bytes), ext=ext)
                 event.media_urls = [cached_path]
                 event.media_types = [f"image/{ext.lstrip('.')}"]
-                logger.info("[Telegram] Cached user photo at %s", cached_path)
+                logger.info("Cached user photo at %s", cached_path)
                 media_group_id = getattr(msg, "media_group_id", None)
                 if media_group_id:
                     await self._queue_media_group_event(str(media_group_id), event)
@@ -374,7 +374,7 @@ class TelegramInboundMixin:
                 return
 
             except Exception as e:
-                logger.warning("[Telegram] Failed to cache photo: %s", _redact_telegram_error_text(e), exc_info=True)
+                logger.warning("Failed to cache photo: %s", _redact_telegram_error_text(e), exc_info=True)
                 await self._surface_media_cache_failure(msg, event, "photo", e)
 
         # Download voice/audio messages to cache for STT transcription
@@ -383,7 +383,7 @@ class TelegramInboundMixin:
                 allowed, note = self._telegram_media_size_allowed(msg.voice, "voice message")
                 if not allowed:
                     event.text = self._append_observed_note(event.text, note or "")
-                    logger.info("[Telegram] Skipped oversized user voice (size=%s)", getattr(msg.voice, "file_size", None))
+                    logger.info("Skipped oversized user voice (size=%s)", getattr(msg.voice, "file_size", None))
                     await self.handle_message(event)
                     return
                 file_obj = await msg.voice.get_file()
@@ -391,16 +391,16 @@ class TelegramInboundMixin:
                 cached_path = cache_audio_from_bytes(bytes(audio_bytes), ext=".ogg")
                 event.media_urls = [cached_path]
                 event.media_types = ["audio/ogg"]
-                logger.info("[Telegram] Cached user voice at %s", cached_path)
+                logger.info("Cached user voice at %s", cached_path)
             except Exception as e:
-                logger.warning("[Telegram] Failed to cache voice: %s", _redact_telegram_error_text(e), exc_info=True)
+                logger.warning("Failed to cache voice: %s", _redact_telegram_error_text(e), exc_info=True)
                 await self._surface_media_cache_failure(msg, event, "voice message", e)
         elif msg.audio:
             try:
                 allowed, note = self._telegram_media_size_allowed(msg.audio, "audio file")
                 if not allowed:
                     event.text = self._append_observed_note(event.text, note or "")
-                    logger.info("[Telegram] Skipped oversized user audio (size=%s)", getattr(msg.audio, "file_size", None))
+                    logger.info("Skipped oversized user audio (size=%s)", getattr(msg.audio, "file_size", None))
                     await self.handle_message(event)
                     return
                 file_obj = await msg.audio.get_file()
@@ -408,9 +408,9 @@ class TelegramInboundMixin:
                 cached_path = cache_audio_from_bytes(bytes(audio_bytes), ext=".mp3")
                 event.media_urls = [cached_path]
                 event.media_types = ["audio/mp3"]
-                logger.info("[Telegram] Cached user audio at %s", cached_path)
+                logger.info("Cached user audio at %s", cached_path)
             except Exception as e:
-                logger.warning("[Telegram] Failed to cache audio: %s", _redact_telegram_error_text(e), exc_info=True)
+                logger.warning("Failed to cache audio: %s", _redact_telegram_error_text(e), exc_info=True)
                 await self._surface_media_cache_failure(msg, event, "audio file", e)
 
         elif msg.video:
@@ -418,7 +418,7 @@ class TelegramInboundMixin:
                 allowed, note = self._telegram_media_size_allowed(msg.video, "video file")
                 if not allowed:
                     event.text = self._append_observed_note(event.text, note or "")
-                    logger.info("[Telegram] Skipped oversized user video (size=%s)", getattr(msg.video, "file_size", None))
+                    logger.info("Skipped oversized user video (size=%s)", getattr(msg.video, "file_size", None))
                     await self.handle_message(event)
                     return
                 file_obj = await msg.video.get_file()
@@ -432,9 +432,9 @@ class TelegramInboundMixin:
                 cached_path = cache_video_from_bytes(bytes(video_bytes), ext=ext)
                 event.media_urls = [cached_path]
                 event.media_types = [SUPPORTED_VIDEO_TYPES.get(ext, "video/mp4")]
-                logger.info("[Telegram] Cached user video at %s", cached_path)
+                logger.info("Cached user video at %s", cached_path)
             except Exception as e:
-                logger.warning("[Telegram] Failed to cache video: %s", _redact_telegram_error_text(e), exc_info=True)
+                logger.warning("Failed to cache video: %s", _redact_telegram_error_text(e), exc_info=True)
                 await self._surface_media_cache_failure(msg, event, "video file", e)
 
         # Download document files to cache for agent processing
@@ -464,7 +464,7 @@ class TelegramInboundMixin:
                 if not doc.file_size or doc.file_size > self._max_doc_bytes:
                     limit_mb = self._max_doc_bytes // (1024 * 1024)
                     event.text = f"The document is too large or its size could not be verified. Maximum: {limit_mb} MB."
-                    logger.info("[Telegram] Document too large: %s bytes", doc.file_size)
+                    logger.info("Document too large: %s bytes", doc.file_size)
                     await self.handle_message(event)
                     return
 
@@ -478,7 +478,7 @@ class TelegramInboundMixin:
                     try:
                         cached_path = cache_image_from_bytes(bytes(image_bytes), ext=image_ext)
                     except ValueError as e:
-                        logger.warning("[Telegram] Failed to cache image document: %s", _redact_telegram_error_text(e), exc_info=True)
+                        logger.warning("Failed to cache image document: %s", _redact_telegram_error_text(e), exc_info=True)
                         event.text = f"Image document '{original_filename or doc_mime or ext or 'unknown'}' could not be read as an image."
                         await self.handle_message(event)
                         return
@@ -488,7 +488,7 @@ class TelegramInboundMixin:
                     event.media_types = [
                         doc_mime if doc_mime.startswith("image/") else _TELEGRAM_IMAGE_EXT_TO_MIME.get(image_ext, "image/jpeg")
                     ]
-                    logger.info("[Telegram] Cached user image-document at %s", cached_path)
+                    logger.info("Cached user image-document at %s", cached_path)
 
                     media_group_id = getattr(msg, "media_group_id", None)
                     if media_group_id:
@@ -517,7 +517,7 @@ class TelegramInboundMixin:
                     event.media_urls = [cached_path]
                     event.media_types = [SUPPORTED_VIDEO_TYPES[ext]]
                     event.message_type = MessageType.VIDEO
-                    logger.info("[Telegram] Cached user video document at %s", cached_path)
+                    logger.info("Cached user video document at %s", cached_path)
                     await self.handle_message(event)
                     return
 
@@ -538,7 +538,7 @@ class TelegramInboundMixin:
                 mime_type = SUPPORTED_DOCUMENT_TYPES.get(ext) or doc.mime_type or "application/octet-stream"
                 event.media_urls = [cached_path]
                 event.media_types = [mime_type]
-                logger.info("[Telegram] Cached user document at %s (%s)", cached_path, mime_type)
+                logger.info("Cached user document at %s (%s)", cached_path, mime_type)
 
                 # For text-readable files, inject content into event.text (capped
                 # at 100 KB). Gate on a text-like extension/MIME — NOT a blind
@@ -563,7 +563,7 @@ class TelegramInboundMixin:
                         pass
 
             except Exception as e:
-                logger.warning("[Telegram] Failed to cache document: %s", _redact_telegram_error_text(e), exc_info=True)
+                logger.warning("Failed to cache document: %s", _redact_telegram_error_text(e), exc_info=True)
                 await self._surface_media_cache_failure(
                     msg,
                     event,
@@ -588,7 +588,7 @@ class TelegramInboundMixin:
         attachments into a single MessageEvent.
         """
         if self._should_drop_delayed_delivery():
-            logger.debug("[Telegram] Dropping media group enqueue after disconnect started")
+            logger.debug("Dropping media group enqueue after disconnect started")
             return
 
         existing = self._media_group_events.get(media_group_id)
@@ -623,7 +623,7 @@ class TelegramInboundMixin:
             event = self._media_group_events.pop(media_group_id, None)
             if event is not None:
                 if self._should_drop_delayed_delivery():
-                    logger.debug("[Telegram] Dropping media group flush after disconnect started")
+                    logger.debug("Dropping media group flush after disconnect started")
                     return
                 await self.handle_message(event)
         except asyncio.CancelledError:
@@ -658,14 +658,14 @@ class TelegramInboundMixin:
             store.append_to_transcript(session_entry.session_id, entry)
             adapter_name = getattr(self, "name", "telegram")
             logger.info(
-                "[%s] Telegram group message observed (no bot trigger): chat=%s from=%s",
+                '%s Telegram group message observed (no bot trigger): chat=%s from=%s',
                 adapter_name,
                 getattr(getattr(message, "chat", None), "id", "unknown"),
                 event.source.user_id or "unknown",
             )
         except Exception as exc:
             adapter_name = getattr(self, "name", "telegram")
-            logger.warning("[%s] Failed to observe Telegram group message: %s", adapter_name, exc)
+            logger.warning('%s Failed to observe Telegram group message: %s', adapter_name, exc)
 
     @classmethod
     def _flatten_rich_inline_text(cls, value: Any) -> str:

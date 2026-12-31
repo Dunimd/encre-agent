@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 801 lines |
+| Size | 813 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [skills.py](../../../../core/encre_agent/protocol/handlers/skills.py) |
@@ -40,8 +40,8 @@ Visibility: **PUBLIC** · Skill lifecycle handlers plus the encrypted skills ind
 | `_h_update_skills` | `async def _h_update_skills(ws: Any, msg: ClientUpdateSkills) -> None` | Replace the set of enabled skills. | INTERNAL |
 | `_h_get_skill_detail` | `async def _h_get_skill_detail(ws: Any, msg: ClientGetSkillDetail) -> None` | Reply with one skill's own description and ``SKILL.md`` body. | INTERNAL |
 | `_h_get_skill_file` | `async def _h_get_skill_file(ws: Any, msg: ClientGetSkillFile) -> None` | Read one file out of a skill's own directory. | INTERNAL |
-| `_h_install_skill` | `async def _h_install_skill(ws: Any, msg: ClientInstallSkill) -> None` | Install or replace a skill *as a plugin* (unified pipeline). | INTERNAL |
-| `_find_skill_plugin` | `@staticmethod def _find_skill_plugin(registry: Any, skill_name: str) -> tuple[str, Any] \| None` | Resolve the registered plugin package whose ``provides_skills`` declares *skill_name*. | INTERNAL |
+| `_h_install_skill` | `async def _h_install_skill(ws: Any, msg: ClientInstallSkill) -> None` | Install or replace a skill *as a plugin* through the canonical pipeline via the shared bounded `run_plugin_operation` runner. | INTERNAL |
+| `_find_skill_plugin` | `@staticmethod def _find_skill_plugin(registry: Any, skill_name: str) -> tuple[str, Any] \| None` | Resolve the registered plugin package whose ``provides_skills`` declares *skill_name* via the shared `encre.plugins.cli_readiness.manifest_for_skill` resolver. | INTERNAL |
 | `_h_uninstall_skill` | `async def _h_uninstall_skill(ws: Any, msg: ClientUninstallSkill) -> None` | Remove a skill through the unified plugin pipeline. | INTERNAL |
 | `_h_update_skill` | `async def _h_update_skill(ws: Any, msg: ClientUpdateSkill) -> None` | Rewrite an existing skill's ``SKILL.md``. | INTERNAL |
 
@@ -57,3 +57,7 @@ Visibility: **PUBLIC** · Skill lifecycle handlers plus the encrypted skills ind
   manifest advertises a raw file stem (for example `tool_x`) were dropped from
   `available_skills`, making Settings and the More menu show no skills.
 
+
+## Bounded lifecycle calls (2026-12-31)
+
+Skill install, uninstall and update delegate to `encre.plugins.guard.run_plugin_operation` with the canonical `install_package` / `uninstall_package` / reload+discover operations, sharing `plugin_operation_timeout()` (default 180s, `ENCRE_PLUGIN_OP_TIMEOUT` override) and reporting timeouts through the existing error frame.

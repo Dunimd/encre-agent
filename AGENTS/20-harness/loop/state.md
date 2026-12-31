@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 377 lines |
+| Size | 378 lines |
 | Tag | — |
 | `__all__` | LoopState, LoopStateMachine, LoopTransitionError |
 | Source | [state.py](../../../harness/encre/loop/state.py) |

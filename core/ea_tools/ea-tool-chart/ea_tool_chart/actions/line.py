@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_chart.actions.line
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_chart.actions.line
 
 ``line`` chart: one polyline per series with point markers.
 
@@ -30,7 +32,6 @@ when absent, every series gets a small circular marker so data points
 remain readable at chat-image resolutions.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

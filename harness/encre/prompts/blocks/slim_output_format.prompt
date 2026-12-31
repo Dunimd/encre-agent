@@ -1,6 +1,6 @@
 ---
 name: output_format
-version: 2
+version: 0.5.1
 priority: 30
 condition: ~
 ---

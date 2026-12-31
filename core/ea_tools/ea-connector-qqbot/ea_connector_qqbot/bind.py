@@ -29,7 +29,6 @@ from __future__ import annotations
 import base64
 
 
-import logging
 
 
 import os
@@ -44,6 +43,7 @@ import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
+from encre.pluginapi.system import get_logger
 from .common import (
     QQ_BIND_BASE_URL,
     EP_CREATE_BIND_TASK,
@@ -55,7 +55,7 @@ from .common import (
     QQ_BIND_STATUS_EXPIRED,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _QQBindMixin:
@@ -218,7 +218,7 @@ class _QQBindMixin:
             payload = resp.json()
         if payload.get("retcode") != 0:
             logger.warning(
-                "[%s] poll_bind_result failed: %s",
+                '%s poll_bind_result failed: %s',
                 self._log_tag,
                 payload.get("msg"),
             )

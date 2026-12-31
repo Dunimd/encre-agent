@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Pre-call capability degradation planning (capability-matrix adaptive routing).
+__doc__ = """Pre-call capability degradation planning (capability-matrix adaptive routing).
 
 The kernel loop no longer assumes that every model supports tool calling, image
 input, prompt caching, and streaming responses.  This module takes
@@ -47,11 +47,26 @@ record its reason in :attr:`CapabilityPlan.reasons` so audits and debugging can
 see exactly what was turned off and why.
 """
 
-from dataclasses import dataclass, field
+import hashlib
+import json
+from dataclasses import asdict, dataclass, field
+from enum import Enum
 from typing import Any
 
+from encre.backends.base import normalize_usage
 from encre.backends.multimodal import IMAGE_PART_TYPES as _IMAGE_PART_TYPES
 from encre.backends.registry import ModelInfo
+from encre.logging_config import get_logger
+from encre.utils.types import (
+    BackendError,
+    BackendFinish,
+    BackendText,
+    BackendThinking,
+    BackendToolCall,
+    BackendToolCallDelta,
+)
+
+logger = get_logger(__name__)
 
 # Placeholder text written into a message when an image part has been stripped.
 _IMAGE_OMITTED_TEXT = "[图片已省略：当前模型不支持图像输入]"
@@ -211,11 +226,21 @@ def compute_plan(
         active_model = config.get_active_model() if config is not None else None
     except Exception:
         active_model = None
-    if active_model is not None and bool(getattr(active_model, "multimodal", False)):
-        probe_state = str(
-            getattr(active_model, "multimodal_support", "unknown") or "unknown"
+    if active_model is not None:
+        model_caps = getattr(active_model, "capabilities", None) or {}
+        capability_vision = str(
+            model_caps.get("multimodal_input", "") or ""
+        ).lower()
+        declared_vision = bool(getattr(active_model, "multimodal", False)) or (
+            capability_vision == "supported"
         )
-        if probe_state != "unsupported" and not plan.use_vision:
+        if capability_vision in ("supported", "unsupported"):
+            probe_state = capability_vision
+        else:
+            probe_state = str(
+                getattr(active_model, "multimodal_support", "unknown") or "unknown"
+            )
+        if declared_vision and probe_state != "unsupported" and not plan.use_vision:
             plan.use_vision = True
             plan.reasons.pop("vision", None)
 
@@ -277,10 +302,11 @@ def tool_intent_fallback(tool_payload: list[dict[str, Any]] | None) -> str:
 
     When the tools dimension has been degraded off, the model still needs to
     know which tools exist and how to express a call as text. This reuses the
-    shape returned by ``discovery.get_active_tools_payload(...)``
+    shape returned by ``discovery.get_default_tools_payload(...)``
     (OpenAI-style ``{"type": "function", "function": {...}}`` or
     Anthropic-style ``{"name": ..., "description": ...}``) and renders each
-    tool as "name + one-sentence purpose".
+    tool as "name + one-sentence purpose" (bare default specs whose
+    description is only the tool name render as the name alone).
 
     Args:
         tool_payload: the active tool list; returns the empty string when
@@ -299,7 +325,10 @@ def tool_intent_fallback(tool_payload: list[dict[str, Any]] | None) -> str:
         if not name:
             continue
         summary = _first_sentence(description)
-        lines.append(f"- {name}: {summary}" if summary else f"- {name}")
+        if summary and summary != name:
+            lines.append(f"- {name}: {summary}")
+        else:
+            lines.append(f"- {name}")
     if not lines:
         return ""
 
@@ -482,10 +511,289 @@ def _first_sentence(text: str, limit: int = 120) -> str:
     return text[:limit].strip()
 
 
+
+class _EventKind(str, Enum):
+    """Canonical stream-event names exposed to observers."""
+
+    TEXT_DELTA = "text_delta"
+    REASONING_DELTA = "reasoning_delta"
+    TOOL_CALL_DELTA = "tool_call_delta"
+    TOOL_CALL = "tool_call"
+    USAGE = "usage"
+    FINISH = "finish"
+    ERROR = "error"
+
+
+MODEL_EVENT_KINDS: dict[str, str] = {
+    "BackendText": _EventKind.TEXT_DELTA.value,
+    "BackendThinking": _EventKind.REASONING_DELTA.value,
+    "BackendToolCallDelta": _EventKind.TOOL_CALL_DELTA.value,
+    "BackendToolCall": _EventKind.TOOL_CALL.value,
+    "BackendFinish": _EventKind.FINISH.value,
+    "BackendError": _EventKind.ERROR.value,
+}
+
+
+def event_kind(event: Any) -> str:
+    """Return the canonical kind name for a backend stream event."""
+    return MODEL_EVENT_KINDS.get(type(event).__name__, "unknown")
+
+
+def _event_to_dict(event: Any) -> dict[str, Any]:
+    """Project a backend stream event onto its stable digest shape."""
+    if isinstance(event, BackendText):
+        return {"kind": "text_delta", "text": event.text}
+    if isinstance(event, BackendThinking):
+        return {
+            "kind": "reasoning_delta",
+            "text": event.text,
+            "signature_delta": event.signature_delta or "",
+        }
+    if isinstance(event, BackendToolCallDelta):
+        return {
+            "kind": "tool_call_delta",
+            "index": event.index,
+            "key": event.key,
+            "value": event.value,
+        }
+    if isinstance(event, BackendToolCall):
+        return {
+            "kind": "tool_call",
+            "id": event.id,
+            "name": event.name,
+            "arguments": event.arguments,
+        }
+    if isinstance(event, BackendFinish):
+        return {
+            "kind": "finish",
+            "reason": event.reason,
+            "usage": normalize_usage(event.usage),
+        }
+    if isinstance(event, BackendError):
+        return {
+            "kind": "error",
+            "error": event.error,
+            "code": event.code,
+            "category": event.category,
+            "retryable": event.retryable,
+            "retry_after": event.retry_after,
+        }
+    return {"kind": "unknown", "type": type(event).__name__}
+
+
+def _event_digest_bytes(event: Any) -> bytes:
+    """Return the canonical, newline-terminated bytes of one event."""
+    try:
+        rendered = json.dumps(
+            _event_to_dict(event),
+            sort_keys=True,
+            ensure_ascii=False,
+            default=str,
+        )
+    except (TypeError, ValueError, RecursionError):
+        rendered = repr(event)
+    return (rendered + "\n").encode("utf-8")
+
+
+def fingerprint_payload(payload: Any) -> str:
+    """Return a stable SHA-256 digest for any JSON-like payload."""
+    try:
+        rendered = json.dumps(
+            payload,
+            sort_keys=True,
+            ensure_ascii=False,
+            default=str,
+        )
+    except (TypeError, ValueError, RecursionError):
+        rendered = repr(payload)
+    return hashlib.sha256(rendered.encode("utf-8")).hexdigest()
+
+
+def fingerprint_request(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None,
+    params: dict[str, Any],
+) -> str:
+    """Content-addressed fingerprint for one model request."""
+    return fingerprint_payload(
+        {
+            "messages": messages,
+            "tools": tools or [],
+            "params": params,
+        }
+    )
+
+
+@dataclass(frozen=True)
+class ModelCapabilities:
+    """Negotiated capability matrix for the active model.
+
+    Attributes:
+        tool_calling: native tool/function calling is usable.
+        structured_output: provider-native JSON/structured output is usable.
+        parallel_tool_calls: multiple tool calls may be emitted in one turn.
+        prompt_cache: prompt-cache boundaries may be sent.
+        reasoning: reasoning / thinking deltas are expected.
+        vision: image content parts are accepted.
+        audio: audio input is accepted.
+        streaming: streaming transport is available.
+        context_window: maximum context tokens (0 when unknown).
+        max_output_tokens: maximum output tokens (0 when unknown).
+        reasons: dimension -> degradation reason for audit.
+    """
+
+    tool_calling: bool = False
+    structured_output: bool = False
+    parallel_tool_calls: bool = False
+    prompt_cache: bool = False
+    reasoning: bool = False
+    vision: bool = False
+    audio: bool = False
+    streaming: bool = True
+    context_window: int = 0
+    max_output_tokens: int = 0
+    reasons: dict[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialise the capability matrix for events and telemetry."""
+        return asdict(self)
+
+
+def _backend_flag(backend: Any, method_name: str) -> bool | None:
+    """Ask *backend* for an optional boolean capability flag (method or bool attr)."""
+    if backend is None:
+        return None
+    method = getattr(backend, method_name, None)
+    if isinstance(method, bool):
+        return method
+    if not callable(method):
+        return None
+    try:
+        return bool(method())
+    except Exception:
+        return None
+
+
+def _model_extra_flag(model_info: Any, key: str) -> bool | None:
+    """Read an optional capability flag from ``ModelInfo.extra``."""
+    if model_info is None:
+        return None
+    extra = getattr(model_info, "extra", None)
+    if not isinstance(extra, dict) or key not in extra:
+        return None
+    try:
+        return bool(extra.get(key))
+    except Exception:
+        return None
+
+
+def negotiate_capabilities(
+    model_info: Any = None,
+    *,
+    backend: Any = None,
+    config: Any = None,
+    plan: CapabilityPlan | None = None,
+) -> ModelCapabilities:
+    """Negotiate the effective capability matrix for one model call.
+
+    The adaptive four-axis :class:`CapabilityPlan` remains the single
+    degradation authority; this function layers the additional model-era
+    dimensions (structured output, parallel tool calls, reasoning, audio) on
+    top.  It never raises: unknown inputs degrade conservatively.
+    """
+    reasons: dict[str, str] = {}
+    try:
+        if plan is None:
+            plan = compute_plan(model_info, backend=backend, config=config)
+    except Exception:
+        plan = CapabilityPlan(
+            use_tools=False,
+            use_vision=False,
+            use_caching=False,
+            use_streaming=True,
+            reasons={"plan": "capability plan failed -> conservative default"},
+        )
+    reasons.update(dict(plan.reasons or {}))
+
+    structured = _model_extra_flag(model_info, "supports_structured_output")
+    backend_structured = _backend_flag(backend, "supports_structured_output")
+    if structured is None and backend_structured is not None:
+        structured = backend_structured
+    parallel = _model_extra_flag(model_info, "supports_parallel_tool_calls")
+    backend_parallel = _backend_flag(backend, "supports_parallel_tool_calls")
+    if parallel is None and backend_parallel is not None:
+        parallel = backend_parallel
+    audio = _model_extra_flag(model_info, "supports_audio")
+    backend_audio = _backend_flag(backend, "supports_audio_input")
+    if audio is None and backend_audio is not None:
+        audio = backend_audio
+    if audio is None and backend is not None:
+        kinds = getattr(backend, "multimodal_input_kinds", None)
+        if isinstance(kinds, (set, frozenset, tuple, list)):
+            audio = "audio" in kinds
+
+    if model_info is not None and bool(getattr(model_info, "supports_thinking", False)):
+        reasoning = True
+    else:
+        reasoning = bool(_backend_flag(backend, "supports_thinking") is True)
+    if not reasoning:
+        reasons.setdefault("reasoning", "model/backend does not declare reasoning output")
+    # Structured output is orthogonal to tool calling (SPEC H.1): a model that
+    # cannot call tools may still natively emit schema-constrained JSON.
+    if not plan.use_tools:
+        parallel = False
+    elif structured is None:
+        structured = False
+        reasons.setdefault("structured_output", "capability not declared")
+    if not plan.use_tools or parallel is None:
+        if plan.use_tools:
+            reasons.setdefault("parallel_tool_calls", "capability not declared")
+        parallel = False
+    if audio is None:
+        audio = False
+        reasons.setdefault("audio", "capability not declared")
+
+    context_window = 0
+    max_output_tokens = 0
+    if model_info is not None:
+        try:
+            context_window = int(getattr(model_info, "context_window", 0) or 0)
+            max_output_tokens = int(getattr(model_info, "max_output_tokens", 0) or 0)
+        except (TypeError, ValueError):
+            context_window = 0
+            max_output_tokens = 0
+    if context_window <= 0 and backend is not None:
+        method = getattr(backend, "context_window_size", None)
+        if callable(method):
+            try:
+                context_window = int(method() or 0)
+            except Exception:
+                context_window = 0
+
+    return ModelCapabilities(
+        tool_calling=bool(plan.use_tools),
+        structured_output=bool(structured),
+        parallel_tool_calls=bool(parallel),
+        prompt_cache=bool(plan.use_caching),
+        reasoning=bool(reasoning),
+        vision=bool(plan.use_vision),
+        audio=bool(audio),
+        streaming=bool(plan.use_streaming),
+        context_window=max(0, context_window),
+        max_output_tokens=max(0, max_output_tokens),
+        reasons=reasons,
+    )
+
 __all__ = [
     "CapabilityPlan",
     "apply_to_messages",
     "apply_to_tools",
     "compute_plan",
     "tool_intent_fallback",
+    "MODEL_EVENT_KINDS",
+    "ModelCapabilities",
+    "event_kind",
+    "fingerprint_payload",
+    "fingerprint_request",
+    "negotiate_capabilities",
 ]

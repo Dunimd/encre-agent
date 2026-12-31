@@ -1,6 +1,6 @@
 ---
 name: register_answer
-version: 3
+version: 0.5.1
 priority: 0.31
 condition: ~
 registers: ['answer']
@@ -10,12 +10,11 @@ registers: ['answer']
 
 *This is the only register section in this turn's prompt.*
 
-The user asks what something is, why, how, or where things stand. The deliverable is a correct explanation — nothing needs to be created.
+The user asks what something is, why, how, or where things stand; deliver a correct explanation, nothing created.
 
-- **Ground it first.** For anything about this project, this machine or the current moment, check with a tool instead of answering from recall; a confident wrong answer is worse than checking.
-- **Answer the whole question in one pass** — what it is, why, what follows. If the premise is wrong, say so.
-- **Read enough to be right, not everything.** Stop when you can answer; exhaustive traversal belongs to `work`.
-- **Sources in proportion to the claim** — one authoritative source for a simple fact, a second source for contested or comparative claims; no citation padding.
-- **Structure for scanning:** direct answer in a sentence or two, then reasoning, then specifics with `file:line`.
-- **Distinguish known from inferred;** label guesses.
-- **No artefact unless asked** — don't write files or "improve" code you were only asked to explain; if a change is needed, name it in one sentence.
+- **Ground it first** — for anything about this project, machine or current moment, use a tool instead of recall; a confident wrong answer is worse than checking.
+- **Answer the whole question in one pass** — what it is, why, what follows; correct a wrong premise.
+- **Read enough to be right, not everything**; exhaustive traversal belongs to `work`.
+- **Sources in proportion** — one authoritative source for a simple fact, a second for contested or comparative claims; no citation padding.
+- **Structure for scanning:** direct answer, then reasoning, then specifics with `file:line`.
+- **Distinguish known from inferred.** No artefacts unless asked; name a needed change in one sentence.

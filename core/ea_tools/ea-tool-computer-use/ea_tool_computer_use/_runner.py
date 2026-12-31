@@ -50,7 +50,6 @@ native layer out of process.
 
 import asyncio
 import json
-import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -59,8 +58,9 @@ from typing import Any
 from encre.pluginapi.process import DEVNULL, TimeoutExpired, create_subprocess_run
 
 from ea_tool_computer_use._binary import installer
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger("ea_tool_computer_use.runner")
+logger = get_logger(__name__)
 
 #: Default per-call timeout in seconds.  Snapshots on dense apps take longer
 #: than actions, so callers override this for ``snapshot``/``wait``.

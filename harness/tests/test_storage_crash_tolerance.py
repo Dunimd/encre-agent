@@ -18,6 +18,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Characterization tests for append-log crash tolerance (B4 stability).
 
 Locks the CURRENT behaviour of ``encre.storage.io`` append-log helpers when
@@ -30,7 +32,6 @@ turn a torn tail into a crash or a data-losing truncate.
 Each test uses its own log key: the default store is process-local memory
 and logs accumulate across tests in the same session.
 """
-from __future__ import annotations
 
 import uuid
 from pathlib import Path

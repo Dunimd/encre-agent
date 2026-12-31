@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Model metadata registry -- user-supplied model info.
 
 This module provides two mechanisms for resolving model metadata:

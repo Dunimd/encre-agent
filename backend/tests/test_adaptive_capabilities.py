@@ -301,7 +301,7 @@ class _Discovery:
         self.tool_set_name = ""
         self._payload = payload
 
-    def get_active_tools_payload(self, fmt="openai", profile=None):
+    def get_default_tools_payload(self, fmt="openai", profile=None):
         """Return the stored payload, narrowed by the model profile if given.
 
         Mirrors the real discovery semantics: visibility filtering happens

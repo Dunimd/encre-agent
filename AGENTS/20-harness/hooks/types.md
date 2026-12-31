@@ -56,3 +56,9 @@ Visibility: **PUBLIC** · Observer record emitted after a hook handler completes
 | `output` | `str` | `` |
 | `exit_code` | `int` | `0` |
 | `outcome` | `str` | `'success'` |
+
+## Runtime event sets
+
+- `ALL_HOOK_EVENTS` — `tuple(get_args(HookEventType))`, the single runtime source.
+- `INTERNAL_HOOK_EVENTS` — dispatched internally but not offered to user hook files (`on_user_message_persisted`).
+- `USER_HOOK_EVENTS` — accepted by the file loader / settings UI dropdown.

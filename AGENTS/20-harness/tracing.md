@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 358 lines |
+| Size | 356 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [tracing.py](../../harness/encre/tracing.py) |
@@ -79,6 +79,6 @@ Visibility: **INTERNAL** · Thin wrapper around an OTel ``Tracer``.
 | `trace_tool_call` | `def trace_tool_call(tracer: Any, tool_name: str, tool_args: dict[str, Any]) -> Any` | Start a span for a single tool execution. | PUBLIC |
 | `trace_llm_call` | `def trace_llm_call(tracer: Any, model: str, prompt_preview: str) -> Any` | Start a span for an LLM backend call. | PUBLIC |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
-- OpenTelemetry `otlp` support is optional via the `harness[otlp]` / `harness[tracing]` extras; without the exporter installed tracing degrades silently to a no-op instead of spamming warnings at import/startup.
+- OpenTelemetry (`opentelemetry-api` / `-sdk` / `-exporter-otlp-proto-http`) is a declared harness dependency imported directly (no try/except fallback); the OTLP/HTTP exporter attaches whenever an endpoint is configured.

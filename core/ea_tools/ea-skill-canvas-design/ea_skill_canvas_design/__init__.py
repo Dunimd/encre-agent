@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the ``ea-skill-canvas-design`` plugin.
+from __future__ import annotations
+
+__doc__ = """Package entry point for the ``ea-skill-canvas-design`` plugin.
 
 This ``__init__.py`` is the top-level import surface for the plugin.
 The actual plugin factory (:func:`create_plugin`, defined in
@@ -36,7 +38,6 @@ renamed, or split, as long as the ``create_plugin`` symbol is still
 exported from this package.
 """
 
-from __future__ import annotations
 
 from ea_skill_canvas_design.plugin import create_plugin
 

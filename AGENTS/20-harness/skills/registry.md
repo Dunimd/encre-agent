@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.skills` |
-| Size | 674 lines |
+| Size | 764 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [registry.py](../../../harness/encre/skills/registry.py) |
@@ -16,6 +16,7 @@
 |---|---|---|---|---|
 | `EncreSkillRegistry` | class | `class EncreSkillRegistry` | In-memory registry of skills keyed by name and alias. | PUBLIC |
 | `load_skill_definition` | function | `def load_skill_definition(filepath: str, *, source: SkillSource=SkillSource.MANAGED, fallback_name: str='', fallback_description: str='') -> BundledSkillDefinition \| None` | Parse one SKILL.md file into a standalone skill definition. | PUBLIC |
+| `render_prompt_template` | function | `def render_prompt_template(body: str, args: str \| None=None, ctx: dict[str, Any] \| None=None) -> str` | Single renderer for `{{args}}`/`{{arguments}}`/`{{user_input}}` and `{{key}}` placeholders shared by skills, slash commands and generated skill artifacts. | PUBLIC |
 | `get_shared_skill_registry_raw` | function | `def get_shared_skill_registry_raw() -> EncreSkillRegistry` | Return the shared skill registry without loading bundled skills. | PUBLIC |
 
 ## Internal-only symbols

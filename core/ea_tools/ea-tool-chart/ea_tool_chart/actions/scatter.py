@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_chart.actions.scatter
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_chart.actions.scatter
 
 ``scatter`` chart: one point cloud per series.
 
@@ -29,7 +31,6 @@ Series names flow into the legend so overlapping clouds are tellable
 apart; point size is per-series overridable via ``size``.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_git_tool.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_git_tool.
 
 Public entry point for the ``ea-tool-git-tool`` plugin. The package init
 re-exports the ``git_tool`` object and the ``create_plugin`` factory so the
@@ -31,7 +33,6 @@ of this package. Importing the package is intentionally cheap: it only pulls in
 the tool definition, never any git dependency.
 """
 
-from __future__ import annotations
 
 from ea_tool_git_tool.tool import git_tool
 from ea_tool_git_tool.plugin import create_plugin

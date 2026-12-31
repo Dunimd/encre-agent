@@ -21,8 +21,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-import contextlib
-import os
+from __future__ import annotations
+
 import threading
 import time
 from collections.abc import Callable
@@ -216,17 +216,12 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
         # plugin's ``on_activate`` that calls ``activate_all`` again does not
         # deadlock waiting on the lock its caller already holds.
         self._activation_tls = threading.local()
-        # Streaming discovery → immediate parallel activation.  While enabled,
-        # every auto-eligible plugin is submitted to a bounded pool the moment
-        # register() lands (dependents wait in ``_stream_activation_pending``
-        # until their dependencies report ACTIVATED), instead of waiting for
-        # the whole discovery scan to finish.
-        self._stream_activation = False
-        self._stream_activation_host: dict[str, Any] | None = None
-        self._stream_activation_pool: ThreadPoolExecutor | None = None
-        self._stream_activation_futures: list[Any] = []
-        self._stream_activation_pending: set[str] = set()
-        self._stream_activation_lock = threading.Lock()
+        # Background auto-activation for discovery(wait=False): one daemon
+        # thread runs the same canonical wave scheduler as activate_all()
+        # (serialized by ``_activate_all_lock``), so there is a single
+        # activation path for both synchronous and startup flows.
+        self._background_activation_lock = threading.Lock()
+        self._background_activation_thread: threading.Thread | None = None
         # Discovery is a single-flight operation: a concurrent ensure_loaded /
         # hot-reload call must wait for the running scan instead of starting a
         # second parallel import sweep (duplicated work, signature races and
@@ -336,6 +331,21 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
                 self._notify_cond.notify_all()
             raise
 
+    def _begin_change_batch(self) -> None:
+        """Defer listener notifications raised by this thread's lifecycle work."""
+        with self._batch_state_lock:
+            self._activation_batch_depth += 1
+
+    def _end_change_batch(self) -> bool:
+        """Leave a change batch; return True when one coalesced emit is due."""
+        with self._batch_state_lock:
+            if self._activation_batch_depth > 0:
+                self._activation_batch_depth -= 1
+            if self._activation_batch_depth == 0 and self._activation_batch_dirty:
+                self._activation_batch_dirty = False
+                return True
+            return False
+
     @property
     def count(self) -> int:
         return len(self._plugins)
@@ -396,9 +406,7 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
         """
         name = plugin.manifest.name
         if not _engine_satisfied(plugin.manifest.encre_engine, _harness_version()):
-            reason = (
-                f"requires harness {plugin.manifest.encre_engine}, running {_harness_version()}"
-            )
+            reason = f"requires harness {plugin.manifest.encre_engine}, running {_harness_version()}"
             logger.warning("Plugin {!r} rejected: {}", name, reason)
             self._failed[name] = reason
             self._states[name] = PluginState.FAILED
@@ -427,135 +435,6 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
             self._states[name] = PluginState.DISCOVERED
         self._failed.pop(name, None)
         self._notify_plugins_changed()
-        self._stream_activation_on_register(name)
-
-    # ── Streaming discovery activation ────────────────────────────────
-
-    def begin_stream_activation(self, host: dict[str, Any] | None = None) -> None:
-        """Start activating each plugin in parallel as soon as it registers."""
-        with self._stream_activation_lock:
-            if self._stream_activation:
-                return
-            self._stream_activation = True
-            self._stream_activation_host = host if host is not None else self.default_host_dict()
-            self._stream_activation_pool = ThreadPoolExecutor(
-                max_workers=max(2, min(8, (os.cpu_count() or 4) * 2)),
-                thread_name_prefix="ea-stream-activate",
-            )
-            self._stream_activation_futures = []
-            self._stream_activation_pending = set()
-
-    def _stream_activation_eligible(self, name: str) -> bool:
-        if name not in self._manifests:
-            return False
-        if self._states.get(name) == PluginState.ACTIVATED:
-            return False
-        try:
-            if self.is_builtin(name):
-                return True
-            return bool(self.plugin_auto_activate_enabled(name)) and not bool(
-                self.is_plugin_disabled(name)
-            )
-        except Exception:
-            return False
-
-    def _stream_activation_deps_ready(self, name: str) -> bool:
-        manifest = self._manifests.get(name)
-        if manifest is None:
-            return False
-        for raw in getattr(manifest, "dependencies", None) or []:
-            parsed = _parse_dependency(raw)
-            if parsed is None or parsed[0] == name:
-                continue
-            dep = parsed[0]
-            if self._states.get(dep) == PluginState.ACTIVATED:
-                continue
-            return False
-        return True
-
-    def _stream_activation_on_register(self, name: str) -> None:
-        with self._stream_activation_lock:
-            if not self._stream_activation:
-                return
-            if not self._stream_activation_eligible(name):
-                return
-            self._stream_activation_pending.add(name)
-        self._drain_stream_activation()
-
-    def _drain_stream_activation(self) -> None:
-        """Submit every pending plugin whose dependencies are satisfied."""
-        while True:
-            ready: list[str] = []
-            with self._stream_activation_lock:
-                if not self._stream_activation or self._stream_activation_pool is None:
-                    return
-                for name in list(self._stream_activation_pending):
-                    if not self._stream_activation_eligible(name):
-                        self._stream_activation_pending.discard(name)
-                        continue
-                    if self._stream_activation_deps_ready(name):
-                        self._stream_activation_pending.discard(name)
-                        ready.append(name)
-            if not ready:
-                return
-            for name in ready:
-                with self._stream_activation_lock:
-                    pool = self._stream_activation_pool
-                    host = self._stream_activation_host
-                    if pool is None or not self._stream_activation:
-                        return
-                    future = pool.submit(self._stream_activate_one, name, host)
-                    self._stream_activation_futures.append(future)
-
-    def _stream_activate_one(self, name: str, host: dict[str, Any] | None) -> None:
-        try:
-            self._activation_tls.is_wave_worker = True
-            try:
-                self.activate(name, host=host)
-            finally:
-                self._activation_tls.is_wave_worker = False
-        except Exception:
-            logger.warning("Streaming activation failed for '%s'", name, exc_info=True)
-        finally:
-            # Dependents waiting on this plugin can now start.
-            self._drain_stream_activation()
-
-    def finish_stream_activation(self) -> None:
-        """Wait for streamed activations; flush dependency-blocked plugins."""
-        with self._stream_activation_lock:
-            pool = self._stream_activation_pool
-            if not self._stream_activation or pool is None:
-                return
-            pending = list(self._stream_activation_pending)
-            self._stream_activation_pending.clear()
-            self._stream_activation_futures.extend(
-                pool.submit(self._stream_activate_one, name, self._stream_activation_host)
-                for name in pending
-            )
-        # Wait for every submitted activation (including dependents chained
-        # while waiting) before closing the pool.
-        while True:
-            with self._stream_activation_lock:
-                futures = list(self._stream_activation_futures)
-                pool = self._stream_activation_pool
-            if not futures or pool is None:
-                break
-            pending_futures = [f for f in futures if not f.done()]
-            if not pending_futures:
-                break
-            for future in pending_futures:
-                with contextlib.suppress(BaseException):
-                    future.result()
-            self._drain_stream_activation()
-        with self._stream_activation_lock:
-            pool = self._stream_activation_pool
-            self._stream_activation = False
-            self._stream_activation_pool = None
-            self._stream_activation_host = None
-            self._stream_activation_futures = []
-            self._stream_activation_pending.clear()
-        if pool is not None:
-            pool.shutdown(wait=False)
 
     def unregister(self, name: str) -> bool:
         """Remove a plugin from the registry and deactivate it if needed."""
@@ -588,9 +467,7 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
         """True when *name* identifies a non-removable built-in plugin."""
         return manifest_is_builtin(self.get_manifest(name))
 
-    def connector_provider_plugin(
-        self, kind: ConnectorKind | str, connector_name: str
-    ) -> str | None:
+    def connector_provider_plugin(self, kind: ConnectorKind | str, connector_name: str) -> str | None:
         """Name of the registered plugin whose manifest provides *connector_name*.
 
         Both connector subtypes share this lookup: ``kind`` selects ``im`` or
@@ -642,9 +519,7 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
 
     def list_activated(self) -> list[str]:
         """Return the sorted names of currently activated plugins."""
-        return sorted(
-            name for name, state in self._states.items() if state == PluginState.ACTIVATED
-        )
+        return sorted(name for name, state in self._states.items() if state == PluginState.ACTIVATED)
 
     def list_failed(self) -> dict[str, str]:
         """Return a mapping of plugin name to the error that caused load failure."""
@@ -714,6 +589,29 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
         simply does not appear on the wire.
         """
         ledger = self._load_installed_ledger()
+        # External probes (CLI --version, auth status commands) block on
+        # subprocess I/O.  Run them concurrently once per snapshot instead of
+        # serially inside the per-plugin loop (15 CLI plugins used to stall
+        # every snapshot for ~13s).
+        bin_maps: dict[str, dict[str, Any]] = {}
+        auth_maps: dict[str, dict[str, Any]] = {}
+        bin_targets = [name for name, manifest in self._manifests.items() if list(getattr(manifest, "requires_bins", None) or [])]
+        auth_targets = [name for name, manifest in self._manifests.items() if getattr(manifest, "auth", None)]
+        if bin_targets or auth_targets:
+            workers = min(16, max(1, len(bin_targets) + len(auth_targets)))
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="plugin-status") as pool:
+                bin_futures = {pool.submit(bin_status_map, self._manifests[name]): name for name in bin_targets}
+                auth_futures = {pool.submit(_auth_status, self._manifests[name]): name for name in auth_targets}
+                for future, name in bin_futures.items():
+                    try:
+                        bin_maps[name] = future.result()
+                    except Exception:
+                        bin_maps[name] = {}
+                for future, name in auth_futures.items():
+                    try:
+                        auth_maps[name] = future.result()
+                    except Exception:
+                        auth_maps[name] = {}
         snapshot: list[dict[str, Any]] = []
         parent_stamps: dict[str, tuple[int, int, int]] = {}
         for name, manifest in self._manifests.items():
@@ -724,9 +622,7 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
             # and the fault card mean by "installed".  A PENDING shell is not
             # installed yet: its code was never imported and the user may
             # still deny it.
-            present = state is not PluginState.PENDING and self._present_on_disk(
-                manifest, parent_stamps
-            )
+            present = state is not PluginState.PENDING and self._present_on_disk(manifest, parent_stamps)
             entry: dict[str, Any] = {
                 "name": name,
                 "version": manifest.version,
@@ -737,9 +633,7 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
                 "installed": rec is not None or present,
                 # Built-in plugins are never governed by the enable/disable
                 # ledger: they ship with the harness and are always active.
-                "enabled": True
-                if is_builtin
-                else not (rec is not None and rec.get("enabled") is False),
+                "enabled": True if is_builtin else not (rec is not None and rec.get("enabled") is False),
             }
             contact = {
                 "author": getattr(manifest, "author", ""),
@@ -786,7 +680,7 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
                 # Live installation status + version per required CLI, resolved
                 # the same way requirement bootstrap looks for binaries.  The
                 # desktop CLI rows render version + green/red indicator from it.
-                "bin_status": bin_status_map(manifest),
+                "bin_status": bin_maps.get(name, {}),
                 # Explicitly-disabled capability switches from plugin settings
                 # (``plugin_configure``): {kind: {key: bool}}.  Absent rows
                 # are allowed (manifest default).
@@ -795,7 +689,7 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
                 # plugins that actually declare ``auth`` carry these keys, so
                 # unrelated entries stay unchanged on the wire.
                 "auth": dict(getattr(manifest, "auth", None) or {}),
-                "auth_status": _auth_status(manifest) if getattr(manifest, "auth", None) else {},
+                "auth_status": auth_maps.get(name, {}) if getattr(manifest, "auth", None) else {},
                 # Declarative capability listings — let consumers (plugin
                 # market detail views, fault cards) show what the plugin
                 # provides without probing its code.  Empty lists are
@@ -811,9 +705,7 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
                         "ui": list(getattr(manifest, "provides_ui", None) or []),
                         "memory": list(getattr(manifest, "provides_memory", None) or []),
                         "connectors": [
-                            dict(entry)
-                            for entry in (getattr(manifest, "provides_connectors", None) or [])
-                            if connector_is(entry)
+                            dict(entry) for entry in (getattr(manifest, "provides_connectors", None) or []) if connector_is(entry)
                         ],
                         "agents": list(getattr(manifest, "provides_agent", None) or []),
                         "rules": list(getattr(manifest, "provides_rules", None) or []),
@@ -824,6 +716,47 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
             entry.update({k: v for k, v in extra.items() if v})
             snapshot.append(entry)
         return snapshot
+
+    def list_plugin_summaries(self) -> list[dict[str, Any]]:
+        """Cheap model-facing view of registered plugins.
+
+        Unlike :meth:`snapshot_states`, this never probes external binaries or
+        auth commands, never reads capability options, and omits UI-only
+        metadata, so ``manage`` listings stay fast with hundreds of packages.
+        """
+        ledger = self._load_installed_ledger()
+        parent_stamps: dict[str, tuple[int, int, int]] = {}
+        summaries: list[dict[str, Any]] = []
+        for name, manifest in self._manifests.items():
+            rec = ledger.get(name)
+            is_builtin = manifest_is_builtin(manifest)
+            state = self._states.get(name, PluginState.DISCOVERED)
+            present = state is not PluginState.PENDING and self._present_on_disk(manifest, parent_stamps)
+            entry: dict[str, Any] = {
+                "name": name,
+                "version": manifest.version,
+                "state": state.value,
+                "tier": getattr(manifest, "tier", "user"),
+                "source": manifest.source.value,
+                "installed": rec is not None or present,
+                "enabled": True if is_builtin else not (rec is not None and rec.get("enabled") is False),
+            }
+            tier = entry["tier"]
+            source = entry["source"]
+            if is_builtin or tier == "mandatory" or source == "mandatory":
+                entry["hidden"] = True
+            for key in ("display_name", "description", "icon"):
+                value = getattr(manifest, key, "")
+                if value:
+                    entry[key] = value
+            bins = list(getattr(manifest, "requires_bins", None) or [])
+            if bins:
+                entry["requires_bins"] = bins
+            failure = self._failed.get(name)
+            if failure:
+                entry["error"] = failure
+            summaries.append(entry)
+        return summaries
 
     def tool_owner(self, tool_name: str) -> str | None:
         """Name of the activated plugin that provides ``tool_name``.
@@ -877,11 +810,11 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
     # ── Installed-plugin ledger (installed.json) ─────────────────
 
     @staticmethod
-    def _installed_ledger_path() -> Path:
-        """Path of the authoritative installed-plugin ledger."""
-        from encre.paths import get_data_dir
+    def _installed_ledger_path() -> str:
+        """Logical key of the authoritative installed-plugin ledger."""
+        from encre.storage.keys import storage_key
 
-        return get_data_dir("plugins", "installed.json", ensure=False)
+        return storage_key("plugins", "installed.json")
 
     def _load_installed_ledger(self) -> dict[str, dict[str, Any]]:
         """Load ``{name: record}`` from ``installed.json`` (missing -> empty).
@@ -960,13 +893,19 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
             records.pop(name)
             self._save_installed_ledger(records)
         try:
-            from encre.plugins.state import state_path
-
-            # Plugin state is a cross-process contract (workers read the same
-            # path directly), so it stays a plain file, not a store document.
             from encre.capabilities.fs import remove
+            from encre.plugins.state import state_path, state_storage_key
 
-            remove(state_path(name))
+            # Local stores share the plain state file with worker processes;
+            # non-local stores (in-memory harness) delete the logical document.
+            try:
+                path = state_path(name)
+            except RuntimeError:
+                from encre.storage.io import delete_stored
+
+                delete_stored(state_storage_key(name))
+            else:
+                remove(path)
         except OSError as exc:
             logger.warning("Could not remove plugin state for '%s': %s", name, exc)
 
@@ -982,11 +921,11 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
         return rec is not None and rec.get("enabled") is False
 
     # ── Plugin-system settings (global, not per-plugin) ──────────────
-    def _plugin_system_settings_path(self) -> Path:
-        """Path of the global plugin-system settings document."""
-        from encre.paths import get_data_dir
+    def _plugin_system_settings_path(self) -> str:
+        """Logical key of the global plugin-system settings document."""
+        from encre.storage.keys import storage_key
 
-        return get_data_dir("plugins", "state", ensure=True) / "system.json"
+        return storage_key("plugins", "state", "system.json")
 
     def plugin_system_auto_activate(self) -> bool:
         """Global auto-activation switch (default ``True``)."""
@@ -1077,9 +1016,7 @@ class PluginRegistry(PluginResources, PluginActivation, PluginDiscovery):
         rec["enabled"] = bool(enabled)
         self._save_installed_ledger(records)
         if enabled:
-            if self._states.get(name) != PluginState.ACTIVATED and not self.activate(
-                name, host=self.default_host_dict()
-            ):
+            if self._states.get(name) != PluginState.ACTIVATED and not self.activate(name, host=self.default_host_dict()):
                 # Activation failed (e.g. the plugin code crashed on import):
                 # roll the switch back so the UI cannot claim "enabled" while
                 # the plugin's features are dead.

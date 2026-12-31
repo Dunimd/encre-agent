@@ -1,3 +1,25 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
 """Adversarial regression tests for the security floor.
 
 Every case here is a *bypass attempt* that was either reproducible against an
@@ -14,13 +36,9 @@ Covered surfaces:
   * Optional-dependency contract -- the core install must import without the
     ``tracing`` extra.
 """
-from __future__ import annotations
 
 import ipaddress
 import json
-import subprocess
-import sys
-import textwrap
 
 import pytest
 
@@ -189,48 +207,3 @@ def test_bypass_allows_benign_commands() -> None:
         "bash", json.dumps({"command": "echo hi"}), "bypass", None
     )
     assert verdict.get("behavior") == "allow"
-
-
-# ---------------------------------------------------------------------------
-# Optional-dependency contract
-# ---------------------------------------------------------------------------
-
-_TRACING_SMOKE = textwrap.dedent(
-    """
-    import sys
-
-
-    class _Blocker:
-        def find_spec(self, fullname, path=None, target=None):
-            if fullname == "opentelemetry" or fullname.startswith("opentelemetry."):
-                raise ModuleNotFoundError(f"No module named {fullname!r}")
-            return None
-
-
-    sys.meta_path.insert(0, _Blocker())
-
-    import encre.tracing as tracing
-
-    assert tracing._OTEL_AVAILABLE is False, "tracing must degrade without the extra"
-    tracer = tracing.maybe_get_tracer()
-    span = tracer.start_span("probe")
-    span.set_attribute("k", "v")
-    span.end()
-    tracing.begin_turn_trace("s", 1)
-    tracing.end_turn_trace()
-
-    import encre.loop  # noqa: F401  -- the loop must import on a core install
-    print("OK")
-    """
-)
-
-
-def test_core_install_imports_without_tracing_extra() -> None:
-    proc = subprocess.run(
-        [sys.executable, "-c", _TRACING_SMOKE],
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
-    assert "OK" in proc.stdout

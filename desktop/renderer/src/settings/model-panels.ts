@@ -21,7 +21,7 @@
  */
 
 // @ts-nocheck
-import { getState, setSettings, openRoutedLink } from "../core/state.js";
+import { getState, setSettings } from "../core/state.js";
 import { send } from "../core/ws.js";
 import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
 import { CONNECTOR_ICON, emptyCenter, emptyTitle, loadingCenter, lucideIcon, settingsCard, modelTableCell, statusDot } from "../ui/primitives.js";
@@ -31,6 +31,7 @@ import { isDemoMode, demoProviderName, demoItemName } from "../features/demo_mod
 import { platformIconHtml } from "../ui/icons.js";
 import { iconButton } from "../ui/icon-button.js";
 import type { ModelConfigMeta, ProviderConfigMeta, ProviderEntry } from "../core/types.js";
+import { isCustomProviderBackend } from "../core/types.js";
 
 interface AdapterFieldDef {
   key: string;
@@ -54,7 +55,7 @@ export function renderModelImpl(this: any): void {
     const providers = st.providers || [];
     const catalog = st.modelCatalog;
     const providerLabel = (p: ProviderConfigMeta): string => {
-      const label = p.backend_type === "openai_compatible"
+      const label = isCustomProviderBackend(p.backend_type)
         ? (p.name?.trim() || catalog.providers.find(x => x.id === p.backend_type)?.label || p.backend_type || "?")
         : catalog.providers.find(x => x.id === p.backend_type)?.label || p.backend_type || "?";
       return isDemoMode() ? demoProviderName(label) : label;
@@ -165,7 +166,7 @@ export interface ConnectorCardOptions {
   attrs?: string;
 }
 
-/** Shared glass connector card (IM now, MCP next): direct platform icon, name
+/** Shared Fluent connector card (IM now, MCP next): direct platform icon, name
  *  + status, trailing controls. Intentionally carries no description line. */
 export function connectorCardHtml(opts: ConnectorCardOptions): string {
   return `
@@ -312,7 +313,7 @@ export function renderGatewayImpl(this: any): void {
     // Bind event listeners
     for (const stInfo of adapters) {
       const defId = stInfo.name;
-      const def = { id: defId, docs: ((stInfo as any).ui ?? {}).docs as string | undefined };
+      const def = { id: defId };
       const enableToggle = document.getElementById(`adapter-enable-${def.id}`) as HTMLInputElement;
       if (enableToggle) {
         enableToggle.addEventListener("change", () => {
@@ -331,16 +332,8 @@ export function renderGatewayImpl(this: any): void {
           this._showAdapterConfigDialog(def.id);
         });
       }
-
-      const docsLink = document.querySelector(`[data-adapter-docs="${def.id}"]`) as HTMLAnchorElement;
-      if (docsLink) {
-        docsLink.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          openRoutedLink(def.docs || "");
-        });
-      }
     }
+
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({ root: this.panels.gateway });
     }

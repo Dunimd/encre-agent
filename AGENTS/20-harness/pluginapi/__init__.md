@@ -5,16 +5,18 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 83 lines |
+| Size | 102 lines |
 | Tag | FROZEN PLUGIN API |
 | `__all__` | — |
 
 > Import boundary: `Platform`, `PlatformConfig` and `GatewayAdapterSpec` come
 > from `encre.contracts.gateway`, not from the product gateway, so
-> `import encre.pluginapi` pulls nothing from `core/encre_agent`. `load_gateway_config`
-> is resolved lazily through the `pluginapi.gateway` facade (source list
-> includes `encre_agent.gateway.config`), so a plugin that never touches it never
-> loads the product layer.
+> `import encre.pluginapi` pulls nothing from `core/encre_agent`. Optional host
+> symbols such as `load_gateway_config` resolve through host-registered source
+> groups (`@registered` `gateway`/`system`/`runtime`); the harness facade carries
+> no `encre_agent.*` module path, and the product layer adapts by registering
+> its modules with `register_host_sources(...)` on the base contract
+> (`encre.contracts.host_extensions`), never by importing the SDK.
 | Source | [__init__.py](../../../harness/encre/pluginapi/__init__.py) |
 
 ## Exposed / public API
@@ -27,6 +29,8 @@
 | `manifest` | function | `def manifest() -> dict[str, Any]` | `PluginManifest` fields and permission tokens. | EXPOSED |
 | `symbol` | function | `def symbol(name: str) -> dict[str, Any] \| None` | Real signature of one exported plugin API symbol. | EXPOSED |
 
+Exported CLI readiness facade (added to `_EXPORTS`): `CliReadiness`, `ensure_cli_ready_for_plugin`, `ensure_cli_ready_for_skill` from `encre.plugins.cli_readiness`; consumed by builtin `terminal` and `ea-tool-skill`.
+
 ## Internal-only symbols
 
 Do not import these across components: none
@@ -38,7 +42,7 @@ Do not import these across components: none
 | `__getattr__` | `def __getattr__(name: str)` |  | INTERNAL |
 | `__dir__` | `def __dir__() -> list[str]` |  | INTERNAL |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
-- The facade preloads all 19 subfacade modules before `install_facade(globals(), _EXPORTS, __all__, subfacies=...)`; `_describe` is installed before sealing and the public namespace is reduced to the explicit allowlist. `sdk/backend/pluginapi.pyi` and `sdk/dist/backend/pluginapi.pyi` both include `ssh`.
+- The facade preloads all 20 public subfacade modules plus the private helpers `_describe` and `_host_bridge` before `install_facade(globals(), _EXPORTS, __all__, subfacies=...)`; `_describe` is installed before sealing and the public namespace is reduced to the explicit allowlist. `sdk/backend/pluginapi.pyi` and `sdk/dist/backend/pluginapi.pyi` both include `ssh`.
 - Connector unification exports: `PluginKind`, `ConnectorKind`, `connector_entry` (from `encre.plugins.types`) and `connector_spec` (via the plugin_manage facade from `encre.plugins.packaging`).

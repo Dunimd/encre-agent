@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Example: discovering buttons, links and input fields on a page.
+from __future__ import annotations
+
+__doc__ = """Example: discovering buttons, links and input fields on a page.
 
 Uses Playwright to load a page and enumerate interactive elements so the model
 can pick stable selectors before scripting interactions. Renders the found
@@ -29,7 +31,6 @@ elements to stdout and saves a full-page screenshot as a visual reference. This
 is a reference example for the ``webapp-testing`` skill.
 """
 
-from __future__ import annotations
 
 from playwright.sync_api import sync_playwright
 

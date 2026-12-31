@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent` |
-| Size | 246 lines |
+| Size | 249 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [commands.py](../../core/encre_agent/commands.py) |

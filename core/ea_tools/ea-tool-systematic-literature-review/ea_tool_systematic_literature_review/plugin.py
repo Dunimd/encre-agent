@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA systematic-literature-review tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA systematic-literature-review tool plugin.
 
 Registers the bundled systematic-literature-review tool. This is a
 system-default tool: it ships with the product and is always available,
@@ -29,7 +31,6 @@ so users can conduct structured literature reviews without an extra
 install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

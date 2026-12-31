@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 78 lines |
+| Size | 79 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [retry_budget.py](../../../harness/encre/backends/retry_budget.py) |

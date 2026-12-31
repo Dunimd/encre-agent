@@ -30,9 +30,8 @@ English | [简体中文](README.zh.md)
     <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square"/>
 </a>
 
-**Encre Agent Harness** — the embeddable Python runtime underneath Encre Agent. It runs the turn loop, model adapters, tool execution, permission checks, memory, delegation and the plugin contract. The Rust workspace in `native/` (Encre Agent Core) supplies the native engine through the `_native` extension.
+**Encre Agent Harness** — the embeddable Python runtime underneath Encre Agent. It runs the turn loop, model adapters, tool execution, permission checks, memory, delegation and the plugin contract. The Rust workspace in `native/` (Encre Agent Core) supplies the native engine, which Python reaches only through the `encre.native_api` seam; the compiled `_native` extension stays internal to the harness.
 
-Internal codename: **Firmiana**.
 
 </div>
 
@@ -40,7 +39,7 @@ Internal codename: **Firmiana**.
 
 ### One-Liner
 
-Encre Agent Harness is the layer that actually runs an agent turn. Hand it a session and a prompt: it plans the turn, calls tools, streams events, applies permission rules, and records what happened. It ships no UI, no HTTP server and no IM adapter.
+Encre Agent Harness is the layer that actually runs an agent turn. Hand it a session and a prompt: it plans the turn, calls tools, streams events, applies permission rules, and records what happened. It ships no UI and no IM adapter, and no product WebSocket server; the only server surfaces it owns are the optional A2A endpoint (`encre.a2a`) and a loopback egress proxy.
 
 ### Core Capabilities
 
@@ -48,15 +47,15 @@ Encre Agent Harness is the layer that actually runs an agent turn. Hand it a ses
 
 | Capability | What it does |
 |:------|:------|
-| 🔁 **Turn loop** | `EncreLoop` runs one turn through 7 phases; state lives in a ledger and survives a crash |
-| 🧠 **Model adapters** | 22 modules under `encre/backends/`: OpenAI, Anthropic, Google, OpenAI-compatible, failover, routing, retry, health checks |
-| 🛠️ **Tool runtime** | Registry, executor, discovery, tool sets, path guard, fault isolation, MCP client and manager |
-| 🧩 **Contracts** | 11 `Protocol` ports in `encre/contracts/ports.py` |
+| 🔁 **Turn loop** | `EncreLoop` runs one turn through 10 registered phases; state lives in a ledger and survives a crash |
+| 🧠 **Model adapters** | 28 modules under `encre/backends/`: OpenAI, Anthropic, Google, OpenAI-compatible, Bedrock, Copilot, Ollama, local, failover, routing, retry, health checks |
+| 🛠️ **Tool runtime** | Registry, discovery, execution phase, path guard, validation, fault isolation, MCP client and manager |
+| 🧩 **Contracts** | 9 `Protocol` ports in `encre/contracts/ports.py` |
 | ⚙️ **Service seams** | 5 swappable providers held by `ServiceRegistry` as live read-through handles |
-| 🛡️ **Permission gate** | 9 permission modes; every verdict is computed in Rust |
+| 🛡️ **Permission gate** | 7 permission modes plus 4 run modes; every verdict is computed in Rust |
 | 💾 **Memory** | Weighted memory graph with decay, recall, consolidation and idle grooming |
 | 🤝 **Delegation** | `DelegationEngine`, sub-agent runner, worktree isolation, DAG executor |
-| 🔌 **Plugin API** | 15 frozen facades in `encre.pluginapi` |
+| 🔌 **Plugin API** | 20 frozen facade submodules in `encre.pluginapi` |
 
 </div>
 
@@ -85,17 +84,19 @@ The harness imports nothing from the runtime or the desktop. The dependency arro
 
 #### 🔁 The Turn Loop
 
-`EncreLoop.run()` is the single entry point for one user turn. Phases are registered in `loop/phase_registry.py` and defined in `loop/phases/`:
+`EncreLoop.run()` is the single entry point for one user turn. `PhaseRegistry` in `loop/phase_registry.py` holds the phases, `loop/wiring.py` registers the built-in pipeline, and the phases themselves are defined in `loop/phases/`:
 
 | Phase file | Classes | Job |
 |:------|:------|:------|
 | `prompt.py` | `SessionStartPhase`, `SystemPromptPhase` | Build and cache the system prompt |
 | `model.py` | `ModelPhase` | Prepare the backend request and stream one model slot |
 | `tools.py` | `PrepareToolsPhase`, `SecondaryToolsPhase` | Tool preparation, gating, intra-turn tools |
-| `execute.py` | `ExecuteToolsPhase`, `UndoStack` | Execute gated tool calls, track undo |
+| `execute.py` | `ExecuteToolsPhase` | Execute gated tool calls; the undo stack itself lives in `session/undo.py` |
 | `compact.py` | `PreModelCompactPhase`, `PostToolCompactPhase` | Compress before the API call, summarise after tools |
 | `recovery.py` | `PostStreamPhase` | Post-stream decisions and finish gates |
 | `end_of_turn.py` | `EndOfTurnPhase` | Turn tail: persistence and telemetry |
+
+Ten phases are registered across these seven modules: the run-scoped `system_prompt` and `session_start`, then the per-turn sequence `pre_model_compact` → `model` → `post_stream` → `prepare_tools` → `execute_tools` → `secondary_tools` → `post_tool_compact` → `end_of_turn`.
 
 The loop is assembled from mixins rather than one monolithic class:
 
@@ -105,10 +106,13 @@ The loop is assembled from mixins rather than one monolithic class:
 | `loop/state.py` | `LoopState`, `LoopStateMachine` — ledger-backed, crash-recoverable |
 | `loop/turn_ctx.py` | `TurnContext`, `TurnExit` |
 | `loop/turn_state/` | `LoopTurnState`, `TurnTransition` |
-| `loop/stability.py` | `SteerQueue`, `BudgetState`, retry and repair predicates |
+| `loop/stability.py` | `SteerQueue`, `InterruptSignal`, `check_interrupt` |
+| `loop/stability_budget.py` | `BudgetState` |
+| `loop/stability_signals.py` | Repair and retry predicates (`repair_messages`, `is_empty_response`, `is_stub_response`, `is_deliberation_loop`, `is_truncated_tool_call`) |
 | `loop/working_set.py` | `WorkingSetManager` |
 | `loop/trajectory.py` | `TrajectoryRecorder` |
-| `loop/context.py` | `PromptCache`, `ContextBuilder` |
+| `loop/context.py` | `ContextBuilder` |
+| `loop/context_cache.py` | `PromptCache` |
 | `loop/commands.py` | `CommandManager` (slash commands) |
 | `loop/skills.py` | `SkillManager` |
 | `loop/sub_agent.py` | `SubAgentRunner` |
@@ -119,7 +123,7 @@ The loop is assembled from mixins rather than one monolithic class:
 
 `encre/contracts/` freezes what the loop may depend on. Structural typing, no inheritance requirement:
 
-`ModelPort`, `ToolPort`, `DelegationPort`, `MemoryPort`, `EventPort`, `PolicyPort`, `StorePort`, `EvolutionStrategy`, `EvolutionPort` — every port has real consumers on the main chain and signature-checked implementations (unused decorative `ContextPort` / `ClockPort` were removed).
+`ModelPort`, `ToolPort`, `DelegationPort`, `MemoryPort`, `EventPort`, `PolicyPort`, `StorePort`, `EvolutionStrategy`, `EvolutionPort` — nine ports in total.
 
 Anything swappable is a service, not a constructor argument. The loop holds a `ServiceRef` and re-reads the provider on every use, so a replacement applies immediately everywhere:
 
@@ -135,7 +139,7 @@ A plugin may replace a provider through `context.services.register(name, provide
 
 #### 🧠 Model Adapters
 
-`encre/backends/` speaks wire protocols. It does not ship a provider directory — that belongs to the product layer (`core/encre_agent/provider_catalog.py`, 53 entries).
+`encre/backends/` speaks wire protocols. It does not ship the provider catalog — that belongs to the product layer (`core/encre_agent/provider_catalog.py`, 43 provider profiles).
 
 | Module | Purpose |
 |:------|:------|
@@ -150,24 +154,27 @@ A plugin may replace a provider through `context.services.register(name, provide
 | `adaptive.py`, `multimodal.py`, `model_profiles.py` | Capability planning, image/audio parts, per-model resolution |
 | `stream_adapter.py` | `SSEStreamAdapter` |
 | `cache_edits.py` | Cached microcompaction for prompt-cache reuse |
+| `adapters.py`, `registry.py`, `auth.py`, `structured.py` | Built-in adapter table, backend registry, auth manager, structured-output handling |
+| `provider_bedrock.py`, `provider_copilot.py`, `provider_local.py`, `provider_ollama.py` | Providers that need a real implementation: Bedrock Converse, Copilot auth, local Transformers, native Ollama |
 
 #### 🛠️ Tool Runtime
 
 | Layer | Files |
 |:------|:------|
-| **Registration** | `tools/registry.py` (`ToolRegistry`), `tools/discovery.py`, `tools/toolset.py` |
-| **Execution** | `tools/executor.py`, `tools/runtime.py` (loop context), `tools/fault.py` |
-| **Policy** | `tools/path_guard.py`, `tools/tool_ui.py` (UI metadata) |
+| **Registration** | `tools/registry.py` (`ToolRegistry`), `tools/discovery.py` (`ToolDiscovery`), `tools/base.py` (`EncreTool`, `build_tool`) |
+| **Execution** | `loop/phases/execute.py` (`ExecuteToolsPhase`), `tools/runtime.py` (shared loop context), `tools/fault.py` |
+| **Policy** | `tools/path_guard.py`, `tools/validation.py`, `tools/tool_ui.py` (UI metadata) |
 | **External** | `tools/mcp.py` (`MCPClient`), `tools/mcp_manager.py` (`MCPManager`, `MCPServerSpec`) |
-| **Built-in packages** | `builtin_plugins/`: `file_read`, `file_write`, `file_edit`, `terminal`, `web_search`, `memory`, `manage`, `plugin_api` |
+| **Built-in packages** | `builtin_plugins/`: 9 packages — `content_watch`, `file_edit`, `file_read`, `file_write`, `manage`, `memory`, `plugin_api`, `terminal`, `web_search` — exposing 22 tools |
 | **Control tools** | `tools/builtin/`: `goal_complete`, `submit_review` |
 
 Built-in file, shell and web tools are declared as ordinary plugin packages in `builtin_plugins/`, not as privileged code paths. They pass through the same registry, the same permission gate and the same UI metadata as third-party tools.
 
 #### 🎯 Modes, Skills and Roles
 
-- **Permission modes** (9): `default`, `accept_edits`, `bypass`, `dont_ask`, `goal`, `spec`, `auto`, `blacklist`, `custom` — `PermissionMode` in `utils/types.py`
-- **Run modes** (4): `general`, `workspace`, `automation`, `idle` — `AgentMode` in `modes/mode_profiles.py`
+- **Permission modes** (7): `default`, `accept_edits`, `bypass`, `dont_ask`, `auto`, `blacklist`, `custom` — `PermissionMode` in `utils/types.py`
+- **Run modes** (4): `normal`, `goal`, `spec`, `automation` — `RunMode` in `modes/run_mode.py`
+- **Capability profiles** (4): `general`, `workspace`, `automation`, `idle` — `AgentMode` in `modes/mode_profiles.py`
 - **Skills**: `EncreSkillRegistry` loads `SKILL.md` and `tool-*.md` files; `skills/builtin/plugin_dev` ships with API, tool and UI-SDK references
 - **Skill priority**: managed > user > project > bundled
 - **Sub-agents**: `delegation/engine.py` drives `loop/sub_agent.py`; worktree and cache isolation live in `sub_agent/`
@@ -188,37 +195,35 @@ Built-in file, shell and web tools are declared as ordinary plugin packages in `
 `encre/improve/` grows the memory graph instead of accumulating logs:
 
 - `evolution.engine.SelfEvolutionEngine` — one lifecycle, one config source, one audit chain
-- `autonomy.governor.AutonomyGovernor` — a single heartbeat that runs control requests, commitment scans, the dream window and autonomy duty in order; it yields whenever a live loop has a turn in flight
-- `autonomy.bus.ProactiveReportBus` + `autonomy.gate.ProactiveReportGate` — gated, evidence-typed proactive reports
+- the host layer supplies the periodic background driver, proactive reports and persona through `encre.contracts.host_hooks` (generic hooks; the base itself names no product concept)
 - `learning.engine.LearningEngine`, `learning.skill_generator.SkillGenerator` — a verified lesson can become a skill
 - `feedback.learner.EncreFeedbackLearner` — Jaccard-based correction matching
 - `verification.SkillVerifier`, `eval.EvalRunner` — a skill ships only after it passes
 
-#### 🤝 Delegation and Swarm
+#### 🤝 Delegation and Team
 
 | Module | Contents |
 |:------|:------|
 | `delegation/engine.py` | `DelegationEngine` — spawn, handles, status, results |
 | `delegation/bundle.py` | `SubAgentBundle` — external agent CLI mechanism |
 | `sub_agent/cache.py`, `sub_agent/worktree.py` | `CacheContext`, `WorktreeIsolation` |
-| `swarm/session.py` | `EncreSwarmSession` |
-| `swarm/roles.py` | `RoleRegistry` — role prompts plus per-role tool allowlists |
-| `swarm/planner.py` | `EncreTaskPlanner` — DAG decomposition |
-| `swarm/blackboard.py`, `swarm/mailbox.py`, `swarm/dialogue.py` | Shared state, message passing, agent dialogue |
+| `team/runtime.py` | `run_team_task` (persistent session team) |
+| `team/roles.py` | `RoleRegistry` — 7 built-in roles (`architect`, `coder`, `reviewer`, `tester`, `researcher`, `debugger`, `general`) with role prompts and per-role tool allowlists |
+| `dag/planner.py` | `EncreTaskPlanner` — DAG decomposition |
 | `dag/executor.py` | `DagExecutor`, `NodeResult` |
 
 #### ⚙️ Context and Reliability
 
-- `compact/pipeline.py` runs four stages in a fixed order: autocompact decision → tool-result budget → context collapse → microcompact. Only the stages that rewrite messages count as work.
-- `context_compiler.py` allocates the token budget across system prompt, history and response reserve.
-- `session/` holds `EncreSession`, `SessionDB`, `SessionPersistence` and `SessionCheckpoints`.
+- `compact/pipeline.py` runs its stages in a fixed order: autocompact decision → image offload → session memory compact → tool-result budget → microcompact. Only the stages that rewrite messages count as work.
+- `context_compiler.py` is the single authority for context assembly: it orders the sections (identity, safety rules, steering, history, memory, tool results, background) and allocates a fixed-percentage token budget across them.
+- `session/` holds `EncreSession`, `SessionPersistence`, `SessionCheckpoints` and `RunState`.
 - `recovery/engine.py` classifies failures, decides retry or repair, and tracks a retry budget.
 - `events/ledger.py` keeps an append-only event log; `events/stream.py` and `events/wire.py` carry the same events to a transport.
-- `encre/__init__.py` resolves its ~250 public names lazily, so importing a leaf module does not load the whole runtime.
+- `encre/__init__.py` resolves its 76 public names lazily, so importing a leaf module does not load the whole runtime.
 
-#### 🧱 Native Bridge (`_native`)
+#### 🧱 Native Bridge (`encre.native_api`)
 
-`encre/native.py` re-exports the Rust extension. Every symbol has a raising stub, so a missing or stale build fails at the call site with a clear message instead of at import:
+`encre/native_api.py` is the only module that loads the compiled `_native` Rust extension and re-exports its symbols; harness and product code import `encre.native_api`, and plugins reach native helpers through `encre.pluginapi`. Every symbol has a raising stub, so a missing or stale build fails at the call site with a clear message instead of at import:
 
 | Group | Functions |
 |:------|:------|
@@ -253,10 +258,12 @@ cd Encre-Agent-Harness
 python -m pip install -e .
 ```
 
-Capability extras are opt-in and lazily imported, so a core install stays small:
+System-bound capability extras (OCR, desktop automation, per-OS native
+bindings) are opt-in; everything the runtime imports ships in the main
+dependency set:
 
 ```bash
-python -m pip install -e ".[pdf,ocr,desktop]"
+python -m pip install -e ".[ocr,desktop]"
 ```
 
 **Python 3.11+** is required. The Rust workspace in `native/` builds with stable Rust; the prebuilt extension arrives through the `native` extra:
@@ -310,7 +317,7 @@ cd native
 cargo build --release -p encre-py
 ```
 
-Copy the produced `_native` binary into `encre/` for a source checkout. The Rust crate is named `encre`; the PyO3 module is `_native`.
+Copy the produced `_native` binary into `encre/` for a source checkout. The Rust crate is named `encre`; the PyO3 module is `_native`, an internal artifact that only `encre.native_api` loads.
 
 ### Development Checks
 
@@ -342,7 +349,7 @@ A: Import `encre.pluginapi` only; platform adapters use `encre.pluginapi.gateway
 
 **Q: Where does state go?**
 
-A: The shared data root (default `~/.dunimd/encre/`), overridable with `ENCRE_DATA_DIR`. Sessions, memory graph state, logs and installed plugins live there and never inside the source tree.
+A: The shared data root (default `~/.dunimd/encre/`), overridable with `ENCRE_DATA_DIR`. Sessions, memory graph state, logs, config (`<data_root>/config/`) and installed plugins (`<data_root>/plugins`) live there and never inside the source tree.
 
 **Q: Can I point it at any OpenAI-compatible endpoint?**
 
@@ -350,7 +357,7 @@ A: Yes. Use the compatible backend or a provider profile. The harness ships the 
 
 **Q: Why does `import encre` not fail when `_native` is missing?**
 
-A: `encre/native.py` re-exports every native symbol with a raising fallback. Pure-Python paths keep working, and code that needs the native engine fails with an explicit message naming the missing symbol and the fix.
+A: `encre/native_api.py` re-exports every native symbol with a raising fallback, so import never depends on the compiled extension. Pure-Python paths keep working, and code that needs the native engine fails at the call site with an explicit message naming the missing symbol and the fix.
 
 <h2 align="center">🌏 Community & License</h2>
 

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Agent "soul" (identity) system package.
+__doc__ = """Agent "soul" (identity) system package.
 
 Exposes :class:`EncreSoulSystem` and the :class:`SoulFiles` container, which
 together manage the agent's encrypted identity, personality and user-knowledge

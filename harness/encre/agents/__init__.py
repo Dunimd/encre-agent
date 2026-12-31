@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Public entry points for the built-in sub-agent roster.
+__doc__ = """Public entry points for the built-in sub-agent roster.
 
 This package re-exports :func:`get_builtin_sub_agents` so that callers can do
 ``from encre.agents import get_builtin_sub_agents`` without reaching into the

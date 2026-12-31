@@ -26,7 +26,6 @@ from __future__ import annotations
 """WeChat markdown normalisation and delivery chunking."""
 
 
-import logging
 
 
 import re
@@ -45,6 +44,7 @@ from encre.pluginapi.gateway import (
 )
 
 
+from encre.pluginapi.system import get_logger
 from .common import (
     WEIXIN_COPY_LINE_WIDTH,
     _HEADER_RE,
@@ -52,7 +52,7 @@ from .common import (
     _FENCE_RE,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _split_table_row(line: str) -> List[str]:

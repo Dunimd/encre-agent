@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.kernel` |
-| Size | 388 lines |
+| Size | 406 lines |
 | Tag | — |
 | Source | [services.py](../../../harness/encre/kernel/services.py) |
 
@@ -19,6 +19,7 @@
 | `shared_plugin_registry` | function | `def shared_plugin_registry() -> Any` | Return the shared plugin registry, running discovery exactly once. | EXPOSED |
 | `ensure_plugins_discovered` | function | `def ensure_plugins_discovered(registry: Any) -> None` | Run ``registry.discover_all()`` exactly once per process. | PUBLIC |
 | `install_shared_plugin_registry` | function | `def install_shared_plugin_registry(registry: Any, *, discovered: bool=True) -> None` | Install ``registry`` as the process-wide plugin registry. | EXPOSED |
+| `host_scoped_call` | function | `def host_scoped_call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any` | Run a trusted host-owned operation with the active guard scope suspended. | EXPOSED |
 | `reset_shared_services` | function | `def reset_shared_services() -> None` | Clear every shared slot (test isolation; not for production use). | EXPOSED |
 | `set_persona_provider` | function | `def set_persona_provider(provider: Any \| None) -> None` | Register (or clear) the host persona factory `(memory_dir) -> (profile_system, soul_system)`. | EXPOSED |
 | `create_persona` | function | `def create_persona(memory_dir: str \| None=None) -> tuple[Any \| None, Any \| None]` | Build the persona systems through the injected provider; `(None, None)` when none is registered. | EXPOSED |
@@ -58,6 +59,7 @@
 | `shared_plugin_registry` | `def shared_plugin_registry() -> Any` | Return the shared plugin registry, running discovery exactly once. | EXPOSED |
 | `ensure_plugins_discovered` | `def ensure_plugins_discovered(registry: Any) -> None` | Run ``registry.discover_all()`` exactly once per process. | PUBLIC |
 | `install_shared_plugin_registry` | `def install_shared_plugin_registry(registry: Any, *, discovered: bool=True) -> None` | Install ``registry`` as the process-wide plugin registry. | EXPOSED |
+| `host_scoped_call` | `def host_scoped_call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any` | Run a trusted host-owned operation with the active guard scope suspended. | EXPOSED |
 | `reset_shared_services` | `def reset_shared_services() -> None` | Clear every shared slot (test isolation; not for production use). | EXPOSED |
 | `set_persona_provider` | `def set_persona_provider(provider: Any \| None) -> None` | Register (or clear) the host persona factory. | EXPOSED |
 | `create_persona` | `def create_persona(memory_dir: str \| None=None) -> tuple[Any \| None, Any \| None]` | Build the persona systems through the injected provider. | EXPOSED |

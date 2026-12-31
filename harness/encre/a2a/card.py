@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""A2A ``AgentCard`` model and builder."""
-
 from __future__ import annotations
+
+__doc__ = """A2A ``AgentCard`` model and builder."""
+
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field

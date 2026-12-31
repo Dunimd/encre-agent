@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Push-notification delivery for A2A task state transitions."""
-
 from __future__ import annotations
+
+__doc__ = """Push-notification delivery for A2A task state transitions."""
+
 
 from collections.abc import Awaitable, Callable
 from typing import Any

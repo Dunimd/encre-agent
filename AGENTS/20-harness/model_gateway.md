@@ -94,7 +94,7 @@ Fields: `tool_calling`, `structured_output`, `parallel_tool_calls`,
 - `loop/stability.py` — deliberation adjudicator (`ModelGateway.complete`).
 - `loop/phases/end_of_turn.py` — significance memory verifier scorer.
 - `compact/_compaction.py` — compaction summary request (`ModelGateway.stream`).
-- `swarm/planner.py`, `agent.py` (deep learner), `goal.py` (evaluator),
+- `dag/planner.py`, `agent.py` (deep learner), `goal.py` (evaluator),
   `memdir/arbitration.py` (model second-look), and
   `improve/evolution/plan_do_review.py` (decomposition) all call
   `ModelGateway.complete`.

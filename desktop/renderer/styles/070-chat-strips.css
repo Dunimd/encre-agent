@@ -3,11 +3,9 @@
 
 /* Execution segment: the thinking/tool steps a turn ran before it produced
    any assistant prose, wrapped in one foldable row.
-   The wrapper is NOT a `.strip-item` on purpose. Its steps must keep the plain
-   card rules they get anywhere else; nested inside a `.strip-item` the global
-   descendant fold rules (`.strip-item.expanded .strip-body`) opened every step
-   body at full height — the blank band users saw. The segment therefore owns
-   its own head/body pair and nothing else. */
+   The wrapper is a `.tool-timeline` with its own `.tool-timeline-head` /
+   `.tool-timeline-body` pair rather than a nested `.strip-item`, so its steps
+   keep the plain card rules they get anywhere else. */
 .tool-timeline {
   width: 98%;
   margin: 0 auto;
@@ -32,7 +30,7 @@
   opacity: 1;
   padding: 0;
 }
-/* Click-gated fold, same contract as `.strip-item.anim .strip-body`. */
+/* Click-gated fold, same contract as `.strip-item.anim`. */
 .tool-timeline.anim > .tool-timeline-body {
   transition: height var(--motion-collapse), padding var(--motion-collapse),
     opacity var(--motion-collapse);
@@ -162,11 +160,15 @@
    height in both directions — no fixed-ceiling "empty travel". The slot is a
    plain unstyled wrapper that follows the body instantly (double height
    interpolation on the slot caused end-of-transition rounding jitter). */
-.strip-item.anim .strip-body {
+/* Fold rules bind ONLY to the strip's own body (direct child, or its direct
+   `.strip-body-slot` wrapper). A descendant selector reaches into nested or
+   plugin-owned cards and forces a collapsed child's body to `height: auto`
+   while its `opacity` stays 0 — an invisible full-height blank band. */
+.strip-item.anim > .strip-body, .strip-item.anim > .strip-body-slot > .strip-body {
   transition: height var(--motion-collapse), padding var(--motion-collapse),
     opacity var(--motion-collapse);
 }
-.strip-item:not(.expanded) .strip-body {
+.strip-item:not(.expanded) > .strip-body, .strip-item:not(.expanded) > .strip-body-slot > .strip-body {
   padding-top: 0;
   padding-bottom: 0;
   /* Folds fade like every other `.ea-collapse` surface: the body dims out as
@@ -177,59 +179,28 @@
 /* Expanded state: 600px is a static clamp (oversized content scrolls on its own, versus the
    chat-view 400px mode); height:auto interpolates via interpolate-size mid-transition, so short
    content tracks its real height with no empty travel. */
-.strip-item.expanded .strip-body {
+.strip-item.expanded > .strip-body, .strip-item.expanded > .strip-body-slot > .strip-body {
   height: auto;
   max-height: 600px;
   overflow-y: auto;
 }
 .thought-body { color: var(--text-secondary); }
 
-/* ── Compact-starting indicator (non-expandable) ──────────── */
-.compact-starting-item .strip {
+/* ── Compact row (non-expandable, mirrors the thinking strip) ─── */
+.compact-strip-item .strip {
   cursor: default;
-  opacity: 0.8;
 }
-.compact-starting-item .icon-wrap {
-  position: relative;
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-.compact-starting-item .icon-wrap .semantic {
-  width: 14px;
-  height: 14px;
-  color: var(--tool-text);
-  display: block;
-}
-.compact-starting-item .icon-wrap .arrow {
+.compact-strip-item .icon-wrap .arrow {
   display: none !important;
 }
-
-/* ── Compact card body ─────────────────────────────────────── */
-.compact-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px 0 4px 4px;
-  font-size: 11px;
-  font-family: var(--font-mono);
+.compact-strip-item .strip:hover .icon-wrap .semantic {
+  display: block;
 }
-.compact-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.compact-strip-item--compacting .strip {
+  opacity: 0.8;
 }
-.compact-label {
-  color: var(--text-tertiary);
-  min-width: 56px;
-  font-weight: 500;
-}
-.compact-value {
-  color: var(--text-secondary);
-}
-.compact-saved {
-  color: var(--success);
-  font-weight: 600;
+.compact-strip-item .icon-wrap .ea-spinner {
+  --ea-spinner-size: 12px;
 }
 
 /* ── Icon wrapper (swap semantic · chevron on hover) ─────────── */
@@ -304,6 +275,24 @@
 }
 .tool-item .strip-name { color: var(--tool-text); }
 .tool-item .strip-summary { color: var(--tool-text); opacity: 0.85; }
+
+/* File-read summary strip: hovering the strip turns the path into a link
+   (theme accent + underline); clicking anywhere on the strip opens the file
+   in the sidebar file explorer preview. */
+.tool-item--file-link { cursor: pointer; }
+.tool-file-link {
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color var(--transition-control-base), text-decoration-color var(--transition-control-base);
+}
+.tool-item--file-link:hover .tool-file-link,
+.tool-item--file-link:hover .tool-file-link:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tool-item--file-link:hover .strip-summary { opacity: 1; }
 
 /* Active tools keep their own glyph even while hovered; the expand arrow
    replacement is only for settled cards. */

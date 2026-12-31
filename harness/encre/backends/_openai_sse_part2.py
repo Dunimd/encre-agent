@@ -24,7 +24,6 @@
 from __future__ import annotations
 
 
-import logging
 from collections.abc import AsyncGenerator
 from typing import Any
 import httpx
@@ -38,6 +37,7 @@ from ._openai_sse_common import (
     OPENAI_PROTOCOL_CHAT as OPENAI_PROTOCOL_CHAT,
     OPENAI_PROTOCOL_RESPONSES as OPENAI_PROTOCOL_RESPONSES,
 )
+from encre.logging_config import get_logger
 from ._openai_sse_part1 import (
     _extract_reasoning_text as _extract_reasoning_text,
     project_openai_media as project_openai_media,
@@ -139,45 +139,75 @@ class _OpenAISSEBackend_Part2:
         # -- Connection health monitor --
         self.connection_monitor = connection_monitor or ConnectionHealthMonitor()
 
-    async def list_models(self) -> list[str]:
-        """Fetch available models from the provider's GET /models endpoint.
+    async def _fetch_model_entries(self) -> list[dict[str, Any]]:
+        """Fetch and cache the provider's raw /models entries (5-minute TTL).
 
-        Results are cached with a 5-minute TTL to avoid excessive API calls.
+        One request path serves both :meth:`list_models` (ids) and
+        :meth:`probe_context_window` (metadata), so the endpoint is parsed
+        once instead of via parallel fetchers.
         """
         import time
+
         now = time.time()
         cache_key = f"{self.api_base_url}:{self.api_key[:8] if self.api_key else 'noauth'}"
         if (
-            hasattr(self, "_models_cache")
-            and hasattr(self, "_models_cache_ts")
-            and cache_key == getattr(self, "_models_cache_key", "")
-            and now - self._models_cache_ts < 300
+            hasattr(self, "_model_entries_cache")
+            and hasattr(self, "_model_entries_cache_ts")
+            and cache_key == getattr(self, "_model_entries_cache_key", "")
+            and now - self._model_entries_cache_ts < 300
         ):
-            return self._models_cache  # type: ignore[attr-defined]
+            return self._model_entries_cache  # type: ignore[attr-defined]
 
-        client = self._get_client()
-        headers = self._build_headers()
+        entries: list[dict[str, Any]] = []
         try:
-            response = await client.get(
+            response = await self._get_client().get(
                 f"{self.api_base_url}/models",
-                headers=headers,
+                headers=self._build_headers(),
             )
             response.raise_for_status()
             data = response.json()
-            models: list[str] = []
-            for item in data.get("data", []):
-                mid = item.get("id", "")
-                if mid:
-                    models.append(mid)
-            # Sort user-facing models first, then others
-            models.sort()
+            raw = data if isinstance(data, list) else (
+                data.get("data", []) if isinstance(data, dict) else []
+            )
+            entries = [item for item in raw if isinstance(item, dict)]
         except Exception:
-            models = []
+            entries = []
 
-        self._models_cache = models
-        self._models_cache_ts = now
-        self._models_cache_key = cache_key
-        return models
+        self._model_entries_cache = entries
+        self._model_entries_cache_ts = now
+        self._model_entries_cache_key = cache_key
+        return entries
+
+    async def list_models(self) -> list[str]:
+        """Return available model IDs from the provider's GET /models endpoint."""
+        entries = await self._fetch_model_entries()
+        return sorted(str(e.get("id")) for e in entries if e.get("id"))
+
+    async def probe_context_window(self) -> int:
+        """Read the model's context window from the provider's /models metadata.
+
+        Uses the shared ``_fetch_model_entries`` path, then falls back to the
+        single-model endpoint and finally :meth:`context_window_size`.
+        """
+        try:
+            entries = await self._fetch_model_entries()
+            item = next((e for e in entries if e.get("id") == self.model), None)
+            value = self._extract_context_window(item)
+            if value > 0:
+                return value
+            from urllib.parse import quote
+
+            detail = await self._get_client().get(
+                f"{self.api_base_url}/models/{quote(self.model, safe='')}",
+                headers=self._build_headers(),
+            )
+            if detail.status_code < 400:
+                value = self._extract_context_window(detail.json())
+                if value > 0:
+                    return value
+        except Exception:
+            get_logger(__name__).debug("context window metadata probe failed", exc_info=True)
+        return self.context_window_size()
 
     def _build_headers(self) -> dict[str, str]:
         """Build HTTP headers for the API request.
@@ -249,8 +279,11 @@ class _OpenAISSEBackend_Part2:
         # internal defaults (some relay servers force-require these fields).
         self._merge_sampling_overrides(data)
         if stream and self._include_stream_usage:
-            # Ask the provider to emit a final usage frame.  Providers that
-            # reject unknown fields must keep ``_include_stream_usage`` off.
+            # Request usage in the final streaming chunk (OpenAI-compatible
+            # spec: stream_options.include_usage).  Enabled by default so
+            # every OpenAI-chat provider reports token/cache usage; strict
+            # endpoints that reject the field are handled by the one-shot
+            # fallback in chat(), which latches this flag off.
             data["stream_options"] = {"include_usage": True}
         if tools:
             data["tools"] = tools
@@ -416,8 +449,8 @@ class _OpenAISSEBackend_Part2:
             try:
                 messages = self._apply_prompt_caching_openai(messages)
             except Exception:
-                logger = logging.getLogger("encre.backend")
-                logger.warning("[caching] _apply_prompt_caching_openai failed, using original messages", exc_info=True)
+                logger = get_logger("encre.backend")
+                logger.warning("_apply_prompt_caching_openai failed, using original messages", exc_info=True)
 
         client = self._get_client()
         headers = self._build_headers()
@@ -473,8 +506,42 @@ class _OpenAISSEBackend_Part2:
 
         # DEBUG: log request body to find 400 cause
         if stream:
-            async for event in self._stream_response(client, headers, data, extra_kwargs):
-                yield event
+            try:
+                async for event in self._stream_response(client, headers, data, extra_kwargs):
+                    yield event
+                return
+            except httpx.HTTPStatusError as exc:
+                # Most OpenAI-compatible servers accept
+                # stream_options.include_usage; a few older relays reject the
+                # unknown field.  Retry once without it and latch the flag off
+                # for this backend instance so streaming usage/cache stats are
+                # collected wherever the provider supports it without breaking
+                # strict endpoints.
+                if (
+                    "stream_options" not in data
+                    or exc.response.status_code not in (400, 404, 422)
+                ):
+                    raise
+                error_text = str(exc).lower()
+                markers = (
+                    "stream_options",
+                    "stream options",
+                    "include_usage",
+                    "include usage",
+                    "unknown field",
+                    "unknown parameter",
+                    "extra_forbidden",
+                    "extra inputs",
+                    "extra fields",
+                    "unexpected keyword",
+                    "unrecognized",
+                )
+                if not any(marker in error_text for marker in markers):
+                    raise
+                self._include_stream_usage = False
+                data.pop("stream_options", None)
+                async for event in self._stream_response(client, headers, data, extra_kwargs):
+                    yield event
         else:
             async for event in self._non_stream_response(client, headers, data, extra_kwargs):
                 yield event

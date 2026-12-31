@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 795 lines |
+| Size | 758 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [runner.py](../../../harness/encre/loop/runner.py) |
@@ -34,7 +34,7 @@ Visibility: **PUBLIC** · Turn-by-turn conversational agent loop with full recov
 | `run` | `async def run(prompt: str, system_prompt: str \| None=None, custom_instructions: str='', slash_command_mode: str='', slash_commands: list[dict[str, Any]] \| None=None, output_schema: dict \| type \| None=None) -> AsyncGenerator[AgentEvent]` | Acquire the durable session execution claim, run one turn, renew its lease and settle the fence. | PUBLIC |
 | `_run_owned` | `async def _run_owned(prompt: str, system_prompt: str \| None=None, custom_instructions: str='', slash_command_mode: str='', slash_commands: list[dict[str, Any]] \| None=None) -> AsyncGenerator[AgentEvent]` | Run body executed while the caller owns the per-loop run lease; installs the memory project scope for the run. | INTERNAL |
 | `_run_impl` | `async def _run_impl(prompt: str, system_prompt: str \| None=None, custom_instructions: str='', slash_command_mode: str='', slash_commands: list[dict[str, Any]] \| None=None) -> AsyncGenerator[AgentEvent]` | Execute one agent turn; the pluggable phase-pipeline driver. | INTERNAL |
-| `delegate` | `async def delegate(prompt: str, system_prompt: str='', max_turns: int=0, max_tokens: int=0, model: str='', api_key: str='', base_url: str='', tool_policy: str='all', progress_callback: Any=None, event_callback: Any=None, session_id: str \| None=None, cache_context: Any=None, permission_mode: str='', model_index: int \| None=None, mode: Any=None, isolated: bool=False) -> dict[str, Any]` | Submit a `DelegationRequest` to the single delegation engine. | PUBLIC |
+| `delegate` | `async def delegate(prompt: str, system_prompt: str='', max_turns: int=0, max_tokens: int=0, model: str='', api_key: str='', base_url: str='', tool_policy: str='all', progress_callback: Any=None, event_callback: Any=None, session_id: str \| None=None, cache_context: Any=None, permission_mode: str='', model_index: int \| None=None, mode: Any=None, isolated: bool=False, origin_metadata: dict[str, Any] | None=None) -> dict[str, Any]` | Submit a `DelegationRequest` to the single delegation engine. | PUBLIC |
 
 ## Notes
 
@@ -44,6 +44,9 @@ Visibility: **PUBLIC** · Turn-by-turn conversational agent loop with full recov
 - Session sidecars (idempotency journal, trajectory log) are bound at run start from `session.store_key` through `StorePort`; a resumed session keeps writing to its own directory instead of a guessed `data/sessions/<id>` path.
 - The run body executes inside `project_scope(loop._memory_project)`, so concurrent sessions in different workspaces keep independent memory recall scope.
 - Before `_run_impl`, `_run_owned` sets the bash workspace ContextVar from `sandbox.confinement_workspace(self)`: general mode always binds the session files directory (sub-agents use the parent's via `loop.files_session_id`), and workspace mode binds the configured workspace when it exists. Shells therefore never receive an empty confinement root in general mode.
+- `_run_impl` resets `recovery_engine.budget` once per run; a completed `EndOfTurn` re-arms it for the next model/tool iteration, while post-stream retry iterations (which skip `EndOfTurn`) keep their spent budget and stop when exhausted. It also calls `_finalize_cancelled_turn()` before the first model request so a prior cancelled run's deferred cleanup cannot leave orphan `tool_use` blocks for the new turn.
+- A `TurnExit` (`PhaseAction.EXIT`) from `PostStreamPhase` converges the skipped turn tail via `runner_misc._finalize_exit_turn()` (turn_count, hooks, TurnEnded, rollback commit, phase journal, post-tools checkpoint), so normal text-only answers receive full turn bookkeeping.
+- `_run_owned`'s `finally` emits the session-end hook once (`_emit_session_end_once`) and cleans up persistent terminal sessions once per run; neither fires inside retry iterations.
 
 ## Split modules
 

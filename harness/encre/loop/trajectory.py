@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Append-only trajectory event stream for agent sessions.
+__doc__ = """Append-only trajectory event stream for agent sessions.
 
 Every model-visible event of a session is recorded into a single
 append-only JSONL file (``events.jsonl`` inside the session directory):
@@ -31,15 +31,20 @@ message appends, context injections, history replacements (compaction),
 and session attachment.  The model-visible history can always be
 re-derived from this event stream via :func:`derive_messages`, so
 resume / fork / replay / audit all operate on the same source of truth
-(DSH-style "every run is traceable").  Recording is strictly additive:
-the existing turn-file persistence remains the load path for now; the
-projection becomes the load path once trajectory replay is promoted.
+(DSH-style "every run is traceable").
+
+Format versioning: every event carries ``format_version``.  Version 2
+records the complete message payload under ``message`` (tool calls,
+segments and metadata included, images dehydrated) instead of only the
+bounded preview, so the event log is a lossless recovery source for the
+transcript.  Legacy v1 events without ``message`` are still readable via
+the preview fallback in :func:`derive_messages`.
 """
 
 import json
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -47,9 +52,35 @@ from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
 
-# Content longer than this is truncated in recorded events; the full
-# content still lives in the session turn files.
+#: Event type recording a session-level sandbox posture override
+#: (``{"type": "sandbox.posture", "posture": "<value>"}``).  The last such
+#: event in the append-only log is the durable source replayed on restart.
+EVENT_SANDBOX_POSTURE = "sandbox.posture"
+
+#: Current trajectory log format version.  Events without this field are v1.
+TRAJECTORY_FORMAT_VERSION = 2
+
+# Content longer than this is truncated in the event's top-level preview;
+# v2 events also carry the full message under ``message``.
 _CONTENT_PREVIEW_LIMIT = 8000
+
+
+def _message_payload(message: dict[str, Any]) -> dict[str, Any]:
+    """Return a full-fidelity, disk-safe copy of *message* for the event log.
+
+    Format v2 records the complete message (tool calls, tool results,
+    segments, ids and branch metadata) so the event log can rebuild the
+    transcript without any secondary mirror.  Inline image bodies are
+    dehydrated exactly like the turn-file copy.
+    """
+    copy = dict(message)
+    try:
+        from encre.backends.multimodal import dehydrate_image_paths
+
+        return dehydrate_image_paths([copy])[0]
+    except Exception:
+        logger.debug("event message dehydration failed", exc_info=True)
+        return copy
 
 
 def _preview(content: Any) -> Any:
@@ -104,7 +135,7 @@ class TrajectoryRecorder:
                 if seq > self._seq:
                     self._seq = seq
         except Exception:
-            logger.debug("[trajectory] init failed", exc_info=True)
+            logger.debug("init failed", exc_info=True)
 
     @property
     def key(self) -> str:
@@ -119,6 +150,7 @@ class TrajectoryRecorder:
                     "seq": self._seq + 1,
                     "ts": int(time.time() * 1000),
                     "type": event_type,
+                    "format_version": TRAJECTORY_FORMAT_VERSION,
                 }
                 event.update(fields)
                 self._seq += 1
@@ -126,7 +158,7 @@ class TrajectoryRecorder:
                 self._store.append(self._key, payload)
                 return event
         except Exception:
-            logger.debug("[trajectory] record failed for %s", event_type, exc_info=True)
+            logger.debug("record failed for %s", event_type, exc_info=True)
             return None
 
     def record_message(self, message: dict[str, Any]) -> None:
@@ -142,6 +174,7 @@ class TrajectoryRecorder:
             branch_id=message.get("branch_id"),
             seq_in_branch=message.get("seq_in_branch"),
             message_id=message.get("id"),
+            message=_message_payload(message),
         )
 
     def on_session_event(self, event_type: str, payload: Any) -> None:
@@ -157,30 +190,69 @@ class TrajectoryRecorder:
             self.record(event_type, payload=_preview_payload(payload))
 
 
+def _parse_event_lines(lines: Iterable[str | bytes]) -> list[dict[str, Any]]:
+    """Parse raw event-log lines, skipping corrupt ones (partial writes)."""
+    events: list[dict[str, Any]] = []
+    for raw in lines:
+        if isinstance(raw, bytes):
+            try:
+                line = raw.decode("utf-8")
+            except Exception:
+                continue
+        else:
+            line = raw
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            event = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
 def load_events(path: str | Path) -> list[dict[str, Any]]:
     """Load all trajectory events from an ``events.jsonl`` file.
 
     Corrupt lines (partial writes, crash tails) are skipped so a damaged
     tail never blocks replay of the healthy prefix.
     """
-    events: list[dict[str, Any]] = []
     try:
         with Path(path).open("r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    event = json.loads(line)
-                except Exception:
-                    continue
-                if isinstance(event, dict):
-                    events.append(event)
+            return _parse_event_lines(f)
     except FileNotFoundError:
         return []
     except Exception:
-        logger.debug("[trajectory] load_events failed", exc_info=True)
-    return events
+        logger.debug("load_events failed", exc_info=True)
+        return []
+
+
+def read_store_events(session_key: str) -> list[dict[str, Any]]:
+    """Load trajectory events for *session_key* through the StorePort seam."""
+    from encre.kernel.services import get_store
+
+    prefix = session_key.rstrip("/\\")
+    if not prefix:
+        return []
+    try:
+        lines = get_store().read_lines(f"{prefix}/events.jsonl")
+    except Exception:
+        return []
+    return _parse_event_lines(lines or [])
+
+
+def derive_sandbox_posture(events: Iterable[dict[str, Any]]) -> str | None:
+    """Fold the event stream to the latest logged sandbox posture, if any."""
+    latest: str | None = None
+    for event in events:
+        if event.get("type") != EVENT_SANDBOX_POSTURE:
+            continue
+        posture = event.get("posture")
+        if isinstance(posture, str) and posture.strip():
+            latest = posture.strip()
+    return latest
 
 
 def derive_messages(
@@ -203,6 +275,14 @@ def derive_messages(
         seq = event.get("seq", 0)
         if upto_seq is not None and seq > upto_seq:
             continue
+        payload = event.get("message")
+        if isinstance(payload, dict):
+            message = dict(payload)
+            event_branch = message.get("branch_id") or event.get("branch_id")
+            if branch_id is not None and event_branch != branch_id:
+                continue
+            messages.append(message)
+            continue
         event_branch = event.get("branch_id")
         if branch_id is not None and event_branch != branch_id:
             continue
@@ -218,6 +298,3 @@ def derive_messages(
     return messages
 
 
-def iter_events(path: str | Path) -> Iterator[dict[str, Any]]:
-    """Stream trajectory events without materialising the whole file."""
-    yield from load_events(path)

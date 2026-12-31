@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA crypto skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA crypto skill plugin.
 
 This plugin registers the ``crypto`` skill with the Encre Agent plugin system.
 The package carries guidance only: the skill teaches the agent to query live
@@ -29,7 +31,6 @@ cryptocurrency market data (tickers, OHLCV candles, order books, cross-exchange
 prices) with the CCXT library through short Python snippets.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

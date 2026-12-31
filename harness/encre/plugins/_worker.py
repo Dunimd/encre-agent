@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Subprocess worker for :class:`~encre.plugins.transport.ProcessTransport`.
+from __future__ import annotations
+
+__doc__ = """Subprocess worker for :class:`~encre.plugins.transport.ProcessTransport`.
 
 Implements the JSON-RPC protocol over stdio:
 
@@ -41,7 +43,6 @@ The worker reads the plugin factory target from the
 ``ENCRE_PLUGIN_FACTORY`` environment variable (``module:attr`` format).
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -140,12 +141,9 @@ def _static_read_roots() -> list[str]:
     import sysconfig
 
     here = os.path.dirname(os.path.abspath(__file__))
-    try:
-        import encre as _encre
+    import encre as _encre
 
-        encre_pkg_dirs = [str(p) for p in getattr(_encre, "__path__", []) if str(p) and os.path.isdir(str(p))]
-    except ImportError:
-        encre_pkg_dirs = []
+    encre_pkg_dirs = [str(p) for p in getattr(_encre, "__path__", []) if str(p) and os.path.isdir(str(p))]
     interpreter: list[str] = []
     for value in (
         sys.prefix,
@@ -295,6 +293,23 @@ def _effective_engine_grants(grants: dict[str, Any]) -> dict[str, Any]:
     return merged
 
 
+def _bootstrap_storage() -> None:
+    """Install the host handoff filesystem root before any policy is built.
+
+    The parent process passes the local store root through a generic base
+    contract variable; the worker consumes and removes it immediately so
+    plugin code never inherits it.  This keeps the host control-plane write
+    guard and host-local path resolution active in the worker process without
+    baking any product data directory into the harness.
+    """
+    root = os.environ.pop("ENCRE_STORAGE_ROOT", "").strip()
+    if not root:
+        return
+    from encre.storage.file_store import install_storage
+
+    install_storage(root=root)
+
+
 def _deploy_startup_grants() -> None:
     """Apply the grants handed over through the environment, before import.
 
@@ -303,6 +318,7 @@ def _deploy_startup_grants() -> None:
     the engine, so a plugin cannot run code before its declaration is in force.
     """
     global _ACTIVE_PLUGIN
+    _bootstrap_storage()
     name = os.environ.get("ENCRE_PLUGIN_NAME", "").strip()
     if name:
         _ACTIVE_PLUGIN = name

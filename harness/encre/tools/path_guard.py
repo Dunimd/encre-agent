@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Centralised path validation for builtin file tools.
+from __future__ import annotations
+
+__doc__ = """Centralised path validation for builtin file tools.
 
 Every file-family tool (``file_read`` / ``file_write`` / ``file_edit``)
 funnels its path argument through :func:`guard_tool_path` before touching
@@ -196,10 +198,21 @@ def guard_tool_path(path: str, *, tool: str, for_write: bool) -> PathGuardResult
     # containment root for absolute paths as well.  Absolute paths outside
     # it are rejected unless listed in ``permissions.extra_paths``.
     general = _loop_is_general(loop)
-    roots = [str(get_session_files_dir(files_sid))] if general else _iter_workspace_roots()
+    if general:
+        roots = [str(get_session_files_dir(files_sid))]
+    else:
+        roots = _iter_workspace_roots()
+        if not roots:
+            configured = str(getattr(loop.config, "workspace", "") or "").strip()
+            reason = (
+                f"{tool}: workspace directory is missing: {configured!r}"
+                if configured
+                else f"{tool}: no active workspace directory"
+            )
+            return PathGuardResult(False, reason, "")
     extra = _extra_paths(loop)
 
-    # Session-specific extra roots (for example Firmiana's personal session
+    # Session-specific extra roots (for example an autonomy session
     # and granted home trees) come from the registered policy provider so this
     # guard never imports upper-layer authority modules.  Without a provider
     # nothing extra is granted (fail-closed default).
@@ -252,6 +265,10 @@ def resolve_write_target(path: str, session: Any = None) -> str:
     if not raw:
         return ""
     loop = _resolve_loop()
+    if session is None and loop is None:
+        # No active session/loop context: there is no resolvable target root,
+        # so report "no snapshot target" instead of probing the host store.
+        return ""
     src = session if session is not None else loop
     cfg = getattr(src, "config", None)
     sid = str(
@@ -259,15 +276,29 @@ def resolve_write_target(path: str, session: Any = None) -> str:
         or getattr(getattr(loop, "session", None), "id", "")
         or ""
     )
-    general = _loop_is_general(loop) if loop is not None else False
+    general = (
+        _loop_is_general(loop)
+        if loop is not None
+        else not str(getattr(cfg, "workspace", "") or "").strip()
+    )
     files_sid = loop_files_session_id(loop) if general and loop is not None else sid
-    ws = "" if general else (str(getattr(cfg, "workspace", "") or "") if cfg is not None else "")
-    roots = [ws] if (not general and ws and os.path.isdir(ws)) else []
+    ws_raw = "" if general else (str(getattr(cfg, "workspace", "") or "") if cfg is not None else "")
+    if general:
+        roots = [str(get_session_files_dir(files_sid))]
+    elif ws_raw and os.path.isdir(ws_raw):
+        roots = [ws_raw]
+    else:
+        roots = []
     try:
         extra = _extra_paths(session if session is not None else loop)
     except Exception:
         extra = []
-    pre = remap_path(raw, session_id=files_sid, workspace_root=roots[0] if roots else "")
+    if not general and not roots:
+        if not Path(raw).is_absolute():
+            return ""
+        pre = raw
+    else:
+        pre = remap_path(raw, session_id=files_sid, workspace_root="" if general else roots[0])
     verdict = validate_path(
         pre or raw, tool="path_guard", for_write=False,
         workspace_roots=roots, extra_paths=extra,

@@ -2,26 +2,37 @@
 <html lang="en" data-skin="ink" data-theme="light">
 <head>
 <meta charset="utf-8">
+<script>
+(function(){
+  var root = document.documentElement;
+  var ap = window.encreInitialAppearance || {};
+  var boot = null;
+  try { if (window.electronAPI && window.electronAPI.getInitialTrayData) boot = window.electronAPI.getInitialTrayData(); } catch(e){}
+  window.__trayBoot = boot;
+  var theme = (boot && boot.theme) || ap.theme || "";
+  if (theme !== "dark" && theme !== "light") {
+    try { theme = localStorage.getItem("encre-theme") === "dark" ? "dark" : "light"; } catch(e){ theme = "light"; }
+  }
+  var skin = (boot && boot.skin) || ap.skin || "ink";
+  root.setAttribute("data-theme", theme);
+  root.setAttribute("data-skin", skin);
+  root.setAttribute("data-window-material", ap.trayWindowMaterial || "none");
+})();
+</script>
 <link rel="stylesheet" href="themes/tokens.css" />
+<link rel="stylesheet" href="styles/000-foundation.css" />
+<link rel="stylesheet" href="_components.css" />
 <style>
-*{margin:0;padding:0;box-sizing:border-box}
-html,body{height:100%}
-/* ── Theme tokens ────────────────────────────────────────────────────
-   The popup loads themes/tokens.css (the same palette files the main
-   window uses), so a skin exists in exactly one place. Only the tray's
-   own names are mapped here: --tp-* consumers read the shared tokens —
-   including the skin's chassis and seg tokens, so the tray follows the
-   active skin exactly like the main window. */
+/* ── Shared UI & rendering system with main app ───────────────────────
+   Tray loads the exact same tokens.css (skins + seg + --glass-tint aliases),
+   styles/000-foundation.css (radius scale, --glass-blur/--glass-saturate scale,
+   canonical [data-glass] material rule, .lucide & checkbox rules) and
+   _components.css (.seg track & pill) as the main window. Below are ONLY
+   tray layout mappings onto those canonical tokens — no duplicate palette
+   or seg copies. */
 :root,[data-theme="light"]{
-  --tp-bg:var(--surface-chassis, #f4f4f4);   /* active skin's light chassis */
   color-scheme:light;
-  --seg-bg:var(--seg-track, var(--surface-tertiary));
-  --seg-active-bg:var(--seg-pill, var(--paper-primary));
-  --seg-text:var(--text-secondary);
-  --seg-text-hover:var(--text-primary);
-  --seg-active-text:var(--text-primary);
-  /* Unified motion tokens (mirror design-system.css) so the tray shares the
-     exact same durations/easings as the main window. */
+  /* Motion tokens mirror design-system.css. */
   --duration-fast:0.12s;--duration-base:0.18s;--duration-slow:0.28s;
   --easing-standard:cubic-bezier(0.4,0,0.2,1);--easing-emphasized:cubic-bezier(0.16,1,0.3,1);
   --transition-fast:var(--duration-fast) var(--easing-standard);
@@ -29,18 +40,9 @@ html,body{height:100%}
   --transition-emphasized:var(--duration-slow) var(--easing-emphasized);
   --motion-enter:var(--duration-base) var(--easing-emphasized);
 }
-[data-theme="dark"]{
-  --tp-bg:var(--surface-chassis, #121212);   /* active skin's dark chassis */
-  color-scheme:dark;
-  --seg-bg:var(--seg-track, var(--surface-secondary));
-  --seg-active-bg:var(--seg-pill, var(--surface-tertiary));
-  --seg-text:var(--text-secondary);
-  --seg-text-hover:var(--text-primary);
-  --seg-active-text:var(--text-primary);
-}
-/* Shared-palette mapping: every --tp-* consumer resolves from the skin
-   files, so a palette change reaches the tray with no second copy. */
+[data-theme="dark"]{color-scheme:dark}
 html{
+  --tp-bg:var(--surface-chassis);
   --tp-color:var(--text-primary);
   --tp-name:var(--text-primary);
   --tp-hover:var(--bg-hover);
@@ -51,11 +53,8 @@ html{
   --tp-empty:var(--text-muted);
   --tp-accent:var(--accent);
 }
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;background:var(--tp-bg,#f4f4f4);color:var(--tp-color);overflow:hidden;-webkit-font-smoothing:antialiased;user-select:none;font-size:13px;display:flex;flex-direction:column}
+body{font-family:var(--font-sans);background:var(--tp-bg);color:var(--tp-color);overflow:hidden;-webkit-font-smoothing:antialiased;user-select:none;font-size:13px;display:flex;flex-direction:column}
 #sessions-container{flex:1;overflow-y:auto;overflow-x:hidden;position:relative}
-/* ── Mode-switch enter (unified with the main window's motion system) ──
-   Same language as the main window: a plain fade, so the
-   list reads as content arriving with no vertical displacement. */
 #sessions-container.mode-in-forward{animation:mode-in-forward var(--motion-enter)}
 #sessions-container.mode-in-back{animation:mode-in-back var(--motion-enter)}
 @keyframes mode-in-forward{from{opacity:0}to{opacity:1}}
@@ -69,36 +68,34 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica N
 #tp-scroll-thumb.visible{opacity:.75;pointer-events:auto}
 #tp-scroll-thumb.visible:hover,#tp-scroll-thumb.dragging{opacity:1}
 #tp-scroll-thumb::before{content:"";position:absolute;inset:0 -5px}
-/* ── Header row: title + segmented control ── */
-.header{display:flex;align-items:center;justify-content:space-between;padding:8px 12px 4px;gap:8px}
+.header{display:flex;align-items:center;justify-content:space-between;padding:8px 12px 6px;gap:8px}
 .sub{font-size:11px;font-weight:600;color:var(--tp-sub-color);text-transform:uppercase;letter-spacing:.4px;display:flex;align-items:center;gap:6px;flex-shrink:0}
 .sub svg.icon{width:12px;height:12px;opacity:.5;flex-shrink:0}
-.ws-tree-session-item{position:relative;flex-shrink:0;display:flex;flex-direction:column;padding:9px 12px;border-radius:6px;cursor:pointer;margin-bottom:1px;color:var(--tp-name);font-size:13px;transition:background var(--transition-fast)}
-.ws-tree-session-item:hover{background:var(--tp-hover)}
-.ws-tree-session-item.active{background:var(--tp-active);color:var(--tp-color)}
+/* Session rows: identical metrics & state colours to sidebar .ws-tree-session-item */
+#sessions-container .ws-tree-session-item{position:relative;flex-shrink:0;display:flex;flex-direction:column;padding:7px 12px;border-radius:var(--radius-sm);cursor:pointer;margin-bottom:2px;color:var(--text-secondary);font-size:13px;line-height:1.4;transition:background-color var(--transition-fast)}
+#sessions-container .ws-tree-session-item:hover{background:var(--bg-hover);color:var(--text-primary)}
+#sessions-container .ws-tree-session-item.active{background:var(--item-selected-bg);color:var(--text-primary)}
 .session-item-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .session-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-/* Owning-workspace icon on Workspace rows (same visuals as the main sidebar). */
 .session-ws-icon{width:16px;height:16px;border-radius:4px;overflow:hidden;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;user-select:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
 .session-ws-icon-img{width:100%;height:100%;object-fit:cover;display:block}
 .session-ws-icon-letter{font-size:9px;font-weight:700;color:#fff;line-height:1}
 .status-dot{display:inline-block;width:8px;height:8px;fill:var(--text-muted,#8d8d8d);flex-shrink:0;overflow:visible}
 .status-dot--active{fill:var(--success)}
-.status-dot--done,.status-dot--selected{fill:var(--info,#3a5bc7)}
+.status-dot--done,.status-dot--selected{fill:var(--info-accent)}
 .status-dot--attention{fill:var(--warning)}
 .e{padding:18px;text-align:center;font-size:12px;color:var(--tp-empty);display:flex;align-items:center;justify-content:center;gap:6px;min-height:100%;box-sizing:border-box}
 .e svg.icon{width:14px;height:14px;opacity:.4}
-.actions{display:flex;border-top:1px solid var(--tp-border)}
-.actions>div{flex:1;display:flex;align-items:center;justify-content:center;padding:10px 4px;cursor:pointer;color:var(--tp-accent);transition:background var(--transition-fast)}
-.actions>div:hover{background:var(--tp-hover);color:var(--tp-color)}
-.actions>div:not(:last-child){border-right:1px solid var(--tp-border)}
-.actions svg.icon{width:16px;height:16px;flex-shrink:0;color:var(--tp-color)}
-/* ── Tray tooltip (same pattern as main app's encre-tooltip) ── */
-#tp-tip{position:fixed;z-index:999999;max-width:240px;padding:5px 9px;font-size:11.5px;line-height:1.4;border-radius:4px;pointer-events:none;white-space:pre-wrap;word-break:break-word;opacity:0;transition:opacity var(--transition-fast);box-shadow:0 4px 14px rgba(0,0,0,.3)}
-#tp-tip{background:var(--tp-hover);color:var(--tp-color);border:1px solid var(--tp-border)}
+.actions{display:flex;border-top:1px solid var(--border-light);margin-top:2px}
+.actions>div{flex:1;display:flex;align-items:center;justify-content:center;padding:10px 4px;cursor:pointer;color:var(--tp-color);transition:background-color var(--transition-fast)}
+.actions>div:hover{background:var(--bg-hover);color:var(--accent)}
+.actions>div:not(:last-child){border-right:1px solid var(--border-light)}
+.actions svg.icon{width:16px;height:16px;flex-shrink:0;color:currentColor;opacity:.8}
+/* Tooltip carries the canonical [data-glass] attribute and material */
+#tp-tip{position:fixed;z-index:999999;max-width:240px;padding:5px 9px;font-size:11.5px;line-height:1.4;border-radius:var(--radius-xs);pointer-events:none;white-space:pre-wrap;word-break:break-word;opacity:0;transition:opacity var(--transition-fast);box-shadow:0 8px 24px rgba(0,0,0,.28)}
+#tp-tip{color:var(--text-primary);border:1px solid var(--border)}
 #tp-tip.show{opacity:1}
 </style>
-<link rel="stylesheet" href="_components.css" />
 </head>
 <body>
 <div class="header">
@@ -126,7 +123,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica N
     <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
   </div>
 </div>
-<div id="tp-tip"></div>
+<div id="tp-tip" data-glass="chrome"></div>
 <script>
 var LABELS = {
   en: {
@@ -185,13 +182,15 @@ var LABELS = {
     settings: "הגדרות"
   }
 };
-var currentLabels = LABELS.en;
-// Selected mode: "normal" or "workspace". Initialized from activeMode on first tray-data.
-var currentMode = null;
-var sessionsNormal = [];
-var sessionsWorkspace = [];
+var bootTray = window.__trayBoot || null;
+var currentLabels = (bootTray && LABELS[bootTray.locale]) || LABELS.en;
+// Selected mode and lists are seeded synchronously from the main-process cache
+// so the very first painted frame already has the real theme, labels and rows.
+var currentMode = (bootTray && bootTray.activeMode === "workspace") ? "workspace" : "normal";
+var sessionsNormal = (bootTray && bootTray.sessionsNormal) || [];
+var sessionsWorkspace = (bootTray && bootTray.sessionsWorkspace) || [];
 // Workspace records (path/name/icon_data) for Workspace row icons.
-var trayWorkspaces = [];
+var trayWorkspaces = (bootTray && bootTray.workspaces) || [];
 
 function esc(s) {
   return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
@@ -246,9 +245,8 @@ var ICONS = {
 function renderSessions(sessions, emptyKey) {
   var container = document.getElementById("sessions-container");
   container.innerHTML = "";
-  // Only sessions with at least one message count as history — brand-new
-  // empty sessions must not appear in the tray, mirroring the sidebar.
-  sessions = (sessions || []).filter(function(s) { return (s.message_count || 0) > 0; });
+  // Payload is already filtered/limited by the shared projection
+  // (buildTraySessionData) from the canonical session store.
 
   if (sessions && sessions.length > 0) {
     for (var i = 0; i < sessions.length; i++) {
@@ -314,10 +312,10 @@ function setMode(mode) {
 
 /* ── Theme application ── */
 function applyTheme(theme, skin) {
-  if (theme === "dark" || theme === "light") {
+  if ((theme === "dark" || theme === "light") && document.documentElement.getAttribute("data-theme") !== theme) {
     document.documentElement.setAttribute("data-theme", theme);
   }
-  if (skin) {
+  if (skin && document.documentElement.getAttribute("data-skin") !== skin) {
     document.documentElement.setAttribute("data-skin", skin);
   }
 }
@@ -405,6 +403,15 @@ document.getElementById("sessions-container").addEventListener("animationend", f
   }
 });
 
+function notifyFramePainted() {
+  if (!(window.electronAPI && window.electronAPI.notifyTrayPopupFrameReady)) return;
+  requestAnimationFrame(function() {
+    requestAnimationFrame(function() {
+      window.electronAPI.notifyTrayPopupFrameReady();
+    });
+  });
+}
+
 if (window.electronAPI && window.electronAPI.onTrayData) {
   window.electronAPI.onTrayData(function(data) {
     currentLabels = LABELS[data.locale] || LABELS.en;
@@ -414,16 +421,27 @@ if (window.electronAPI && window.electronAPI.onTrayData) {
     if (data.sessionsNormal) sessionsNormal = data.sessionsNormal;
     if (data.sessionsWorkspace) sessionsWorkspace = data.sessionsWorkspace;
     if (data.workspaces) trayWorkspaces = data.workspaces;
-    // Initialize the selected tab from the main window's active mode (first load).
-    if (currentMode === null && data.activeMode) {
-      setMode(data.activeMode === "workspace" ? "workspace" : "normal");
+    var nextMode = data.activeMode === "workspace" ? "workspace" : "normal";
+    if (nextMode !== currentMode) {
+      setMode(nextMode);
     } else {
       render();
     }
+    notifyFramePainted();
   });
 }
 
-render([]);
+// Sync the pre-seeded mode segment without replaying any entrance animation.
+(function(){
+  var segs = document.querySelectorAll("#mode-seg .seg-item");
+  for (var i = 0; i < segs.length; i++) {
+    var match = segs[i].getAttribute("data-mode") === currentMode;
+    segs[i].classList.toggle("active", match);
+    segs[i].setAttribute("aria-selected", match ? "true" : "false");
+  }
+  render();
+  notifyFramePainted();
+})();
 
 /* ── Zero-layout overlay scrollbar for the session list ──
    Native track is 0px (see CSS), so rows never lose width.  A floating thumb

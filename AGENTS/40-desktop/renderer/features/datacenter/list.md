@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 152 lines |
+| Size | 136 lines |
 | Source | [list.ts](../../../../../desktop/renderer/src/features/datacenter/list.ts) |
 
 ## Timestamp columns
@@ -18,7 +18,6 @@ table prints a raw number. A zero value renders as `—` rather than 1970.
 | `ListInput` | interface | `export interface ListInput {` | PUBLIC |
 | `escapeAttr` | const | `export const escapeAttr = escapeHtml;` | PUBLIC |
 | `buildList` | function | `export function buildList(input: ListInput): string {` | PUBLIC |
-| `buildPager` | function | `export function buildPager(page: number, pages: number): string {` | PUBLIC |
 
 ## INTERNAL — non-exported functions
 

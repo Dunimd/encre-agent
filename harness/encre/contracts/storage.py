@@ -18,13 +18,14 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Storage contract: the shape of one listed store entry.
+from __future__ import annotations
+
+__doc__ = """Storage contract: the shape of one listed store entry.
 
 Kept dependency-free so :mod:`encre.contracts.ports` can describe
 :class:`~encre.contracts.ports.StorePort` without importing a feature package.
 """
 
-from __future__ import annotations
 
 from dataclasses import dataclass
 

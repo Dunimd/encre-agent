@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_chart.actions.heatmap
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_chart.actions.heatmap
 
 ``heatmap`` chart: 2D matrix with per-cell value annotations.
 
@@ -30,7 +32,6 @@ dimensions -- mismatched labels would silently misalign, so we skip
 rather than render nonsense.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

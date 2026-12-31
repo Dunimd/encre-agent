@@ -30,10 +30,8 @@ for the listen path, and mixes an optional ambient bed under speech.
 - An Opus library loadable by `discord.py` (`discord.opus.load_opus(...)`); the
   gateway logs "Opus codec not found — voice channel playback disabled" when it
   is missing.
-- `ffmpeg` on `PATH`: `ea-tool-discord-voice` declares it as a required binary
-  and installs it on activation (`winget` on Windows, `brew` on macOS,
-  `apt-get`/`dnf`/`pacman` on Linux). Verify with `ffmpeg -version`; if it is
-  still missing, report that instead of claiming playback works.
+- `ffmpeg` is provisioned automatically when missing; if playback still fails
+  because it is unavailable, report that instead of claiming playback works.
 
 ## Slash commands
 
@@ -92,9 +90,8 @@ configured in this skill.
   muted, and `ffmpeg` is installed; check gateway logs for Opus load warnings.
 - **Bot joins then leaves**: the 300 s inactivity timer fired — speak or send
   audio, or keep the channel active.
-- **`ffmpeg` missing**: install it (`winget install --id Gyan.FFmpeg` on
-  Windows, `brew install ffmpeg` on macOS, `apt-get install -y ffmpeg` on
-  Debian/Ubuntu); never narrate a successful join/playback that did not happen.
+- **`ffmpeg` missing**: report that playback is unavailable; never narrate a
+  successful join/playback that did not happen.
 - **Voice mode does nothing**: verify `DISCORD_BOT_TOKEN`, the connector, and
   that the channel's linked text channel is allowed by the connector policy.
 

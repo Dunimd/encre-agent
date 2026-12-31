@@ -26,6 +26,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ._anthropic_common import parse_anthropic_timestamp as _parse_anthropic_timestamp
+
 
 def _parse_anthropic_batch(data: dict[str, Any], provider: str):
     """Convert an Anthropic Messages Batch payload into our shape."""
@@ -42,13 +44,9 @@ def _parse_anthropic_batch(data: dict[str, Any], provider: str):
         input_file_id=str(data.get("input_file_id", "")),
         output_file_id=str(data.get("output_file_id", "")),
         error_file_id=str(data.get("error_file_id", "")),
-        created_at=int(
-            data.get("created_at", "").timestamp() if hasattr(data.get("created_at"), "timestamp") else data.get("created_at", 0) or 0
-        ),
-        expires_at=int(
-            data.get("expires_at", "").timestamp() if hasattr(data.get("expires_at"), "timestamp") else data.get("expires_at", 0) or 0
-        ),
-        completed_at=None,
+        created_at=_parse_anthropic_timestamp(data.get("created_at")),
+        expires_at=_parse_anthropic_timestamp(data.get("expires_at")),
+        completed_at=_parse_anthropic_timestamp(data.get("ended_at")) or None,
         failed_at=None,
         request_counts={str(k): int(v) for k, v in counts.items() if isinstance(v, int | float)},
         completion_window="24h",

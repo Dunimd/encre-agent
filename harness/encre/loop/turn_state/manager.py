@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Unified state pipeline for the agent main loop.
+__doc__ = """Unified state pipeline for the agent main loop.
 
 Centralises all mutable loop state that was previously scattered across
 ``session.metadata`` key-value access.  Provides typed getters/setters,
@@ -60,7 +60,6 @@ from encre.session.turn_meta import (
     META_STUCK_EVENTS as META_STUCK_EVENTS,
     META_TASK_STAGE as META_TASK_STAGE,
     META_TASK_STAGE_HISTORY as META_TASK_STAGE_HISTORY,
-    META_TEMP_CHAT as META_TEMP_CHAT,
     META_TOOL_SEMANTICS as META_TOOL_SEMANTICS,
     META_TURN_SUMMARIES as META_TURN_SUMMARIES,
     META_USER_REQ_SUMMARY as META_USER_REQ_SUMMARY,
@@ -232,7 +231,7 @@ class StateManager:
         try:
             return state_machine.transition(new_state, payload)
         except LoopTransitionError as exc:
-            logger.warning("[loop-state] %s", exc)
+            logger.warning("%s", exc)
             return None
 
     # ── Internal helpers ──────────────────────────────────────────────

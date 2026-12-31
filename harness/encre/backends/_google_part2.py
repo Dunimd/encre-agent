@@ -156,43 +156,72 @@ class _GoogleBackend_Part2:
             return 0
         return estimate_tokens(text, model=self.model)
 
-    async def list_models(self) -> list[str]:
-        """Fetch available models from Google's models endpoint.
-
-        Returns a list of model names available to the API key.
-        Results are cached for 5 minutes.
-        """
+    async def _fetch_model_entries(self) -> list[dict[str, Any]]:
+        """Fetch and cache Google's raw /models entries (5-minute TTL)."""
         import time
 
         now = time.time()
         cache_key = f"google:{self.api_key[:8] if self.api_key else 'noauth'}"
         if (
-            hasattr(self, "_models_cache")
-            and hasattr(self, "_models_cache_ts")
-            and cache_key == getattr(self, "_models_cache_key", "")
-            and now - self._models_cache_ts < 300
+            hasattr(self, "_model_entries_cache")
+            and hasattr(self, "_model_entries_cache_ts")
+            and cache_key == getattr(self, "_model_entries_cache_key", "")
+            and now - self._model_entries_cache_ts < 300
         ):
-            return self._models_cache  # type: ignore[attr-defined]
+            return self._model_entries_cache  # type: ignore[attr-defined]
 
+        entries: list[dict[str, Any]] = []
         try:
             url = f"{self.base_url}/models?key={self.api_key}"
             resp = await self._client.get(url)
             resp.raise_for_status()
-            data = resp.json()
-            models: list[str] = []
-            for item in data.get("models", []):
-                name = item.get("name", "")
-                if name:
-                    name = name.replace("models/", "")
-                    models.append(name)
-            models.sort()
+            raw = resp.json().get("models", [])
+            entries = [item for item in raw if isinstance(item, dict)]
         except Exception:
-            models = []
+            entries = []
 
-        self._models_cache = models
-        self._models_cache_ts = now
-        self._models_cache_key = cache_key
-        return models
+        self._model_entries_cache = entries
+        self._model_entries_cache_ts = now
+        self._model_entries_cache_key = cache_key
+        return entries
+
+    async def list_models(self) -> list[str]:
+        """Return available model names from Google's models endpoint."""
+        entries = await self._fetch_model_entries()
+        return sorted(
+            name for e in entries
+            if (name := str(e.get("name", "")).replace("models/", ""))
+        )
+
+    async def probe_context_window(self) -> int:
+        """Read the model's input token limit from Google's models metadata.
+
+        Reuses the cached model list first, then falls back to the single-model
+        endpoint; uses the shared metadata parser and finally
+        :meth:`context_window_size`.
+        """
+        try:
+            entries = await self._fetch_model_entries()
+            item = next(
+                (e for e in entries
+                 if str(e.get("name", "")).replace("models/", "") == self.model),
+                None,
+            )
+            value = self._extract_context_window(item)
+            if value > 0:
+                return value
+            from urllib.parse import quote
+
+            resp = await self._client.get(
+                f"{self.base_url}/models/{quote(self.model, safe='')}?key={self.api_key}"
+            )
+            if resp.status_code < 400:
+                value = self._extract_context_window(resp.json())
+                if value > 0:
+                    return value
+        except Exception:
+            logger.debug("context window metadata probe failed", exc_info=True)
+        return self.context_window_size()
 
     def supports_thinking(self) -> bool:
         """Gemini 2.5 models support thinking/reasoning tokens."""
@@ -201,13 +230,22 @@ class _GoogleBackend_Part2:
     def supports_embeddings(self) -> bool:
         return True
 
+    def supports_image_generation(self) -> bool:
+        return True
+
+    def supports_image_edit(self) -> bool:
+        return True
+
+    def supports_text_to_speech(self) -> bool:
+        return True
+
+    def supports_video_generation(self) -> bool:
+        return True
+
     def supports_files(self) -> bool:
         return True
 
     def supports_batch(self) -> bool:
-        return True
-
-    def supports_fine_tuning(self) -> bool:
         return True
 
     def supports_realtime(self) -> bool:
@@ -244,7 +282,12 @@ class _GoogleBackend_Part2:
         model_name = model or self.model
         if not model_name:
             raise ValueError("embeddings require an explicit model id")
-        url = f"{self.base_url}/models/{model_name}:batchEmbedContents"
+        model_id = model_name.removeprefix("models/")
+        # Gemini's batchEmbedContents requires the model id on every request
+        # item as well as on the URL (official REST contract).
+        for item in inputs:
+            item.setdefault("model", f"models/{model_id}")
+        url = f"{self.base_url}/models/{model_id}:batchEmbedContents"
         response = await self._client.post(url, params={"key": self.api_key}, json=payload)
         response.raise_for_status()
         data = response.json() if response.content else {}
@@ -287,7 +330,12 @@ class _GoogleBackend_Part2:
         num_bytes = len(content)
 
         # Step 1: initiate resumable upload.
-        start_url = f"{self.base_url}/upload/v1beta/files"
+        api_root = self.base_url
+        for suffix in ("/v1beta", "/v1"):
+            if api_root.endswith(suffix):
+                api_root = api_root[: -len(suffix)]
+                break
+        start_url = f"{api_root}/upload/v1beta/files"
         start_headers = {
             "X-Goog-Upload-Protocol": "resumable",
             "X-Goog-Upload-Command": "start",
@@ -435,140 +483,277 @@ class _GoogleBackend_Part2:
         response = await self._client.delete(url, params={"key": self.api_key})
         return not response.status_code >= 400
 
-    async def create_batch(
+    async def download_file(
         self,
-        requests,
-        endpoint: str = "/v1/models/{model}:generateContent",
-        completion_window: str = "24h",
-        metadata: dict[str, Any] | None = None,
-        extra_params: dict[str, Any] | None = None,
+        file_id: str,
     ):
-        """Create a Gemini batch via ``batches`` endpoint."""
-        from encre.utils.types import BatchObject
+        """Download a Gemini file's raw bytes via ``alt=media``."""
+        from encre.utils.types import ProviderFileContent
 
-        batch_requests: list[dict[str, Any]] = []
-        for r in requests:
-            batch_requests.append(
-                {
-                    "request": r.body,
-                    "metadata": {"custom_id": r.custom_id},
-                }
-            )
-
-        model_name = self.model
-        if not model_name:
-            raise ValueError("batch jobs require an explicit model id")
-        # Resolve a placeholder in the endpoint URL.
-        resolved_endpoint = endpoint.format(model=model_name)
-        payload: dict[str, Any] = {
-            "batch": {
-                "display_name": f"batch-{int(__import__('time').time())}",
-                "input_config": {
-                    "requests": {
-                        "requests": batch_requests,
-                    },
-                },
-            }
-        }
-        if metadata:
-            payload["batch"]["metadata"] = metadata
-        if extra_params:
-            payload["batch"].update(extra_params)
-
-        url = f"{self.base_url}/models/{model_name}:batchGenerateContent"
-        response = await self._client.post(url, params={"key": self.api_key}, json=payload)
+        params = {"key": self.api_key, "alt": "media"}
+        url = f"{self.base_url}/{file_id}"
+        response = await self._client.get(url, params=params)
+        if response.status_code >= 400:
+            alt_url = f"{self.base_url}/{file_id}:download"
+            response = await self._client.get(alt_url, params=params)
         response.raise_for_status()
-        data = response.json() if response.content else {}
-        metadata_block = data.get("metadata", {}) if isinstance(data, dict) else {}
-        return BatchObject(
-            id=str(metadata_block.get("name", "")),
-            object="batch",
-            status=str(metadata_block.get("state", "")),
-            endpoint=resolved_endpoint,
-            input_file_id="",
-            completion_window=completion_window,
-            created_at=0,
-            expires_at=0,
-            request_counts={},
-            output_file_id="",
-            error_file_id="",
+        mime = response.headers.get("content-type", "application/octet-stream").split(";")[0]
+        return ProviderFileContent(
+            file_id=file_id,
+            filename=file_id.split("/")[-1],
+            content_b64=base64.b64encode(response.content).decode("ascii"),
+            mime_type=mime,
             provider="google",
-            metadata={
-                k: v
-                for k, v in metadata_block.items()
-                if k
-                not in {
-                    "name",
-                    "state",
-                }
-            }
-            if isinstance(metadata_block, dict)
-            else {},
         )
 
-    async def create_fine_tuning_job(
+    async def _google_interaction(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """POST an Interactions API request and return the decoded body."""
+        response = await self._client.post(
+            f"{self.base_url}/interactions",
+            params={"key": self.api_key},
+            json=payload,
+        )
+        response.raise_for_status()
+        return response.json() if response.content else {}
+
+    async def _google_get_interaction(self, interaction_id: str) -> dict[str, Any]:
+        """GET an Interactions API object by id."""
+        response = await self._client.get(
+            f"{self.base_url}/interactions/{interaction_id}",
+            params={"key": self.api_key},
+        )
+        response.raise_for_status()
+        return response.json() if response.content else {}
+
+    @staticmethod
+    def _google_aspect_ratio(size: str | None) -> str | None:
+        if not size:
+            return None
+        if ":" in size:
+            return size
+        dims = size.lower().split("x")
+        if len(dims) != 2:
+            return None
+        try:
+            width, height = int(dims[0]), int(dims[1])
+        except ValueError:
+            return None
+        return "16:9" if width >= height else "9:16"
+
+    @staticmethod
+    def _google_interaction_media(data: dict[str, Any], kind: str) -> list[dict[str, Any]]:
+        """Collect ``image``/``audio``/``video`` content blocks from an Interaction."""
+        blocks: list[dict[str, Any]] = []
+        top = data.get(f"output_{kind}")
+        if isinstance(top, dict):
+            blocks.append(top)
+        for step in data.get("steps", []) or []:
+            if not isinstance(step, dict) or step.get("type") != "model_output":
+                continue
+            for block in step.get("content", []) or []:
+                if isinstance(block, dict) and block.get("type") == kind:
+                    blocks.append(block)
+        return blocks
+
+    @staticmethod
+    def _google_default_media_model(
+        explicit: str | None,
+        current: str,
+        keywords: tuple[str, ...],
+        fallback: str,
+    ) -> str:
+        if explicit:
+            return explicit
+        if current and any(keyword in current.lower() for keyword in keywords):
+            return current
+        return fallback
+
+    async def _gemini_image(
         self,
-        training_file: str,
-        model: str,
-        hyperparameters=None,
-        validation_file: str | None = None,
-        suffix: str | None = None,
+        prompt: str,
+        model: str | None,
+        *,
+        image_b64: str | None = None,
+        image_mime_type: str = "image/png",
+        n: int = 1,
+        size: str = "1024x1024",
         extra_params: dict[str, Any] | None = None,
     ):
-        """Create a Gemini supervised fine-tuning job."""
-        from encre.utils.types import FineTuneJob
+        """Generate/edit images through the Gemini Interactions API."""
+        from encre.utils.types import ImageGenerationResponse, ImageResult
 
-        tuned_model_name = f"tunedModels/{suffix or 'encre-tuned'}-{int(__import__('time').time())}"
+        model_name = self._google_default_media_model(
+            model,
+            self.model,
+            ("image", "banana"),
+            "gemini-nano-banana-2.1",
+        )
+        if image_b64:
+            input_value: Any = [
+                {"type": "image", "mime_type": image_mime_type, "data": image_b64},
+                {"type": "text", "text": prompt},
+            ]
+        else:
+            input_value = prompt
+        response_format: dict[str, Any] = {"type": "image", "mime_type": "image/png"}
+        aspect = self._google_aspect_ratio(size)
+        if aspect:
+            response_format["aspect_ratio"] = aspect
+        results: list[ImageResult] = []
+        text_hint = ""
+        for _ in range(max(1, int(n or 1))):
+            payload: dict[str, Any] = {
+                "model": model_name,
+                "input": input_value,
+                "response_format": dict(response_format),
+            }
+            if extra_params:
+                payload.update(extra_params)
+            data = await self._google_interaction(payload)
+            for step in data.get("steps", []) or []:
+                if not isinstance(step, dict) or step.get("type") != "model_output":
+                    continue
+                for block in step.get("content", []) or []:
+                    if (
+                        not text_hint
+                        and isinstance(block, dict)
+                        and block.get("type") == "text"
+                        and block.get("text")
+                    ):
+                        text_hint = str(block["text"])
+            for block in self._google_interaction_media(data, "image"):
+                b64 = block.get("data") or block.get("b64_json")
+                if b64:
+                    results.append(
+                        ImageResult(
+                            b64_json=str(b64),
+                            mime_type=str(block.get("mime_type", block.get("mimeType", "image/png"))),
+                            model=model_name,
+                        )
+                    )
+        if not results:
+            raise RuntimeError(
+                "Google image response contained no image data"
+                + (f": {text_hint[:300]}" if text_hint else "")
+            )
+        return ImageGenerationResponse(
+            data=results,
+            provider="google",
+            model=model_name,
+        )
+
+    async def generate_image(
+        self,
+        prompt: str,
+        model: str | None = None,
+        n: int = 1,
+        size: str = "1024x1024",
+        quality: str = "standard",
+        response_format: str = "b64_json",
+        style: str | None = None,
+        user: str | None = None,
+        extra_params: dict[str, Any] | None = None,
+    ):
+        """Generate images via a Gemini image model."""
+        _ = (quality, response_format, style, user)
+        return await self._gemini_image(
+            prompt,
+            model,
+            n=n,
+            size=size,
+            extra_params=extra_params,
+        )
+
+    async def edit_image(
+        self,
+        prompt: str,
+        image_b64: str,
+        mask_b64: str | None = None,
+        model: str | None = None,
+        n: int = 1,
+        size: str = "1024x1024",
+        response_format: str = "b64_json",
+        extra_params: dict[str, Any] | None = None,
+    ):
+        """Edit an image via a Gemini image model."""
+        _ = (mask_b64, response_format)
+        return await self._gemini_image(
+            prompt,
+            model,
+            image_b64=image_b64,
+            n=n,
+            size=size,
+            extra_params=extra_params,
+        )
+
+    async def create_speech(
+        self,
+        input: str,
+        model: str | None = None,
+        voice: str = "Kore",
+        response_format: str = "pcm",
+        speed: float = 1.0,
+        instructions: str | None = None,
+        extra_params: dict[str, Any] | None = None,
+    ):
+        """Synthesise speech through the Gemini Interactions TTS API."""
+        from encre.utils.types import AudioResult
+
+        model_name = self._google_default_media_model(
+            model,
+            self.model,
+            ("tts",),
+            "gemini-3.8-flash-tts",
+        )
+        resolved_voice = voice or "Kore"
+        text_block: dict[str, Any] = {"type": "text", "text": input}
+        if instructions:
+            text_block["annotations"] = [
+                {
+                    "type": "speech_metadata",
+                    "style": instructions,
+                }
+            ]
+        requested_format = (response_format or "wav").lower()
+        if requested_format == "pcm":
+            audio_format = "pcm"
+            audio_mime = "audio/l16"
+        elif requested_format in {"mp3", "ogg", "opus", "flac"}:
+            audio_format = "wav"
+            audio_mime = "audio/wav"
+        else:
+            audio_format = "wav"
+            audio_mime = "audio/wav"
         payload: dict[str, Any] = {
-            "baseModel": f"models/{model}",
-            "tunedModelDisplayName": suffix or "encre-tuned-model",
-            "trainingDataUri": training_file,
-            "tuningSpec": {
-                "hyperparameters": {},
+            "model": model_name,
+            "input": [
+                {
+                    "type": "user_input",
+                    "content": [text_block],
+                }
+            ],
+            "response_format": {
+                "type": "audio",
+                "mime_type": audio_mime,
+                "sample_rate": 24000,
+            },
+            "generation_config": {
+                "speech_config": [{"voice": resolved_voice}],
             },
         }
-        if hyperparameters is not None:
-            hparams: dict[str, Any] = {}
-            if hyperparameters.n_epochs not in (None, "auto"):
-                hparams["epochCount"] = int(hyperparameters.n_epochs)
-            if hyperparameters.batch_size not in (None, "auto"):
-                hparams["batchSize"] = int(hyperparameters.batch_size)
-            if hyperparameters.learning_rate_multiplier not in (None, "auto"):
-                hparams["learningRate"] = float(hyperparameters.learning_rate_multiplier)
-            payload["tuningSpec"]["hyperparameters"] = hparams  # type: ignore[assignment]
-        if validation_file:
-            payload["validationDataUri"] = validation_file
         if extra_params:
             payload.update(extra_params)
-
-        url = f"{self.base_url}/tunedModels"
-        response = await self._client.post(url, params={"key": self.api_key}, json=payload)
-        response.raise_for_status()
-        data = response.json() if response.content else {}
-        return FineTuneJob(
-            id=str(data.get("name", tuned_model_name)),
-            object="fine_tuning.job",
-            model=str(data.get("baseModel", model)),
-            created_at=0,
-            fine_tuned_model=str(data.get("name", tuned_model_name)),
-            status=str(data.get("state", "")),
-            training_file=training_file,
-            validation_file=validation_file or "",
-            hyperparameters={},
-            trained_tokens=None,
-            error={},
-            provider="google",
-        )
-
-    async def _open_gemini_live_transport(self, _model_name, _cfg, _extra_params):
-        ws_url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-        from httpx_ws import aconnect_ws  # type: ignore[import-not-found]
-
-        try:
-            return await aconnect_ws(
-                ws_url,
-                params={"key": self.api_key},
-                headers={"Content-Type": "application/json"},
+        data = await self._google_interaction(payload)
+        for block in self._google_interaction_media(data, "audio"):
+            encoded = block.get("data")
+            if not encoded:
+                continue
+            mime = str(block.get("mime_type", block.get("mimeType", audio_mime)))
+            fmt = "pcm" if ("L16" in mime or "pcm" in mime.lower()) else audio_format
+            return AudioResult(
+                audio_b64=str(encoded),
+                audio_format=fmt,
+                model=model_name,
+                metadata={"mime_type": mime, "voice": resolved_voice, "speed": speed},
             )
-        except Exception:
-            return None
+        raise RuntimeError("Google TTS response contained no audio data")

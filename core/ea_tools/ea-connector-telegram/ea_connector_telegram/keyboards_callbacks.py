@@ -97,14 +97,14 @@ class TelegramKeyboardsCallbacksMixin:
             )
             return SendResult(success=True, message_id=str(msg.message_id))
         except Exception as e:
-            logger.warning("[%s] send_update_prompt failed: %s", self.name, _redact_telegram_error_text(e))
+            logger.warning('%s send_update_prompt failed: %s', self.name, _redact_telegram_error_text(e))
             return SendResult(success=False, error=_redact_telegram_error_text(e))
 
     def _exec_approval_connection_error(self) -> Optional[str]:
         return None if self._bot else "Not connected"
 
     def _exec_approval_failure(self, exc: Exception) -> SendResult:
-        logger.warning("[%s] send_exec_approval failed: %s", self.name, _redact_telegram_error_text(exc))
+        logger.warning('%s send_exec_approval failed: %s', self.name, _redact_telegram_error_text(exc))
         return SendResult(success=False, error=_redact_telegram_error_text(exc))
 
     async def _send_exec_approval_prompt(
@@ -211,7 +211,7 @@ class TelegramKeyboardsCallbacksMixin:
             self._slash_confirm_state[confirm_id] = session_key
             return SendResult(success=True, message_id=str(msg.message_id))
         except Exception as e:
-            logger.warning("[%s] send_slash_confirm failed: %s", self.name, _redact_telegram_error_text(e))
+            logger.warning('%s send_slash_confirm failed: %s', self.name, _redact_telegram_error_text(e))
             return SendResult(success=False, error=_redact_telegram_error_text(e))
 
     async def send_clarify(
@@ -294,7 +294,7 @@ class TelegramKeyboardsCallbacksMixin:
             self._clarify_state[clarify_id] = session_key
             return SendResult(success=True, message_id=str(msg.message_id))
         except Exception as e:
-            logger.warning("[%s] send_clarify failed: %s", self.name, _redact_telegram_error_text(e))
+            logger.warning('%s send_clarify failed: %s', self.name, _redact_telegram_error_text(e))
             return SendResult(success=False, error=_redact_telegram_error_text(e))
 
     async def send_model_picker(
@@ -360,7 +360,7 @@ class TelegramKeyboardsCallbacksMixin:
 
             return SendResult(success=True, message_id=str(msg.message_id))
         except Exception as e:
-            logger.warning("[%s] send_model_picker failed: %s", self.name, _redact_telegram_error_text(e))
+            logger.warning('%s send_model_picker failed: %s', self.name, _redact_telegram_error_text(e))
             return SendResult(success=False, error=_redact_telegram_error_text(e))
 
     async def send_choice_picker(
@@ -415,7 +415,7 @@ class TelegramKeyboardsCallbacksMixin:
             }
             return SendResult(success=True, message_id=str(msg.message_id))
         except Exception as e:
-            logger.warning("[%s] send_choice_picker failed: %s", self.name, _redact_telegram_error_text(e))
+            logger.warning('%s send_choice_picker failed: %s', self.name, _redact_telegram_error_text(e))
             return SendResult(success=False, error=_redact_telegram_error_text(e))
 
     async def _handle_choice_picker_callback(self, query, data: str, chat_id: str) -> None:
@@ -1117,7 +1117,7 @@ class TelegramKeyboardsCallbacksMixin:
                             )
                         await self._send_message_with_thread_fallback(**send_kwargs)
                 except Exception as exc:
-                    logger.error("[%s] slash-confirm callback failed: %s", self.name, exc, exc_info=True)
+                    logger.error('%s slash-confirm callback failed: %s', self.name, exc, exc_info=True)
             return
 
         # --- Clarify callbacks (cl:clarify_id:idx | cl:clarify_id:other) ---
@@ -1151,7 +1151,7 @@ class TelegramKeyboardsCallbacksMixin:
                     # clarify.  The flip flag is not armed (``flipped`` is
                     # False), so the entry is treated as expired instead.
                     flipped = False
-                    logger.warning("[%s] mark_awaiting_text stub (not available)", self.name)
+                    logger.warning("mark_awaiting_text stub (not available)", self.name)
 
                     if not flipped:
                         # Text-capture is not armed, so drop the clarify entry
@@ -1193,7 +1193,7 @@ class TelegramKeyboardsCallbacksMixin:
                 # Drop the clarify entry; the resolve flag is not armed
                 # (``resolved`` is False), so the expired path runs below.
                 self._clarify_state.pop(clarify_id, None)
-                logger.error("[%s] resolve_gateway_clarify stub (not available)", self.name)
+                logger.error("resolve_gateway_clarify stub (not available)", self.name)
                 resolved = False
 
                 if resolved:
@@ -1298,7 +1298,7 @@ class TelegramKeyboardsCallbacksMixin:
         script_path = get_data_dir() / "scripts" / "gmail-triage" / script_name
         if not script_path.exists():
             await query.answer(text=f"❌ {script_name} missing")
-            logger.error("[%s] gmail-triage script missing: %s", self.name, script_path)
+            logger.error('%s gmail-triage script missing: %s', self.name, script_path)
             return
 
         cmd = [str(script_path), arg, *extra_args]
@@ -1317,7 +1317,7 @@ class TelegramKeyboardsCallbacksMixin:
                 label = success_label
                 success = True
                 logger.info(
-                    "[%s] gmail-triage callback ok: verb=%s arg=%s",
+                    '%s gmail-triage callback ok: verb=%s arg=%s',
                     self.name,
                     verb,
                     arg,
@@ -1327,7 +1327,7 @@ class TelegramKeyboardsCallbacksMixin:
                 last_line = stderr_text.splitlines()[-1] if stderr_text else f"exit {proc.returncode}"
                 label = f"❌ {verb} failed: {last_line[:80]}"
                 logger.error(
-                    "[%s] gmail-triage callback failed: verb=%s arg=%s rc=%s stderr=%s",
+                    '%s gmail-triage callback failed: verb=%s arg=%s rc=%s stderr=%s',
                     self.name,
                     verb,
                     arg,
@@ -1336,11 +1336,11 @@ class TelegramKeyboardsCallbacksMixin:
                 )
         except asyncio.TimeoutError:
             label = f"❌ {verb} timed out"
-            logger.error("[%s] gmail-triage callback timed out: verb=%s arg=%s", self.name, verb, arg)
+            logger.error('%s gmail-triage callback timed out: verb=%s arg=%s', self.name, verb, arg)
         except Exception as exc:
             label = f"❌ {verb} error: {exc}"
             logger.error(
-                "[%s] gmail-triage callback exception: verb=%s arg=%s err=%s",
+                '%s gmail-triage callback exception: verb=%s arg=%s err=%s',
                 self.name,
                 verb,
                 arg,

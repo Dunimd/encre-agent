@@ -6,7 +6,7 @@ post-stream and tool-call recovery decisions with one budget and one taxonomy.
 | Field | Value |
 |---|---|
 | Package | `harness.encre.recovery` |
-| Size | 1255 lines |
+| Size | 1305 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [engine.py](../../../harness/encre/recovery/engine.py) |
@@ -205,3 +205,8 @@ Visibility: **PUBLIC** · Wraps a tool execution function with automatic retry a
 |---|---|---|---|
 | `compute_backoff` | `def compute_backoff(attempt: int, base: float=1.0, max_wait: float=60.0) -> float` | Exponential backoff with jitter. | PUBLIC |
 | `compute_args_hash` | `def compute_args_hash(args: dict[str, Any]) -> str` | Stable short hash of a tool-args dict (content-addressed, order-free). | PUBLIC |
+
+## Notes
+
+- `RecoveryEngine.decide_post_stream()` charges one shared `model` retry-budget unit for every granted slot-escalation, max-tokens, empty-response or truncated-tool-call retry. Budget denial or per-call limit exhaustion returns `PostStreamAction.STOP` (or `FALL_THROUGH` for non-empty max-tokens text), ending the retry loop rather than spinning without bound.
+- The numeric budget is reset once per run and re-armed only by a completed `EndOfTurn`; post-stream retry iterations cannot reset it themselves.

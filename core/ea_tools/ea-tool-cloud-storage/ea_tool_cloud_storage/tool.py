@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_cloud_storage.tool
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_cloud_storage.tool
 
 Cloud object-storage tool for AWS S3, Google Cloud Storage (GCS), and
 Azure Blob Storage behind a single tool interface.
@@ -48,7 +50,6 @@ Supported actions:
 - ``sync_up``   -- recursively upload a local directory (S3 only).
 """
 
-from __future__ import annotations
 
 import json
 import os

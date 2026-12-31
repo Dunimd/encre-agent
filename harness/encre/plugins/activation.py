@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Activation lifecycle collaborator for :class:`PluginRegistry`.
+from __future__ import annotations
+
+__doc__ = """Activation lifecycle collaborator for :class:`PluginRegistry`.
 
 A pure leaf: it imports nothing from :mod:`encre.plugins.registry`, so the
 dependency arrow stays one-way (``registry -> activation``).  It owns the
@@ -37,7 +39,6 @@ are imported lazily inside the methods that need them so this module
 stays import-light and cycle-free.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -54,7 +55,7 @@ from typing import Any
 from encre.logging_config import get_logger
 from encre.plugins.context import surface_permitted
 from encre.plugins.context import build_context as _build_context
-from encre.plugins.guard import is_fatal
+from encre.plugins.guard import is_fatal, plugin_operation_timeout
 from encre.plugins.transport import (
     LocalTransport,
     create_transport,
@@ -64,14 +65,6 @@ from encre.plugins.transport import (
 from encre.plugins.types import EncrePlugin, PluginSource, PluginState
 
 logger = get_logger("encre.plugins")
-
-#: Hard ceiling for one plugin's activation.  Activation runs while the
-#: process-wide ``_activate_all_lock`` is held, so an unbounded plugin would
-#: freeze every later ``load_plugins`` (and the asyncio default executor with
-#: it).  The value covers the worst legitimate path — OS sandbox spawn with
-#: ACL grants (native spawn timeout 120s, ~65-70s typical on Windows) plus one
-#: worker lifecycle RPC (30s) — with headroom.
-_ACTIVATION_TIMEOUT_SECONDS = 180.0
 
 #: Tiers that ship inside the product.  Their code is never user-supplied and
 #: the product depends on it working (web search, terminal, file access,
@@ -133,6 +126,7 @@ def _memo_wrap(fn: Any, local_transport: LocalTransport, memo: dict[int, tuple[A
     from encre.plugins._transport_part import _await_on_current_loop, _is_async_callable
 
     if _is_async_callable(fn):
+
         async def _wrapped(*args: Any, **kwargs: Any) -> Any:
             __encre_sandbox_boundary__ = True
             _ = __encre_sandbox_boundary__
@@ -142,6 +136,7 @@ def _memo_wrap(fn: Any, local_transport: LocalTransport, memo: dict[int, tuple[A
                     return await result
                 return result
     else:
+
         def _wrapped(*args: Any, **kwargs: Any) -> Any:
             __encre_sandbox_boundary__ = True
             _ = __encre_sandbox_boundary__
@@ -359,7 +354,9 @@ def _wrap_host_for_plugin(
     return out
 
 
-def _wrap_local_plugin_methods(plugin: Any, local_transport: LocalTransport, memo: dict[int, tuple[Any, Any]]) -> dict[str, tuple[bool, Any, Any]]:
+def _wrap_local_plugin_methods(
+    plugin: Any, local_transport: LocalTransport, memo: dict[int, tuple[Any, Any]]
+) -> dict[str, tuple[bool, Any, Any]]:
     """Wrap instance ``get_tools``/``get_skills``/``get_hooks`` with guard scope."""
     saved: dict[str, tuple[bool, Any, Any]] = {}
     inst_dict = getattr(plugin, "__dict__", {})
@@ -370,15 +367,15 @@ def _wrap_local_plugin_methods(plugin: Any, local_transport: LocalTransport, mem
         had_own = attr in inst_dict
         own_val = inst_dict.get(attr)
         if attr in ("get_tools", "get_context_providers"):
+
             def _call(*a: Any, _orig: Any = orig, **kw: Any) -> Any:
                 __encre_sandbox_boundary__ = True
                 _ = __encre_sandbox_boundary__
                 with local_transport._guard_scope():
                     items = _orig(*a, **kw)
-                return [
-                    _wrap_callback_value(item, local_transport, memo) for item in (items or [])
-                ]
+                return [_wrap_callback_value(item, local_transport, memo) for item in (items or [])]
         elif attr == "get_hooks":
+
             def _call(*a: Any, _orig: Any = orig, **kw: Any) -> Any:
                 __encre_sandbox_boundary__ = True
                 _ = __encre_sandbox_boundary__
@@ -393,11 +390,13 @@ def _wrap_local_plugin_methods(plugin: Any, local_transport: LocalTransport, mem
                         out.append(entry)
                 return out
         else:
+
             def _call(*a: Any, _orig: Any = orig, **kw: Any) -> Any:
                 __encre_sandbox_boundary__ = True
                 _ = __encre_sandbox_boundary__
                 with local_transport._guard_scope():
                     return _orig(*a, **kw)
+
         _call.__name__ = attr
         try:
             setattr(plugin, attr, _call)
@@ -632,11 +631,7 @@ class PluginActivation:
             return
         # A manifest may only raise danger levels; self-declared "safe" is
         # dropped so plugin code cannot bypass approval on its own word.
-        filtered = {
-            str(tool): str(level).lower()
-            for tool, level in dict(levels).items()
-            if str(level).lower() in ("high", "critical")
-        }
+        filtered = {str(tool): str(level).lower() for tool, level in dict(levels).items() if str(level).lower() in ("high", "critical")}
         if not filtered:
             return
         from encre import native_api as _native
@@ -719,6 +714,7 @@ class PluginActivation:
         development recovery.
         """
         from encre.plugins.registry import _dependency_satisfied, _parse_dependency
+
         if os.environ.get("ENCRE_PLUGIN_ALLOW_BROKEN_DEPS", "0") == "1":
             return ""
         for raw in getattr(manifest, "dependencies", None) or []:
@@ -738,6 +734,7 @@ class PluginActivation:
     def _active_dependents(self, name: str) -> list[str]:
         """Active plugins whose hard dependency is *name*."""
         from encre.plugins.registry import _parse_dependency
+
         out: list[str] = []
         for other, manifest in self._manifests.items():
             if other == name or self._states.get(other) != PluginState.ACTIVATED:
@@ -845,10 +842,7 @@ class PluginActivation:
         """Activation body, serialised per plugin by :meth:`activate`."""
         plugin = self._plugins.get(name)
         if plugin is None:
-            self._failed[name] = (
-                f"plugin '{name}' is not registered; no discovered package carries "
-                "this manifest name"
-            )
+            self._failed[name] = f"plugin '{name}' is not registered; no discovered package carries this manifest name"
             return False
         if name in self._pending:
             # Dynamic authorisation: third-party plugins must be confirmed
@@ -857,9 +851,7 @@ class PluginActivation:
                 "Plugin '%s' is pending user confirmation; activation refused (use confirm_activation)",
                 name,
             )
-            self._failed[name] = (
-                "plugin is pending user confirmation; call plugin_install to approve it"
-            )
+            self._failed[name] = "plugin is pending user confirmation; call plugin_install to approve it"
             return False
         if self.is_plugin_disabled(name):
             logger.warning(
@@ -892,11 +884,7 @@ class PluginActivation:
         if is_declarative_only:
             transport_mode = "local"
         has_code_target = (not is_declarative_only) and (
-            bool(
-                getattr(manifest, "pkg_dir", "")
-                or getattr(manifest, "factory", "")
-                or getattr(manifest, "module_file", "")
-            )
+            bool(getattr(manifest, "pkg_dir", "") or getattr(manifest, "factory", "") or getattr(manifest, "module_file", ""))
             or isinstance(plugin, _ProcessLazyPlugin)
         )
         # Untrusted code with an on-disk/factory target never runs in host
@@ -992,7 +980,7 @@ class PluginActivation:
                 self._drive_local_result(local_transport.deactivate())
             except Exception as close_exc:
                 logger.debug("Local transport cleanup after failed activation of '%s': %s", name, close_exc)
-            logger.error(f"Failed to activate plugin '{name}': {e}")
+            logger.error("Failed to activate plugin '%s': %s", name, e)
             self._failed[name] = str(e)
             self._states[name] = PluginState.FAILED
             return False
@@ -1068,6 +1056,7 @@ class PluginActivation:
         if not isinstance(contributes, dict):
             return
         trusted = getattr(manifest, "tier", "user") in ("mandatory", "system-default")
+        declarative_static = bool(getattr(self._plugins.get(name), "_declarative_static", False))
 
         contrib_host = host.get("ui_contributions")
         entries = contributes.get("ui_contributions")
@@ -1129,7 +1118,7 @@ class PluginActivation:
         cmd_host = host.get("commands")
         entries = contributes.get("commands")
         if cmd_host is not None and isinstance(entries, list):
-            if not surface_permitted(manifest, "commands"):
+            if not surface_permitted(manifest, "commands", allow_static=declarative_static):
                 logger.warning(
                     "Plugin '%s' declares commands without the 'commands:register' permission; skipped",
                     name,
@@ -1148,7 +1137,7 @@ class PluginActivation:
         tpl_host = host.get("templates")
         entries = contributes.get("templates")
         if tpl_host is not None and isinstance(entries, list):
-            if not surface_permitted(manifest, "templates"):
+            if not surface_permitted(manifest, "templates", allow_static=declarative_static):
                 logger.warning(
                     "Plugin '%s' declares templates without the 'templates:register' permission; skipped",
                     name,
@@ -1169,9 +1158,7 @@ class PluginActivation:
         # ``"module:func"`` string imported at activation; the resolved
         # descriptors live in ``_decl_hooks`` and are consumed by
         # ``get_all_hooks()`` when the agent wires the arbitration chain.
-        transported_untrusted = not trusted and (
-            name in self._transports or not effective_allow_local(manifest)
-        )
+        transported_untrusted = not trusted and (name in self._transports or not effective_allow_local(manifest))
         entries = list(getattr(manifest, "provides_hooks", None) or [])
         if transported_untrusted and entries:
             logger.warning(
@@ -1361,7 +1348,7 @@ class PluginActivation:
             self._notify_plugins_changed()
             return True
         except Exception as e:
-            logger.error(f"Error deactivating plugin '{name}': {e}")
+            logger.error("Error deactivating plugin '%s': %s", name, e)
             # Partial rollback: the plugin must not be trusted as active or
             # cleanly deactivated — mark it FAILED so the state is visible.
             self._states[name] = PluginState.FAILED
@@ -1384,6 +1371,7 @@ class PluginActivation:
         """
         from encre.plugins.manifest import DeclarativePlugin as _DeclarativePlugin
         from encre.plugins.registry import _HybridPlugin
+
         activated_now: list[str] = []
         # Already-instantiated dormant plugins (EA packages, hybrid plugins
         # whose declarative shell was replaced by real code, etc.): the
@@ -1505,16 +1493,11 @@ class PluginActivation:
         dirty = False
         try:
             with self._activate_all_lock:
-                with self._batch_state_lock:
-                    self._activation_batch_depth += 1
+                self._begin_change_batch()
                 try:
                     return self._activate_all_locked(host)
                 finally:
-                    with self._batch_state_lock:
-                        self._activation_batch_depth -= 1
-                        if self._activation_batch_depth == 0 and self._activation_batch_dirty:
-                            self._activation_batch_dirty = False
-                            dirty = True
+                    dirty = self._end_change_batch()
         finally:
             # Emitted only after the lock is released: a listener may call
             # back into activate_all (reload_plugins), which re-acquires it.
@@ -1543,15 +1526,15 @@ class PluginActivation:
             name
             for name in snapshot
             if name in self._manifests
-            and (
-                self.is_builtin(name)
-                or (
-                    self.plugin_auto_activate_enabled(name)
-                    and not self.is_plugin_disabled(name)
-                )
-            )
+            and (self.is_builtin(name) or (self.plugin_auto_activate_enabled(name) and not self.is_plugin_disabled(name)))
         ]
-        for wave in self._activation_waves(candidates):
+        # Already-active plugins need no worker thread: report them as
+        # successful immediately so repeated activate_all calls (warmup
+        # backstop, manage reload) are O(1) for the steady state.
+        active_results = {name: True for name in candidates if self._states.get(name) == PluginState.ACTIVATED}
+        pending_candidates = [name for name in candidates if self._states.get(name) != PluginState.ACTIVATED]
+        results.update(active_results)
+        for wave in self._activation_waves(pending_candidates):
             results.update(self._run_activation_wave(wave, host))
         return results
 
@@ -1566,6 +1549,7 @@ class PluginActivation:
         registration order (with a warning) so nothing is silently skipped.
         """
         from encre.plugins.registry import _parse_dependency
+
         # Drop names unregistered between the snapshot and this wave.
         names = [name for name in names if name in self._manifests]
         name_set = set(names)
@@ -1574,7 +1558,7 @@ class PluginActivation:
         for name in names:
             satisfied = 0
             manifest = self._manifests.get(name)
-            for raw in (getattr(manifest, "dependencies", None) or []):
+            for raw in getattr(manifest, "dependencies", None) or []:
                 parsed = _parse_dependency(raw)
                 if parsed is None:
                     continue
@@ -1614,7 +1598,7 @@ class PluginActivation:
 
         Activation runs in daemon threads so a wave stays concurrent (subprocess
         spawns and blocking ``on_activate`` work release the GIL), while every
-        plugin is capped by :data:`_ACTIVATION_TIMEOUT_SECONDS`.  The cap is the
+        plugin is capped by ``plugin_operation_timeout()``.  The cap is the
         isolation boundary: ``activate_all`` holds the process-wide activation
         lock, so one plugin that never returns used to freeze every later
         ``load_plugins`` call — and, because those calls run in the asyncio
@@ -1626,6 +1610,7 @@ class PluginActivation:
         results: dict[str, bool] = {}
         if not wave:
             return results
+        timeout_s = plugin_operation_timeout()
         pending: list[tuple[str, threading.Event, dict[str, Any]]] = []
         for name in wave:
             box: dict[str, Any] = {"cancelled": False}
@@ -1657,15 +1642,14 @@ class PluginActivation:
                 daemon=True,
             ).start()
             pending.append((name, done, box))
-        deadline = time.monotonic() + _ACTIVATION_TIMEOUT_SECONDS
+        deadline = time.monotonic() + timeout_s
         for name, done, box in pending:
             if not done.wait(timeout=max(0.0, deadline - time.monotonic())):
                 box["cancelled"] = True
                 logger.error(
-                    "Activation of plugin '%s' timed out after %.0fs; marking it FAILED "
-                    "and continuing",
+                    "Activation of plugin '%s' timed out after %.0fs; marking it FAILED and continuing",
                     name,
-                    _ACTIVATION_TIMEOUT_SECONDS,
+                    timeout_s,
                 )
                 self._failed[name] = "activation timed out"
                 self._states[name] = PluginState.FAILED
@@ -1691,14 +1675,38 @@ class PluginActivation:
         self._failed[name] = "activation timed out"
         self._invalidate_cache()
 
-    async def aactivate_all(self) -> dict[str, bool]:
-        """Async variant of :meth:`activate_all` (runs in a worker thread)."""
-        return await asyncio.to_thread(self.activate_all)
-
     def deactivate_all(self) -> None:
-        """Deactivate all currently active plugins."""
-        for name in list(self.list_activated()):
-            self.deactivate(name)
+        """Deactivate all currently active plugins with one coalesced notify."""
+        dirty = False
+        self._begin_change_batch()
+        try:
+            for name in list(self.list_activated()):
+                self.deactivate(name)
+        finally:
+            dirty = self._end_change_batch()
+        if dirty:
+            self._notify_plugins_changed()
+
+    def _forget_plugin(self, name: str, *, invalidate_discovery: bool) -> bool:
+        """Drop a registration without touching any other plugin."""
+        existed = self._plugins.pop(name, None) is not None
+        self._manifests.pop(name, None)
+        self._states.pop(name, None)
+        self._failed.pop(name, None)
+        self._undo_stack.pop(name, None)
+        self._lazy_registered.discard(name)
+        self._decl_hooks.pop(name, None)
+        self._decl_backends.pop(name, None)
+        if invalidate_discovery:
+            # A forced reload must re-import even when the on-disk stamp did
+            # not change (e.g. a code change the cheap stamp cannot see);
+            # dropping the snapshot entry makes the next discovery eager.
+            with contextlib.suppress(Exception):
+                from encre.plugins.discovery_cache import invalidate as _invalidate_discovery
+
+                _invalidate_discovery(name)
+        self._invalidate_cache()
+        return existed
 
     def reload_plugin(self, name: str) -> bool:
         """Tear a plugin down so a later re-discovery can pick up new code.
@@ -1711,18 +1719,46 @@ class PluginActivation:
         was_active = self._states.get(name) == PluginState.ACTIVATED
         if was_active:
             self.deactivate(name)
-        existed = self._plugins.pop(name, None) is not None
-        self._manifests.pop(name, None)
-        self._states.pop(name, None)
-        self._failed.pop(name, None)
-        self._undo_stack.pop(name, None)
-        self._lazy_registered.discard(name)
-        # A forced reload must re-import even when the on-disk stamp did not
-        # change (e.g. a code change the cheap stamp cannot see); dropping the
-        # snapshot entry makes the next discovery take the eager path.
-        with contextlib.suppress(Exception):
-            from encre.plugins.discovery_cache import invalidate as _invalidate_discovery
-
-            _invalidate_discovery(name)
-        self._invalidate_cache()
+        existed = self._forget_plugin(name, invalidate_discovery=True)
         return existed or was_active
+
+    def restart_plugins(self, host: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Rebuild the live plugin set from disk in one coalesced pass.
+
+        Deactivates every active plugin, drops non-builtin registrations so
+        discovery re-reads changed packages (the discovery snapshot still
+        avoids re-importing byte-unchanged packages), re-discovers and
+        auto-activates, then restores previously active manual plugins that
+        are still enabled.  Only one change notification is emitted.
+        """
+        active_before = list(self.list_activated())
+        restored = 0
+        found = 0
+        dirty = False
+        self._begin_change_batch()
+        try:
+            self.deactivate_all()
+            for name in list(self._plugins):
+                if not self.is_builtin(name):
+                    self._forget_plugin(name, invalidate_discovery=False)
+            self._failed.clear()
+            found = self.discover_all(wait=True)
+            restore_host = host if host is not None else self.default_host_dict()
+            for name in active_before:
+                manifest = self.get_manifest(name)
+                if manifest is None or self.is_plugin_disabled(name):
+                    continue
+                if self._states.get(name) == PluginState.ACTIVATED:
+                    continue
+                if self.activate(name, host=restore_host):
+                    restored += 1
+        finally:
+            dirty = self._end_change_batch()
+        if dirty:
+            self._notify_plugins_changed()
+        return {
+            "rediscovered": found,
+            "active_total": len(self.list_activated()),
+            "restored_manual": restored,
+            "failed": self.list_failed(),
+        }

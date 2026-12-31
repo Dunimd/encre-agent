@@ -18,7 +18,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""HMAC-authenticated host trust ledger for deployed bundled EA packages.
+from __future__ import annotations
+
+__doc__ = """HMAC-authenticated host trust ledger for deployed bundled EA packages.
 
 The ledger lives in ``<data>/plugin_trust/`` (outside ``<data>/plugins``, which
 plugins must never write) and is authenticated with a 32-byte HMAC-SHA256 key
@@ -32,7 +34,6 @@ file metadata such as ``mtime``/``ctime``, which ``os.utime`` or filesystem
 semantics can preserve across content edits).
 """
 
-from __future__ import annotations
 
 import hashlib
 import hmac
@@ -46,7 +47,8 @@ from typing import Any
 
 from encre.capabilities.fs import atomic_write, ensure_private_dir, read_bytes, read_text
 from encre.logging_config import get_logger
-from encre.paths import get_data_dir
+from encre.storage.io import local_path
+from encre.storage.keys import storage_key
 
 logger = get_logger("encre.plugins.trust_store")
 
@@ -58,7 +60,10 @@ _LOCK = threading.RLock()
 
 def trust_dir() -> Path:
     """Directory holding the host-only trust key and signed ledger."""
-    return get_data_dir("plugin_trust", ensure=False)
+    path = local_path(storage_key("plugin_trust"))
+    if path is None:
+        raise RuntimeError("plugin trust store requires a local host store")
+    return path
 
 
 def guard_scope_active() -> bool:

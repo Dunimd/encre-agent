@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Persistent terminal session manager.
+from __future__ import annotations
+
+__doc__ = """Persistent terminal session manager.
 
 When the model calls ``bash`` with a ``terminal`` parameter, a long-running
 shell process is started and kept alive until the current turn ends.  Every
@@ -34,21 +36,23 @@ Every result envelope carries an honest ``isolation`` level reported by the
 Rust confinement core (``SandboxSession``).
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
 import json
 import os
-import shutil
 import sys
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from encre.capabilities._encoding import decode_bytes, encode_text
 from encre.capabilities.process.sandbox import ConfinedProcess, spawn_confined_shell
+from encre.capabilities.process.shell_discovery import (
+    marker_cmd,
+    resolve_shell,
+    shell_launch_argv,
+)
 from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -61,81 +65,6 @@ def _next_marker() -> str:
     global _MARKER_COUNTER
     _MARKER_COUNTER += 1
     return _ENCRE_MARKER.format(_MARKER_COUNTER)
-
-
-def default_shell_name() -> str:
-    """The platform's canonical shell family name.
-
-    Business-layer callers (terminal tool, prompt templates) use this instead
-    of branching on ``sys.platform`` themselves; the platform difference lives
-    here in the process capability backend and nowhere else.
-    """
-    if sys.platform == "win32":
-        return "powershell"
-    if sys.platform == "darwin":
-        return "zsh"
-    return "bash"
-
-
-def default_shell_argv() -> list[str]:
-    """Canonical non-interactive launch argv for the platform default shell."""
-    if sys.platform == "win32":
-        return ["powershell", "-NoProfile", "-Command", "-"]
-    return ["/bin/bash", "--noediting"]
-
-
-# ---------------------------------------------------------------------------
-
-SHELL_LAUNCH: dict[str, list[str]] = {
-    # `auto` is also the fallback for unknown terminal types, so it must stay
-    # the platform's canonical shell: PowerShell on Windows, bash elsewhere.
-    "auto": default_shell_argv(),
-    "cmd": ["cmd.exe", "/Q"],
-    "powershell": ["powershell", "-NoProfile", "-Command", "-"],
-    "pwsh": ["pwsh", "-NoProfile", "-Command", "-"],
-    "bash": (["C:\\Program Files\\Git\\bin\\bash.exe", "--noediting"]
-             if sys.platform == "win32" else ["/bin/bash", "--noediting"]),
-    "zsh": ["/bin/zsh", "--noediting"],
-    "sh": ["/bin/sh"],
-    "python": [sys.executable or "python", "-u", "-i"],
-    "node": ["node", "-i"],
-    "irb": ["irb", "-f", "--noreadline"],
-    "julia": ["julia", "--startup-file=no"],
-    "lua": ["lua", "-i"],
-    "php": ["php", "-a"],
-    "R": ["R", "--no-save", "--no-restore", "-q"],
-}
-
-# ---------------------------------------------------------------------------
-
-# How to write a unique "done" marker per shell type.  The marker line also
-# carries the previous command's exit code (``MARK rc``) so the manager can
-# report the real exit status instead of always faking 0.  Interpreter-style
-# sessions (python/node/...) have no shell-level exit-code concept and omit
-# it; the manager falls back to 0 for them.
-
-_SHELL_MARKER_CMDS: dict[str, str] = {
-    "auto": 'echo {} $?',
-    "cmd": 'echo {} %ERRORLEVEL%',
-    "powershell": 'Write-Output "{} $LASTEXITCODE"',
-    "pwsh": 'Write-Output "{} $LASTEXITCODE"',
-    "bash": 'echo {} $?',
-    "zsh": 'echo {} $?',
-    "sh": 'echo {} $?',
-    "python": 'print("{}")',
-    "node": 'console.log("{}")',
-    "irb": 'puts("{}")',
-    "julia": 'println("{}")',
-    "lua": 'print("{}")',
-    "php": 'echo "{}";',
-    "R": 'cat("{}")',
-}
-
-
-def marker_cmd(terminal: str, marker: str) -> str:
-    """Return the shell command that prints *marker* (plus exit code)."""
-    fmt = _SHELL_MARKER_CMDS.get(terminal, "echo {}")
-    return fmt.format(marker)
 
 
 def _split_marker_line(stdout_text: str, marker: str) -> tuple[str, int]:
@@ -203,7 +132,7 @@ class TerminalSessionManager:
         # different workspaces run in parallel and never inherit a stale cwd
         # (the session's spawn cwd was previously reused regardless of the
         # requested cwd, silently ignoring the parameter).
-        self._sessions: dict[tuple[str, str, str, str], _SessionRecord] = {}
+        self._sessions: dict[tuple[str, str, str, str, str], _SessionRecord] = {}
         self._lock = asyncio.Lock()
 
     @classmethod
@@ -227,6 +156,7 @@ class TerminalSessionManager:
         workspace: str | None = None,
         grants: dict[str, Any] | None = None,
         env: dict[str, str] | None = None,
+        posture: str | None = None,
     ) -> dict[str, Any]:
         """Send *command* to a persistent *terminal* session and return the output.
 
@@ -245,10 +175,17 @@ class TerminalSessionManager:
 
         *workspace* is the confinement root applied once at session spawn
         (Landlock / Seatbelt on POSIX, AppContainer on Windows); ``None``
-        spawns the session unconfined.
+        spawns the session unconfined.  *posture* selects the confinement
+        level (``read-only`` / ``workspace-write`` / ``danger-full-access``;
+        default ``workspace-write``) and is part of the session key, so a
+        posture change spawns a new shell under the new policy.
         """
         cwd = cwd or os.getcwd()
-        session = await self._get_or_create(terminal, cwd, workspace, grants, env)
+        resolved = resolve_shell(terminal)
+        if not resolved:
+            raise FileNotFoundError(f"no usable shell found for {terminal!r}")
+        terminal = resolved
+        session = await self._get_or_create(terminal, cwd, workspace, grants, env, posture)
         started = time.monotonic()
         try:
             return await self._send_command(
@@ -263,12 +200,12 @@ class TerminalSessionManager:
             # the command itself never ran, so a clean retry is safe.
             if "event loop is closed" not in str(exc).lower():
                 raise
-            key = self._session_key(terminal, cwd, grants, env)
+            key = self._session_key(terminal, cwd, grants, env, posture)
             async with self._lock:
                 stale = self._sessions.get(key)
                 if stale is session:
                     self._sessions.pop(key, None)
-            fresh = await self._get_or_create(terminal, cwd, workspace, grants, env)
+            fresh = await self._get_or_create(terminal, cwd, workspace, grants, env, posture)
             return await self._send_command(
                 fresh, command, timeout, started,
                 on_chunk=on_chunk, stop_event=stop_event,
@@ -280,10 +217,11 @@ class TerminalSessionManager:
         cwd: str | None,
         grants: dict[str, Any] | None = None,
         env: dict[str, str] | None = None,
-    ) -> tuple[str, str, str, str]:
-        """Session identity includes grants and env fingerprints: a session's
-        OS-level policy and manifest environment are fixed at spawn, so a
-        different grant/env set gets its own shell."""
+        posture: str | None = None,
+    ) -> tuple[str, str, str, str, str]:
+        """Session identity includes grants, env and posture fingerprints: a
+        session's OS-level policy and manifest environment are fixed at spawn,
+        so a different grant/env/posture set gets its own shell."""
         grants_fingerprint = (
             json.dumps(grants, sort_keys=True, ensure_ascii=False)
             if grants is not None
@@ -299,6 +237,7 @@ class TerminalSessionManager:
             os.path.abspath(cwd or os.getcwd()),
             grants_fingerprint,
             env_fingerprint,
+            posture or "",
         )
 
     async def _get_or_create(
@@ -308,8 +247,9 @@ class TerminalSessionManager:
         workspace: str | None = None,
         grants: dict[str, Any] | None = None,
         env: dict[str, str] | None = None,
+        posture: str | None = None,
     ) -> _SessionRecord:
-        key = self._session_key(terminal, cwd, grants, env)
+        key = self._session_key(terminal, cwd, grants, env, posture)
         async with self._lock:
             existing = self._sessions.get(key)
             if (
@@ -337,7 +277,7 @@ class TerminalSessionManager:
                                 existing.process.kill_tree(force=True)
                             )
                         )
-            rec = await self._spawn(terminal, cwd, workspace, grants, env)
+            rec = await self._spawn(terminal, cwd, workspace, grants, env, posture)
             rec.key = key
             self._sessions[key] = rec
             return rec
@@ -349,19 +289,9 @@ class TerminalSessionManager:
         workspace: str | None = None,
         grants: dict[str, Any] | None = None,
         env: dict[str, str] | None = None,
+        posture: str | None = None,
     ) -> _SessionRecord:
-        launch = SHELL_LAUNCH.get(terminal)
-        if launch is None:
-            launch = SHELL_LAUNCH.get("auto", ["cmd.exe", "/Q"])
-        launch = list(launch)
-        # Resolve the shell binary through PATH when the hardcoded absolute
-        # path does not exist (e.g. MSYS-installed zsh on Windows, or a
-        # non-standard bash location); fall back to the literal on failure.
-        exe = launch[0]
-        if not Path(exe).exists():
-            resolved = shutil.which(Path(exe).name) or shutil.which(exe)
-            if resolved:
-                launch[0] = resolved
+        launch = shell_launch_argv(terminal)
         # Rust-owned confinement: the OS sandbox (Landlock / sandbox_init /
         # AppContainer + Job Object) is applied inside SandboxSession at spawn
         # time; Python only drives the pipes afterwards.  On Windows the
@@ -369,7 +299,7 @@ class TerminalSessionManager:
         # then degrades to a plain spawn *loudly* (degraded event + warning)
         # and the session reports isolation="none" honestly.
         proc = await spawn_confined_shell(
-            launch, cwd=cwd or None, workspace=workspace, grants=grants, env=env,
+            launch, cwd=cwd or None, workspace=workspace, grants=grants, env=env, posture=posture,
         )
         return _SessionRecord(
             terminal=terminal,

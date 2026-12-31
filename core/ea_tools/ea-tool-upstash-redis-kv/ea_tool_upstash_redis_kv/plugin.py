@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA upstash-redis-kv tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA upstash-redis-kv tool plugin.
 
 Registers the bundled upstash-redis-kv tool. This is a system-default
 tool: it ships with the product and is always available, so users can
 use Upstash Redis as a key-value store without an extra install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

@@ -18,6 +18,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Characterization tests for plugin-fault reporting (B3 stability).
 
 Locks the CURRENT behaviour of ``tools.fault.describe_fault`` — the
@@ -26,7 +28,6 @@ matters: the report ALWAYS names the manage-tool recovery path (the only
 recovery lever an agent has), degrades gracefully when plugin metadata is
 missing, and never invents contact channels the plugin did not declare.
 """
-from __future__ import annotations
 
 from encre.tools.fault import FAULT_MARKER, MODEL_FACING_CONTACT, describe_fault
 

@@ -108,7 +108,8 @@ export type ModeRunState = "running" | "paused";
 /** A dock square above the composer. */
 export interface DockSpec {
   id: string;
-  /** lucide icon shown on the square. Final by contract — never swapped. */
+  /** lucide fallback icon shown on the square when no source is active; an
+   *  active source's own icon takes over while its rows are live. */
   icon: string;
   /** Square tooltip. */
   name(): string;
@@ -156,12 +157,17 @@ const activeSource = new Map<string, string>();
 /** Repaint cache per dock — rebuild only when visible content changed. */
 const renderKeys = new Map<string, string>();
 const paintedRows = new Map<string, PendingRow[]>();
+const inlineRenderKeys = new Map<string, string>();
+/** Whether the mode branch is live for the current session; the execution
+ *  branch renders inline in the shared bar only while no mode is active. */
+let modeBranchActive = false;
 
 /*
- * Icon contract: the EXECUTION square is pinned to its spec icon (clock —
- * never swapped per source).  The MODE dock has no square; its leading glyph
- * is the ACTIVE MODE's icon and lives inside the bar, never in a box of its
- * own.
+ * Icon contract: the EXECUTION square follows the active source's icon
+ * (queue → clock, background terminals → square-terminal, fallback → spec
+ * icon), so the square always names the module whose panel it opens.  The
+ * MODE dock has no square; its leading glyph is the ACTIVE MODE's icon and
+ * lives inside the bar, never in a box of its own.
  */
 /**
  * Mode run-state machine — keyed BY SESSION: `Map<sessionId, {modeId, state}>`.
@@ -476,7 +482,7 @@ export function registerDock(spec: DockSpec): void {
   square.dataset.dock = spec.id;
   square.title = spec.name();
   square.setAttribute("aria-expanded", "false");
-  square.innerHTML = `<span class="dock-sw-ico">${lucideIcon(esc(spec.icon))}</span>`;
+  square.innerHTML = `<span class="dock-sw-ico" data-icon="${esc(spec.icon)}">${lucideIcon(esc(spec.icon))}</span>`;
   // The SQUARE switcher is the only expand/collapse control: selecting the
   // queue dock opens the panel above the bar; selecting it again closes it.
   square.addEventListener("click", () => toggleDock(spec.id));
@@ -582,6 +588,7 @@ export function resetDocks(): void {
   activeSource.clear();
   renderKeys.clear();
   paintedRows.clear();
+  inlineRenderKeys.clear();
   for (const timer of stripCloseTimers.values()) clearTimeout(timer);
   stripCloseTimers.clear();
   stripOpen.clear();
@@ -734,13 +741,14 @@ function updateBarVisibility(): void {
   if (!row || !contentEl) return;
   const anySw = !!row.querySelector<HTMLElement>(".dock-switchers .dock-sw:not(.hidden)");
   const modeBarVisible = !!row.querySelector<HTMLElement>(".dock-mode-bar:not(.hidden)");
+  const inlineVisible = !!row.querySelector<HTMLElement>(".dock-inline:not(.hidden)");
   // A panel-only dock has no square and no content in the bar: selecting it
   // must not materialise an empty bar above the composer.
   const selectedBarDock =
     !!selectedDockId && !!docks.find((d) => d.id === selectedDockId && !d.panelOnly);
   row.classList.toggle(
     "bar-hidden",
-    !anySw && !modeBarVisible && !selectedBarDock,
+    !anySw && !modeBarVisible && !inlineVisible && !selectedBarDock,
   );
   // The selected-state highlight only exists when there is an actual choice:
   // with a single visible switcher every glyph is just an icon.
@@ -780,9 +788,92 @@ function renderDock(dockId: string): void {
   }
   const active = live.find((s) => s.id === activeSource.get(dockId));
 
-  // The switcher's icon is pinned to the dock spec — part of the design
-  // contract (clock = execution queue), never swapped per source.
-  sw.title = dock.name();
+  // The switcher icon follows the active source (falling back to the dock
+  // spec when nothing is live); the tooltip names the same active source.
+  const switcherIcon = active?.icon || dock.icon;
+  const swIconHost = sw.querySelector<HTMLElement>(".dock-sw-ico");
+  if (swIconHost && swIconHost.dataset.icon !== switcherIcon) {
+    swIconHost.dataset.icon = switcherIcon;
+    swIconHost.innerHTML = lucideIcon(esc(switcherIcon));
+    lucideIcons(swIconHost);
+  }
+  sw.title = active ? active.name() : dock.name();
+
+  // Same-container rule: with no mode branch active, the execution branch
+  // renders inline in the unified full-width bar (same plate as the mode bar)
+  // — no floating card and no lone square underneath.  Only when BOTH the
+  // mode branch and the execution branch are live do we fall back to the
+  // square + floating panel system.
+  const inlineMode = total > 0 && !modeBranchActive;
+  let inlineEl = contentEl.querySelector<HTMLElement>(
+    `.dock-inline[data-dock="${dockId}"]`,
+  );
+  if (!inlineEl) {
+    inlineEl = document.createElement("div");
+    inlineEl.className = "dock-inline hidden";
+    inlineEl.dataset.dock = dockId;
+    contentEl.appendChild(inlineEl);
+  }
+  row?.classList.toggle("inline-only", inlineMode);
+  inlineEl.classList.toggle("hidden", !inlineMode);
+  if (inlineMode && live.length && active) {
+    // Hide the square and close any floating panel in inline mode.
+    sw.classList.add("hidden");
+    if (selectedDockId === dockId) selectedDockId = null;
+    panel.classList.add("hidden");
+    syncDockPanelHeight(panel);
+    const rows = active.rows();
+    const rowIcon = active.rowIcon === undefined ? active.icon : active.rowIcon;
+    const key = [
+      active.id,
+      rows
+        .map(
+          (r) =>
+            `${r.key || ""}\u0002${r.text}\u0002${(r.actions || []).map((a) => `${a.icon}\u0003${a.tooltip}`).join("\u0003")}`,
+        )
+        .join("\u0001"),
+    ].join("\u0000");
+    if (key !== inlineRenderKeys.get(dockId)) {
+      inlineRenderKeys.set(dockId, key);
+      const reorderable = typeof active.reorder === "function";
+      const dragTitle = t("chat.dragToReorder");
+      inlineEl.innerHTML = rows
+        .map(
+          (r, i) =>
+            `<div class="dock-item-row" data-pending-index="${i}">
+            ${reorderable ? `<span class="pending-row-drag" draggable="true" data-pending-index="${i}" title="${esc(dragTitle)}">${lucideIcon("grip-vertical")}</span>` : ""}
+            ${rowIcon ? `<span class="pending-row-source" title="${esc(active.name())}">${lucideIcon(esc(rowIcon))}</span>` : ""}
+            <span class="pending-row-text" title="${esc(r.tooltip || r.text)}">${esc(r.text)}</span>
+            <span class="pending-row-actions">${(r.actions || [])
+              .map(
+                (a, ai) =>
+                  `<button type="button" class="pending-row-action${a.variant ? ` pending-row-${a.variant}` : ""}" draggable="false" data-pending-action="${ai}" title="${esc(a.tooltip)}">${lucideIcon(esc(a.icon))}</button>`,
+              )
+              .join("")}</span>
+          </div>`,
+        )
+        .join("");
+      inlineEl.querySelectorAll<HTMLElement>("[data-pending-action]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const rowIdx = parseInt(
+            btn.closest<HTMLElement>(".dock-item-row")?.dataset.pendingIndex || "0",
+            10,
+          );
+          const action = rows[rowIdx]?.actions?.[
+            parseInt(btn.dataset.pendingAction || "0", 10)
+          ];
+          if (action) action.run(rowIdx);
+        });
+      });
+      if (reorderable) bindDockReorder(dockId, inlineEl);
+      lucideIcons(inlineEl);
+    }
+    updateBarVisibility();
+    return;
+  }
+  inlineRenderKeys.delete(dockId);
+
   // Hide entirely when the dock has nothing to show and is not reserved.
   // No count badge — the panel itself carries the detail.
   sw.classList.toggle("hidden", total === 0 && !dock.alwaysVisible);
@@ -994,6 +1085,13 @@ function renderModeDock(dock: DockSpec): void {
     wrap.classList.remove("mode-active");
     bar.classList.add("hidden");
     delete bar.dataset.mode;
+  }
+  // Mode entering/leaving changes whether the execution branch can stay
+  // inline, so repaint exec exactly on the edge.
+  const modeNow = !!(activeMode && runState);
+  if (modeNow !== modeBranchActive) {
+    modeBranchActive = modeNow;
+    renderDock("exec");
   }
   updateBarVisibility();
 }

@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 
 
-import logging
 
 
 import os
@@ -91,6 +90,7 @@ from .common import (
     CALLBACK_COMMANDS,
     NON_RESPONSE_COMMANDS,
 )
+from encre.pluginapi.system import get_logger
 from .setup import (
     qr_scan_for_bot_info,
     _standalone_send,
@@ -102,7 +102,7 @@ from .setup import (
     _check_requirements,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 __all__ = [
     "WeComAdapter",

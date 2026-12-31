@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Encre slash-command registry.
+__doc__ = """Encre slash-command registry.
 
 Slash commands (``/goal``, ``/spec``, project/user ``*.md`` command files, ...)
 are modelled as :class:`SlashCommandDef` records and aggregated in
@@ -44,21 +44,22 @@ Commands are loaded from multiple sources:
 1. **Builtin** — hard-coded entries in :data:`BUILTIN_SLASH_COMMANDS`.
 2. **Project** — ``*.md`` files in ``.encre/commands/`` or ``.claude/commands/``
    under the active workspace.
-3. **User** — ``*.md`` files in ``~/.encre/commands/`` or ``~/.claude/commands/``,
-   plus ``custom_slash_commands`` from ``settings.json``.
+3. **User** — ``*.md`` files in ``~/.claude/commands/`` plus product-injected
+   command directories (the host product owns its data root), and
+   ``custom_slash_commands`` from ``settings.json``.
 
 The terminal layer (CLI) has its own separate set of commands
 (:data:`TERMINAL_SLASH_COMMANDS`) that are not part of the main registry.
 """
 
-import logging
 import os
 from dataclasses import dataclass
 from enum import Enum
 from typing import Literal
 
 from encre.prompts.loader import PromptLoader
-from encre.skills.registry import parse_yaml_frontmatter
+from encre.skills.registry import parse_yaml_frontmatter, render_prompt_template
+from encre.logging_config import get_logger
 
 # Provider hook: the core layer (server) injects the loader for user-defined
 # slash commands at startup. The harness must not import core modules, so this
@@ -73,7 +74,7 @@ _RESERVED_COMMAND_NAMES = frozenset({"goal", "spec"})
 # register_builtin_commands() at product startup.  They live beside the core
 # builtins in every EncreCommandRegistry and share the same reservation rule.
 _EXTRA_BUILTIN_COMMANDS: list[SlashCommandDef] = []
-_logger = logging.getLogger(__name__)
+_logger = get_logger(__name__)
 
 
 def register_builtin_commands(commands: tuple[SlashCommandDef, ...] | list[SlashCommandDef]) -> None:
@@ -116,6 +117,38 @@ def set_custom_commands_provider(provider) -> None:
     """
     global _CUSTOM_COMMANDS_PROVIDER
     _CUSTOM_COMMANDS_PROVIDER = provider
+
+
+def set_user_commands_dirs_provider(provider) -> None:
+    """Register the host-provided user command directories.
+
+    The product layer owns its data root, so any product-owned user command
+    folder is injected through this provider instead of being hard-coded under
+    the home directory.  ``provider`` returns an iterable of directory paths;
+    ``None`` clears the provider.
+    """
+    global _USER_COMMAND_DIRS_PROVIDER
+    _USER_COMMAND_DIRS_PROVIDER = provider
+
+
+def _get_user_command_dirs() -> list[str]:
+    """Return injected product command directories, ignoring provider errors."""
+    provider = _USER_COMMAND_DIRS_PROVIDER
+    if provider is None:
+        return []
+    try:
+        raw_dirs = provider()
+        if isinstance(raw_dirs, (str, os.PathLike)):
+            raw_dirs = [raw_dirs]
+        out: list[str] = []
+        for item in raw_dirs:
+            text = os.fspath(item)
+            if text:
+                out.append(text)
+        return out
+    except Exception as exc:  # pragma: no cover - defensive startup path
+        _logger.warning("user command directory provider failed: %s", exc)
+        return []
 
 
 def _get_custom_commands() -> list:
@@ -246,10 +279,7 @@ class SlashCommandDef:
         body = self.prompt_body
         if not body:
             return body
-        token = args or ""
-        for placeholder in ("{{args}}", "{{arguments}}", "{{user_input}}"):
-            body = body.replace(placeholder, token)
-        return body
+        return render_prompt_template(body, args or "")
 
 
 _prompt_loader = PromptLoader()
@@ -269,7 +299,7 @@ BUILTIN_SLASH_COMMANDS: tuple[SlashCommandDef, ...] = (
     SlashCommandDef(
         "compact", "Compact",
         "Compact the current conversation context",
-        icon="archive",
+        icon="fold-vertical",
         aliases=("compress",),
     ),
     SlashCommandDef(
@@ -308,14 +338,14 @@ _PROJECT_COMMAND_CANDIDATE_DIRS: tuple[str, ...] = (
     ".claude/commands",
 )
 
-# User-level (global) command directories, relative to the home directory.
-# These are scanned once per agent (not reloaded on workspace switch) so a
-# user's personal commands (e.g. ``~/.claude/commands/commit.md``) are always
-# available regardless of the active workspace.
+# External user-level command directory relative to home.  Product-owned user
+# commands are injected by the host product through
+# ``set_user_commands_dirs_provider`` so the harness never assumes where the
+# product keeps its data root.
 _USER_COMMAND_CANDIDATE_DIRS: tuple[str, ...] = (
     ".claude/commands",
-    ".encre/commands",
 )
+_USER_COMMAND_DIRS_PROVIDER = None
 
 
 class EncreCommandRegistry:
@@ -357,7 +387,7 @@ class EncreCommandRegistry:
             and command.source is not CommandSource.BUNDLED
         ):
             _logger.warning(
-                "[slash] ignoring %s command %r: built-in command names are reserved",
+                "ignoring %s command %r: built-in command names are reserved",
                 command.source.value, command.name,
             )
             return
@@ -580,9 +610,9 @@ def load_user_commands(
 
     Two sources, both tagged :attr:`CommandSource.USER`:
 
-    * Home-directory ``*.md`` command files (``~/.claude/commands``,
-      ``~/.encre/commands``) -- previously a dead code path
-      (``CommandSource.USER`` had no loader).
+    * ``*.md`` command files under ``~/.claude/commands`` and any
+      product-injected command directories
+      (:func:`set_user_commands_dirs_provider`).
     * ``custom_slash_commands`` stored in ``settings.json`` (frontend-managed
       JSON commands).
 
@@ -595,8 +625,14 @@ def load_user_commands(
     reg = registry if registry is not None else EncreCommandRegistry()
     reg.clear_source(CommandSource.USER)
     home = os.path.expanduser("~")
-    for rel in _USER_COMMAND_CANDIDATE_DIRS:
-        full = os.path.join(home, rel)
+    dirs = [os.path.join(home, rel) for rel in _USER_COMMAND_CANDIDATE_DIRS]
+    dirs.extend(_get_user_command_dirs())
+    seen: set[str] = set()
+    for full in dirs:
+        key = os.path.normcase(os.path.abspath(full))
+        if key in seen:
+            continue
+        seen.add(key)
         if os.path.isdir(full):
             reg.load_from_dir(full, CommandSource.USER)
     # Ingest settings.json custom_slash_commands so the backend registry is

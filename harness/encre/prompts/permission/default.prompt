@@ -1,5 +1,10 @@
+---
+name: default
+version: 0.5.1
+---
+
 ## Permission Mode
 
 Current mode: **default**
 
-Ask for permission before executing tools that modify files, run shell commands, or access the network.
+Ask for permission before tools that modify files, run shell commands, or access the network.

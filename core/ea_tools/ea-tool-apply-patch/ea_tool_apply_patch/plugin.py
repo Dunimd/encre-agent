@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin manifest and factory for the ``ea-tool-apply-patch`` system-default tool.
+from __future__ import annotations
+
+__doc__ = """Plugin manifest and factory for the ``ea-tool-apply-patch`` system-default tool.
 
 This module registers the ``apply_patch`` tool, a bundled system-default
 capability shipped with Encre Agent that applies unified diffs to the workspace.
@@ -34,7 +36,6 @@ distribution so the offline plugin market leaves it untouched while still
 listing it as active.
 """
 
-from __future__ import annotations
 
 from pathlib import Path
 

@@ -5,10 +5,30 @@
 
 |---|---|
 
-| Size | 3181 lines |
+| Size | 3264 lines |
 
 | Source | [state.ts](../../../../desktop/renderer/src/core/state.ts) |
 
+
+## Unbound new-chat adoption
+
+`adoptSessionId(id)` binds the active empty `""` snapshot to the backend session id a first run resolved to: when the `""` snapshot holds optimistic messages / running state and the target snapshot is empty, they move to `id`, the `""` slot is reset, and `setSessionId(id)` emits. A no-op once a non-empty session id is already active. Used by `stream.ts` when the first frame of a locally-started run arrives under a server-resolved id.
+
+## Compaction notice placement
+
+`restoreMessages` / `appendCompactNotice` preserve the backend placement fields
+`anchorId`, `anchorMessageId`, `anchorSegmentIndex` on `Message` notice records;
+`addCompactStartingEvent` carries the same intra-message fields for the live
+indicator. Restored tool-result entries record `ToolCallState.resultMessageId`
+so an inline notice anchored to a tool result can still be located inside the
+assistant message that owns it. During a running-session reload a live streaming
+assistant that matches a committed assistant (including one whose turn merged
+post-compact continuation into the same message) folds into that committed
+message instead of being re-inserted after the notice.
+
+## History visibility and optimistic deletion
+
+`allSessions` is the single canonical dual-channel session store: `setAllSessions` replaces/merges it, `setSessionsList(sessions, channel)` replaces one channel's slice and the visible sidebar list in one pass, and `getChannelSessions(channel)` returns a channel's canonical rows for mode-switch seeding and tray projection. `_filterVisibleSessions` is the one visibility contract hiding zero-message shells (`message_count <= 0`), external-channel rows, autonomy self-runs, invalid channels, and renderer-deleted tombstones. `publishTraySessions` derives the tray payload from `allSessions` + `workspaces` through `buildTraySessionData` whenever `update()` touches `allSessions`/`sessionsList`/`workspaces`, publishing one `traySessionsPublish` IPC snapshot — there is no separate tray cache. `markSessionDeleted` records a bounded deleted-session tombstone and calls `removeSessionById`, which filters the session from `sessionsList`, `allSessions`, and `automationHistory`, updates the list/all-session signatures so stale pushes cannot resurrect it, evicts its session scope, clears any pending rollback edit, and the update hook republishes the tray. `isSessionDeleted` exposes the tombstone filter to stream row sync. `realUserMessages` ignores synthetic user messages.
 
 ## Exports
 
@@ -29,13 +49,13 @@
 
 | `setSessionId` | function | `export function setSessionId(id: string): void {` | PUBLIC |
 
+| `adoptSessionId` | function | `export function adoptSessionId(id: string): void` | PUBLIC |
+
 | `setActiveModelIndex` | function | `export function setActiveModelIndex(idx: number): void {` | PUBLIC |
 
 | `markModelIndexSynced` | function | `export function markModelIndexSynced(sessionId?: string): void {` | PUBLIC |
 
 | `recordSessionModel` | function | `export function recordSessionModel(idx: number): void {` | PUBLIC |
-
-| `isNoticeMode` | function | `export function isNoticeMode(mode: string \| undefined): boolean {` | PUBLIC |
 
 | `realUserMessages` | function | `export function realUserMessages(messages: readonly Message[]): Message[] {` | PUBLIC |
 
@@ -85,7 +105,8 @@
 
 | `appendThinking` | function | `export function appendThinking(text: string): void {` | PUBLIC |
 
-| `finishAssistantMessage` | function | `export function finishAssistantMessage(tokenUsage?: { input_tokens: number; output_tokens: number; total_tokens: number }, session…` | PUBLIC |
+| `cacheHitRateFromUsage` | function | `export function cacheHitRateFromUsage(u: Record<string, unknown> \| null \| undefined): number \| undefined {` | PUBLIC — computes the latest-turn cache hit rate; uses `input_tokens_total` when present and repairs legacy Anthropic-style / double-counted OpenAI-style payloads. |
+| `finishAssistantMessage` | function | `export function finishAssistantMessage(tokenUsage?: TurnTokenUsage, session…` | PUBLIC |
 
 | `addToolCall` | function | `export function addToolCall(tc: ToolCallState, sessionId = state.sessionId): void {` | PUBLIC |
 
@@ -100,6 +121,8 @@ regardless of which view renders the tool call later. Sub-agent breadcrumb
 entries carry an optional `taskIndex?: number` (`SubAgentBreadcrumbEntry`), so
 navigating back to a multi-task agent card restores the exact focused task
 instead of flattening all tasks into one transcript.
+
+`loadSessionMessages(raw, sid, opts)` accepts `{ userIndexOffset?, silent? }`: the offset keeps per-user storage keys aligned during tail-first opens, and `silent` lets `prependSessionMessages` transform one history page without an intermediate emit. A resumed live-stream overlay message (`is_live_stream`) restores as `isStreaming: true` so subsequent deltas keep painting into the same bubble. `prependSessionMessages(raw, sid, { userIndexOffset })` preserves the live snapshot's artifacts/compact events/retry notice and token usage, splices the transformed page in front, then syncs and emits once (viewport anchoring is handled by the Chat incremental prepend path, not state).
 
 | `setSessionState` | function | `export function setSessionState(state_val: string, sessionId = state.sessionId): void {` | PUBLIC |
 
@@ -125,7 +148,7 @@ instead of flattening all tasks into one transcript.
 
 | `setPermissionPolicies` | function | `export function setPermissionPolicies(policies: import("./types.js").PermissionPolicies): void {` | PUBLIC |
 
-| `openRoutedLink` | function | `export function openRoutedLink(rawUrl: string, label?: string): void {` | PUBLIC |
+| `openRoutedLink` | function | `export async function openRoutedLink(rawUrl: string, label?: string): Promise<boolean> {` | PUBLIC |
 
 | `setTheme` | function | `export function setTheme(theme: "dark" \| "light"): void {` | PUBLIC |
 
@@ -168,7 +191,7 @@ instead of flattening all tasks into one transcript.
 
 | `clearCompactStartingEvents` | function | `export function clearCompactStartingEvents(noticeId = "", sessionId = state.sessionId): void {` | PUBLIC |
 
-| `appendNoticeMessage` | function | `export function appendNoticeMessage(` | PUBLIC |
+| `appendCompactNotice` | function | `export function appendCompactNotice(` | PUBLIC |
 
 | `setRetryNotice` | function | `export function setRetryNotice(info: import("./types.js").RetryNoticeInfo, sessionId = state.sessionId): void {` | PUBLIC |
 
@@ -214,19 +237,17 @@ instead of flattening all tasks into one transcript.
 
 | `setAllSessions` | function | `export function setAllSessions(` | PUBLIC |
 
-| `setSessionsList` | function | `export function setSessionsList(sessions: import("./types.js").SessionEntryData[]): void {` | PUBLIC |
+| `getChannelSessions` | function | `export function getChannelSessions(channel: "normal" \| "workspace"): import("./types.js").SessionEntryData[] {` | PUBLIC |
+
+| `setSessionsList` | function | `export function setSessionsList(` | PUBLIC |
 
 | `setArchivedSessions` | function | `export function setArchivedSessions(sessions: import("./types.js").SessionEntryData[]): void {` | PUBLIC |
 
 | `removeArchivedSessionById` | function | `export function removeArchivedSessionById(sessionId: string): void {` | PUBLIC |
 
-| `setTraySessions` | function | `export function setTraySessions(normal: any[], workspace: any[]): void {` | PUBLIC |
-
-| `syncTraySessionState` | function | `export function syncTraySessionState(sessionId: string, newState: SessionState): void {` | PUBLIC |
-
-| `getTraySessions` | function | `export function getTraySessions(): { normal: any[]; workspace: any[] } {` | PUBLIC |
-
 | `removeSessionById` | function | `export function removeSessionById(sessionId: string): void {` | PUBLIC |
+| `isSessionDeleted` | function | `export function isSessionDeleted(sessionId: string): boolean {` | PUBLIC |
+| `markSessionDeleted` | function | `export function markSessionDeleted(sessionId: string): void {` | PUBLIC |
 
 | `setAutomationHistory` | function | `export function setAutomationHistory(history: any[]): void {` | PUBLIC |
 
@@ -332,6 +353,7 @@ instead of flattening all tasks into one transcript.
 
 | `updateWorkflowTask` | function | `export function updateWorkflowTask(info: {` | PUBLIC |
 
+| `hasCachedSessionMessages` | function | `export function hasCachedSessionMessages(sessionId?: string): boolean {` | PUBLIC |
 
 ## INTERNAL — non-exported functions
 

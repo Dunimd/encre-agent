@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Keyboard shortcut configuration.
+from __future__ import annotations
+
+__doc__ = """Keyboard shortcut configuration.
 
 Follows the same pattern as ``settings_manager.py``:
 
@@ -36,23 +38,22 @@ are merged in, so the shipped set always matches the running product.
 Legacy action ids are renamed in place to keep their accelerator customizations.
 """
 
-from __future__ import annotations
 
 import json
-import logging
 from pathlib import Path
 from typing import Any
 
 from encre.capabilities.fs import write_text
 from encre_agent.crypto import decrypt, encrypt
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _KEYBINDS_FILE = "keybinds.json"
 
 
 def _config_path() -> Path:
-    from encre import get_data_dir
+    from encre_agent.paths import get_data_dir
 
     return get_data_dir("config") / _KEYBINDS_FILE
 
@@ -98,12 +99,6 @@ def default_keybinds() -> dict[str, Any]:
                 "keys": ["ctrlcmd+l"],
                 "category": "session",
                 "description": "New session",
-            },
-            {
-                "id": "new_temp_chat",
-                "keys": ["ctrlcmd+shift+n"],
-                "category": "session",
-                "description": "New temporary chat",
             },
             {
                 "id": "next_session",
@@ -564,7 +559,7 @@ def load_keybinds() -> dict[str, Any]:
             added = [b for b in default_keybinds()["keybinds"] if b["id"] not in have_ids]
             if added or renamed or len(kept) != len(entries):
                 logger.info(
-                    "[keybinds] pruning %d stale entries (feature removed), merging %d new defaults, renamed %d legacy entries",
+                    "pruning %d stale entries (feature removed), merging %d new defaults, renamed %d legacy entries",
                     len(entries) - len(kept),
                     len(added),
                     renamed,
@@ -580,14 +575,14 @@ def load_keybinds() -> dict[str, Any]:
                 ]
                 binds["keybinds"] = kept
                 save_keybinds(binds)
-            logger.info("[keybinds] loaded %d entries from %s", len(binds.get("keybinds", [])), path)
+            logger.info("loaded %d entries from %s", len(binds.get("keybinds", [])), path)
             return binds
         except Exception as exc:
-            logger.warning("[keybinds] failed to load from %s: %s — falling back to defaults", path, exc)
+            logger.warning("failed to load from %s: %s — falling back to defaults", path, exc)
 
     binds = default_keybinds()
     save_keybinds(binds)
-    logger.info("[keybinds] created default keybinds at %s", path)
+    logger.info("created default keybinds at %s", path)
     return binds
 
 
@@ -609,16 +604,16 @@ def save_keybinds(binds: dict[str, Any]) -> None:
         decrypted = decrypt(stored)
         verified = json.loads(decrypted)
         if verified.get("version") != binds.get("version"):
-            logger.warning("[keybinds] save verification: version mismatch")
+            logger.warning("save verification: version mismatch")
     except Exception as exc:
-        logger.error("[keybinds] save verification FAILED: %s — re-saving", exc)
+        logger.error("save verification FAILED: %s — re-saving", exc)
         # Retry once
         write_text(path, encrypted, encoding="utf-8")
         try:
             stored = path.read_text(encoding="utf-8")
             decrypt(stored)
         except Exception as exc2:
-            logger.error("[keybinds] retry also failed: %s", exc2)
+            logger.error("retry also failed: %s", exc2)
 
 
 __all__ = ["default_keybinds", "load_keybinds", "save_keybinds"]

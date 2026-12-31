@@ -45,7 +45,6 @@ Environment variables:
 
 import asyncio
 import json
-import logging
 import mimetypes
 import os
 import random
@@ -84,8 +83,9 @@ from encre.pluginapi.system import (
     save_env_value,
 )
 from encre.pluginapi.web import is_safe_url
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Mattermost post size limit (server default is 16383, but 4000 is the
 # practical limit for readable messages -- matching OpenClaw's choice).

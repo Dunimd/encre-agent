@@ -5,12 +5,15 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 1140 lines |
+| Size | 1228 lines |
 
-Child tool registries copy the parent registry minus `ORCHESTRATOR_TOOL_NAMES`;
-when the constructed child reaches `MAX_SUB_AGENT_DEPTH`, the `agent` tool is
-also removed from that child registry (`_child_depth >= MAX_SUB_AGENT_DEPTH`),
-so a depth-one sub-agent cannot attempt nested delegation.
+Child tool registries copy the parent registry minus `ORCHESTRATOR_TOOL_NAMES`,
+`SHARED_COLLAB_TOOL_NAMES`, and `TEAM_LEADER_TOOL_NAMES`; shared collaboration
+tools are re-registered by each role's own builder, so a child never inherits
+the parent's sender-bound bindings. When the constructed child reaches
+`MAX_SUB_AGENT_DEPTH`, the `agent` tool is also removed from that child
+registry (`_child_depth >= MAX_SUB_AGENT_DEPTH`), so a depth-one sub-agent
+cannot attempt nested delegation.
 | Tag | — |
 | `__all__` | — |
 | Source | [sub_agent.py](../../../harness/encre/loop/sub_agent.py) |
@@ -29,6 +32,47 @@ Storage roots follow the parent: in workspace mode the child inherits
 shell confinement resolve to the parent's `sessions/<id>/files` directory
 instead of an isolated child-only folder.
 
+Isolated runs create a :class:`~encre.sub_agent.worktree.WorktreeIsolation`
+and bind the child `config.workspace` to `temp_dir` via the internal
+`workspace_override` argument of `_run_impl`. Tool path guards and shell
+confinement read `config.workspace`, so isolation no longer relies on a
+process-wide `os.chdir` (which raced across parallel sub-agents and left file
+tools pointed at the parent workspace). `sync_back` diffs against the
+worktree baseline and syncs added/changed/deleted paths back after the child
+finishes. If worktree creation itself fails, `run` fails closed with an error
+result and never silently runs an `isolated` child in the parent workspace.
+
+Parent cancellation (`asyncio.CancelledError` while consuming the child's
+events) stamps the last assistant message with `interruptedReason="cancelled"`,
+persists the transcript in `finally`, and re-raises the cancellation. It never
+falls through to the normal result path, so a cancelled delegation settles as
+`CANCELLED` instead of being reported as completed. The child loop stays in the
+parent's `_child_loops`, so `EncreLoop.cancel()` also signals the child's
+running-terminal abort event. Cancellation also calls `sub_agent.loop.cancel()` so the child's own terminal subprocesses stop. The `finally` block also awaits
+`sub_agent.loop.aclose()` (suppressing cleanup failures) so every child loop's
+backend HTTP client, model memory and plugin lifecycle are released instead of
+leaking one backend per delegation. A rejected resume (loading the requested
+child session fails) also `await`s `sub_agent.loop.aclose()` before returning
+the error, since the child loop was already constructed.
+
+## Peer-dialogue domain
+
+Sub-agents register on the session-scoped peer dialogue channel keyed by
+`_peer_domain_session_id(metadata, fallback)`: ordinary sub-agents use their
+immediate parent session id, while children spawned by a Team Leader (metadata
+carries `team_id`) resolve to the root session id in `parent_session_id`.  This
+puts the Team Leader, its members and the main agent's other sub-agents in one
+peer roster so Team members can communicate with each other and the leader;
+`ORCHESTRATOR_TOOL_NAMES` still stay restricted to the root agent.
+
+Jurisdiction split (mandatory, 2026-12-29): the roster entry is bound to the
+child's own `team_id` / `team_leader` metadata. Team closure in the domain
+makes members addressable only inside their own team (the orchestrator only
+through the leader). The orchestrator's moderation tools refuse team members
+(`governed_by_leader`); a Team Leader child additionally receives
+`build_team_leader_tools(entry, domain)` — member-scoped moderation limited
+to its own team — registered right after its peer tools.
+
 ## Exposed / public API
 
 | Symbol | Kind | Signature | Purpose | Visibility |
@@ -39,7 +83,7 @@ instead of an isolated child-only folder.
 
 ## Internal-only symbols
 
-Do not import these across components: `_enforcement_loader`, `_get_sub_agent_enforcement`, `_get_peer_dialogue_prompt`, `_HANDOFF_RE`, `_parse_handoff`
+Do not import these across components: `_enforcement_loader`, `_get_sub_agent_enforcement`, `_peer_domain_session_id`, `_get_peer_dialogue_prompt`, `_HANDOFF_RE`, `_parse_handoff`
 
 ## Module constants
 

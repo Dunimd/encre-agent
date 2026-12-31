@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Gateway session routing -- structured source identity plus persistence.
+__doc__ = """Gateway session routing -- structured source identity plus persistence.
 
 This module answers one question -- "which agent session does this platform
 message belong to?" -- and remembers the answer across restarts.
@@ -33,8 +33,8 @@ It provides:
 - :class:`SessionSource` -- the structured origin of a message (platform,
   chat_id, chat_type, user, thread, scope).  Adapters build one per inbound
   event; it is the object that flows from
-  :meth:`encre.gateway.platforms.base.BasePlatformAdapter.handle_message`
-  through :class:`encre.gateway.authz.AuthorizationChecker` and into the key
+  :meth:`encre_agent.gateway.platforms.base.BasePlatformAdapter.handle_message`
+  through :class:`encre_agent.gateway.authz.AuthorizationChecker` and into the key
   builder below.
 - :func:`build_session_key` -- the single source of truth that turns a
   :class:`SessionSource` into a deterministic key
@@ -50,7 +50,7 @@ It provides:
 Design notes:
 
 - Encre's adapters identify their platform by a plain ``name`` string (not a
-  :class:`encre.gateway.config.Platform` enum), so
+  :class:`encre_agent.gateway.config.Platform` enum), so
   :attr:`SessionSource.platform` is ``str`` here.
 - Platform-specific canonicalization (e.g. WhatsApp JID/LID flip) is deferred;
   the contract leaves room for it via :meth:`SessionSource.canonicalize`.
@@ -65,7 +65,6 @@ Public API:
 
 import contextlib
 import json
-import logging
 import sqlite3
 import threading
 import time
@@ -74,9 +73,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.session")
+logger = get_logger("encre_agent.gateway.session")
 
 # Default session-key namespace; a non-default profile namespaces multiplexed
 # gateways (``agent:{profile}``).
@@ -102,7 +102,7 @@ class SessionSource:
     """Structured origin of an inbound message.
 
     Replaces the flat ``chat_id``/``user_id`` fields on
-    :class:`encre.gateway.platforms.base.MessageEvent` with a single routing
+    :class:`encre_agent.gateway.platforms.base.MessageEvent` with a single routing
     identity.  Used to:
 
     1. Build a deterministic :func:`build_session_key` for routing.
@@ -111,8 +111,8 @@ class SessionSource:
 
     ``platform`` is a plain ``str`` because adapters report their own ``name``
     attribute, which is a string rather than an enum member.  That keeps
-    :mod:`encre.gateway.platform_registry` and the adapters decoupled from
-    :class:`encre.gateway.config.Platform` at the message boundary.
+    :mod:`encre_agent.gateway.platform_registry` and the adapters decoupled from
+    :class:`encre_agent.gateway.config.Platform` at the message boundary.
 
     ``is_bot`` is intentionally NOT serialized on the wire in v1 -- it stays a
     gateway-side attribute only (see the relay connector contract), because a
@@ -310,7 +310,7 @@ class _RoutingRow:
     :meth:`SessionStore.all_rows`; nothing writes through it.
 
     ``session_id`` is the agent transcript identity owned by
-    :class:`encre.server.session_manager.SessionManager`; every other field is
+    :class:`encre_agent.server.session_manager.SessionManager`; every other field is
     a copy of the :class:`SessionSource` that produced the key, kept on the row
     so operators can inspect a routing entry without re-deriving it.
     """
@@ -337,7 +337,7 @@ class SessionStore:
     The store is process-local (one ``gateway_routing.db`` under the Encre
     data dir) and thread-safe via a single connection guarded by a lock.  The
     agent session itself (the transcript) is owned by
-    :class:`encre.server.session_manager.SessionManager`; this store only
+    :class:`encre_agent.server.session_manager.SessionManager`; this store only
     holds the *routing* mapping and delegates creation to a caller-supplied
     ``create_fn`` so it stays decoupled from the session manager.
 
@@ -801,7 +801,7 @@ class SessionStore:
             return existing
         session_id = create_fn()
         if not session_id:
-            logger.warning("[session-store] create_fn returned empty session_id for %s", source.platform)
+            logger.warning("create_fn returned empty session_id for %s", source.platform)
         self.put(source, session_id)
         return session_id
 

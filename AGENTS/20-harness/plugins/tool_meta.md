@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 255 lines |
+| Size | 256 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [tool_meta.py](../../../harness/encre/plugins/tool_meta.py) |

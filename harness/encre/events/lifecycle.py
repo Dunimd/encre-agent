@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Typed session-lifecycle events published on the loop's event stream.
+from __future__ import annotations
+
+__doc__ = """Typed session-lifecycle events published on the loop's event stream.
 
 These events mirror the session/turn lifecycle the hook system observes
 (``on_session_start``, ``on_turn_start``, ``on_checkpoint``, ``on_turn_end``,
@@ -68,6 +70,65 @@ class CheckpointCreated:
 
 
 @dataclass
+class CompactionCompleted:
+    """Context compaction produced a new persisted view overlay."""
+
+    session_id: str
+    branch_id: str
+    boundary_id: str
+    reason: str
+    strategy: str
+    old_tokens: int
+    new_tokens: int
+    old_count: int
+    new_count: int
+
+
+@dataclass
+class EffectIntentRecorded:
+    """A side-effecting capability declared its intent before execution."""
+
+    session_id: str
+    intent_id: str
+    capability_id: str
+    side_effect: str
+    idempotency: str
+    turn_key: str = ""
+    args_hash: str = ""
+
+
+@dataclass
+class EffectObservationRecorded:
+    """Terminal observation of a previously recorded effect intent."""
+
+    session_id: str
+    intent_id: str
+    capability_id: str
+    status: str
+    result_summary: str = ""
+    error_code: str = ""
+    verified: bool = False
+
+
+@dataclass
+class PromptCacheReported:
+    """Per-request prompt-cache prefix diagnostics and usage hit rate."""
+
+    session_id: str
+    turn: int
+    model: str
+    prompt_tokens_total: int
+    cache_read_tokens: int
+    cache_creation_tokens: int
+    hit_rate: float
+    prefix_hash: str
+    first_changed_index: int
+    changed_kind: str
+    tools_changed: bool
+    source_fields: tuple[str, ...] = ()
+
+
+@dataclass
 class UserMessagePersisted:
     """The user message was flushed to durable storage.
 
@@ -106,4 +167,8 @@ SessionEvent = (
     | CheckpointCreated
     | UserMessagePersisted
     | ConfigReloaded
+    | CompactionCompleted
+    | EffectIntentRecorded
+    | EffectObservationRecorded
+    | PromptCacheReported
 )

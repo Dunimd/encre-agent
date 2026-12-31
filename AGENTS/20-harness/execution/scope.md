@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.execution` |
-| Size | 116 lines |
+| Size | 117 lines |
 | Tag | — |
 | `__all__` | FenceContext, assert_side_effect_fence, current_fence_context, execution_fence_scope |
 | Source | [scope.py](../../../harness/encre/execution/scope.py) |

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 1072 lines |
+| Size | 1103 lines |
 | Source | [dialog.ts](../../../../desktop/renderer/src/ui/dialog.ts) |
 
 ## Exports
@@ -18,3 +18,5 @@
 | `ProgressOptions` | interface | `export interface ProgressOptions {` | PUBLIC |
 | `ProgressHandle` | interface | `export interface ProgressHandle {` | PUBLIC |
 | `Dialog` | class | `export class Dialog {` | PUBLIC |
+
+`Dialog.promptFields(title, fields, options)` fields support `{ label, value?, placeholder?, required?, onBrowse? }`: every field reuses the shared form components — one `.model-form-row` with a `.model-form-label` + `.model-form-input` via `modelFormRow`/`modelFormLabel` (`ui/primitives.ts`), the same markup settings/provider dialogs use; `required` adds the `.model-form-required` star and native `reportValidity()` checks on primary click and Enter (invalid fields focus and stay open); `onBrowse` reuses the review form's `.si-review-field-row` with a shared `.btn` folder-picker button (`settings.chooseFolder`) beside the input.

@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""TCP endpoint and SSH banner scanning for the SSH capability."""
-
 from __future__ import annotations
+
+__doc__ = """TCP endpoint and SSH banner scanning for the SSH capability."""
+
 
 import asyncio
 import contextlib
@@ -124,40 +125,44 @@ async def ssh_scan(
     port_list = _parse_scan_ports(port, ports)
     probe_timeout = max(0.2, min(10.0, float(timeout or 2)))
     workers = max(1, min(256, int(concurrency or 64)))
-    semaphore = asyncio.Semaphore(workers)
     found: list[dict[str, Any]] = []
+    endpoints = ((item, p) for item in targets for p in port_list)
 
     async def probe(target_host: str, target_port: int) -> None:
-        async with semaphore:
-            writer = None
+        writer = None
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(target_host, target_port),
+                timeout=probe_timeout,
+            )
+            banner = ""
             try:
-                reader, writer = await asyncio.wait_for(
-                    asyncio.open_connection(target_host, target_port),
-                    timeout=probe_timeout,
-                )
+                raw_line = await asyncio.wait_for(reader.readline(), timeout=probe_timeout)
+                banner = raw_line[:512].decode("utf-8", errors="replace").strip()
+            except Exception:
                 banner = ""
-                try:
-                    raw_line = await asyncio.wait_for(reader.readline(), timeout=probe_timeout)
-                    banner = raw_line.decode("utf-8", errors="replace").strip()
-                except (TimeoutError, asyncio.TimeoutError, OSError):
-                    banner = ""
-                found.append(
-                    {
-                        "host": target_host,
-                        "port": target_port,
-                        "banner": banner,
-                        "ssh": banner.startswith("SSH-"),
-                    }
-                )
-            except (TimeoutError, asyncio.TimeoutError, OSError):
-                return
-            finally:
-                if writer is not None:
-                    with contextlib.suppress(Exception):
-                        writer.close()
-                        await writer.wait_closed()
+            found.append(
+                {
+                    "host": target_host,
+                    "port": target_port,
+                    "banner": banner,
+                    "ssh": banner.startswith("SSH-"),
+                }
+            )
+        except Exception:
+            return
+        finally:
+            if writer is not None:
+                with contextlib.suppress(Exception):
+                    writer.close()
+                    await writer.wait_closed()
 
-    await asyncio.gather(*(probe(item, p) for item in targets for p in port_list))
+    async def worker() -> None:
+        for target_host, target_port in endpoints:
+            await probe(target_host, target_port)
+
+    worker_count = min(workers, len(targets) * len(port_list))
+    await asyncio.gather(*(worker() for _ in range(max(1, worker_count))))
     found.sort(key=lambda entry: (entry["host"], entry["port"]))
     return {
         "ok": True,

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.memdir` |
-| Size | 109 lines |
+| Size | 110 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [groom.py](../../../harness/encre/memdir/groom.py) |

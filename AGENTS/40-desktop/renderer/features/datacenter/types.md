@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 274 lines |
+| Size | 251 lines |
 | Source | [types.ts](../../../../../desktop/renderer/src/features/datacenter/types.ts) |
 
 ## Module icons
@@ -29,7 +29,6 @@ delegated run wears the same mark everywhere in the app.
 | `ModuleMeta` | interface | `export interface ModuleMeta {` | PUBLIC |
 | `TraceToolCall` | interface | `export interface TraceToolCall {` | PUBLIC |
 | `TraceMessage` | interface | `export interface TraceMessage {` | PUBLIC |
-| `TraceTurnSummary` | interface | `export interface TraceTurnSummary {` | PUBLIC |
 | `TraceEvent` | interface | `export interface TraceEvent {` | PUBLIC |
 | `SessionTracePayload` | interface | `export interface SessionTracePayload {` | PUBLIC |
 | `DataProvider` | interface | `export interface DataProvider {` | PUBLIC |

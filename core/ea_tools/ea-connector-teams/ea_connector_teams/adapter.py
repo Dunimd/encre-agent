@@ -67,7 +67,6 @@ Requires:
 """
 
 import asyncio
-import logging
 import os
 from typing import Any, Dict, Optional
 
@@ -94,7 +93,9 @@ from .bridge_server import _AiohttpBridgeAdapter
 from .inbound import _TeamsInboundMixin
 from .outbound import _TeamsOutboundMixin
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 _DEFAULT_PORT = 3978
 # Bot Framework activities are JSON payloads well under 1 MiB; an explicit
@@ -495,7 +496,7 @@ class TeamsAdapter(_TeamsInboundMixin, _TeamsOutboundMixin, BasePlatformConnecto
             self._running = True
             self._mark_connected()
             logger.info(
-                "[teams] Webhook server listening on 0.0.0.0:%d%s",
+                "Webhook server listening on 0.0.0.0:%d%s",
                 self._port,
                 _WEBHOOK_PATH,
             )
@@ -507,7 +508,7 @@ class TeamsAdapter(_TeamsInboundMixin, _TeamsOutboundMixin, BasePlatformConnecto
                 f"Teams connection failed: {e}",
                 retryable=True,
             )
-            logger.error("[teams] Failed to connect: %s", e)
+            logger.error("Failed to connect: %s", e)
             return False
 
     async def disconnect(self) -> None:
@@ -528,7 +529,7 @@ class TeamsAdapter(_TeamsInboundMixin, _TeamsOutboundMixin, BasePlatformConnecto
             self._runner = None
         self._app = None
         self._mark_disconnected()
-        logger.info("[teams] Disconnected")
+        logger.info("Disconnected")
 
 
 # -- Interactive setup -------------------------------------------------------

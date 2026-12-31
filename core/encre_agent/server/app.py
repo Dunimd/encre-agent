@@ -23,17 +23,17 @@
 
 from __future__ import annotations
 
-"""Composition root wiring the agent runtime to the network.
+__doc__ = """Composition root wiring the agent runtime to the network.
 
 :class:`EncreServer` is the composition root of the Python side of Encre: it
 owns every long-lived manager (sessions, gateway adapters, automation
 scheduler, plugin host) and hands them to the single
-:class:`encre.transport.ws.EncreWSHandler` that decodes all client messages.
+:class:`encre_agent.transport.ws.EncreWSHandler` that decodes all client messages.
 Two network surfaces share one TCP port:
 
 * the agent WebSocket at ``/ws``, used by the Electron desktop renderer and
   any headless driver, and
-* the HTTP admin surface handled by :func:`encre.server.admin.handle_admin`,
+* the HTTP admin surface handled by :func:`encre_agent.server.admin.handle_admin`,
   reached through the ``process_request`` hook the websockets library calls
   before any upgrade.
 
@@ -42,13 +42,12 @@ process waits on -- and the expensive or network-bound subsystems come up
 afterwards in background tasks, so a slow import never delays readiness.
 Shutdown runs in the strict reverse order.  :func:`run_server` is the
 synchronous entry point used by the CLI and the background service wrapper
-in :mod:`encre.server.service`.
+in :mod:`encre_agent.server.service`.
 """
 
 import asyncio
 import contextlib
 import ipaddress
-import logging
 import mimetypes
 import ssl
 from datetime import datetime, timedelta, timezone
@@ -75,7 +74,9 @@ from encre_agent.server.admin import handle_admin
 from encre_agent.server.session_manager import FIRMIANA_SESSION_ID, ZOMBIE_SILENCE_SECONDS, SessionManager
 from encre_agent.transport.ws import EncreWSHandler
 
-logger = logging.getLogger("encre.server")
+from encre.logging_config import get_logger, setup_logging
+
+logger = get_logger("encre_agent.server")
 
 
 # Ensure product-layer provider adapters exist before the server starts
@@ -106,7 +107,7 @@ def _ensure_server_tls(host: str) -> ssl.SSLContext:
     from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.x509.oid import NameOID
 
-    from encre.paths import get_data_dir
+    from encre_agent.paths import get_data_dir
 
     tls_dir = Path(get_data_dir("tls"))
     cert_path = tls_dir / "cert.pem"
@@ -157,10 +158,10 @@ def _ensure_server_tls(host: str) -> ssl.SSLContext:
 class EncreServer:
     """Composition root wiring the agent runtime to the network.
 
-    Owns the :class:`~encre.server.session_manager.SessionManager`, the
+    Owns the :class:`~encre_agent.server.session_manager.SessionManager`, the
     code-index manager, the adapter (gateway) manager and the automation
     scheduler, and serves both the agent WebSocket (via
-    :class:`~encre.transport.ws.EncreWSHandler`) and the HTTP admin endpoints.
+    :class:`~encre_agent.transport.ws.EncreWSHandler`) and the HTTP admin endpoints.
 
     Invariants:
 
@@ -333,7 +334,7 @@ class EncreServer:
 
         This is the server-initiated Firmiana exit.  It forwards a fully-formed
         ``firmiana_message`` payload (``session_id``/``text``/``kind`` plus optional
-        ``evidence``/``ts``, matching :func:`encre.server.protocol.encode_firmiana_message`)
+        ``evidence``/``ts``, matching :func:`encre_agent.server.protocol.encode_firmiana_message`)
         through the shared WebSocket broadcaster.  It touches no client request
         and no harness turn: a client that never sends a run still receives the
         frame.
@@ -360,6 +361,11 @@ class EncreServer:
         """
 
         async def _push() -> None:
+            logger.info(
+                "firmiana message broadcast session=%s kind=%s",
+                payload.get("session_id", ""),
+                payload.get("kind", ""),
+            )
             await self._ws_handler.broadcast_event("firmiana_message", payload)
             await self._persist_firmiana_message(payload)
 
@@ -398,7 +404,7 @@ class EncreServer:
             await asyncio.to_thread(_append)
             await self._manager._save_session_async(info)
         except Exception:
-            logger.debug("[firmiana] failed to persist proactive message", exc_info=True)
+            logger.debug("failed to persist proactive message", exc_info=True)
 
     async def _handle_http(self, path: str, request_headers) -> tuple[int, str, dict[str, str]] | None:
         """Dispatch an admin HTTP path, including plugin contributions.
@@ -589,7 +595,7 @@ class EncreServer:
         try:
             self._ws_handler.broadcast_automation_update(job)
         except Exception:
-            logger.exception("[automation] broadcast_automation_update failed")
+            logger.exception("broadcast_automation_update failed")
 
     async def start(self) -> None:
         """Bind the port and start every subsystem.
@@ -609,7 +615,7 @@ class EncreServer:
            instead of blocking it from serving.
         """
 
-        logger.info(f"Starting encre server on {self.host}:{self.port}")
+        logger.info('Starting encre server on %s:%s', self.host, self.port)
 
         async def process_request(path, request_headers):
             """Decide, per inbound request, whether to accept or answer it inline.
@@ -817,7 +823,7 @@ class EncreServer:
         except Exception as e:
             logger.warning("Failed to start automation scheduler: %s", e)
 
-        # Commitment wakeups: the Firmiana governor's single commitment scan
+        # Commitment wakeups: the autonomy governor's single commitment scan
         # (harness side) announces each stage transition as a
         # ``commitment_due`` surface event; this watcher only converts one
         # announcement into a scheduler wake.  No scan loop of its own.
@@ -846,10 +852,10 @@ class EncreServer:
                 try:
                     self._commitment_watcher.on_commitment_due(payload)
                 except Exception:
-                    logger.warning("[firmiana] commitment wake dispatch failed", exc_info=True)
+                    logger.warning("commitment wake dispatch failed", exc_info=True)
 
             get_shared_evolution_engine().add_event_listener(_on_commitment_due)
-            logger.info("Commitment watcher wired to the Firmiana governor scan")
+            logger.info("Commitment watcher wired to the autonomy governor scan")
         except Exception as e:
             logger.warning("Failed to wire commitment watcher: %s", e)
 
@@ -871,7 +877,7 @@ class EncreServer:
 
         # Self-evolution live mirror: forwards the shared engine's mirrored
         # bus events (autonomy self-runs, funnel verdicts, fresh memory
-        # candidates) plus non-bus engine notifications (the dream's
+        # candidates) plus non-bus engine notifications (the consolidation's
         # completion, announced from its timer thread) to every renderer as
         # ``evolution_event`` frames, so the evolution graph and its node
         # drawer refresh in real time.
@@ -904,7 +910,7 @@ class EncreServer:
                     server_loop.create_task(_push())
                 else:
                     # A notification arriving from another thread (e.g. the
-                    # dream's timer thread): hand it to the server loop.
+                    # consolidation's timer thread): hand it to the server loop.
                     asyncio.run_coroutine_threadsafe(_push(), server_loop)
 
             get_shared_evolution_engine().add_event_listener(_on_evolution_event)
@@ -934,56 +940,52 @@ class EncreServer:
         except Exception as e:
             logger.warning("Failed to register Firmiana event mirror: %s", e)
 
-        # Firmiana task creation: the governor calls back into the embedded
-        # automation scheduler so "create a task" becomes a real scheduled job
-        # instead of a chat-only promise.
+        # Firmiana task creation: the product action calls back into the
+        # embedded automation scheduler so "create a task" becomes a real
+        # scheduled job instead of a chat-only promise.
         try:
-            from encre import get_shared_evolution_engine as _get_task_engine
+            from encre_agent.firmiana.actions import set_task_creator as _set_task_creator
 
-            _task_engine = _get_task_engine()
-            _task_governor = getattr(_task_engine, "governor", None)
-            if _task_governor is not None and hasattr(_task_governor, "set_task_creator"):
+            def _firmiana_task_creator(
+                *,
+                title: str,
+                prompt: str,
+                cron: str = "",
+                fire_at: float | None = None,
+                metadata: dict[str, Any] | None = None,
+            ) -> dict[str, Any]:
+                handler = self._ws_handler
+                try:
+                    job_id = handler.create_automation_job(
+                        name=str(title),
+                        prompt=str(prompt),
+                        cron=str(cron or ""),
+                        fire_at=fire_at,
+                        metadata={"origin": "firmiana", **dict(metadata or {})},
+                    )
+                except Exception as exc:
+                    return {"ok": False, "error": str(exc)}
+                try:
+                    handler.broadcast_automation_update(None)
+                except Exception:
+                    logger.debug("automation update broadcast failed", exc_info=True)
+                return {
+                    "ok": True,
+                    "job_id": job_id,
+                    "title": str(title),
+                    "cron": str(cron or ""),
+                    "fire_at": fire_at,
+                }
 
-                def _firmiana_task_creator(
-                    *,
-                    title: str,
-                    prompt: str,
-                    cron: str = "",
-                    fire_at: float | None = None,
-                    metadata: dict[str, Any] | None = None,
-                ) -> dict[str, Any]:
-                    handler = self._ws_handler
-                    try:
-                        job_id = handler.create_automation_job(
-                            name=str(title),
-                            prompt=str(prompt),
-                            cron=str(cron or ""),
-                            fire_at=fire_at,
-                            metadata={"origin": "firmiana", **dict(metadata or {})},
-                        )
-                    except Exception as exc:
-                        return {"ok": False, "error": str(exc)}
-                    try:
-                        handler.broadcast_automation_update(None)
-                    except Exception:
-                        logger.debug("[firmiana] automation update broadcast failed", exc_info=True)
-                    return {
-                        "ok": True,
-                        "job_id": job_id,
-                        "title": str(title),
-                        "cron": str(cron or ""),
-                        "fire_at": fire_at,
-                    }
-
-                _task_governor.set_task_creator(_firmiana_task_creator)
-                logger.info("Firmiana task creator wired to automation scheduler")
+            _set_task_creator(_firmiana_task_creator)
+            logger.info("Firmiana task creator wired to automation scheduler")
         except Exception as e:
             logger.warning("Failed to wire Firmiana task creator: %s", e)
 
         ws_scheme = "wss" if self.tls else "ws"
         http_scheme = "https" if self.tls else "http"
-        logger.info(f"Server ready: {ws_scheme}://{self.host}:{actual_port}/ws")
-        logger.info(f"Admin API: {http_scheme}://{self.host}:{actual_port}/health")
+        logger.info('Server ready: %s://%s:%s/ws', ws_scheme, self.host, actual_port)
+        logger.info('Admin API: %s://%s:%s/health', http_scheme, self.host, actual_port)
         # Also emit to stdout for the parent processes that parse it.
         print(f"Server ready: {ws_scheme}://{self.host}:{actual_port}/ws", flush=True)
         if not self.tls:
@@ -1008,9 +1010,9 @@ class EncreServer:
             info = await asyncio.to_thread(
                 self._manager.load_or_create_session, FIRMIANA_SESSION_ID
             )
-            logger.info("[firmiana] resident session ready: %s", info.session_id)
+            logger.info("resident session ready: %s", info.session_id)
         except Exception:
-            logger.warning("[firmiana] resident session load failed", exc_info=True)
+            logger.warning("resident session load failed", exc_info=True)
 
     async def _start_adapters(self) -> None:
         """Apply the saved config and start adapter connections in the background.
@@ -1112,7 +1114,7 @@ class EncreServer:
                     agent.config.max_tokens = job_config.get("max_tokens", agent.config.max_tokens)
                 else:
                     logger.warning(
-                        "[automation] job model_id=%s disabled/unavailable; running job with the active model instead",
+                        "job model_id=%s disabled/unavailable; running job with the active model instead",
                         job_config.get("model_id"),
                     )
                 agent.rebuild_backend()
@@ -1169,7 +1171,7 @@ class EncreServer:
             await asyncio.sleep(300)
             removed = await self._manager.cleanup_idle()
             if removed:
-                logger.debug(f"Cleaned up {removed} idle sessions")
+                logger.debug('Cleaned up %s idle sessions', removed)
             zombies = self._manager.sweep_zombie_sessions()
             if zombies:
                 logger.warning(
@@ -1263,9 +1265,9 @@ class EncreServer:
             # short pause after the boot push lets those frames settle before
             # the heavy import starts.
             await asyncio.sleep(1.5)
-            logger.info("[perf] plugin warmup import start")
+            logger.info("plugin warmup import start")
             registry = await asyncio.to_thread(shared_plugin_registry)
-            logger.info("[perf] plugin warmup discovery complete")
+            logger.info("plugin warmup discovery complete")
             # Publish the discovered lifecycle snapshot immediately, before the
             # activation sweep.  Activation imports/runs every package and can
             # take minutes; without this frame clients connected during warmup
@@ -1285,9 +1287,9 @@ class EncreServer:
                     registry.activate_all,
                     _warm_host.build_host_dict() if _warm_host is not None else None,
                 )
-                logger.info("[perf] plugin warmup activation complete")
+                logger.info("plugin warmup activation complete")
             except Exception:
-                logger.warning("[perf] plugin warmup activation failed", exc_info=True)
+                logger.warning("plugin warmup activation failed", exc_info=True)
             # Mirror harness-side lifecycle changes (the agent's `manage`
             # tool) to every client.  WS handlers already broadcast after the
             # operations they initiate; registry listeners cover the paths
@@ -1308,12 +1310,7 @@ class EncreServer:
             # install/update takes place.
             await asyncio.to_thread(shared_skill_registry)
             if registry.host is self._plugin_host:
-                logger.info(
-                    f"Plugin registry warmed up ({len(registry._plugins)} plugins, "
-                    f"{len(self._plugin_host.ws_handlers)} ws_handlers, "
-                    f"{len(self._plugin_host.http_routes)} http_routes, "
-                    f"{list(self._plugin_host.lifecycle_hooks.keys())} lifecycle)"
-                )
+                logger.info('Plugin registry warmed up (%s plugins, %s ws_handlers, %s http_routes, %s lifecycle)', len(registry._plugins), len(self._plugin_host.ws_handlers), len(self._plugin_host.http_routes), list(self._plugin_host.lifecycle_hooks.keys()))
             # Dynamic authorisation: notify every connected client of
             # third-party plugins awaiting approval so the renderer shows the
             # confirmation dialog (their code is not imported until approved
@@ -1434,7 +1431,7 @@ class EncreServer:
             await self._ws_handler.broadcast_plugin_ui_sync()
             logger.info("Notified clients about reloaded plugins: %s", ", ".join(names))
         except Exception as e:
-            logger.warning(f"Plugin hot-reload notification failed: {e}")
+            logger.warning("Plugin hot-reload notification failed: %s", e)
 
     async def serve_forever(self) -> None:
         """Run :func:`start` and block until the event loop is cancelled.
@@ -1530,7 +1527,7 @@ def run_server(
 
     Owns configuration resolution and the ``asyncio.run`` boundary.  Called
     directly by the desktop main process and by
-    :func:`encre.server.service.run_service`; both get an identical server
+    :func:`encre_agent.server.service.run_service`; both get an identical server
     no matter who launched it.
 
     Args:
@@ -1617,12 +1614,15 @@ if __name__ == "__main__":
             log_level=args.log_level,
         )
     else:
-        logging.basicConfig(
-            level=getattr(logging, args.log_level),
-            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        from encre_agent.paths import get_log_file
+
+        setup_logging(
+            level=args.log_level,
+            log_file=str(get_log_file()),
+            rotation="10 MB",
+            retention="7 days",
+            intercept_stdlib=True,
         )
-        # Silence watchfiles' per-second idle "rust notify timeout" DEBUG noise.
-        logging.getLogger("watchfiles").setLevel(logging.INFO)
 
         config = None
         if args.config:

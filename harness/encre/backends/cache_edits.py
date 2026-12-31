@@ -20,8 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
 
-"""Cached microcompact -- delete old tool results via ``cache_edits``.
+__doc__ = """Cached microcompact -- delete old tool results via ``cache_edits``.
 
 This mirrors Claude Code's ``cachedMicrocompact`` path (see
 ``services/compact/microCompact.ts`` and the cache-edits handling in
@@ -204,13 +205,6 @@ def consume_pending(state: CacheEditsState) -> CacheEditsBlock | None:
 def get_pinned(state: CacheEditsState) -> list[PinnedEdits]:
     """Return the list of pinned edits blocks."""
     return state.pinned
-
-
-def pin_edits(
-    state: CacheEditsState, user_message_index: int, block: CacheEditsBlock
-) -> None:
-    """Record a cache_edits block to re-insert at a fixed message position."""
-    state.pinned.append(PinnedEdits(user_message_index=user_message_index, block=block))
 
 
 def deduplicate(block: CacheEditsBlock, seen: set[str]) -> CacheEditsBlock:

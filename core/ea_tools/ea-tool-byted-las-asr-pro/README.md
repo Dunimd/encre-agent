@@ -10,7 +10,7 @@ An enhanced ASR skill wrapping the Volcano Engine `las-cli` for production-grade
 - **Punctuation restoration** and **language identification**.
 - **Emotion recognition** and **speaker diarization**.
 
-It enforces a strict workflow: Step 0 checks prerequisites (install `@volcengine/las-cli@0.3.8`, verify the version, and confirm auth), Step 1 initializes/prepares the input (upload the `.wav` to a TOS URL), Step 2 estimates the price and **must get user confirmation**, Step 3 executes and presents results directly (never simplified), Step 4 troubleshoots.
+It enforces a strict workflow: the runtime CLI readiness gate ensures `las-cli` is installed before use, Step 1 initializes/prepares the input (upload the `.wav` to a TOS URL), Step 2 estimates the price and **must get user confirmation**, Step 3 executes and presents results directly (never simplified), Step 4 troubleshoots.
 
 ## How to use
 
@@ -22,4 +22,4 @@ Requires `las-cli` installed and authenticated (`npm i -g @volcengine/las-cli@0.
 
 ## Requirements
 
-Bundled with Encre Agent; requires Node.js/npm and the `las-cli` package. Activation declares `requires_bins = ["las-cli"]` and installs `@volcengine/las-cli@0.3.8` automatically via `npm install -g` when `las-cli` is missing.
+Bundled with Encre Agent; requires Node.js/npm and the `las-cli` package. Activation and the runtime CLI readiness gate declare `requires_bins = ["las-cli"]` and install `@volcengine/las-cli@0.3.8` automatically via `npm install -g` when `las-cli` is missing.

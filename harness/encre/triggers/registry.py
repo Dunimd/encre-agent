@@ -17,7 +17,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Unified bus-subscription registry (SPEC I.2).
+from __future__ import annotations
+
+__doc__ = """Unified bus-subscription registry (SPEC I.2).
 
 All production subscriptions to an ``EventSourcedBus`` go through this
 registry so duplicate handlers and invisible fan-out cannot creep in.
@@ -45,7 +47,6 @@ Guarantees:
   bridges, counted in :meth:`wildcard_count` and listed in :meth:`describe`.
 """
 
-from __future__ import annotations
 
 import inspect
 import threading
@@ -170,7 +171,7 @@ class SubscriptionRegistry:
                         try:
                             bus.unsubscribe(kind, dispatch)
                         except Exception as exc:
-                            logger.debug("[triggers] detach_bus unsubscribe failed for {}: {}", kind, exc)
+                            logger.debug("detach_bus unsubscribe failed for {}: {}", kind, exc)
                     elif b is not None:
                         keep.append((ref, kind, dispatch))
                 self._wires[key] = keep
@@ -214,7 +215,7 @@ class SubscriptionRegistry:
             for b in targets:
                 self._wire(subscription, resolver, b, append_only=False)
             logger.debug(
-                "[triggers] registered {} kinds={} action={}",
+                "registered {} kinds={} action={}",
                 subscription.key(),
                 subscription.kinds,
                 subscription.action.value,
@@ -267,8 +268,8 @@ class SubscriptionRegistry:
             try:
                 b.unsubscribe(kind, dispatch)
             except Exception as exc:
-                logger.debug("[triggers] unsubscribe failed for {}: {}", kind, exc)
-        logger.debug("[triggers] unregistered {}", key)
+                logger.debug("unsubscribe failed for {}: {}", kind, exc)
+        logger.debug("unregistered {}", key)
         return True
 
     def _wire(self, sub: Subscription, resolver: _HandlerResolver, bus: Any, *, append_only: bool = False) -> None:
@@ -292,7 +293,7 @@ class SubscriptionRegistry:
             bus.subscribe(kind, _dispatch)
             wires.append((ref, kind, _dispatch))
             if kind == "*" and not append_only:
-                logger.warning("[triggers] wildcard subscription by '{}' — audit via describe()", sub.owner)
+                logger.warning("wildcard subscription by '{}' — audit via describe()", sub.owner)
 
     def describe(self) -> list[dict[str, Any]]:
         with self._lock:

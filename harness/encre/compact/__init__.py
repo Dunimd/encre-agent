@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Context compaction package for Encre.
+__doc__ = """Context compaction package for Encre.
 
 One mechanism: the model-driven :class:`CompactEngine` produces the
 structured summary, and :class:`CompactionPipeline` runs the per-turn
@@ -35,13 +35,15 @@ from encre.compact.engine import (
     compact_trigger_tokens,
     is_over_compact_threshold,
 )
-from encre.compact.pipeline import CompactionPipeline, PipelineReport, StageResult
+from encre.compact.pipeline import CompactionPipeline, PipelineReport, StageResult, UsageAnchor, offload_old_images
 
 __all__ = [
     "CompactEngine",
     "CompactionPipeline",
     "PipelineReport",
     "StageResult",
+    "UsageAnchor",
     "compact_trigger_tokens",
     "is_over_compact_threshold",
+    "offload_old_images",
 ]

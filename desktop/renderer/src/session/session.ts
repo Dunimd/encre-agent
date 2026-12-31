@@ -30,7 +30,7 @@
  * overlays for sessions shown inside the workspace tree.
  */
 
-import { getState, subscribe, setSessionId, clearMessages, setSessionState, setSubAgentView, clearSubAgentBreadcrumb, setTempChat, markTempChatSession, removeSessionById, setActiveWorkspace } from "../core/state.js";
+import { getState, subscribe, setSessionId, clearMessages, setSessionState, setSubAgentView, clearSubAgentBreadcrumb, removeSessionById, markSessionDeleted, setActiveWorkspace } from "../core/state.js";
 import { scheduleRender, runRenderPhase } from "../core/render_scheduler.js";
 import { guardHtml } from "../core/ui_boundary.js";
 import { send } from "../core/ws.js";
@@ -250,9 +250,23 @@ export class Session {
     this.exitBatchMode();
   }
 
-  private batchDelete(): void {
+  private async batchDelete(): Promise<void> {
     const ids = Array.from(this.selectedIds);
     if (ids.length === 0) return;
+    const ok = await Dialog.confirm(
+      t("session.confirmDeleteTitle"),
+      t("session.confirmBatchDelete", { count: ids.length }),
+      { scope: "session" },
+    );
+    if (!ok) return;
+    const currentSid = getState().sessionId;
+    for (const sid of ids) markSessionDeleted(sid);
+    if (currentSid && ids.includes(currentSid)) {
+      (window as any).__appLeaveRemovedSession?.(currentSid);
+      clearMessages();
+      setSessionId("");
+      setSessionState("idle", "");
+    }
     for (const sid of ids) {
       send({ type: "delete_session", session_id: sid });
     }
@@ -278,11 +292,8 @@ export class Session {
 
     // The backend scopes sessions_list to the current context (channel and,
     // in workspace mode, the active workspace), so the sidebar renders exactly
-    // what it receives.  Only defence left here: temp-chat sessions are
-    // ephemeral and must never appear in the list.
-    const filteredSessions = sessions.filter(
-      s => s.session_id !== FIRMIANA_SESSION_ID && !(s.metadata as Record<string, unknown>)?.temp_chat,
-    );
+    // what it receives.  Firmiana stays hidden from the task list.
+    const filteredSessions = sessions.filter(s => s.session_id !== FIRMIANA_SESSION_ID);
 
     const loading = isDataLoading("sessions", sessions.length > 0);
     const emptyHtml = loading
@@ -552,14 +563,6 @@ export class Session {
         (window as any).__isAutomationView = false;
         (window as any).__activeAutomationJobId = "";
         const requestId = crypto.randomUUID();
-        // Clean up temp chat before switching to another session
-        if (getState().tempChat && getState().sessionId) {
-          const oldSid = getState().sessionId;
-          setTempChat(false);
-          markTempChatSession(oldSid);
-          removeSessionById(oldSid);
-          send({ type: "delete_session", session_id: oldSid });
-        }
         // In Workspace mode the flat list mixes every workspace's sessions, so
         // the clicked session may live in a different workspace than the
         // active one. Sync the local active-workspace pointer (state only,
@@ -572,6 +575,10 @@ export class Session {
         setSessionId(sid);
         setRequestedSessionId(sid, requestId);
         send({ type: "resume", session_id: sid, request_id: requestId });
+      } else {
+        // Same session: still hand the content slot back to the chat if the
+        // automation page / plugin market was covering it.
+        (window as any).__appRevealChatView?.();
       }
     });
 
@@ -699,7 +706,7 @@ export class Session {
     const s = sessions.find((x) => x.session_id === sid);
     const name = sessionDisplayName(sid, s?.name || s?.preview || sid.slice(0, 8));
     if (await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name }), { scope: "session" })) {
-      removeSessionById(sid);
+      markSessionDeleted(sid);
       if (getState().sessionId === sid) {
         // Same leave-session teardown as a backend-driven deletion, so the
         // layout does not keep the inner sidebar open / app sidebar folded.
@@ -847,7 +854,7 @@ export function showSessionContextMenu(
       if (await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name }), { scope: "session" })) {
         // Optimistically remove the session from the local state immediately,
         // so the UI updates even if the server response is delayed or fails.
-        removeSessionById(currentSid);
+        markSessionDeleted(currentSid);
         // If the deleted session is the one currently being viewed, clear the
         // chat area to show the "new task" welcome screen immediately.
         if (getState().sessionId === currentSid) {

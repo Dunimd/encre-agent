@@ -8,6 +8,7 @@
 | [_loop_context.md](_loop_context.md) | Shared active/parent loop binding context (lower layer than ``tools``). |
 | [fs.md](fs.md) | Filesystem seam: the only way the agent writes to disk. |
 | [fs_dir.md](fs_dir.md) | Directory, copy/move and temp-file primitives of the filesystem seam. |
+| [fs_guard.md](fs_guard.md) | Writable-root guard helpers, protected subtrees and shared WinAPI CreateFile classifier. |
 | [host.md](host.md) | Host seam: the only place the project asks the machine who it is. |
 | [mail.md](mail.md) | Mail capability seam (SMTP send / IMAP fetch) for plugins and tools. |
 | [os_probe.md](os_probe.md) | Read-only Windows desktop metadata probes; single owner for ctypes calls. |

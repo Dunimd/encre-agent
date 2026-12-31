@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.events` |
-| Size | 350 lines |
+| Size | 358 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [stream.py](../../../harness/encre/events/stream.py) |

@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA stuck skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA stuck skill plugin.
 
 Registers the bundled stuck skill. This is a system-default skill: it
 ships with the product and is always available, so users can unblock
 stuck workflows without an extra install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

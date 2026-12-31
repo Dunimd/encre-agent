@@ -172,7 +172,7 @@ a.btn-icon {
 }
 
 #input-model-dropdown .mention-dropdown-item.active {
-  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  background: var(--accent-light);
   color: var(--text-primary);
 }
 
@@ -438,7 +438,7 @@ a.btn-icon {
    them (the context menu's .context-menu-item-danger). */
 .encre-menu-item-danger { color: var(--error); }
 .encre-menu-item-danger .encre-menu-item-title .lucide { color: inherit; }
-.encre-menu-item-danger:hover { background: color-mix(in srgb, var(--error) 16%, transparent); color: var(--error); }
+.encre-menu-item-danger:hover { background: color-mix(in srgb, var(--error) 12%, transparent); color: var(--error); }
 
 .encre-menu-item-info {
   display: flex;
@@ -686,13 +686,13 @@ a.btn-icon {
   color: var(--text-primary);
 }
 
-/* The light-theme generic hover below has higher specificity, so without this
-   twin selector the close button falls back to the flat grey hover instead of
-   the conventional red. */
+/* Windows/Linux close hover uses a fixed Windows red (#e81123) on purpose:
+   `--error` varies per skin and light/dark (ink turns black/white, dark skins
+   turn pastel pink), which made the close button change colour with the theme. */
 .window-btn-close:hover,
 [data-theme="light"] .window-btn-close:hover {
-  background: var(--error);
-  color: var(--control-on-accent);
+  background: #e81123;
+  color: #ffffff;
 }
 
 .window-btn svg {
@@ -709,14 +709,11 @@ a.btn-icon {
 .window-btn.maximized .icon-restore { display: block; }
 
 /* ── macOS window controls ────────────────────────────────────────── */
-/* macOS puts its three traffic-light buttons at the TOP-LEFT, and they are
-   round and icon-less until hovered. The `platform-mac` class is added by the
-   early inline script in index.html (before the app bundle), so there is no
-   flash of the Windows-style right-aligned buttons.
-   The per-button colours below are ID-scoped on purpose: an ID beats both the
-   generic `.window-btn:hover` grey and the `.window-btn-close:hover` red, so
-   hovering never repaints the traffic-light colour -- it only reveals the
-   glyph (see the svg opacity rules). */
+/* Native traffic lights are hidden by main.ts (`setWindowButtonVisibility(false)`)
+   so they never overlap these drawn dots or recolour with the OS appearance.
+   The three fills below are fixed macOS pigments in every skin, light/dark mode
+   and hover/focus state. Hovering the group reveals all three glyphs together,
+   matching native macOS traffic-light behaviour. */
 .platform-mac #header-bar { justify-content: flex-start; }
 .platform-mac .header-right { order: -1; margin-inline-end: 8px; }
 .platform-mac #child-header-tabs { margin-inline-start: auto; }
@@ -733,15 +730,20 @@ a.btn-icon {
   height: 12px;
   padding: 0;
   border-radius: 50%;
-  color: rgba(0, 0, 0, 0.5);
+  color: rgba(0, 0, 0, 0.6);
 }
 
-/* Glyph hidden until hover -- the traffic lights are bare dots at rest. */
-.platform-mac .window-btn svg { opacity: 0; }
-.platform-mac .window-btn:hover svg { opacity: 1; }
-.platform-mac .window-btn:hover { color: rgba(0, 0, 0, 0.75); }
+.platform-mac .window-btn svg { opacity: 0; width: 8px; height: 8px; }
+.platform-mac .header-window-controls:hover .window-btn svg,
+.platform-mac .window-btn:focus-visible svg { opacity: 1; }
 
-.platform-mac #btn-minimize { background: #febc2e; }
-.platform-mac #btn-maximize { background: #28c840; }
-.platform-mac #btn-close { background: #ff5f57; }
+.platform-mac .window-btn#btn-minimize,
+.platform-mac .window-btn#btn-minimize:hover,
+.platform-mac .window-btn#btn-minimize:active { background: #febc2e; background-image: none; }
+.platform-mac .window-btn#btn-maximize,
+.platform-mac .window-btn#btn-maximize:hover,
+.platform-mac .window-btn#btn-maximize:active { background: #28c840; background-image: none; }
+.platform-mac .window-btn#btn-close,
+.platform-mac .window-btn#btn-close:hover,
+.platform-mac .window-btn#btn-close:active { background: #ff5f57; background-image: none; }
 

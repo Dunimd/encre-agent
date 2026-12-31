@@ -38,6 +38,7 @@ class FakeDelegation:
     def __init__(self, gate: asyncio.Event) -> None:
         self.gate = gate
         self.cancelled: list[str] = []
+        self._handles: dict[str, DelegationHandle] = {}
 
     def spawn(self, request):
         handle = DelegationHandle(
@@ -46,6 +47,7 @@ class FakeDelegation:
             session_id=request.session_id,
             request=request,
         )
+        self._handles[handle.id] = handle
 
         async def run():
             await self.gate.wait()
@@ -62,6 +64,11 @@ class FakeDelegation:
         self.cancelled.append(handle.id)
         if handle.task is not None:
             handle.task.cancel()
+
+    def cancel_by_id(self, handle_id):
+        handle = self._handles.get(handle_id)
+        if handle is not None:
+            self.cancel(handle)
 
 
 class FakeLoop:
@@ -136,19 +143,19 @@ def test_spawn_forwards_role_pins_and_origin_metadata() -> None:
         manager = BackgroundSubAgentManager(loop)
         manager.spawn(
             "pinned work",
-            agent_name="Explore",
+            agent_name="researcher",
             session_id="sub-pin",
             permission_mode="bypass",
             model_index=3,
             isolated=True,
-            origin_metadata={"surface": "agent", "role": "Explore-abc12345", "agent_name": "Explore"},
+            origin_metadata={"surface": "agent", "role": "researcher-abc12345", "agent_name": "researcher"},
         )
         request = captured[-1]
         assert request.permission_mode == "bypass"
         assert request.model_index == 3
         assert request.isolated is True
         assert request.origin_metadata["background"] is True
-        assert request.origin_metadata["role"] == "Explore-abc12345"
+        assert request.origin_metadata["role"] == "researcher-abc12345"
         assert request.origin_metadata["surface"] == "agent"
         gate.set()
         await asyncio.gather(*list(manager._watchers))
@@ -197,5 +204,84 @@ def test_spawn_returns_immediately_while_child_still_running():
         gate.set()
         await asyncio.gather(*list(manager._watchers))
         assert record.status == "completed"
+
+    asyncio.run(scenario())
+
+
+def test_failed_async_wake_requeues_notice() -> None:
+    """A failing async wake handler must not lose the completion notice."""
+
+    async def scenario():
+        gate = asyncio.Event()
+        gate.set()
+        loop = FakeLoop(gate)
+        manager = BackgroundSubAgentManager(loop)
+        calls: list[str] = []
+
+        async def failing_wake(notice: str) -> None:
+            calls.append(notice)
+            raise RuntimeError("wake failed")
+
+        manager.set_completion_handler(failing_wake)
+        manager.spawn("work", session_id="sub-wake")
+        await asyncio.gather(*list(manager._watchers))
+        if manager._wake_tasks:
+            await asyncio.gather(*list(manager._wake_tasks), return_exceptions=True)
+        assert len(calls) == 1
+        notices = manager.drain_notices()
+        assert len(notices) == 1 and notices[0] == calls[0]
+
+    asyncio.run(scenario())
+
+
+def test_spawn_reserved_background_metadata_wins() -> None:
+    """Caller origin metadata must not overwrite reserved background markers."""
+
+    async def scenario():
+        gate = asyncio.Event()
+        loop = FakeLoop(gate)
+        manager = BackgroundSubAgentManager(loop)
+        record = manager.spawn(
+            "work",
+            agent_name="coder",
+            origin_metadata={"background": False, "agent_name": "spoof", "custom": "x"},
+        )
+        assert record.origin_metadata["background"] is True
+        assert record.origin_metadata["agent_name"] == "coder"
+        assert record.origin_metadata["custom"] == "x"
+        gate.set()
+        await asyncio.gather(*list(manager._watchers))
+
+    asyncio.run(scenario())
+
+
+def test_cancel_all_takes_down_running_handles() -> None:
+    """Leader teardown: EncreLoop.cancel calls cancel_all, so terminating a
+    Team Leader must cancel its detached members instead of orphaning them."""
+
+    async def scenario():
+        gate = asyncio.Event()
+        loop = FakeLoop(gate)
+        manager = BackgroundSubAgentManager(loop)
+        record_a = manager.spawn("work a", session_id="sub-a")
+        record_b = manager.spawn("work b", session_id="sub-b")
+        manager._pending_notices.append("stale completion before cancel")
+        manager.cancel_all()
+        assert record_a.status == "cancelled"
+        assert record_b.status == "cancelled"
+        assert sorted(loop.delegation.cancelled) == sorted(
+            [record_a.handle_id, record_b.handle_id]
+        )
+        # Idempotent: a second pass over terminal records is a no-op.
+        manager.cancel_all()
+        assert len(loop.delegation.cancelled) == 2
+        gate.set()
+        if manager._watchers:
+            # Watchers re-raise the cancellation (production runs them as
+            # fire-and-forget tasks, where that is inert).
+            await asyncio.gather(*list(manager._watchers), return_exceptions=True)
+        # Cancelled children must not enqueue completion notices or wake the parent.
+        assert manager.drain_notices() == []
+        assert record_a.notice == "" and record_b.notice == ""
 
     asyncio.run(scenario())

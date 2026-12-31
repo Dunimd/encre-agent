@@ -31,7 +31,6 @@ import base64
 
 import hashlib
 
-import logging
 
 import mimetypes
 
@@ -73,6 +72,7 @@ from .crypto import (
     _aes_padded_size,
 )
 
+from encre.pluginapi.system import get_logger
 from .api import (
     _cdn_upload_url,
     _api_post,
@@ -82,7 +82,7 @@ from .api import (
 )
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _WeixinMediaMixin:
@@ -198,7 +198,7 @@ class _WeixinMediaMixin:
             message_id = await self._send_file(chat_id, file_path, caption or "")
             return SendResult(success=True, message_id=message_id)
         except Exception as exc:
-            logger.error("[%s] send_document failed to=%s: %s", self.name, _safe_id(chat_id), exc)
+            logger.error('%s send_document failed to=%s: %s', self.name, _safe_id(chat_id), exc)
             return SendResult(success=False, error=str(exc))
 
     async def send_video(
@@ -227,7 +227,7 @@ class _WeixinMediaMixin:
             message_id = await self._send_file(chat_id, video_path, caption or "")
             return SendResult(success=True, message_id=message_id)
         except Exception as exc:
-            logger.error("[%s] send_video failed to=%s: %s", self.name, _safe_id(chat_id), exc)
+            logger.error('%s send_video failed to=%s: %s', self.name, _safe_id(chat_id), exc)
             return SendResult(success=False, error=str(exc))
 
     async def send_voice(
@@ -267,7 +267,7 @@ class _WeixinMediaMixin:
             )
             return SendResult(success=True, message_id=message_id)
         except Exception as exc:
-            logger.error("[%s] send_voice failed to=%s: %s", self.name, _safe_id(chat_id), exc)
+            logger.error('%s send_voice failed to=%s: %s', self.name, _safe_id(chat_id), exc)
             return SendResult(success=False, error=str(exc))
 
     async def _download_remote_media(self, url: str) -> str:

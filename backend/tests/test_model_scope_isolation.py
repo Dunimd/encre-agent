@@ -40,7 +40,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from encre.config import EncreConfig, ModelConfig
-from encre_agent.model_selection import model_identity, resolve_model_index
+from encre_agent.model_selection import (
+    apply_target_models,
+    model_identity,
+    parse_target_model_ids,
+    resolve_model_index,
+    target_models_from_config_dict,
+)
 from encre_agent.protocol.handlers.workspace_store import _apply_workspace_config
 
 
@@ -97,6 +103,36 @@ def test_identity_disambiguates_same_model_id_by_endpoint():
     identity = model_identity(cfg.models[1])
 
     assert resolve_model_index(cfg, identity) == 1
+
+
+def test_enabled_empty_pool_is_distinct_from_unrestricted(tmp_path):
+    """An enabled pool with no models is an explicit empty pool, not an off pool."""
+    assert parse_target_model_ids("[]") == []
+    assert target_models_from_config_dict({"models_enabled": True, "models": "[]"}) == []
+    assert target_models_from_config_dict({"models_enabled": "true", "models": []}) == []
+    assert target_models_from_config_dict({"models_enabled": False, "models": '["m1"]'}) is None
+    assert target_models_from_config_dict({"models": '["m1"]'}) == ["m1"]
+    assert target_models_from_config_dict({"models": "[]"}) is None
+
+    cfg = _config(_model("m1"), _model("m2"))
+    apply_target_models(cfg, [])
+    assert cfg.target_model_ids == []
+    folder = _workspace(tmp_path, {"models_enabled": True, "models": []})
+    _apply_workspace_config(cfg, folder)
+    assert cfg.workspace_pool_state == "empty"
+    assert cfg.target_model_ids == []
+
+    from encre_agent.gateway.run import GatewayRunner
+
+    runner = GatewayRunner.__new__(GatewayRunner)
+    runner._stored_configs = {
+        "empty": {"models_enabled": True, "models": "[]"},
+        "off": {"models_enabled": False, "models": '["m1"]'},
+        "legacy": {"models": '["m1"]'},
+    }
+    assert runner._resolve_adapter_target_models("empty") == []
+    assert runner._resolve_adapter_target_models("off") is None
+    assert runner._resolve_adapter_target_models("legacy") == ["m1"]
 
 
 def test_workspace_model_wins_over_pool_pin(tmp_path):
@@ -159,6 +195,9 @@ def test_general_session_reloads_on_its_own_model(tmp_path, monkeypatch):
         info.agent.config.apply_active_model()
         info.agent.session.metadata["active_model"] = model_identity(
             info.agent.config.models[2])
+        # A persisted session must contain real user history; zero-message
+        # placeholders are intentionally never written to disk.
+        info.agent.session.add_message("user", "hello")
         manager._save_session(info)
         sid = info.session_id
 
@@ -370,26 +409,16 @@ def test_set_active_model_is_per_workspace(tmp_path):
     assert default.active_model_index == 0
 
 
-def test_model_switch_notice_waits_for_first_real_turn(tmp_path):
-    """An empty conversation records no switch line; the first turn unlocks it.
-
-    The model-switch notice is only emitted once the session has a real user
-    message, so a switch on an empty chat is not surfaced to the UI.
-    """
+def test_model_switch_records_no_ui_notice(tmp_path):
+    """Manual model switches are not recorded or announced as transcript notices."""
     m1, m2 = _model("m1"), _model("m2")
     cfg = _config(m1, m2)
     manager, (info,) = _manager_with(cfg, sessions_dir=str(tmp_path / "sessions"))
     host = _CommandHost(manager, info, "", _config(m1, m2))
 
+    info.agent.session.add_message("user", "hello")
     host.set_model(1)
+    host.set_model(0)
 
     assert info.agent.session.get_ui_notices() == []
     assert not any(kind == "model_switch" for kind, _ in host.sent)
-
-    info.agent.session.add_message("user", "hello")
-    host.set_model(0)
-
-    notices = info.agent.session.get_ui_notices()
-    assert len(notices) == 1
-    assert notices[0]["to_model"] == "m1"
-    assert any(kind == "model_switch" for kind, _ in host.sent)

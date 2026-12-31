@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Channel base abstraction: the contract every transport surface implements.
+__doc__ = """Channel base abstraction: the contract every transport surface implements.
 
 The agent runtime is transport-neutral. It does not know whether a request
 arrives over a WebSocket from the Electron renderer, over HTTP from the
@@ -34,7 +34,7 @@ created by this module: any client endpoint that can implement
 :class:`Channel` is an interface object only. It carries no state, performs
 no I/O, and holds no buffering policy. All of that belongs to a subclass,
 because the framing and lifecycle rules differ completely between the
-websocket transport, the HTTP server in :mod:`encre.transport.http.channel`,
+websocket transport, the HTTP server in :mod:`encre_agent.transport.http.channel`,
 and the JSONL headless transport in :mod:`encre.headless`.
 
 The router is threaded into :meth:`Channel.start` rather than stored by the
@@ -43,7 +43,7 @@ share one router across many channels and many client sessions; see
 :class:`encre_agent.server.app.EncreServer` for that composition.
 
 The concrete multi-session router lives in
-:mod:`encre.protocol.session_router`; it is imported here only under
+:mod:`encre_agent.protocol.session_router`; it is imported here only under
 ``TYPE_CHECKING`` so that a runtime import of this module does not pull in
 the protocol and session stack.
 """
@@ -115,7 +115,7 @@ class Channel(ABC):
         Args:
             router: The shared event router. The channel dispatches inbound
                 messages through
-                :meth:`encre.protocol.session_router.EventRouter.submit_stream`
+                :meth:`encre_agent.protocol.session_router.EventRouter.submit_stream`
                 and reads session state through ``router.session_manager``.
                 This reference is owned by the server, not by the channel, so
                 the channel must not close or mutate it.

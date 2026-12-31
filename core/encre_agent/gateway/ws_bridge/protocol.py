@@ -23,17 +23,17 @@
 
 from __future__ import annotations
 
-"""Wire vocabulary of the remote-adapter WebSocket bridge.
+__doc__ = """Wire vocabulary of the remote-adapter WebSocket bridge.
 
 This module is the bridge's own message protocol: it defines
 :class:`GatewayOp` (the opcodes) and
 :class:`GatewayMessage` (the envelope) exchanged between
-:class:`encre.gateway.ws_bridge.server.WsBridgeServer` on the agent side and
-:class:`encre.gateway.ws_bridge.client.GatewayClient` on the remote-adapter
+:class:`encre_agent.gateway.ws_bridge.server.WsBridgeServer` on the agent side and
+:class:`encre_agent.gateway.ws_bridge.client.GatewayClient` on the remote-adapter
 side.
 
-It is deliberately NOT :mod:`encre.server.protocol`, which defines the desktop
-client protocol over :class:`encre.transport.ws.EncreWSHandler`.  The two
+It is deliberately NOT :mod:`encre_agent.server.protocol`, which defines the desktop
+client protocol over :class:`encre_agent.transport.ws.EncreWSHandler`.  The two
 protocols serve unrelated peers -- one carries gateway traffic to a platform
 adapter in another process, the other carries the desktop renderer's UI
 traffic -- and share nothing beyond the transport.
@@ -231,7 +231,7 @@ class GatewayMessage:
                 server creates an adapter-default session.
             system_prompt: Optional system prompt override.
             source: Optional origin metadata as a
-                :class:`encre.gateway.session.SessionSource` dict.  When present
+                :class:`encre_agent.gateway.session.SessionSource` dict.  When present
                 the server resolves the session from it instead of using the
                 adapter-default session, which is how a remote adapter reports a
                 platform message.
@@ -267,7 +267,7 @@ class GatewayMessage:
         Same payload contract as :meth:`submit`, but the server streams
         ``TEXT_DELTA`` / ``TOOL_RESULT`` frames under the same ``request_id``
         until a terminal ``FINISH`` or ``ERROR``.  This is the path
-        :class:`encre.gateway.stream_consumer.GatewayStreamConsumer`-shaped
+        :class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer`-shaped
         traffic uses, since partial output must reach the remote adapter
         incrementally.
 

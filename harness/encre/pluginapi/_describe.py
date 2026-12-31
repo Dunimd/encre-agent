@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Machine-readable self-description of the plugin API.
+from __future__ import annotations
+
+__doc__ = """Machine-readable self-description of the plugin API.
 
 The plugin surface is large (facade submodules, 20+ context surfaces,
 several capability seams).  A model asked to write a plugin must not
@@ -34,7 +36,6 @@ system-prompt hint and ``encre-plugin describe``.  Nothing here imports the
 agent loop, so it is safe to call from any process.
 """
 
-from __future__ import annotations
 
 import dataclasses
 import inspect
@@ -144,8 +145,7 @@ def manifest() -> dict[str, Any]:
             {
                 "field": item.name,
                 "type": getattr(item.type, "__name__", str(item.type)),
-                "required": item.default is dataclasses.MISSING
-                and item.default_factory is dataclasses.MISSING,  # type: ignore[misc]
+                "required": item.default is dataclasses.MISSING and item.default_factory is dataclasses.MISSING,  # type: ignore[misc]
             }
         )
     return {
@@ -233,7 +233,6 @@ __MODULE__ = ["ui/**/*", "skills/**/*", "README.md"]
 
 _TEMPLATE_PLUGIN_FULL = '''"""__TITLE__ 鈥?Encre Agent plugin."""
 
-from __future__ import annotations
 
 from typing import Any
 
@@ -427,7 +426,6 @@ def create_plugin() -> __CLS__Plugin:
 
 _TEMPLATE_PLUGIN_BACKEND = '''"""__TITLE__ 鈥?Encre Agent backend plugin."""
 
-from __future__ import annotations
 
 from typing import Any
 
@@ -501,7 +499,6 @@ def create_plugin() -> __CLS__Plugin:
 
 _TEMPLATE_PLUGIN_UI = '''"""__TITLE__ 鈥?Encre Agent frontend plugin."""
 
-from __future__ import annotations
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 
@@ -538,7 +535,6 @@ def create_plugin() -> __CLS__Plugin:
 
 _TEMPLATE_PLUGIN_SKILL = '''"""__TITLE__ 鈥?Encre Agent skill package."""
 
-from __future__ import annotations
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 
@@ -570,7 +566,6 @@ def create_plugin() -> __CLS__Plugin:
 
 _TEMPLATE_PLUGIN_TOOL = '''"""__TITLE__ 鈥?Encre Agent tool package."""
 
-from __future__ import annotations
 
 from typing import Any
 
@@ -607,7 +602,6 @@ def create_plugin() -> __CLS__Plugin:
 
 _TEMPLATE_TOOL_PY = '''"""Implementation of the __TOOL__ tool."""
 
-from __future__ import annotations
 
 from typing import Any
 
@@ -639,7 +633,7 @@ def create_tool():
     )
 '''
 
-_TEMPLATE_PANEL_HTML = '''<!doctype html>
+_TEMPLATE_PANEL_HTML = """<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -849,18 +843,21 @@ _TEMPLATE_PANEL_HTML = '''<!doctype html>
   </script>
 </body>
 </html>
-'''
+"""
 
 _TEMPLATE_README = """\
 # __DIST__
 
 An Encre Agent plugin generated from the `plugin_api` template.
 
-Install without building: copy this directory to `<data_root>/plugins/__DIST__/`
-and call `manage(action="plugin_restart")` to discover and auto-activate it — its
-tools and panel join the live runtime immediately, with no separate activate
-step. If the package is installed but inactive (for example a manual/event
-activation policy), start it with `manage(action="plugin_activate", name="__DIST__")`. To build a wheel later:
+Install without building: write the files under a package directory (for
+example under the session files directory), then call
+`manage(action="plugin_install", path="<package-dir>")`. It copies the package
+into `<data_root>/plugins/__DIST__/`, discovers it and auto-activates it — its
+tools and panel join the live runtime immediately, with no separate copy,
+activate or restart step. If the package is installed but inactive (for example
+a manual/event activation policy), start it with
+`manage(action="plugin_activate", name="__DIST__")`. To build a wheel later:
 
 ```bash
 encre-plugin build __DIST__
@@ -871,7 +868,7 @@ The manifest lives in `__MODULE__/plugin.py` as a `PluginManifest` class
 attribute. Import only from `encre.pluginapi`.
 """
 
-_TEMPLATE_UI_TS = '''import {
+_TEMPLATE_UI_TS = """import {
   definePluginUi,
   actions,
 } from "../vendor/encre-plugin-ui-sdk/index.js";
@@ -897,7 +894,7 @@ definePluginUi({
     if (detail?.data?.phase) console.log("[__DIST__]", detail.data.phase);
   },
 });
-'''
+"""
 
 _TEMPLATE_SKILL_MD = """\
 ---
@@ -985,17 +982,10 @@ _WIDGET_MARKUP: dict[str, str] = {
     ),
     "button": '<button class="ea-ui-btn" data-eaui-action="{action}">{label}</button>',
     "switch": (
-        '<label class="ea-ui-switch"><input type="checkbox" '
-        'data-eaui-action="{action}" /><span class="ea-ui-switch-slider"></span></label>'
+        '<label class="ea-ui-switch"><input type="checkbox" data-eaui-action="{action}" /><span class="ea-ui-switch-slider"></span></label>'
     ),
-    "input": (
-        '<input class="ea-ui-input" data-eaui-action="{action}" '
-        'placeholder="{placeholder}" />'
-    ),
-    "progress": (
-        '<div class="ea-ui-progress">'
-        '<div class="ea-ui-progress-bar" style="width:{percent}%"></div></div>'
-    ),
+    "input": ('<input class="ea-ui-input" data-eaui-action="{action}" placeholder="{placeholder}" />'),
+    "progress": ('<div class="ea-ui-progress"><div class="ea-ui-progress-bar" style="width:{percent}%"></div></div>'),
 }
 
 _TEMPLATE_KINDS = ("full", "backend", "ui", "tool", "skill")
@@ -1015,7 +1005,7 @@ def _slug_parts(name: str) -> tuple[str, str, str]:
     raw = (name or "pomodoro").strip() or "pomodoro"
     for prefix in PLUGIN_PACKAGE_PREFIXES:
         if raw.startswith(prefix):
-            raw = raw[len(prefix):]
+            raw = raw[len(prefix) :]
             break
     slug = re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-") or "pomodoro"
     return slug, slug.replace("_", "-"), slug.replace("-", "_")
@@ -1056,11 +1046,7 @@ def ui_contract() -> dict[str, Any]:
     classes an author must actually write.
     """
     candidates = [
-        Path(__file__).resolve().parents[3]
-        / "cli"
-        / "ea_plugin_cli"
-        / "sdk_dist"
-        / "contract.json",
+        Path(__file__).resolve().parents[3] / "cli" / "ea_plugin_cli" / "sdk_dist" / "contract.json",
         Path(__file__).resolve().parents[3] / "sdk" / "dist" / "contract.json",
     ]
     contract = dict(_UI_CONTRACT_FALLBACK)
@@ -1096,8 +1082,7 @@ def ui_contract() -> dict[str, Any]:
     }
     contract["flow"] = {
         "frontend_to_backend": (
-            "post/actions.send(kind, action, payload) -> plugin_ui_action -> "
-            "context.ws_handlers.register('plugin_ui_action', handler)"
+            "post/actions.send(kind, action, payload) -> plugin_ui_action -> context.ws_handlers.register('plugin_ui_action', handler)"
         ),
         "backend_to_frontend": (
             "handler returns {'ok': True, 'data': {...}} -> plugin_ui_result "
@@ -1107,17 +1092,20 @@ def ui_contract() -> dict[str, Any]:
         "push": "context.broadcast.send('plugin_<name>_event', payload)",
     }
     try:
-        from encre.paths import get_data_dir
+        from encre.storage.io import local_path
+        from encre.storage.keys import storage_key
 
-        contract["paths"] = {"plugins_dir": str(get_data_dir("plugins"))}
+        resolved = local_path(storage_key("plugins"))
+        contract["paths"] = {"plugins_dir": str(resolved) if resolved is not None else "<host-local>/plugins"}
     except Exception:
-        contract["paths"] = {"plugins_dir": "<data_root>/plugins"}
+        contract["paths"] = {"plugins_dir": "<host-local>/plugins"}
     contract["build"] = {
         "cli": ["encre-plugin build <dist>", "encre-plugin verify <dist>"],
         "no_shell": (
-            "Write the files from template(action='template') with file_write, "
-            "then copy the package to plugins_dir and call "
-            "manage(action='plugin_restart')."
+            "Write the files from template(action='template') under a package "
+            "directory (for example under the session files directory), then call "
+            "manage(action='plugin_install', path='<package-dir>') — it copies, "
+            "discovers and activates the package in one call."
         ),
     }
     return contract
@@ -1135,11 +1123,8 @@ def template(name: str = "pomodoro", kind: str = "full") -> dict[str, Any]:
         name: Plugin name or slug.  ``ea-`` prefixes are stripped and the
             correct prefix for ``kind`` is applied.
         kind: ``full`` (default), ``backend``, ``ui``, ``tool`` or ``skill``.
-            ``sidebar`` is accepted as an alias for ``full``.
     """
     shape = (kind or "full").strip().lower()
-    if shape == "sidebar":
-        shape = "full"
     if shape not in _TEMPLATE_KINDS:
         raise ValueError(f"unknown template kind: {kind}")
     slug, dist, module, class_name = _package_names(name, shape)
@@ -1182,17 +1167,15 @@ def template(name: str = "pomodoro", kind: str = "full") -> dict[str, Any]:
         files[f"{module}/skills/{slug}/SKILL.md"] = _render(_TEMPLATE_SKILL_MD, values)
 
     next_steps = [
-        f"Materialize every file in `files` under {dist}/ "
-        "(encre-plugin init does this automatically).",
-        f"Copy {dist}/ to the plugins directory, then call "
-        "manage(action='plugin_restart') to discover it.",
-        "Discovery activates enabled packages automatically: check the restart "
-        "result's failed map and manage(action='plugin_list') to confirm the "
-        "plugin is active. If it stays inactive (e.g. a deferred/manual activation "
-        "policy), start it with manage(action='plugin_activate', name='<dist>'). "
-        "A PENDING "
-        "third-party package is approved with "
-        "manage(action='plugin_install', name='<tool-or-package>').",
+        f"Materialize every file in `files` under {dist}/ (encre-plugin init does this automatically).",
+        f"Call manage(action='plugin_install', path='<path-to-{dist}>') — it copies "
+        "the package into the plugin root, discovers it and auto-activates it in "
+        "one call. Relative paths resolve against the current workspace or "
+        "session files directory; no manual copy and no plugin_restart follow-up.",
+        "Check the returned state / package and manage(action='plugin_list'); if "
+        "the package stays inactive (e.g. a deferred/manual activation policy), "
+        "start it with manage(action='plugin_activate', name='<dist>').",
+        "A PENDING third-party package is approved with manage(action='plugin_install', name='<tool-or-package>').",
         f"Verify with manage(action='discover', query='{dist}') — every card "
         "returned is already installed and active, ready to call directly.",
     ]
@@ -1226,10 +1209,7 @@ def describe(registry: Any = None) -> dict[str, Any]:
     import encre.pluginapi as api
 
     return {
-        "exports": sorted(
-            name for name in dir(api)
-            if not name.startswith("_") and name.isidentifier()
-        ),
+        "exports": sorted(name for name in dir(api) if not name.startswith("_") and name.isidentifier()),
         "surfaces": surfaces(),
         "seams": seams(registry),
         "manifest": manifest(),

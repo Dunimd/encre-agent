@@ -2,10 +2,12 @@
 
 **Purpose** — Model phase: prepare the backend request and stream one model slot.
 
+`_discard_failed_attempt` clears the turn's streaming buffers and also calls `_reset_streaming_tool_state(cancel=True)`, invalidating background streaming pre-execution tasks/results from the failed attempt before a retry or model fallback.
+
 | Field | Value |
 |---|---|
 | Package | `encre.loop.phases` |
-| Size | 370 lines |
+| Size | 377 lines |
 | Tag | LOOP PHASE |
 | `__all__` | — |
 | Source | [model.py](../../../../harness/encre/loop/phases/model.py) |

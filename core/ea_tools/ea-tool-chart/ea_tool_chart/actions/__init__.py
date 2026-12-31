@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_chart.actions
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_chart.actions
 
 Action registry for the ``chart`` tool.
 
@@ -32,7 +34,6 @@ requested ``chart_type`` against this registry so the top-level tool
 module stays a thin schema + assembly layer.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

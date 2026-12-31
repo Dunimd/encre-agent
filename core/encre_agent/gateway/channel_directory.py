@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Channel directory: a cached snapshot of which channels and contacts every
+__doc__ = """Channel directory: a cached snapshot of which channels and contacts every
 connected platform can currently reach.
 
 Position in the gateway: adapters know their own reachable channels, but they do
@@ -37,7 +37,7 @@ Consumers:
 * The ``send_message`` tool reads this directory for its ``action="list"`` path
   and to resolve a human-friendly channel name (``"general"``) into the numeric
   id an adapter's ``send()`` requires.
-* :class:`encre.gateway.delivery.DeliveryRouter` is the sibling path that
+* :class:`encre_agent.gateway.delivery.DeliveryRouter` is the sibling path that
   performs the actual send; this module only answers lookup questions.
 
 Persistence is via :mod:`encre.secure_io`, so the file on disk is encrypted the
@@ -45,21 +45,24 @@ same way as every other Encre data file. The file is a cache, never a source of
 truth: adapters win on the next :meth:`ChannelDirectory.build`.
 """
 
-import logging
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.channel_directory")
+logger = get_logger("encre_agent.gateway.channel_directory")
 
-# Filesystem location of the persisted snapshot.  Resolved without creating
-# the directory so importing this module is side-effect free (the gateway
-# package is imported while bundled connector plugins load inside the sandbox
-# import guard, where mkdir on the host data root is forbidden); ``_save``
-# creates the parent directory on first write.
-DIRECTORY_PATH = Path(get_data_dir("gateway", ensure=False)) / "channel_directory.json"
+def get_directory_path() -> Path:
+    """Resolve the snapshot path against the current product data root.
+
+    Resolved on demand so moving the data root (``ENCRE_DATA_DIR`` or
+    :func:`encre_agent.paths.set_data_root`) never leaves the directory writing
+    to a stale import-time location.  The parent directory is not created here;
+    ``_save`` creates it on first write.
+    """
+    return Path(get_data_dir("gateway", ensure=False)) / "channel_directory.json"
 
 
 class ChannelDirectory:
@@ -88,7 +91,7 @@ class ChannelDirectory:
 
         Both fields are plain defaults because nothing is read from disk during
         construction: the live adapters that supply channel entries are only
-        discovered by :meth:`encre.gateway.run.GatewayRunner.start` after the
+        discovered by :meth:`encre_agent.gateway.run.GatewayRunner.start` after the
         directory exists, so there is no source to seed from here. Loading a
         previously persisted snapshot is left to the explicit :meth:`load` call
         rather than done eagerly, which keeps a warm cache optional instead of
@@ -138,7 +141,7 @@ class ChannelDirectory:
                     if channels:
                         self._platforms[name] = channels
                 except Exception as e:
-                    logger.warning("[channel-dir] %s.get_channels() failed: %s", name, e)
+                    logger.warning("%s.get_channels() failed: %s", name, e)
         self._last_build = time.time()
         self._save()
 
@@ -200,14 +203,15 @@ class ChannelDirectory:
         """
         from encre_agent.secure_io import write_json
 
+        path = get_directory_path()
         try:
-            DIRECTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             write_json(
-                DIRECTORY_PATH,
+                path,
                 {"platforms": self._platforms, "built_at": self._last_build},
             )
         except Exception as e:
-            logger.warning("[channel-dir] save failed: %s", e)
+            logger.warning("save failed: %s", e)
 
     def load(self) -> bool:
         """Load a previously persisted directory snapshot.
@@ -220,17 +224,18 @@ class ChannelDirectory:
             ``True`` when a snapshot was read and applied; ``False`` when the
             file is missing or unreadable.
         """
-        if not DIRECTORY_PATH.exists():
+        path = get_directory_path()
+        if not path.exists():
             return False
         try:
             from encre_agent.secure_io import read_json
 
-            data = read_json(DIRECTORY_PATH, default={})
+            data = read_json(path, default={})
             self._platforms = data.get("platforms", {})
             self._last_build = data.get("built_at", 0.0)
             return True
         except Exception as e:
-            logger.warning("[channel-dir] load failed: %s", e)
+            logger.warning("load failed: %s", e)
             return False
 
 

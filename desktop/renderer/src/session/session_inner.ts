@@ -26,34 +26,43 @@
  * The resizable right-hand sidebar shown inside a session: a draggable tab bar
  * hosting an info/summary panel plus dynamically-opened panels (terminal,
  * code editor, file review, agent, …), each with its own embedded xterm
- * terminal instances. Width is persisted to `localStorage`.
+ * terminal instances. Panel widths use the shared resizable sash system and
+ * the unified scoped layout store.
  */
 
-import { getState, subscribe, addAttachments, showToast, openRoutedLink, isEnabled } from "../core/state.js";
+import { getState, subscribe, addAttachments, showToast, openRoutedLink, isEnabled, restoreMessages } from "../core/state.js";
 import { isDataLoading } from "../core/data-load.js";
-import { isResumePending } from "../core/stream.js";
 import { scheduleRender } from "../core/render_scheduler.js";
 import { guardHtml, safeCreateIcons } from "../core/ui_boundary.js";
 import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
 import { runScheduledRenderNow } from "../core/render_scheduler.js";
 import { registerSurface, unregisterSurface } from "../core/scope.js";
-import type { ArtifactItem, AttachmentMeta, ReferenceItem, ToolCallState } from "../core/types.js";
-import { fetchDirectoryEntries, getFileIcon, getFolderIcon } from "../features/files.js";
+import type { ArtifactItem, AttachmentMeta, ReferenceItem, TeamRecord, ToolCallState } from "../core/types.js";
+import { fetchDirectoryEntries, getFileIcon, getFolderIcon, attachFilePaths, attachTextContent } from "../features/files.js";
 import { formatTimestamp } from "../core/format.js";
 import { terminalIconDataUri } from "../ui/icons.js";
 import { applyTabTooltip, baseName } from "../ui/tab-tooltip.js";
 import { t, onLocaleChange, getIntlLocale } from "../features/i18n.js";
 import { EALoader } from "../features/ealoader.js";
 import { send } from "../core/ws.js";
+import { setRequestedSessionId } from "../core/stream.js";
 import { getMonaco, monacoLang, registerEditor, unregisterEditor } from "../features/monaco.js";
 import { Dialog } from "../ui/dialog.js";
 import {
   beginHtml5DragVisual,
   beginPointerDragVisual,
+  bindResizeSash,
   finishDragVisual,
+  hideDragOverlay,
+  layoutStorageKey,
   moveDragVisual,
   playReflowEntries,
+  readLayoutSize,
+  readLayoutString,
   setDropIndicator,
+  showDragOverlay,
+  writeLayoutSize,
+  writeLayoutString,
 } from "../ui/drag.js";
 
 // Heavy on-demand libraries (xterm, xlsx, mammoth, pptx-to-html) are loaded
@@ -61,7 +70,7 @@ import {
 //   - xterm            -> setupTerminalPanel()  (terminal tabs)
 //   - mammoth / xlsx / pptx-to-html -> office_viewer.ts (office preview tabs)
 import { setupSplitViewScrollSync, expandDiffToFullFile, unquoteGitPath } from "../chat/diff_render.js";
-import { buildReviewTreeEl, mountReviewDiff, type ReviewBadge, type ReviewTreeEntry } from "./review_view.js";
+import { buildReviewTreeEl, mountReviewDiff, type ReviewBadge, type ReviewSection, type ReviewTreeEntry } from "./review_view.js";
 import { showAnchoredDropdown, showContextMenu, hideContextMenu, renderContextMenuItems, type ContextMenuItemSpec } from "../ui/context-menu.js";
 import { pluginMenuSpecs } from "../features/plugin_contributions.js";
 import { BrowserView } from "../features/browser.js";
@@ -69,15 +78,16 @@ import { getDefaultHomepage } from "../features/browser.js";
 import { MarkdownPreviewView } from "../chat/markdown_preview.js";
 import { MediaViewer } from "../chat/media-viewer.js";
 import { isSubappView, mountSubappView, subappTabIcon } from "../features/subapp.js";
-import { hideAnimated, removeAnimated, showAnimated } from "../ui/animate.js";
+import { animateWidthPanelState, hideAnimated, removeAnimated, showAnimated } from "../ui/animate.js";
+import { FloatingDock } from "../ui/floating-dock.js";
 import { showSelectionActionBarFor } from "../ui/selection-action-bar.js";
-import { registerDockSource, refreshDocks, type PendingRow, type PendingRowAction } from "../features/pending-dock.js";
+import { refreshDocks } from "../features/pending-dock.js";
 import { escapeText } from "../core/text.js";
+import { isChatContentVisible } from "../core/scope.js";
 import { parseJson, tryParseJson } from "../core/json.js";
-import { CONNECTOR_ICON, emptyState, loadingCenter, lucideIcon, siPanel, statusDot, spinnerHtml } from "../ui/primitives.js";
+import { CONNECTOR_ICON, emptyCenter, emptyState, emptySub, emptyTitle, loadingCenter, lucideIcon, siPanel, statusDot, spinnerHtml, subagentGlyph } from "../ui/primitives.js";
+import { collectTeamMembers, renderTeamMemberRecordRows, renderTeamViewImpl, teamHasTaskRecord, teamStatusLabel } from "../chat/chat_team_view.js";
 import { mountOfficeViewer } from "./office_viewer.js";
-import { renderOrchestrationOverviewHtmlImpl, renderOrchestrationTaskDetailHtmlImpl, renderOrchestrationIndexHtmlImpl } from "../chat/chat_review_cards.js";
-import { isOrchestrationToolCall } from "../chat/chat_tool_display.js";
 
 /** True in the Encre Agent Desktop Subwindow (ESD). That window has no session
  *  and no chat, so everything here that is scoped to a session (tab-state
@@ -342,6 +352,18 @@ export function layoutHomeTiles(tiles: AssistTileCfg[], opts?: { includeHidden?:
 }
 
 const TABS_STORAGE_KEY = "session-sidebar-tabs";
+/** Legacy pre-scope keys migrated once into the unified layout store. */
+const LEGACY_SIDEBAR_WIDTH_KEY = "session-sidebar-width";
+const LEGACY_REVIEW_TREE_WIDTH_KEY = "review-tree-width";
+const LEGACY_GLOBAL_FULLSCREEN_KEY = "encre-layout:inner-sidebar-fullscreen";
+type LayoutScope = "global" | "workspace" | "session";
+/** Obsolete unscoped floating-dock keys; per-scope keys are canonical now. */
+const LEGACY_GLOBAL_FLOAT_CHAT_KEYS = [
+  "encre-layout:float-chat-width",
+  "encre-layout:float-chat-height",
+  "encre-layout:float-chat-side",
+  "encre-layout:float-chat-open",
+];
 
 function _loadTabs(): TabDef[] {
   try {
@@ -608,8 +630,18 @@ export class SessionInner {
   private tabBody: HTMLElement;
   private infoBody!: HTMLElement;
   private tabAddBtn: HTMLButtonElement | null = null;
+  private tabFullscreenBtn: HTMLButtonElement | null = null;
+  /** Floating conversation layer: shows #main-content as a resizable overlay
+   *  over the fullscreen sidebar (bottom-left), reusing the real chat DOM. */
+  private floatingDock: FloatingDock | null = null;
+  private floatDockBtn: HTMLButtonElement | null = null;
   private tabAddDropdown: HTMLDivElement | null = null;
   private tabAddDocClickHandler: ((e: MouseEvent) => void) | null = null;
+  /** True while the inner sidebar occupies the whole content area. */
+  private innerSidebarFullscreen = false;
+  /** Recomputes the sidebar content's live baseline width when #main-body
+   *  resizes (window / app-sidebar changes re-clamp the 50% cap). */
+  private _sidebarMetricsObserver: ResizeObserver | null = null;
   private tabs: TabDef[] = [];
   private activeTab: string = "";
   /** Short-lived cache for "size · last modified" strings, keyed by path. */
@@ -619,24 +651,51 @@ export class SessionInner {
   private _sessionTabs = new Map<string, TabDef[]>();
   private _sessionTerminals = new Map<string, Map<string, Array<{ ptyId: number; term: any; cleanup: () => void; resizeObs: ResizeObserver; applySizing: () => void }>>>();
   private _sessionTermActiveIdx = new Map<string, Map<string, number>>();
-  private _sessionSidebarVisible = new Map<string, boolean>();
   private _sessionBrowsers = new Map<string, Map<string, BrowserView>>();
 
   private _sessionReviewState = new Map<string, { filter: string; mode: "git" | "artifact"; artifact: ArtifactItem | null; filePending: string | undefined }>();
-  /** In-memory navigation state for the Workflow/Team sidebar tab. */
-  private _orchestrationView: { toolCallId: string | null; taskIndex: number | null; showIndex: boolean } = {
-    toolCallId: null,
-    taskIndex: null,
-    showIndex: false,
-  };
-  /** Key used for storing sidebar tabs: "session:<sid>" or "workspace:<path>". */
+  /** Key used for storing sidebar tabs: "session:<sid>" or "ws:<path>". */
   private _tabKey = "";
+  /** Last session scope observed by the floating dock layout. */
+  private _floatingSessionKey = "";
+  private _floatViewObserver: MutationObserver | null = null;
+
+  /** Single layout-scope resolver: global chrome, workspace context
+   *  (workspace in workspace mode, session otherwise), or strict session. */
+  private _scopeKey(level: LayoutScope, sessionIdOverride?: string): string {
+    const s = getState();
+    if (level === "global") return "";
+    if (level === "session") {
+      const sid = sessionIdOverride ?? s.sessionId;
+      if (sid) return "session:" + sid;
+      if (s.activeWorkspace) return "ws:" + s.activeWorkspace;
+      return "session:";
+    }
+    if (s.activeWorkspace) return "ws:" + s.activeWorkspace;
+    return "session:" + (sessionIdOverride ?? s.sessionId ?? "");
+  }
 
   /** Build the storage key: session-level in normal mode, workspace-level in ws mode. */
   private _tabStorageKey(): string {
-    const s = getState();
-    if (s.activeWorkspace) return "ws:" + s.activeWorkspace;
-    return "session:" + (s.sessionId || "");
+    return this._scopeKey("workspace");
+  }
+
+  /** Unified panel-size key for a resizable surface. Every surface goes
+   *  through this helper and the shared key builder in ui/drag.ts. */
+  private _layoutStorageKey(surface: string, scope: LayoutScope = "workspace", sessionId?: string): string {
+    return layoutStorageKey(surface, this._scopeKey(scope, sessionId));
+  }
+
+  private _floatChatOpenKey(): string {
+    return this._layoutStorageKey("float-chat-open", "session");
+  }
+
+  private _readFloatChatOpen(): boolean {
+    return readLayoutString(this._floatChatOpenKey(), "0") === "1";
+  }
+
+  private _writeFloatChatOpen(open: boolean): void {
+    writeLayoutString(this._floatChatOpenKey(), open ? "1" : "0");
   }
 
   /** React to state changes: swap tab + terminal state on session/workspace
@@ -648,6 +707,11 @@ export class SessionInner {
     if (inChildWindow()) return;
     const newKey = this._tabStorageKey();
     if (newKey === this._tabKey) {
+      // Workspace mode keeps one ws key across its sessions, so session-scoped
+      // floating layout still has to follow the active session id.
+      if (this._scopeKey("session") !== this._floatingSessionKey) {
+        this.syncFloatingDockForSession();
+      }
       // Same session/workspace but state mutated (e.g. plan progress, new
       // artifacts, references). Keep the info panels live without rebuilding
       // the whole tab skeleton.
@@ -666,23 +730,18 @@ export class SessionInner {
         }
         this.requestRender();
       }
-      if (this.activeTab === "orchestration") {
-        const panel = this.tabBody.querySelector('.tab-panel[data-panel="orchestration"]') as any;
-        panel?._siRefreshOrchestration?.();
+      if (this.tabs.some((tab) => tab.type === "orchestration")) {
+        this._refreshTeamPanel();
       }
       return;
     }
 
-    // Save current state to old key.
+    // Save current state to old key. Visibility is not copied here: the
+    // persisted `sidebar-visible` value of the outgoing scope was already
+    // written by the last open/close/fullscreen transition and programmatic
+    // teardown (`cleanupContentArea`) leaves it untouched.
     if (this._tabKey) {
       this._sessionTabs.set(this._tabKey, [...this.tabs]);
-      // Only save visibility if sidebar is currently visible.
-      // If hidden, the correct state was already saved by whoever hid it
-      // (cleanupContentArea, closeSessionInnerSidebar, or session menu button).
-      const _panel = document.getElementById("session-inner-sidebar");
-      if (_panel && !_panel.classList.contains("hidden")) {
-        this.saveSidebarVisibility();
-      }
       // Deep-copy terminals map so each session gets its own Map instance.
       const termCopy = new Map<string, Array<{ ptyId: number; term: any; cleanup: () => void; resizeObs: ResizeObserver; applySizing: () => void }>>();
       for (const [k, arr] of this.panelTerminals) {
@@ -704,7 +763,7 @@ export class SessionInner {
       });
     }
     this._tabKey = newKey;
-    this._orchestrationView = { toolCallId: null, taskIndex: null, showIndex: false };
+    this.restoreSidebarWidthForScope();
 
     // Restore terminals for the new key, or create fresh.
     const restoredTerminals = this._sessionTerminals.get(newKey);
@@ -741,12 +800,21 @@ export class SessionInner {
     // coincidentally matches the previous session's cached HTML.
     this._lastInfoHtml = "";
     this._panelMsgSig = "";
+    this._teamDetail = null;
+    this._teamLeaderOpen = false;
+    (window as any).__pendingTeamMemberView = undefined;
+    // Re-fetch the new session's Team record: the push listener filters by
+    // the CURRENT session id, so without this round trip the Team panel
+    // shows the previous session's (or an empty) roster until the tab is
+    // reopened.
+    this._requestTeamState();
     this.renderTabs();
     refreshDocks();
     // Structural session switch: immediate paint through the scheduler's
     // immediate mode, so there is one paint path and one fault boundary.
     runScheduledRenderNow("right-panel", () => this.render(), 30);
     this.restoreSidebarVisibility();
+    this.syncFloatingDockForSession();
   }
 
   /* tab drag — pointer-driven sorting driven by the shared drag system */
@@ -758,16 +826,19 @@ export class SessionInner {
   private _pendingTabSettle: { oldRects: Map<string, DOMRect>; movedId: string } | null = null;
   /** Orange permission-light pulse timers per browser tab id. */
   private _permLightTimers = new Map<string, number>();
+  /** Last Team record returned/pushed by the backend, keyed by its session id. */
+  private _teamRecord: TeamRecord | null = null;
+  private _teamRecordSessionId = "";
+  /** Open Team member detail inside the Sub-agents tab (never a conversation
+   *  breadcrumb). ``messages === null`` means the transcript is still loading. */
+  private _teamDetail: { sessionId: string; name: string; requestId: string; messages: any[] | null; running: boolean } | null = null;
+  /** True while the Leader identity profile is open inside the Team tab. */
+  private _teamLeaderOpen = false;
   private dragBound = false;
   private wasDragged = false;
 
   /* width persistence */
   private sidebarWidth = 280;
-
-  /* resize */
-  private resizing = false;
-  private resizeStartX = 0;
-  private resizeStartW = 0;
 
   /* terminals — each panel can have multiple sub-terminals */
   private panelTerminals = new Map<string, Array<{ ptyId: number; term: any; cleanup: () => void; resizeObs: ResizeObserver; applySizing: () => void }>>();
@@ -831,41 +902,21 @@ export class SessionInner {
     this.tabs = [];
     this.activeTab = "";
 
-    // The live terminal tabs as an execution-dock source. Rows are read from
-    // `this.tabs` on every dock repaint; the open/close paths below call
-    // refreshDocks() so the square appears and disappears with the tabs.
-    registerDockSource("exec", {
-      id: "terminal",
-      icon: "square-terminal",
-      rowIcon: "",
-      name: () => t("dock.terminalTitle"),
-      status: () => t("dock.terminalStatus"),
-      rows: (): PendingRow[] =>
-        this.tabs
-          .filter((tb) => tb.type === "terminal")
-          .map((tb) => ({
-            text: tb.label,
-            tooltip: `${tb.label} — ${t("dock.terminalOpen")}`,
-            key: tb.id,
-            actions: [
-              {
-                icon: "external-link",
-                tooltip: t("dock.terminalOpen"),
-                run: () => void this.focusTab(tb.id),
-              },
-            ] as PendingRowAction[],
-          })),
-    });
-
-    // Width is a user-draggable px value; the hard cap of half the main
-    // content area is enforced live by CSS max-width:50% (see styles.css),
-    // so window resizes re-clamp automatically without JS.
-    try {
-      const saved = localStorage.getItem("session-sidebar-width");
-      if (saved) this.sidebarWidth = parseInt(saved, 10) || 280;
-    } catch {}
-    this.el.style.setProperty("--sidebar-w", this.sidebarWidth + "px");
-    document.getElementById("main-body")?.style.setProperty("--sidebar-w", this.sidebarWidth + "px");
+    // Split width is restored from the active workspace/session layout scope;
+    // the hard cap of half the main content area is enforced live by CSS
+    // max-width:50% so window resizes re-clamp automatically.
+    this.sidebarWidth = 280;
+    this.restoreSidebarWidthForScope();
+    // Remove the old global fullscreen key; fullscreen belongs to the active
+    // session scope only, never to the app defaults / new-task screen.
+    try { localStorage.removeItem(LEGACY_GLOBAL_FULLSCREEN_KEY); } catch { /* storage unavailable */ }
+    this.innerSidebarFullscreen = this._readStoredFullscreen();
+    if (this.innerSidebarFullscreen) this.applyStoredFullscreenShell();
+    const mainBody = document.getElementById("main-body");
+    if (mainBody && typeof ResizeObserver !== "undefined") {
+      this._sidebarMetricsObserver = new ResizeObserver(() => this.syncSidebarBaseWidth());
+      this._sidebarMetricsObserver.observe(mainBody);
+    }
 
     subscribe((changed) => this._onStateChange(changed), ["sessionId", "activeWorkspace", "messages", "telemetry", "planItems", "goalModeActive", "artifacts", "references", "branches", "agentState", "reviewCard", "compactEvents", "workflowState"]);
     // Settings → Assist rows save instantly, so the panels that consume them
@@ -878,12 +929,15 @@ export class SessionInner {
     }, ["settings"]);
     onLocaleChange(() => {
       this._relabelBuiltinTabs();
+      this.syncFullscreenButton();
+      this.syncFloatDockButton();
       this.requestRender();
-      const orchPanel = this.tabBody.querySelector('.tab-panel[data-panel="orchestration"]') as any;
-      orchPanel?._siRefreshOrchestration?.();
+      this._refreshTeamPanel();
     });
     this.renderTabs();
     this.bindAddButton();
+    this.bindFullscreenButton();
+    this.bindFloatingDock();
     this.bindResize();
 
     // Auto-open sidebar + browser tab when the model uses the browser tool.
@@ -891,13 +945,8 @@ export class SessionInner {
     // the sidebar is transform-hidden, so the tool works without reopening
     // the panel — only the user restores it by hand.
     window.addEventListener("browser-tool-call", () => {
-      const panel = document.getElementById("session-inner-sidebar");
-      const mainBody = document.getElementById("main-body");
-      if (!this.isUserSidebarCollapsed() && panel && mainBody && panel.classList.contains("hidden")) {
-        panel.classList.remove("hidden");
-        mainBody.classList.remove("sidebar-hidden");
-        document.getElementById("app")?.classList.add("sidebar-collapsed");
-        this.saveSidebarVisibility();
+      if (!this.isUserSidebarCollapsed() && this.isSidebarHidden()) {
+        this.openSidebar();
       }
       // Only create a browser tab if none exists yet, so the model
       // operates the same webview across multiple tool calls
@@ -907,18 +956,24 @@ export class SessionInner {
       }
     });
 
+    // Team roster pushes: reply to get_team and live change broadcasts, keyed by
+    // the session the frame belongs to. No polling — the backend pushes a new
+    // snapshot the moment team.json changes.
+    window.addEventListener("encre:team-state", (ev: Event) => {
+      const detail = (ev as CustomEvent).detail as { session_id?: string; team?: TeamRecord | null } | undefined;
+      if (!detail) return;
+      const sid = String(detail.session_id || "");
+      if (!sid || sid !== getState().sessionId) return;
+      this._teamRecordSessionId = sid;
+      this._teamRecord = detail.team || null;
+      this._refreshTeamPanel();
+    });
+
     window.addEventListener("info-html-open", ((e: CustomEvent) => {
       const { url } = e.detail;
       if (!url) return;
       // Ensure sidebar is visible
-      const panel = document.getElementById("session-inner-sidebar");
-      const mainBody = document.getElementById("main-body");
-      if (panel && mainBody && panel.classList.contains("hidden")) {
-        panel.classList.remove("hidden");
-        mainBody.classList.remove("sidebar-hidden");
-        document.getElementById("app")?.classList.add("sidebar-collapsed");
-        this.saveSidebarVisibility();
-      }
+      if (this.isSidebarHidden()) this.openSidebar();
       // Reuse existing browser tab or create one
       const existing = this.tabs.find(t => t.type === "browser");
       if (existing) {
@@ -937,14 +992,7 @@ export class SessionInner {
       if (!src) return;
       const filePath = src.replace(/^local:\/\/\//, "").replace(/^local:\/\//, "").replace(/^file:\/\/\//, "").replace(/^file:\/\//, "");
       if (/^https?:/i.test(filePath)) return;
-      const panel = document.getElementById("session-inner-sidebar");
-      const mainBody = document.getElementById("main-body");
-      if (panel && mainBody && panel.classList.contains("hidden")) {
-        panel.classList.remove("hidden");
-        mainBody.classList.remove("sidebar-hidden");
-        document.getElementById("app")?.classList.add("sidebar-collapsed");
-        this.saveSidebarVisibility();
-      }
+      if (this.isSidebarHidden()) this.openSidebar();
       const existing = this.tabs.find(t => t.type === "media" && t.filePath === filePath);
       if (existing) {
         this.activateTab(existing.id);
@@ -970,8 +1018,7 @@ export class SessionInner {
     if (agentPanel) {
       this.renderAgentPanel(agentPanel);
     }
-    const orchPanel = this.tabBody.querySelector('.tab-panel[data-panel="orchestration"]') as any;
-    orchPanel?._siRefreshOrchestration?.();
+    this._refreshTeamPanel();
   }
 
   renderForce(): void {
@@ -988,8 +1035,227 @@ export class SessionInner {
     if (agentPanel) {
       this.renderAgentPanel(agentPanel);
     }
-    const orchPanel = this.tabBody.querySelector('.tab-panel[data-panel="orchestration"]') as any;
-    orchPanel?._siRefreshOrchestration?.();
+    this._refreshTeamPanel();
+  }
+
+  private _refreshTeamPanel(): void {
+    const open = this._teamDetail;
+    if (open && open.running && open.requestId === "" && this._teamDetailNeedsReload(open)) {
+      this._requestTeamMemberDetail(open.sessionId, open.name);
+      return;
+    }
+    const panel = this.tabBody.querySelector('.tab-panel[data-panel="orchestration"]') as any;
+    panel?._siRefreshOrchestration?.();
+  }
+
+  private _teamForCurrentSession(): TeamRecord | null {
+    return this._teamRecordSessionId === getState().sessionId ? this._teamRecord : null;
+  }
+
+  private _requestTeamState(): void {
+    const sid = getState().sessionId;
+    if (!sid) return;
+    void send({ type: "get_team", session_id: sid });
+  }
+
+  private _teamDetailNeedsReload(open: { sessionId: string }): boolean {
+    const team = this._teamForCurrentSession();
+    if (!team) return false;
+    const row = collectTeamMembers(getState().messages, team).find((r) => r.sessionId === open.sessionId);
+    return row?.status === "completed" || row?.status === "failed";
+  }
+
+  /** Open one Team row inside the Sub-agents tab. The leader row opens its
+   *  identity profile; member rows open their persisted transcript. A still-
+   *  running member has no persisted transcript yet, so wait for the
+   *  completion push instead of issuing a resume that could be mistaken for a
+   *  normal session load. */
+  private _openTeamMemberDetail(sessionId: string, name: string, status: string, isLeader: boolean): void {
+    if (isLeader) {
+      this._teamDetail = null;
+      this._teamLeaderOpen = true;
+      (window as any).__pendingTeamMemberView = undefined;
+      this._refreshTeamPanel();
+      return;
+    }
+    this._teamLeaderOpen = false;
+    if (status === "running") {
+      this._teamDetail = { sessionId, name, requestId: "", messages: null, running: true };
+      (window as any).__pendingTeamMemberView = undefined;
+      this._refreshTeamPanel();
+      return;
+    }
+    this._requestTeamMemberDetail(sessionId, name);
+  }
+
+  /** Open one Team member's transcript inside the Sub-agents tab. */
+  private _requestTeamMemberDetail(sessionId: string, name: string): void {
+    const requestId = crypto.randomUUID();
+    this._teamDetail = { sessionId, name, requestId, messages: null, running: false };
+    (window as any).__pendingTeamMemberView = {
+      sessionId,
+      requestId,
+      onReady: (raw: unknown, state: unknown) => {
+        const cur = this._teamDetail;
+        if (!cur || cur.requestId !== requestId) return;
+        cur.messages = Array.isArray(raw) ? raw : [];
+        cur.running = String(state || "") === "running";
+        this._refreshTeamPanel();
+      },
+    };
+    setRequestedSessionId(sessionId, requestId, false);
+    void send({ type: "resume", session_id: sessionId, request_id: requestId });
+    this._refreshTeamPanel();
+  }
+
+  private _renderTeamMemberDetail(root: HTMLElement): void {
+    const d = this._teamDetail;
+    if (!d) return;
+    root.classList.remove("team-panel-root--roster");
+    root.classList.add("team-panel-root--detail");
+    const rootLabel = this.esc(t("sessionInner.tabOrchestration"));
+    root.innerHTML =
+      `<div class="automation-detail active team-detail">` +
+        `<div class="automation-detail-bar">` +
+          `<div class="automation-detail-breadcrumb">` +
+            `<button class="session-crumb session-crumb-root" type="button">${rootLabel}</button>` +
+            `<span class="session-crumb-sep">/</span>` +
+            `<span class="session-crumb-current">${this.esc(d.name)}</span>` +
+          `</div>` +
+        `</div>` +
+        `<div class="automation-detail-scroll">` +
+          `<div class="automation-detail-content chat-view team-detail-content"></div>` +
+        `</div>` +
+      `</div>`;
+    root.querySelector(".session-crumb-root")?.addEventListener("click", () => {
+      this._teamDetail = null;
+      this._teamLeaderOpen = false;
+      (window as any).__pendingTeamMemberView = undefined;
+      this._refreshTeamPanel();
+    });
+    const content = root.querySelector(".team-detail-content") as HTMLElement | null;
+    if (!content) return;
+    if (d.messages === null) {
+      content.innerHTML = `<div class="automation-detail-loader">${spinnerHtml()}</div>`;
+      return;
+    }
+    if (d.messages.length === 0) {
+      content.innerHTML = emptyState("message-square", t("automation.noMessages"));
+      return;
+    }
+    (window as any).__renderSubAgentInto?.(content, restoreMessages(d.messages), d.running);
+  }
+
+  private _renderTeamLeaderProfile(root: HTMLElement): void {
+    root.classList.remove("team-panel-root--roster");
+    root.classList.add("team-panel-root--detail");
+    const team = this._teamForCurrentSession();
+    const rows = collectTeamMembers(getState().messages, team);
+    const leader = rows.find((r) => r.isLeader);
+    const status = leader?.status || "idle";
+    const role = leader?.name || "General";
+    const members = team?.members || [];
+    const membersCount = String(members.length);
+    const teamId = String(team?.id || "—");
+    const rootLabel = this.esc(t("sessionInner.tabOrchestration"));
+    const title = this.esc(t("chat.orchestrationLeader"));
+    const statusDotCls =
+      status === "running" ? "status-dot--active"
+        : status === "completed" ? "status-dot--done"
+          : status === "failed" ? "status-dot--attention" : "";
+    const statusHtml = `${statusDot(statusDotCls)}<span>${this.esc(teamStatusLabel(status))}</span>`;
+    const timeText = (raw?: string): string => {
+      if (!raw) return "—";
+      const d = new Date(raw);
+      return Number.isNaN(d.getTime()) ? raw : d.toLocaleString();
+    };
+    const fields: Array<[string, string]> = [
+      [t("sessionInner.teamLeaderRole"), this.esc(role)],
+      [t("sessionInner.teamLeaderStatus"), statusHtml],
+      [t("sessionInner.teamLeaderMembers"), this.esc(membersCount)],
+      [t("sessionInner.teamLeaderTeamId"), this.esc(teamId)],
+      [t("sessionInner.teamLeaderCreated"), this.esc(timeText(team?.created_at))],
+      [t("sessionInner.teamLeaderUpdated"), this.esc(timeText(team?.updated_at))],
+      [t("sessionInner.teamLeaderWorkspace"), this.esc(String(team?.workspace || "—"))],
+    ];
+    const lastTask = String(team?.last_task || "").trim();
+    const taskBlock = lastTask
+      ? `<div class="team-leader-task">` +
+          `<span class="team-leader-label">${this.esc(t("sessionInner.teamLeaderLastTask"))}</span>` +
+          `<span class="team-leader-task-text">${this.esc(lastTask)}</span>` +
+        `</div>`
+      : "";
+    const memberRows = renderTeamMemberRecordRows(team);
+    const membersSection = memberRows
+      ? `<div class="team-members-list team-members-list--profile">${memberRows}</div>`
+      : teamHasTaskRecord(team)
+        ? `<div class="team-leader-empty-info">${this.esc(t("sessionInner.teamLeaderHandledDirectly"))}</div>`
+        : `<div class="team-members-empty team-members-empty--inline">${emptyState("layers", t("sessionInner.teamNoDelegatedWork"))}</div>`;
+    root.innerHTML =
+      `<div class="automation-detail active team-detail">` +
+        `<div class="automation-detail-bar">` +
+          `<div class="automation-detail-breadcrumb">` +
+            `<button class="session-crumb session-crumb-root" type="button">${rootLabel}</button>` +
+            `<span class="session-crumb-sep">/</span>` +
+            `<span class="session-crumb-current">${title}</span>` +
+          `</div>` +
+        `</div>` +
+        `<div class="automation-detail-scroll">` +
+          `<div class="automation-detail-content chat-view team-detail-content">` +
+            `<div class="team-leader-profile">` +
+              `<div class="team-leader-profile-head">` +
+                `<span class="team-member-icon team-member-icon--${status} team-leader-avatar">${subagentGlyph()}</span>` +
+                `<div class="team-leader-profile-title-wrap">` +
+                  `<div class="team-leader-profile-title">${title}</div>` +
+                `</div>` +
+              `</div>` +
+              `<div class="team-leader-fields">` +
+                fields.map(([label, value]) =>
+                  `<div class="team-leader-field">` +
+                    `<span class="team-leader-label">${this.esc(label)}</span>` +
+                    `<span class="team-leader-value">${value}</span>` +
+                  `</div>`,
+                ).join("") +
+              `</div>` +
+              taskBlock +
+              `<div class="team-leader-members">` +
+                `<div class="team-leader-members-title">${this.esc(t("sessionInner.teamLeaderMembers"))}</div>` +
+                membersSection +
+              `</div>` +
+            `</div>` +
+            `</div>` +
+          `</div>` +
+        `</div>` +
+      `</div>`;
+    root.querySelector(".session-crumb-root")?.addEventListener("click", () => {
+      this._teamLeaderOpen = false;
+      this._refreshTeamPanel();
+    });
+    root.querySelectorAll<HTMLElement>("[data-team-member-record]").forEach((el) => {
+      el.onclick = () => {
+        const sid = el.dataset.teamMemberRecord || "";
+        if (sid) {
+          this._openTeamMemberDetail(sid, el.dataset.teamName || "Agent", (el.dataset.teamStatus || "completed"), false);
+        }
+      };
+    });
+  }
+
+  private _renderTeamPanel(root: HTMLElement): void {
+    if (this._teamLeaderOpen) {
+      this._renderTeamLeaderProfile(root);
+      return;
+    }
+    if (this._teamDetail) {
+      this._renderTeamMemberDetail(root);
+      return;
+    }
+    renderTeamViewImpl(
+      root,
+      getState().messages,
+      this._teamForCurrentSession(),
+      (sessionId, name, status, isLeader) => this._openTeamMemberDetail(sessionId, name, status, isLeader),
+    );
   }
 
   /* ── Tab Management ─────────────────────────────────────────────── */
@@ -1021,6 +1287,9 @@ export class SessionInner {
         iconHtml = `<img src="${termIcon(tab.shellPath)}" class="icon" style="width:14px;height:14px;flex-shrink:0">`;
       } else if (tab.filePath) {
         iconHtml = `<img src="${getFileIcon(baseName(tab.filePath) || tab.label)}" class="icon" style="width:14px;height:14px;flex-shrink:0">`;
+      } else if (tab.type === "orchestration") {
+        // Same sub-agent glyph as the chat agent strip.
+        iconHtml = `<span class="tab-agent-mark">${subagentGlyph()}</span>`;
       } else {
         iconHtml = `${lucideIcon(tabIcon(tab.type, tab.shellPath), "lucide lucide-xs", "flex-shrink:0")}`;
       }
@@ -1212,6 +1481,374 @@ export class SessionInner {
     document.addEventListener("click", this.tabAddDocClickHandler);
   }
 
+  /** Fullscreen toggle beside the new-tab `+`: fills the whole content area
+   *  with this sidebar and reuses the shared maximize/minimize icon pair. */
+  private bindFullscreenButton(): void {
+    this.tabFullscreenBtn?.remove();
+    this.tabFullscreenBtn = null;
+    if (inChildWindow()) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tab-fullscreen-btn";
+    btn.innerHTML =
+      `${lucideIcon("maximize-2", "lucide lucide-sm expand-icon")}` +
+      `${lucideIcon("minimize-2", "lucide lucide-sm collapse-icon")}`;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.setInnerSidebarFullscreen(!this.innerSidebarFullscreen);
+    });
+    this.tabBar.appendChild(btn);
+    this.tabFullscreenBtn = btn;
+    this.syncFullscreenButton();
+    if (typeof (window as any).lucide !== "undefined") {
+      (window as any).lucide.createIcons({ root: btn });
+    }
+  }
+
+  private syncFullscreenButton(): void {
+    const btn = this.tabFullscreenBtn;
+    if (!btn) return;
+    const on = this.innerSidebarFullscreen;
+    const label = t(on ? "sessionInner.exitFullscreen" : "sessionInner.fullscreen");
+    btn.dataset.tooltip = label;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("aria-pressed", String(on));
+    const expandIcon = btn.querySelector(".expand-icon") as HTMLElement | null;
+    const collapseIcon = btn.querySelector(".collapse-icon") as HTMLElement | null;
+    if (expandIcon) expandIcon.style.display = on ? "none" : "";
+    if (collapseIcon) collapseIcon.style.display = on ? "" : "none";
+  }
+
+  /** Bottom-left floating launcher of the fullscreen sidebar + the reusable
+   *  FloatingDock that lifts #main-content into a resizable overlay. The
+   *  trigger is an overlay child (excluded from the width-motion children
+   *  rules) and only appears once the fullscreen width motion has settled. */
+  private bindFloatingDock(): void {
+    if (inChildWindow()) return;
+    const host = document.getElementById("main-body");
+    const content = document.getElementById("main-content");
+    if (!host || !content) return;
+    for (const legacy of LEGACY_GLOBAL_FLOAT_CHAT_KEYS) {
+      try { localStorage.removeItem(legacy); } catch { /* storage unavailable */ }
+    }
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "si-float-btn ea-pop hidden";
+    btn.innerHTML = `${lucideIcon("message-square", "lucide lucide-sm")}`;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!this.innerSidebarFullscreen || this.el.classList.contains("is-width-motion")) return;
+      const open = this.floatingDock?.toggle();
+      if (typeof open === "boolean") this._writeFloatChatOpen(open);
+      this.syncFloatDockButton();
+    });
+    this.el.appendChild(btn);
+    this.floatDockBtn = btn;
+    if (typeof (window as any).lucide !== "undefined") {
+      (window as any).lucide.createIcons({ root: btn });
+    }
+    this.floatingDock = new FloatingDock({
+      host,
+      content,
+      widthKey: () => this._layoutStorageKey("float-chat-width", "session"),
+      heightKey: () => this._layoutStorageKey("float-chat-height", "session"),
+      sideKey: () => this._layoutStorageKey("float-chat-side", "session"),
+      launcher: btn,
+      launcherInset: 12,
+      defaultWidth: 420,
+      minWidth: 280,
+      maxWidth: 720,
+      maxWidthRatio: 0.5,
+      minHeight: 220,
+      // Bottom inset clears the 38px launcher + its 12px bottom margin and a
+      // 10px gap, so the floating panel never covers the trigger.
+      inset: { start: 12, end: 12, bottom: 60, top: 12 },
+      onChange: () => this.syncFloatDockButton(),
+    });
+    this._floatingSessionKey = this._scopeKey("session");
+    this.observeFloatingDockViewState();
+    this.syncFloatingDockState({ refreshLayout: true });
+  }
+
+  /** Re-sync the floating layer whenever the slot stops or starts showing the
+   *  chat view. The shared core/scope predicate is the single authority for
+   *  what counts as "chat visible"; one observer owns every view transition
+   *  (settings, search, agents, automation, market, child views). */
+  private observeFloatingDockViewState(): void {
+    if (this._floatViewObserver || typeof MutationObserver === "undefined") return;
+    const targets = ["app", "search-view", "agents-view", "automation-view", "market-view", "child-view", "settings-view"]
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => !!el);
+    if (targets.length === 0) return;
+    this._floatViewObserver = new MutationObserver(() => this.syncFloatingDockState());
+    for (const el of targets) {
+      this._floatViewObserver.observe(el, { attributes: true, attributeFilter: ["class"] });
+    }
+  }
+
+  /** Single reconciliation path for the floating conversation launcher and
+   *  overlay: active layout scope, view visibility, fullscreen shell state,
+   *  and persisted open flag are applied together. */
+  private syncFloatingDockState(opts: { refreshLayout?: boolean } = {}): void {
+    const dock = this.floatingDock;
+    if (!dock) return;
+    const chatVisible = isChatContentVisible();
+    document.getElementById("main-body")?.classList.toggle("chat-view-active", chatVisible);
+    if (!chatVisible) {
+      hideAnimated(this.floatDockBtn);
+      dock.reset();
+      this.syncFloatDockButton();
+      return;
+    }
+    const sessionScope = this._scopeKey("session");
+    if (opts.refreshLayout || sessionScope !== this._floatingSessionKey) {
+      this._floatingSessionKey = sessionScope;
+      dock.refreshLayout();
+    }
+    const fullscreenReady = this.innerSidebarFullscreen
+      && !this.isSidebarHidden()
+      && !this.el.classList.contains("is-width-motion");
+    if (!fullscreenReady) {
+      hideAnimated(this.floatDockBtn);
+      dock.reset();
+      this.syncFloatDockButton();
+      return;
+    }
+    showAnimated(this.floatDockBtn);
+    if (this._readFloatChatOpen()) {
+      if (!dock.isOpen()) dock.open();
+    } else if (dock.isActive()) {
+      dock.reset();
+    }
+    this.syncFloatDockButton();
+  }
+
+  /** Rebind the floating dock's persisted layout and restored open state to
+   *  the active session after a session / workspace switch. */
+  private syncFloatingDockForSession(): void {
+    this.syncFloatingDockState({ refreshLayout: true });
+  }
+
+  private syncFloatDockButton(): void {
+    const btn = this.floatDockBtn;
+    if (!btn) return;
+    const on = this.floatingDock?.isOpen() ?? false;
+    const label = t(on ? "sessionInner.closeFloatChat" : "sessionInner.floatChat");
+    btn.dataset.tooltip = label;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("aria-pressed", String(on));
+  }
+
+  /** Pure state flip used inside a batched sidebar mutation. Fullscreen state
+   *  is persisted per session scope so programmatic cleanup preserves it;
+   *  only an explicit user exit or sidebar close writes `0`. */
+  private applyInnerSidebarFullscreen(on: boolean): void {
+    const mainBody = document.getElementById("main-body");
+    if (!mainBody) return;
+    this.innerSidebarFullscreen = on;
+    this._writeStoredFullscreen(on);
+    // Entering fullscreen displays the panel: remember the scope as visible so
+    // exiting to split mode later keeps it open.
+    if (on) this._writeStoredSidebarVisible(true);
+    if (!on) hideAnimated(this.floatDockBtn);
+    mainBody.classList.toggle("inner-sidebar-fullscreen", on);
+    this.syncFullscreenButton();
+    this.syncFloatDockButton();
+  }
+
+  /** Fullscreen belongs to one concrete session; the default/new-task state
+   *  (no session id) never reads or writes it. */
+  private _fullscreenStorageKey(): string | null {
+    const sid = getState().sessionId;
+    if (!sid) return null;
+    return this._layoutStorageKey("inner-sidebar-fullscreen", "session", sid);
+  }
+
+  private _readStoredFullscreen(): boolean {
+    const key = this._fullscreenStorageKey();
+    if (!key) return false;
+    return readLayoutString(key, "0") === "1";
+  }
+
+  private _writeStoredFullscreen(on: boolean): void {
+    const key = this._fullscreenStorageKey();
+    if (!key) return;
+    writeLayoutString(key, on ? "1" : "0");
+  }
+
+  /** Reconcile the live fullscreen shell with the active session's stored
+   *  state on every session/workspace switch. Never writes the old scope. */
+  private syncStoredFullscreenForScope(): void {
+    const stored = this._readStoredFullscreen();
+    if (stored === this.innerSidebarFullscreen) return;
+    if (stored) {
+      this.applyStoredFullscreenShell();
+      return;
+    }
+    this.innerSidebarFullscreen = false;
+    document.getElementById("main-body")?.classList.remove("inner-sidebar-fullscreen");
+    hideAnimated(this.floatDockBtn);
+    this.floatingDock?.reset();
+    this.syncFullscreenButton();
+    this.syncFloatDockButton();
+  }
+
+  /** Apply the persisted fullscreen shell instantly (startup / session switch /
+   *  return from another view) without replaying the width transition. */
+  private applyStoredFullscreenShell(): void {
+    const mainBody = document.getElementById("main-body");
+    if (!mainBody) return;
+    this.el.classList.remove("hidden");
+    mainBody.classList.remove("sidebar-hidden");
+    this.applyInnerSidebarFullscreen(true);
+    const app = document.getElementById("app");
+    if (app && !app.classList.contains("sidebar-collapsed")) {
+      (window as any).__appSetSidebarCollapsed?.(true);
+    }
+  }
+
+  /** Target border-box width of the sidebar in its current class state. */
+  private sidebarTargetWidth(): number {
+    const mainBody = document.getElementById("main-body");
+    if (!mainBody) return this.el.getBoundingClientRect().width;
+    if (this.el.classList.contains("hidden") || mainBody.classList.contains("sidebar-hidden")) return 0;
+    const mainW = mainBody.getBoundingClientRect().width;
+    if (mainBody.classList.contains("inner-sidebar-fullscreen")) return mainW;
+    return Math.min(this.sidebarWidth, mainW / 2);
+  }
+
+  /** Normal split width that #main-content should occupy beside a visible
+   *  inner sidebar, independent of the fullscreen class / pin state. */
+  private normalMainContentWidth(): number {
+    const mainBody = document.getElementById("main-body");
+    if (!mainBody) return 0;
+    const mainW = mainBody.getBoundingClientRect().width;
+    const sidebarW = Math.min(this.sidebarWidth, mainW / 2);
+    const rawGap = getComputedStyle(mainBody).getPropertyValue("--main-body-gap");
+    const gap = Number.parseFloat(rawGap) || 0;
+    return Math.max(0, mainW - sidebarW - gap);
+  }
+
+  private pinMainContentWidth(width: number): void {
+    const mainContent = document.getElementById("main-content");
+    if (!mainContent) return;
+    mainContent.style.setProperty("--main-content-pin-w", `${Math.max(0, width)}px`);
+    mainContent.classList.add("is-width-pinned");
+  }
+
+  private clearMainContentPin(): void {
+    const mainContent = document.getElementById("main-content");
+    if (!mainContent) return;
+    mainContent.classList.remove("is-width-pinned");
+    mainContent.style.removeProperty("--main-content-pin-w");
+  }
+
+  /** Flip sidebar state classes and drive opacity and content translation from
+   *  the sidebar's LIVE measured width each frame via `animateWidthPanelState`.
+   *  During the motion, direct children are pinned to the destination content
+   *  width (`opts.targetWidth`, minus borders) and right-aligned to the panel's
+   *  fixed right edge; only translateX and opacity change per frame so inner
+   *  content never reflows and `.tab-bar`'s right-aligned buttons never drift.
+   *  `opts.pinContentWidth` keeps #main-content at a stable layout width during
+   *  a fullscreen transition so it fades/slides instead of reflowing narrower. */
+  private animateSidebarState(
+    mutate: () => void,
+    opts: { targetWidth: number; pinContentWidth?: number },
+  ): void {
+    const mainBody = document.getElementById("main-body");
+    const mainContent = document.getElementById("main-content");
+    if (!mainBody || !mainContent) {
+      mutate();
+      return;
+    }
+    const cs = getComputedStyle(this.el);
+    const borderLeft = Number.parseFloat(cs.borderLeftWidth) || 0;
+    const borderRight = Number.parseFloat(cs.borderRightWidth) || 0;
+    const tabBodyRect = this.tabBody.getBoundingClientRect();
+    const tabBodyCenter = tabBodyRect.left + tabBodyRect.width / 2;
+    const rightInnerEdge = mainBody.getBoundingClientRect().right - borderRight;
+    const contentW = opts.targetWidth > 0
+      ? Math.max(0, opts.targetWidth - borderLeft - borderRight)
+      : tabBodyRect.width;
+    // With fixed width + right alignment, untransformed center is
+    // `rightInnerEdge - contentW / 2`; pick the initial shift that places the
+    // content's center at its current on-screen position, then glide to 0.
+    const startShift = tabBodyCenter - (rightInnerEdge - contentW / 2);
+
+    this.el.classList.add("is-width-motion");
+    this.el.style.setProperty("--panel-anim-w", `${contentW}px`);
+    this.tabBody.style.setProperty("--panel-anim-shift", `${startShift}px`);
+    if (opts.pinContentWidth !== undefined) this.pinMainContentWidth(opts.pinContentWidth);
+
+    animateWidthPanelState(this.el, mutate, {
+      targetWidth: () => this.sidebarTargetWidth(),
+      channels: [
+        {
+          el: mainContent,
+          property: "opacity",
+          target: () =>
+            mainBody.classList.contains("inner-sidebar-fullscreen")
+              && !mainBody.classList.contains("sidebar-hidden")
+              ? 0
+              : 1,
+        },
+        {
+          el: this.el,
+          property: "--panel-content-opacity",
+          target: () =>
+            this.el.classList.contains("hidden")
+              || mainBody.classList.contains("sidebar-hidden")
+              ? 0
+              : 1,
+        },
+        {
+          el: this.tabBody,
+          property: "--panel-anim-shift",
+          unit: "px",
+          target: () => 0,
+        },
+      ],
+      onSettled: () => {
+        this.clearMainContentPin();
+        this.el.classList.remove("is-width-motion");
+        this.el.style.removeProperty("--panel-anim-w");
+        this.tabBody.style.removeProperty("--panel-anim-shift");
+        // The floating-conversation launcher enters once the fullscreen width
+        // motion has settled (shared enter scene; hidden via hideAnimated).
+        if (this.innerSidebarFullscreen) {
+          this.syncFloatingDockState({ refreshLayout: true });
+        } else {
+          hideAnimated(this.floatDockBtn);
+        }
+      },
+    });
+  }
+
+  /** Toggle the inner sidebar's fullscreen state through the shared CSS
+   *  width transition; opacity is sampled live from the actual width. */
+  private setInnerSidebarFullscreen(on: boolean): void {
+    if (this.innerSidebarFullscreen === on) return;
+    this._writeStoredFullscreen(on);
+    // Exiting fullscreen returns to split mode with the panel still displayed.
+    if (!on) this._writeStoredSidebarVisible(true);
+    const mainBody = document.getElementById("main-body");
+    const mainW = mainBody ? mainBody.getBoundingClientRect().width : this.el.getBoundingClientRect().width;
+    // Leaving fullscreen with the floating conversation visible first plays
+    // its shared exit scene, then runs the fullscreen width motion so nothing
+    // snaps out of the overlay mid-frame (queued if an exit is already running).
+    if (!on && this.floatingDock?.isActive()) {
+      this.floatingDock.close({ onSettled: () => this.setInnerSidebarFullscreen(false) });
+      return;
+    }
+    this.animateSidebarState(
+      () => this.applyInnerSidebarFullscreen(on),
+      {
+        pinContentWidth: this.normalMainContentWidth(),
+        targetWidth: on ? mainW : Math.min(this.sidebarWidth, mainW / 2),
+      },
+    );
+  }
+
   private async _showShellSelector(anchor: HTMLElement): Promise<void> {
     const api = (window as any).electronAPI;
     if (!api) {
@@ -1227,7 +1864,8 @@ export class SessionInner {
       }
     }
     if (this._availableShells.length === 0) {
-      this._availableShells.push({ name: "Default", path: "" });
+      await this.createTab("terminal");
+      return;
     }
     if (this._availableShells.length === 1) {
       const s = this._availableShells[0];
@@ -1666,7 +2304,11 @@ export class SessionInner {
       shells = [];
     }
     if (shells.length === 0) {
-      shells.push({ name: "Default", path: "" });
+      body.innerHTML = emptyState("alert-triangle", t("sessionInner.termNotAvailable"));
+      if (typeof (window as any).lucide !== "undefined") {
+        (window as any).lucide.createIcons({ root: body });
+      }
+      return;
     }
 
     // Shell precedence: an explicit caller choice (the shell picker menu) >
@@ -2078,7 +2720,7 @@ export class SessionInner {
       return;
     }
     const v = _settingStr("review_default_filter", "all");
-    this._reviewFilter = ["all", "unstaged", "staged", "branch", "commit"].includes(v) ? v : "all";
+    this._reviewFilter = ["all", "unstaged", "staged", "lastRound"].includes(v) ? v : "all";
   }
 
   /** Read the six Settings-owned review toggles into the panel's state.  Used
@@ -2126,51 +2768,55 @@ export class SessionInner {
     this._reviewSeedFilter();
     for (const o of this._reviewObservers) o.disconnect();
     this._reviewObservers = [];
+    for (const fn of this._reviewCleanups) fn();
+    this._reviewCleanups = [];
+    // A sub-page may have been open when this panel was rebuilt; drop the
+    // class that hides the toolbar/list/diff so the fresh panel is visible.
+    panel.classList.remove("review-subpage-open");
     panel.innerHTML = `<div class="si-review-toolbar">
-      <div class="settings-dropdown-wrap">
+      <div class="settings-dropdown-wrap si-review-filter-wrap">
         <button class="settings-dropdown-trigger" type="button">
           <span>${this.esc(t(getState().activeWorkspace ? "sessionInner.reviewAllChanges" : "sessionInner.reviewLastRound"))}</span>
           ${lucideIcon("chevron-down", "lucide settings-dropdown-chevron")}
         </button>
         <div class="settings-dropdown"></div>
       </div>
-      <div class="settings-dropdown-wrap si-review-actions" style="margin-inline-start:auto">
-        <button class="settings-dropdown-trigger si-review-action-trigger" type="button">
-          ${lucideIcon("more-horizontal", "lucide lucide-sm")}
+      <div class="settings-dropdown-wrap si-review-branch-wrap">
+        <button class="settings-dropdown-trigger input-selector si-review-branch-trigger" type="button" data-tooltip="${this.esc(t("sessionInner.reviewBranch"))}">
+          <span class="input-selector-label"><span class="si-review-branch-name"></span></span>
         </button>
-        <div class="settings-dropdown si-review-action-dropdown" style="inset-inline-end:0;inset-inline-start:auto;min-width:210px"></div>
+        <div class="settings-dropdown si-review-branch-dropdown" style="min-width:160px"></div>
       </div>
-      <button class="settings-dropdown-trigger si-review-action-trigger si-review-collapse-btn" type="button" data-tooltip="${t("sessionInner.reviewCollapse")}">
-        ${lucideIcon("minus", "lucide lucide-sm")}
-      </button>
-      <button class="settings-dropdown-trigger si-review-action-trigger si-review-split-btn" type="button" data-tooltip="${t("sessionInner.reviewSplitView")}">
-        ${lucideIcon("list", "lucide lucide-sm")}
-      </button>
-      <div class="settings-dropdown-wrap si-review-git-wrap">
-        <button class="settings-dropdown-trigger si-review-git-trigger" type="button">
-          ${lucideIcon("git-commit-horizontal", "lucide lucide-sm si-review-git-icon")}
-          ${lucideIcon("chevron-down", "lucide settings-dropdown-chevron")}
+      <div class="si-review-toolbar-actions">
+        <button class="settings-dropdown-trigger si-review-icon-btn si-review-refresh-btn" type="button" data-tooltip="${this.esc(t("sessionInner.reviewRefresh"))}">
+          ${lucideIcon("refresh-cw", "lucide lucide-sm")}
         </button>
-        <div class="settings-dropdown si-review-git-dropdown" style="inset-inline-end:0;inset-inline-start:auto;min-width:170px"></div>
+        <div class="settings-dropdown-wrap si-review-menu-wrap">
+          <button class="settings-dropdown-trigger si-review-icon-btn si-review-menu-trigger" type="button" data-tooltip="${this.esc(t("sessionInner.reviewMenuTitle"))}">
+            ${lucideIcon("more-horizontal", "lucide lucide-sm")}
+          </button>
+          <div class="settings-dropdown si-review-menu-dropdown"></div>
+        </div>
       </div>
-</div>
-<div class="si-review-commit-overlay hidden">
-  <div class="search-palette">
-    <div class="search-overlay-inner" style="align-items:flex-start">
-      ${lucideIcon("git-commit-horizontal", "search-overlay-icon", "margin-top:10px")}
-      <textarea class="si-review-commit-input" placeholder="${this.esc(t("sessionInner.reviewCommitPrompt"))}" rows="2" style="flex:1;font-size:14px"></textarea>
-      <kbd class="search-esc-hint" style="flex-shrink:0;margin-top:10px">${this.esc(t("sessionInner.reviewCommitBtn"))}</kbd>
-    </div>
-  </div>
 </div>
 <div class="si-empty-center" style="display:none"></div>
 <div class="si-review-wrap" style="display:none">
       <div class="si-review-body">
         <div class="si-review-diff"></div>
-        <div class="si-review-divider"></div>
-        <div class="si-review-tree"></div>
+        <div class="si-review-divider ea-resize-sash"></div>
+        <div class="si-review-tree">
+          <div class="si-review-commit-box" style="display:none">
+            <textarea class="si-review-commit-input" rows="2" placeholder="${this.esc(t("sessionInner.reviewCommitPrompt"))}"></textarea>
+            <button class="si-review-commit-btn" type="button" data-tooltip="Ctrl+Enter" disabled>
+              ${lucideIcon("circle-check", "lucide lucide-xs")}
+              <span>${this.esc(t("sessionInner.reviewCommitBtn"))}</span>
+            </button>
+          </div>
+          <div class="si-review-tree-scroll" data-native-scrollbar></div>
+        </div>
       </div>
-    </div>`;
+    </div>
+    <div class="si-review-subpage" hidden></div>`;
 
     // Initialize toolbar icons immediately (before load() completes)
     if (typeof (window as any).lucide !== "undefined") {
@@ -2178,34 +2824,204 @@ export class SessionInner {
     }
 
     const diffEl = panel.querySelector(".si-review-diff") as HTMLElement;
-    const treeEl = panel.querySelector(".si-review-tree") as HTMLElement;
+    // The scroll container: the tree/commit-box column is `.si-review-tree`
+    // (flex column), and `.si-review-tree-scroll` is the single scrolling
+    // element that hosts the rendered change list.
+    const reviewTreeEl = panel.querySelector(".si-review-tree") as HTMLElement;
+    const treeEl = panel.querySelector(".si-review-tree-scroll") as HTMLElement;
+    const commitBox = panel.querySelector(".si-review-commit-box") as HTMLElement;
+    const commitInput = panel.querySelector(".si-review-commit-input") as HTMLTextAreaElement;
+    const commitBtn = panel.querySelector(".si-review-commit-btn") as HTMLButtonElement;
     this._reviewDiffEl = diffEl;
-    const modeWrap = panel.querySelector(".settings-dropdown-wrap") as HTMLElement;
     const toolbar = panel.querySelector(".si-review-toolbar") as HTMLElement;
+    const modeWrap = panel.querySelector(".si-review-filter-wrap") as HTMLElement;
     const modeTrigger = modeWrap.querySelector(".settings-dropdown-trigger") as HTMLElement;
     const modeLabel = modeTrigger.querySelector("span") as HTMLElement;
     const modeDropdown = modeWrap.querySelector(".settings-dropdown") as HTMLElement;
-    const allDropdownWraps = panel.querySelectorAll(".settings-dropdown-wrap");
-    const actionWrap = allDropdownWraps[1] as HTMLElement;
-    const actionTrigger = actionWrap.querySelector(".settings-dropdown-trigger") as HTMLButtonElement;
-    const actionDropdown = actionWrap.querySelector(".settings-dropdown") as HTMLElement;
-    // Collapse / split / git-action buttons (added after the action menu).
-    const collapseBtn = panel.querySelector(".si-review-collapse-btn") as HTMLButtonElement;
-    const splitBtn = panel.querySelector(".si-review-split-btn") as HTMLButtonElement;
-    const gitWrap = panel.querySelector(".si-review-git-wrap") as HTMLElement;
-    const gitTrigger = gitWrap.querySelector(".settings-dropdown-trigger") as HTMLButtonElement;
-    const gitDropdown = gitWrap.querySelector(".settings-dropdown") as HTMLElement;
-    const gitIcon = gitWrap.querySelector(".si-review-git-icon") as HTMLElement;
-    // Inline commit input area.
-    const commitWrap = document.getElementById("review-commit-overlay") as HTMLElement;
-    const commitInput = document.getElementById("review-commit-input") as HTMLInputElement;
-    // The toolbar stats element is gone (it duplicated the +/- counts already
-    // shown in the diff header); keep a no-op stub so any statsEl.innerHTML
-    // assignment cannot throw.
-    const statsEl: { innerHTML: string } = (panel.querySelector(".si-review-stats") as HTMLElement | null)
-      || { innerHTML: "" };
+    const branchWrap = panel.querySelector(".si-review-branch-wrap") as HTMLElement;
+    const branchTrigger = branchWrap.querySelector(".settings-dropdown-trigger") as HTMLButtonElement;
+    const branchLabel = branchWrap.querySelector(".si-review-branch-name") as HTMLElement;
+    const branchDropdown = branchWrap.querySelector(".settings-dropdown") as HTMLElement;
+    const refreshBtn = panel.querySelector(".si-review-refresh-btn") as HTMLButtonElement;
+    const toolbarActions = panel.querySelector(".si-review-toolbar-actions") as HTMLElement;
+    const menuWrap = panel.querySelector(".si-review-menu-wrap") as HTMLElement;
+    const menuTrigger = menuWrap.querySelector(".settings-dropdown-trigger") as HTMLButtonElement;
+    const menuDropdown = menuWrap.querySelector(".settings-dropdown") as HTMLElement;
+    // The inline commit box (source-control pane header) replaced the old
+    // modal commit overlay; `commitInput` / `commitBtn` are wired below.
     const emptyEl = panel.querySelector(".si-empty-center") as HTMLElement;
     const wrapEl = panel.querySelector(".si-review-wrap") as HTMLElement;
+    const subpageEl = panel.querySelector(".si-review-subpage") as HTMLElement;
+
+    // ── Review sub-pages (model-config style drill-down) ──────────────────
+    // Git forms open a full-panel sub-view with a back header; destructive
+    // confirmations use the inline Dialog docked inside the panel. The DOM of
+    // toolbar/list/diff stays intact underneath (`review-subpage-open` hides
+    // it via CSS), so backing out returns to the exact live review state.
+    const dismissReviewSubpage = () => {
+      subpageEl.innerHTML = "";
+      subpageEl.hidden = true;
+      panel.classList.remove("review-subpage-open");
+    };
+    const closeReviewSubpage = () => dismissReviewSubpage();
+
+    interface ReviewFormField {
+      name: string;
+      label: string;
+      placeholder?: string;
+      value?: string;
+      required?: boolean;
+      multiline?: boolean;
+      rows?: number;
+      browse?: boolean;
+      hint?: (values: Record<string, string>) => string;
+    }
+    interface ReviewSubpageUi {
+      setBusy: (busy: boolean, busyLabel?: string) => void;
+      setError: (msg: string) => void;
+      render: (html: string) => HTMLElement;
+      close: () => void;
+    }
+
+    const openReviewSubpage = (title: string): HTMLElement => {
+      document.querySelectorAll(".settings-dropdown.open").forEach((dd) => dd.classList.remove("open"));
+      panel.classList.add("review-subpage-open");
+      subpageEl.hidden = false;
+      subpageEl.innerHTML = `
+        <div class="si-review-subpage-head">
+          <button class="si-review-subpage-back" type="button" data-tooltip="${this.esc(t("common.back"))}">${lucideIcon("arrow-left", "lucide lucide-sm")}</button>
+          <span class="si-review-subpage-title">${this.esc(title)}</span>
+        </div>
+        <div class="si-review-subpage-scroll"></div>`;
+      if (typeof (window as any).lucide !== "undefined") (window as any).lucide.createIcons({ root: subpageEl });
+      const back = subpageEl.querySelector(".si-review-subpage-back") as HTMLButtonElement;
+      back.addEventListener("click", () => closeReviewSubpage());
+      return subpageEl.querySelector(".si-review-subpage-scroll") as HTMLElement;
+    };
+
+    // Confirmation through the shared inline Dialog docked inside the review
+    // panel itself (never discards immediately, never docks over chat).
+    const reviewConfirm = (title: string, message: string, primaryLabel: string): Promise<boolean> =>
+      Dialog.confirmIn(panel, title, message, { primary: primaryLabel });
+
+    const openReviewForm = (spec: {
+      title: string;
+      description?: string;
+      fields: ReviewFormField[];
+      submitLabel: string;
+      onSubmit: (values: Record<string, string>, ui: ReviewSubpageUi) => Promise<boolean | string | void>;
+    }): void => {
+      const scroll = openReviewSubpage(spec.title);
+      const backBtn = subpageEl.querySelector(".si-review-subpage-back") as HTMLButtonElement;
+      const fieldHtml = (f: ReviewFormField) => {
+        const id = `si-rv-f-${f.name}`;
+        const req = f.required ? ` <span class="model-form-required">*</span>` : "";
+        const control = f.multiline
+          ? `<textarea id="${id}" class="model-form-input" rows="${f.rows || 3}" placeholder="${this.esc(f.placeholder || "")}">${this.esc(f.value || "")}</textarea>`
+          : `<input id="${id}" class="model-form-input" type="text" placeholder="${this.esc(f.placeholder || "")}" value="${this.esc(f.value || "")}" autocomplete="off" />`;
+        return `<div class="model-form-row">
+          <label class="model-form-label" for="${id}">${this.esc(f.label)}${req}</label>
+          <div class="si-review-field-row">${control}${f.browse ? `<button type="button" class="btn si-review-browse" data-browse="${this.esc(f.name)}">${this.esc(t("settings.chooseFolder"))}</button>` : ""}</div>
+          ${f.hint ? `<div class="si-review-form-hint" data-hint="${this.esc(f.name)}"></div>` : ""}
+        </div>`;
+      };
+      scroll.innerHTML = `<div class="si-review-subpage-body">
+        <form class="si-review-form" novalidate>
+          ${spec.description ? `<p class="si-review-subpage-desc">${this.esc(spec.description)}</p>` : ""}
+          ${spec.fields.map(fieldHtml).join("")}
+          <div class="si-review-form-error" hidden></div>
+          <div class="si-review-form-actions">
+            <button type="button" class="btn" data-form-cancel>${this.esc(t("common.cancel"))}</button>
+            <button type="submit" class="btn btn--primary">${this.esc(spec.submitLabel)}</button>
+          </div>
+        </form>
+      </div>`;
+      const form = scroll.querySelector("form") as HTMLFormElement;
+      const errEl = scroll.querySelector(".si-review-form-error") as HTMLElement;
+      const submitBtn = form.querySelector('button[type="submit"]') as HTMLButtonElement;
+      const controls: Record<string, HTMLInputElement | HTMLTextAreaElement> = {};
+      for (const f of spec.fields) {
+        controls[f.name] = form.querySelector(`#si-rv-f-${CSS.escape(f.name)}`) as HTMLInputElement | HTMLTextAreaElement;
+      }
+      const values = (): Record<string, string> => {
+        const v: Record<string, string> = {};
+        for (const f of spec.fields) v[f.name] = (controls[f.name]?.value || "").trim();
+        return v;
+      };
+      const updateHints = () => {
+        const v = values();
+        for (const f of spec.fields) {
+          if (!f.hint) continue;
+          const hintEl = scroll.querySelector(`[data-hint="${CSS.escape(f.name)}"]`) as HTMLElement | null;
+          if (!hintEl) continue;
+          const text = f.hint(v);
+          hintEl.textContent = text;
+          hintEl.hidden = !text;
+        }
+      };
+      let busy = false;
+      const ui: ReviewSubpageUi = {
+        setBusy(next, busyLabel) {
+          busy = next;
+          backBtn.disabled = next;
+          for (const el of Object.values(controls)) el.disabled = next;
+          for (const btn of Array.from(scroll.querySelectorAll<HTMLButtonElement>(".si-review-browse, [data-form-cancel]"))) btn.disabled = next;
+          submitBtn.disabled = next;
+          submitBtn.textContent = next && busyLabel ? busyLabel : spec.submitLabel;
+        },
+        setError(msg) {
+          errEl.textContent = msg;
+          errEl.hidden = !msg;
+        },
+        render(html) {
+          scroll.innerHTML = `<div class="si-review-subpage-body">${html}</div>`;
+          if (typeof (window as any).lucide !== "undefined") (window as any).lucide.createIcons({ root: scroll });
+          backBtn.disabled = false;
+          return scroll.firstElementChild as HTMLElement;
+        },
+        close() { closeReviewSubpage(); },
+      };
+      for (const f of spec.fields) {
+        controls[f.name]?.addEventListener("input", updateHints);
+      }
+      scroll.querySelectorAll<HTMLButtonElement>(".si-review-browse").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const name = btn.dataset.browse || "";
+          const dir = await (window as any).electronAPI?.pickDirectory?.();
+          if (!dir || !controls[name]) return;
+          controls[name].value = dir;
+          controls[name].dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      });
+      form.querySelector("[data-form-cancel]")?.addEventListener("click", () => closeReviewSubpage());
+      for (const ta of Array.from(form.querySelectorAll<HTMLTextAreaElement>("textarea.model-form-input"))) {
+        ta.addEventListener("keydown", (e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); form.requestSubmit(); }
+        });
+      }
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (busy) return;
+        const v = values();
+        for (const f of spec.fields) {
+          if (f.required && !v[f.name]) {
+            ui.setError(t("common.requiredField", { field: f.label }));
+            controls[f.name]?.focus();
+            return;
+          }
+        }
+        ui.setError("");
+        ui.setBusy(true);
+        let result: boolean | string | void;
+        try { result = await spec.onSubmit(v, ui); } catch (err) { result = err instanceof Error ? err.message : String(err); }
+        if (result === true) { closeReviewSubpage(); return; }
+        if (typeof result === "string" && result) ui.setError(result);
+        if (subpageEl.contains(form)) ui.setBusy(false);
+      });
+      updateHints();
+      const first = controls[spec.fields[0]?.name];
+      setTimeout(() => first?.focus(), 0);
+    };
 
     const api = (window as any).electronAPI;
     const workspace = getState().activeWorkspace;
@@ -2219,9 +3035,119 @@ export class SessionInner {
       unstaged: string;
     }
 
+    /** Which source-control sections the tree renders for the current filter:
+     *  "both" (all changes), "staged", "unstaged", or "plain" (single list
+     *  without sections — the artifact view). */
+    type TreeMode = "both" | "staged" | "unstaged" | "plain";
+
+    const badgeLetter = (ch: string): ReviewBadge => {
+      switch (ch) {
+        case "A": return "A";
+        case "D": return "D";
+        case "R":
+        case "C": return "R";
+        case "U":
+        case "?": return "U";
+        default: return "M";
+      }
+    };
+
     let currentReviewPath: string | undefined;
     let cachedBranch = "";
     let cachedEntries: StatusEntry[] | null = null;
+    // Branch switcher state: local branches for the inline model-selector-style
+    // branch picker, plus a guard against double-firing checkout.
+    interface BranchItem { name: string; current: boolean; upstream?: string }
+    let cachedBranches: BranchItem[] | null = null;
+    let switchingBranch = false;
+    // Last change list handed to the tree renderer (section collapse /
+    // view-as-tree toggles rebuild the list from this without re-running git).
+    let lastTree: { entries: StatusEntry[]; activePath?: string; mode: TreeMode } | null = null;
+    let committing = false;
+
+    // One content renderer for the diff pane's "no file selected" states (the
+    // "no changes" empty state, the git summary hints, the branch switcher
+    // notices): swap content, reset scroll, hydrate the lucide icons.
+    const showDiffState = (html: string) => {
+      EALoader.destroyMounted(diffEl);
+      diffEl.innerHTML = html;
+      diffEl.scrollTop = 0;
+      diffEl.scrollLeft = 0;
+      this.hydrateLucide(diffEl);
+    };
+
+    // "Show Git Output" log: every Git command run from this panel records its
+    // label, timestamp, and output/error here; the diff pane renders them as a
+    // header plus one `.rv-card` per command (shared empty state when empty).
+    type GitOutputEntry = { stamp: string; command: string; text: string; isError: boolean };
+    const gitOutput: GitOutputEntry[] = [];
+    let gitOutputOpen = false;
+    const renderGitOutput = () => {
+      if (!gitOutputOpen) return;
+      if (gitOutput.length === 0) {
+        showDiffState(emptyState("terminal", t("sessionInner.reviewGitOutputEmpty")));
+        return;
+      }
+      const entries = gitOutput.map((entry) =>
+        `<div class="rv-card si-review-git-output-card${entry.isError ? " is-error" : ""}">`
+        + `<div class="rv-card-head si-review-git-output-cmd">`
+        + `<span class="si-review-git-output-prompt">$</span>`
+        + `<span class="rv-card-name">git ${this.esc(entry.command)}</span>`
+        + `<span class="si-review-git-output-stamp">${this.esc(entry.stamp)}</span>`
+        + `</div>`
+        + `<pre class="si-review-git-output-body">${this.esc(entry.text)}</pre>`
+        + `</div>`
+      ).join("");
+      showDiffState(
+        `<div class="si-review-git-output-wrap">`
+        + `<div class="si-review-git-output-head">`
+        + lucideIcon("terminal", "si-review-git-output-icon")
+        + `<span class="si-review-git-output-title">${this.esc(t("sessionInner.reviewShowGitOutput"))}</span>`
+        + `<span class="si-review-git-output-count">${gitOutput.length}</span>`
+        + `</div>`
+        + entries
+        + `</div>`,
+      );
+    };
+    const noteGitOutput = (label: string, res: { output?: string; error?: string } | undefined) => {
+      const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+      const isError = !!res?.error;
+      const text = isError ? String(res?.error) : ((res?.output || "").trim() || "ok");
+      gitOutput.unshift({ stamp, command: label, text, isError });
+      if (gitOutput.length > 100) gitOutput.length = 100;
+      renderGitOutput();
+    };
+
+    // Concise file-count summary: the shared empty-state helpers + review icon.
+    const gitCountSummary = (count: number): string =>
+      emptyCenter(
+        lucideIcon("circle-check", "si-review-summary-icon")
+        + emptyTitle(this.esc(t("sessionInner.reviewChangedFiles", { n: String(count) }))),
+      );
+
+    // Branch switcher trigger + menu. Reuses the composer model selector's
+    // `.input-selector` trigger variant (borderless label) and the shared menu
+    // item grammar.
+    const updateBranchTrigger = (): void => {
+      branchLabel.textContent = cachedBranch || t("sessionInner.reviewBranch");
+      branchTrigger.dataset.tooltip = cachedBranch
+        ? `${t("sessionInner.reviewBranch")}: ${cachedBranch}`
+        : t("sessionInner.reviewBranch");
+    };
+    const buildBranchDropdown = (): void => {
+      const branches = cachedBranches || [];
+      if (branches.length === 0) {
+        branchDropdown.innerHTML = `<div class="settings-dropdown-item si-review-branch-empty" aria-disabled="true">${this.esc(t("sessionInner.reviewNoBranches"))}</div>`;
+      } else {
+        branchDropdown.innerHTML = branches.map((b) => {
+          const isCurrent = b.name === cachedBranch || b.current;
+          return `<div class="settings-dropdown-item si-review-branch-item${isCurrent ? " selected" : ""}" data-branch="${this.esc(b.name)}"${b.upstream ? ` title="${this.esc(b.name + " → " + b.upstream)}"` : ""}>
+            <span class="si-review-branch-item-name">${this.esc(b.name)}</span>
+            ${isCurrent ? statusDot("status-dot--selected") : ""}
+          </div>`;
+        }).join("");
+      }
+    };
 
     const parseStatus = (output: string): { branch: string; entries: StatusEntry[] } => {
       const lines = output.split("\n").filter((l) => l.trim());
@@ -2230,7 +3156,13 @@ export class SessionInner {
       for (const rawLine of lines) {
         const line = rawLine.replace(/\r$/, "");
         if (line.startsWith("## ")) {
-          branch = line.slice(3).split("...")[0].trim();
+          let b = line.slice(3).split("...")[0].trim();
+          // A freshly initialized repo has no commit yet: git reports the
+          // unborn branch as "No commits yet on <branch>". Keep the branch
+          // name so the toolbar shows it instead of the whole sentence.
+          const unborn = /^No commits yet on (.+)$/i.exec(b);
+          if (unborn) b = unborn[1];
+          branch = b;
           continue;
         }
         if (line.length < 3) continue;
@@ -2256,11 +3188,12 @@ export class SessionInner {
       return { branch, entries };
     };
 
-    // Review file tree (built by session/review_view.ts). The cache holds the
-    // built element per status set + active file: re-using it moves the same
-    // node back into the pane, skipping a full rebuild on every file click.
-    const buildTree = (entries: StatusEntry[], activePath?: string): HTMLElement => {
-      const treeCacheKey = `${activePath || ""}\n` + entries.map((e) => `${e.staged}${e.unstaged}:${e.path}`).join("\n");
+    // VS Code-style change list: "Staged Changes" (index column) and
+    // "Changes" (worktree column, untracked included) sections, each with
+    // header actions and per-row stage/unstage/discard buttons; `mode` scopes
+    // the sections to the active filter.
+    const buildTree = (entries: StatusEntry[], activePath?: string, mode: TreeMode = "both"): HTMLElement => {
+      const treeCacheKey = `${mode}|${this._reviewViewAsTree ? 1 : 0}|${this._reviewSecCollapsed.staged ? 1 : 0}${this._reviewSecCollapsed.changes ? 1 : 0}|${activePath || ""}\n` + entries.map((e) => `${e.staged}${e.unstaged}:${e.path}`).join("\n");
       const cachedTree = this._reviewTreeCache.get(treeCacheKey);
       if (cachedTree) return cachedTree;
       if (entries.length === 0) {
@@ -2268,45 +3201,44 @@ export class SessionInner {
         empty.innerHTML = this.reviewEmptyMarkup();
         return empty;
       }
-      const rows: ReviewTreeEntry[] = entries.map((e) => {
-        // Porcelain X column: "?" => untracked, non-space => staged, else unstaged.
-        const isUntracked = e.staged === "?";
-        const isStaged = !isUntracked && e.staged !== " ";
-        const badge: ReviewBadge = isUntracked ? "U" : isStaged ? "S" : "M";
-        return { path: e.path, badge };
+      const rows: ReviewTreeEntry[] = [];
+      if (mode === "plain") {
+        for (const e of entries) {
+          const untracked = e.staged === "?" && e.unstaged === "?";
+          const staged = e.staged !== " " && e.staged !== "?";
+          rows.push({ path: e.path, badge: untracked ? "U" : badgeLetter(staged ? e.staged : e.unstaged) });
+        }
+      } else {
+        for (const e of entries) {
+          const staged = e.staged !== " " && e.staged !== "?";
+          if (staged && (mode === "both" || mode === "staged")) {
+            rows.push({ path: e.path, badge: badgeLetter(e.staged), section: "staged" });
+          }
+          if (mode === "both" || mode === "unstaged") {
+            const untracked = e.staged === "?" && e.unstaged === "?";
+            if (untracked) rows.push({ path: e.path, badge: "U", section: "changes" });
+            else if (e.unstaged !== " ") rows.push({ path: e.path, badge: badgeLetter(e.unstaged), section: "changes" });
+          }
+        }
+      }
+      const el = buildReviewTreeEl(rows, activePath, {
+        viewAsTree: this._reviewViewAsTree,
+        collapsed: this._reviewSecCollapsed,
       });
-      const el = buildReviewTreeEl(rows, activePath);
       this.cachePutEl(this._reviewTreeCache, treeCacheKey, el);
       return el;
     };
 
-    const computeStats = (entries: StatusEntry[], fileDiff?: string): { adds: number; dels: number; label: string } => {
-      if (fileDiff) {
-        let adds = 0;
-        let dels = 0;
-        for (const l of fileDiff.split("\n")) {
-          if (l.startsWith("+") && !l.startsWith("+++")) adds++;
-          if (l.startsWith("-") && !l.startsWith("---")) dels++;
-        }
-        return { adds, dels, label: "" };
-      }
-      const staged = entries.filter((e) => e.staged !== " " && e.staged !== "?").length;
-      const untracked = entries.filter((e) => e.staged === "?").length;
-      // Unstaged excludes untracked (X="?") so new files are not double-counted.
-      const unstaged = entries.filter((e) => e.staged !== "?" && e.unstaged !== " ").length;
-      const parts: string[] = [];
-      if (staged) parts.push(`${t("sessionInner.reviewStaged")}: ${staged}`);
-      if (unstaged) parts.push(`${t("sessionInner.reviewUnstaged")}: ${unstaged}`);
-      if (untracked) parts.push(`${t("sessionInner.reviewUntracked")}: ${untracked}`);
-      return {
-        adds: staged,
-        dels: unstaged,
-        label: parts.join("  ") || t("sessionInner.reviewNoChanges"),
-      };
+    // Rebuild only the change list (section collapse / view-as-tree toggles).
+    const renderTree = () => {
+      if (!lastTree) return;
+      treeEl.replaceChildren(buildTree(lastTree.entries, lastTree.activePath, lastTree.mode));
+      this.hydrateLucide(treeEl);
     };
 
     const load = async (filePath?: string, forceRefresh = false) => {
       const requestSeq = ++this._reviewRequestSeq;
+      gitOutputOpen = false;
       const ws = getState().activeWorkspace;
       // Reset per-panel view toggles when the underlying conversation, workspace
       // or mode changes, so one session's collapse/split state isn't carried into
@@ -2319,10 +3251,7 @@ export class SessionInner {
         // are the default this panel opens with, and resetting to `false` here
         // silently discarded the user's choice on the very first load.
         const changed = this._seedReviewToggles();
-        if (changed) {
-          applyContainerClasses();
-          updateToolIcons();
-        }
+        if (changed) applyContainerClasses();
       }
       const showEmptyState = (html: string) => {
         if (requestSeq !== this._reviewRequestSeq) return;
@@ -2333,29 +3262,33 @@ export class SessionInner {
         // entirely so its border-bottom divider doesn't render as a stray line.
         toolbar.style.display = ws ? "" : "none";
         toolbar.style.borderBottom = "none";
-        EALoader.destroyMounted(statsEl as HTMLElement);
-        statsEl.innerHTML = "";
         if (typeof (window as any).lucide !== "undefined") {
           (window as any).lucide.createIcons({ root: panel });
         }
       };
+      // The one empty state for the diff pane (summary view, artifact with no
+      // captured content, empty diff).  Hydrate lucide placeholders in the same
+      // pass so every empty state looks identical.
+      const showDiffEmpty = () => showDiffState(this.reviewEmptyMarkup());
 
       // Update mode trigger label
       const labelMap: Record<string, string> = {
         all: t("sessionInner.reviewAllChanges"),
         unstaged: t("sessionInner.reviewUnstaged"),
         staged: t("sessionInner.reviewStaged"),
-        branch: t("sessionInner.reviewBranch"),
-        commit: t("sessionInner.reviewCommitChanges"),
         lastRound: t("sessionInner.reviewLastRound"),
       };
       modeLabel.textContent = labelMap[this._reviewFilter] || t("sessionInner.reviewLastRound");
+      branchWrap.style.display = ws && this._reviewFilter !== "lastRound" ? "" : "none";
+      // In normal mode (no workspace) the toolbar holds no Git controls; hide
+      // the trailing cluster like the branch switcher.
+      toolbarActions.style.display = ws ? "" : "none";
       // Sync dropdown selections
       modeDropdown.querySelectorAll(".settings-dropdown-item").forEach((el) => {
         el.classList.toggle("selected", el.getAttribute("data-filter") === this._reviewFilter);
       });
 
-      // "Changes" filter: show every artifact recorded in this conversation
+      // "Changes" view: show every artifact recorded in this conversation
       // (any round), so the user can inspect each recorded change's diff
       // regardless of which AI round first produced it.
       if (this._reviewFilter === "lastRound") {
@@ -2389,7 +3322,9 @@ export class SessionInner {
           staged: a.tool === "file_write" || a.tool === "write_file" || a.tool === "writeFile" ? "?" : " ",
           unstaged: "M",
         }));
-        treeEl.replaceChildren(buildTree(artifactEntries, targetPath));
+        commitBox.style.display = "none";
+        lastTree = { entries: artifactEntries, activePath: targetPath, mode: "plain" };
+        treeEl.replaceChildren(buildTree(artifactEntries, targetPath, "plain"));
         if (currentArtifact) {
           diffEl.innerHTML = "";
           EALoader.mountCentered(diffEl);
@@ -2397,15 +3332,9 @@ export class SessionInner {
           if (requestSeq !== this._reviewRequestSeq) return;
           EALoader.destroyMounted(diffEl);
           if (diffText) this.mountReviewDiff(diffEl, diffText, { fileName: currentArtifact.path });
-          else diffEl.innerHTML = this.reviewEmptyMarkup();
-          const { adds, dels } = computeStats(artifactEntries, diffText);
-          EALoader.destroyMounted(statsEl as HTMLElement);
-          statsEl.innerHTML = `<span class="si-review-stat-add">+${adds}</span> <span class="si-review-stat-del">-${dels}</span>`;
+          else showDiffEmpty();
         } else {
-          EALoader.destroyMounted(diffEl);
-          diffEl.innerHTML = this.reviewEmptyMarkup();
-          EALoader.destroyMounted(statsEl as HTMLElement);
-          statsEl.innerHTML = "";
+          showDiffEmpty();
         }
         if (typeof (window as any).lucide !== "undefined") {
           // Only the freshly rebuilt tree needs icons created; scanning the
@@ -2415,8 +3344,7 @@ export class SessionInner {
         return;
       }
 
-      // (artifact/lastRound already handled above — only git modes reach here)
-      
+      // (lastRound already handled above — only git filters reach here)
 
       if (!ws) {
         showEmptyState(emptyState("git-pull-request", t("sessionInner.reviewNoChanges")));
@@ -2436,31 +3364,41 @@ export class SessionInner {
       if (!cachedEntries || forceRefresh) {
         treeEl.innerHTML = "";
       }
-      statsEl.innerHTML = "";
-      // statsEl may be the no-op stub (the toolbar stats element was
-      // removed); only mount the loader into a real DOM element.
-      if (statsEl instanceof HTMLElement) {
-        EALoader.mountCentered(statsEl);
+
+      // Refresh the local branches for the switcher at the left of the
+      // review toolbar.
+      if (!cachedBranches || forceRefresh) {
+        const br: any = await api.gitBranches(ws);
+        if (requestSeq !== this._reviewRequestSeq) return;
+        cachedBranches = !br?.error && Array.isArray(br?.branches) ? br.branches : [];
+        if (!br?.error && br?.current) cachedBranch = br.current;
       }
 
       if (!cachedEntries || forceRefresh) {
         const statusRes = await api.gitStatus(ws);
         if (requestSeq !== this._reviewRequestSeq) return;
         if (statusRes.error) {
-            showEmptyState(emptyState("alert-triangle", this.esc(statusRes.error)));
+          showEmptyState(emptyState("alert-triangle", this.esc(statusRes.error)));
+          return;
+        }
+        // Not a Git repository: offer the VS Code-style "Initialize
+        // Repository" action instead of only a message.
+        if (statusRes.in_repo === false) {
+          showEmptyState(this.reviewNoRepoMarkup());
           return;
         }
 
         const { branch, entries } = parseStatus(statusRes.output);
         if (!branch && entries.length === 0) {
-          showEmptyState(emptyState("folder-git-2", t("sessionInner.reviewNoGit")));
+          showEmptyState(this.reviewNoRepoMarkup());
           return;
         }
-        cachedBranch = branch;
+        if (branch) cachedBranch = branch;
         cachedEntries = entries;
       }
+      updateBranchTrigger();
+      buildBranchDropdown();
       const entries = cachedEntries || [];
-      const branch = cachedBranch;
 
       // Apply filter to entries
       let filteredEntries = entries;
@@ -2470,40 +3408,41 @@ export class SessionInner {
         filteredEntries = entries.filter((e: StatusEntry) => e.staged !== " " && e.staged !== "?");
       }
 
-      // When the current filter matches no entries, show an empty state
+      // When the active filter matches no entries, show an empty state
       // instead of closing the panel. Closing it (closeReviewTab) made the
       // panel "kick out" whenever the status cache lagged behind a fresh
       // `git add` (e.g. a newly staged file still read as unstaged), which
       // looked like staged files disappeared for no reason.
-      if (filteredEntries.length === 0 && !filePath && this._reviewFilter !== "lastRound") {
+      if (filteredEntries.length === 0 && !filePath) {
         showEmptyState(this.reviewEmptyInner());
         return;
       }
 
-      // Show file tree
-      treeEl.replaceChildren(buildTree(filteredEntries, filePath));
-      let adds = 0;
-      let dels = 0;
-      let statsLabel = "";
+      // Inline commit box belongs to the working-tree review.
+      commitBox.style.display = "";
+      syncCommitBtn();
+
+      const treeMode: TreeMode = this._reviewFilter === "staged"
+        ? "staged"
+        : this._reviewFilter === "unstaged"
+          ? "unstaged"
+          : "both";
+      lastTree = { entries: filteredEntries, activePath: filePath, mode: treeMode };
+      treeEl.replaceChildren(buildTree(filteredEntries, filePath, treeMode));
 
       if (filePath) {
         currentReviewPath = filePath;
         diffEl.innerHTML = "";
         EALoader.mountCentered(diffEl);
-        // Use gitDiffEx for staged/unstaged/branch/commit filters.  A rename
-        // or copy must pass its HEAD-side path too: limited to the new path
-        // alone git cannot pair the two sides and prints the whole file as a
-        // brand-new addition (or nothing at all for a pure rename).
-        const isEx = this._reviewFilter === "all" || this._reviewFilter === "staged" || this._reviewFilter === "unstaged" || this._reviewFilter === "branch" || this._reviewFilter === "commit";
+        // The diff follows the active filter (all / unstaged / staged).  A
+        // rename or copy must pass its HEAD-side path too: limited to the
+        // new path alone git cannot pair the two sides and prints the whole
+        // file as a brand-new addition (or nothing at all for a pure rename).
         const oldPath = entries.find((e) => e.path === filePath)?.oldPath;
-        const diffRes = isEx ? await api.gitDiffEx(ws, this._reviewFilter, filePath, oldPath) : await api.gitDiff(ws, filePath);
+        const diffRes = await api.gitDiff(ws, this._reviewFilter, filePath, oldPath);
         if (requestSeq !== this._reviewRequestSeq) return;
         if (diffRes.error) {
-          EALoader.destroyMounted(diffEl);
-          diffEl.innerHTML = emptyState("alert-triangle", this.esc(diffRes.error));
-          if (typeof (window as any).lucide !== "undefined") {
-            (window as any).lucide.createIcons({ root: diffEl });
-          }
+          showDiffState(emptyState("alert-triangle", this.esc(diffRes.error)));
         } else {
           // "Load full file" (default): merge the on-disk file content into
           // the compact diff so unchanged lines are shown as context too.
@@ -2530,125 +3469,177 @@ export class SessionInner {
           }
           EALoader.destroyMounted(diffEl);
           this.mountReviewDiff(diffEl, diffOut);
-          ({ adds, dels } = computeStats(filteredEntries, diffRes.output));
         }
       } else {
         currentReviewPath = undefined;
-        ({ adds, dels, label: statsLabel } = computeStats(filteredEntries));
-        EALoader.destroyMounted(diffEl);
-        diffEl.innerHTML = this.reviewEmptyMarkup();
+        // Summary view: never claim "no changes" while the tree lists files.
+        // Just the Git mark + concise file count; no extra hint sentence.
+        if (filteredEntries.length > 0) showDiffState(gitCountSummary(filteredEntries.length));
+        else showDiffEmpty();
       }
 
       if (requestSeq !== this._reviewRequestSeq) return;
-      // Summary view (no file selected) hides the staged/unstaged/untracked
-      // counts - they were noisy and read like line stats. Per-file view still
-      // shows +/- line counts.
-      EALoader.destroyMounted(statsEl as HTMLElement);
-      statsEl.innerHTML = statsLabel
-        ? ""
-        : `<span class="si-review-stat-add">+${adds}</span> <span class="si-review-stat-del">-${dels}</span>`;
-
       if (typeof (window as any).lucide !== "undefined") {
         (window as any).lucide.createIcons({ root: treeEl });
       }
     };
 
     this._reviewLoad = load;
+
+    /** Re-read status/branches after a mutating git action and re-render. */
+    const reloadReview = async (resetSelection = false) => {
+      cachedEntries = null;
+      cachedBranches = null;
+      if (resetSelection) currentReviewPath = undefined;
+      await load(resetSelection ? undefined : currentReviewPath, true);
+    };
+
+    /** Log a git op and, when it changed the worktree/index, reload the panel. */
+    const afterGitOp = (label: string, res: { output?: string; error?: string } | undefined, opts?: { reload?: boolean }) => {
+      noteGitOutput(label, res);
+      if (res?.error) {
+        showToast(String(res.error), "", "error", t("sessionInner.tabReview"));
+        return;
+      }
+      if (opts?.reload !== false) void reloadReview(false);
+    };
+
+    // Per-row / per-section actions delegated from the tree: stage, unstage,
+    // discard (single file or every change in the section).
+    // A staged rename in git's index is TWO entries: deletion of oldPath +
+    // addition of path. Unstaging/staging only `path` leaves the oldPath
+    // deletion staged as a stray `D` (and the new file untracked). Always
+    // pass BOTH sides of a rename to git stage/unstage/discard.
+    const entryPaths = (e: StatusEntry): string[] =>
+      e.oldPath && e.oldPath !== e.path ? [e.oldPath, e.path] : [e.path];
+    const rowPaths = (path: string): string[] => {
+      const entry = lastTree?.entries.find((e) => e.path === path) || cachedEntries?.find((e) => e.path === path);
+      return entry ? entryPaths(entry) : [path];
+    };
+    // Section-scoped paths: a section button only affects files that currently
+    // belong to that section (discarding "Changes" must never wipe staged
+    // files, and vice versa).
+    const sectionPaths = (section?: ReviewSection): string[] | undefined => {
+      if (!section || !lastTree) return undefined;
+      const out = new Set<string>();
+      for (const e of lastTree.entries) {
+        const staged = e.staged !== " " && e.staged !== "?";
+        const untracked = e.staged === "?" && e.unstaged === "?";
+        if (section === "staged" && staged) for (const p of entryPaths(e)) out.add(p);
+        else if (section === "changes" && (untracked || e.unstaged !== " ")) for (const p of entryPaths(e)) out.add(p);
+      }
+      return [...out];
+    };
+
+    const handleTreeAction = async (act: string, path?: string, section?: ReviewSection): Promise<void> => {
+      const ws = getState().activeWorkspace;
+      const api = (window as any).electronAPI;
+      if (!ws || !api) return;
+      if (act === "stage" || act === "unstage" || act === "stage-all" || act === "unstage-all") {
+        const all = act.endsWith("-all");
+        const paths = all ? sectionPaths(section) : (path ? rowPaths(path) : undefined);
+        if (paths && paths.length === 0) return;
+        const res = act.startsWith("stage") ? await api.gitStage(ws, paths) : await api.gitUnstage(ws, paths);
+        afterGitOp(act, res);
+        return;
+      }
+      if (act === "discard" || act === "discard-all") {
+        const all = act === "discard-all";
+        const paths = all ? sectionPaths(section) : (path ? rowPaths(path) : undefined);
+        // Never pass an empty array to gitDiscard (backend treats [] as "all").
+        if (paths && paths.length === 0) return;
+        const ok = await reviewConfirm(
+          t(all ? "sessionInner.reviewDiscardAllConfirmTitle" : "sessionInner.reviewDiscardConfirmTitle"),
+          t(all ? "sessionInner.reviewDiscardAllConfirmMsg" : "sessionInner.reviewDiscardConfirmMsg", { path: path || "" }),
+          t("sessionInner.reviewDiscardBtn"),
+        );
+        if (!ok) return;
+        const res = await api.gitDiscard(ws, paths);
+        afterGitOp(act, res);
+      }
+    };
+
     // One delegated handler for the panel's lifetime. The tree is rebuilt on
-    // every git status/diff round, so rebinding two listeners per row there
-    // both re-walked the whole tree and piled up handlers on detached nodes.
+    // every git status/diff round, so rebinding listeners per row there both
+    // re-walked the whole tree and piled up handlers on detached nodes.
+    // Order matters: row action buttons and section headers live inside the
+    // same container as file rows, so they are matched before `.rv-tree-file`.
     treeEl.addEventListener("click", (ev) => {
-      const row = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".rv-tree-file");
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      const actBtn = target.closest<HTMLElement>(".rv-row-act");
+      if (actBtn) {
+        ev.stopPropagation();
+        void handleTreeAction(actBtn.dataset.act || "", actBtn.dataset.path, actBtn.dataset.section as ReviewSection | undefined);
+        return;
+      }
+      const secHead = target.closest<HTMLElement>(".rv-sec-head");
+      if (secHead) {
+        const sec = secHead.dataset.sectionToggle as ReviewSection | undefined;
+        if (sec) {
+          this._reviewSecCollapsed = { ...this._reviewSecCollapsed, [sec]: !this._reviewSecCollapsed[sec] };
+          renderTree();
+        }
+        return;
+      }
+      const folder = target.closest<HTMLElement>(".rv-tree-folder");
+      if (folder) {
+        folder.closest<HTMLElement>(".rv-tree-dir")?.classList.toggle("rv-tree-dir--collapsed");
+        return;
+      }
+      const row = target.closest<HTMLElement>(".rv-tree-file");
       const path = row?.dataset.path;
       if (path && this._reviewLoad) void this._reviewLoad(path, false);
     });
 
-    // Build action dropdown items (right dropdown - functional actions).
-    // refresh is a plain action; the rest are toggles with a checkmark.
-    // Merged overflow buttons (collapse/split/git) are prepended at the top.
-    const buildActionItems = () => {
-      type Item = { action: string; icon: string; labelKey: string; toggle?: boolean; divider?: boolean };
-      const items: Item[] = [];
-      // Overflow: collapse(0), split(1), git(2) merged when _reviewOverflow > idx.
-      const overflowDefs: Array<{ action: string; icon: string; labelKey: string }> = [
-        { action: "_overflow_collapse", icon: "minus", labelKey: "reviewCollapse" },
-        { action: "_overflow_split", icon: "list", labelKey: "reviewSplitView" },
-        { action: "_overflow_git", icon: "git-commit-horizontal", labelKey: "reviewActionCommit" },
-      ];
-      for (let i = 0; i < this._reviewOverflow && i < overflowDefs.length; i++) {
-        items.push(overflowDefs[i]);
+    // VS Code-style "Initialize Repository": the button only exists inside the
+    // no-repo empty state, which is re-rendered on each load, so delegate on
+    // the stable emptyEl container. A fresh `git init` leaves every file
+    // untracked; dropping the caches makes the next load list them.
+    let initializingRepo = false;
+    const initRepo = async (): Promise<void> => {
+      if (initializingRepo) return;
+      const ws = getState().activeWorkspace;
+      const api = (window as any).electronAPI;
+      if (!ws || !api?.gitInit) return;
+      const btn = emptyEl.querySelector<HTMLButtonElement>(".si-review-init-btn");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = t("sessionInner.reviewInitializing");
       }
-      if (this._reviewOverflow > 0) {
-        items.push({ action: "_ov_div", icon: "", labelKey: "", divider: true });
+      initializingRepo = true;
+      let res: { output?: string; branch?: string; error?: string } | undefined;
+      try {
+        res = await api.gitInit(ws);
+      } catch (e) {
+        res = { error: String(e) };
+      } finally {
+        initializingRepo = false;
       }
-      items.push(
-        { action: "refresh", icon: "refresh-cw", labelKey: "reviewRefresh" },
-        { action: "wrap", icon: "wrap-text", labelKey: "reviewAutoWrap", toggle: true },
-        { action: "_divider1", icon: "", labelKey: "", divider: true },
-        { action: "fullFile", icon: "file-output", labelKey: "reviewNotFullFile", toggle: true },
-        { action: "wordDiff", icon: "diff", labelKey: "reviewWordDiff", toggle: true },
-        { action: "hideWs", icon: "eraser", labelKey: "reviewHideWhitespace", toggle: true },
-      );
-      const isChecked = (a: string): boolean => {
-        if (a === "wrap") return this._reviewWrap;
-        if (a === "fullFile") return !this._reviewFullFile;
-        if (a === "wordDiff") return this._reviewWordDiff;
-        if (a === "hideWs") return this._reviewHideWs;
-        return false;
-      };
-      actionDropdown.innerHTML = items.map((item) => {
-        if (item.divider) {
-          return `<div class="settings-dropdown-divider"></div>`;
+      if (res?.error) {
+        showToast(t("sessionInner.reviewInitFailed", { error: String(res.error) }), "", "error", t("sessionInner.tabReview"));
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = t("sessionInner.reviewInitRepo");
         }
-        const checked = item.toggle && isChecked(item.action) ? " checked" : "";
-        return `<div class="settings-dropdown-item review-action-item${checked}" data-action="${item.action}">
-          ${lucideIcon(item.icon, "lucide lucide-xs")}
-          <span>${this.esc(t("sessionInner." + item.labelKey))}</span>
-          ${lucideIcon("check", "lucide lucide-xs review-check")}
-        </div>`;
-      }).join("");
-      if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: actionDropdown });
+        return;
       }
+      this._reviewTreeCache.clear();
+      cachedEntries = null;
+      cachedBranches = null;
+      cachedBranch = res?.branch || "";
+      currentReviewPath = undefined;
+      await load(undefined, true);
     };
-    buildActionItems();
-
-    // Responsive overflow: as the sidebar narrows, merge buttons into the
-    // overflow menu from left to right (collapse -> split -> git module). The
-    // overflow menu and the mode selector are always kept. Button sizes never change.
-    const setOverflow = (count: number) => {
-      const n = Math.max(0, Math.min(3, count));
-      if (n === this._reviewOverflow) return;
-      this._reviewOverflow = n;
-      // In normal mode (no workspace) all buttons stay hidden.
-      const hasWs = !!getState().activeWorkspace;
-      collapseBtn.style.display = hasWs && n <= 0 ? "" : "none";
-      splitBtn.style.display = hasWs && n <= 1 ? "" : "none";
-      gitWrap.style.display = hasWs && n <= 2 ? "" : "none";
-      buildActionItems();
-    };
-    // Measure by the sidebar panel width, which is the real constraint.
-    // Sidebar default is 280px; mode selector + overflow button need ~170px.
-    const measureOverflow = () => {
-      // Normal mode (no workspace): no buttons to merge, all hidden.
-      if (!getState().activeWorkspace) { setOverflow(0); return; }
-      const w = panel.clientWidth;
-      let need = 0;
-      if (w < 230) need = 3;       // everything merged, only mode + overflow button left
-      else if (w < 270) need = 2;  // git + split merged
-      else if (w < 310) need = 1; // collapse merged
-      else need = 0;
-      setOverflow(need);
-    };
-    const ro = new ResizeObserver(() => measureOverflow());
-    this._reviewObservers.push(ro);
-    ro.observe(panel);
-    measureOverflow();
+    emptyEl.addEventListener("click", (ev) => {
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest(".si-review-init-btn")) void initRepo();
+    });
 
     // Collapse the right-side file tree when the panel gets narrow so the
     // diff area can use the full width.
     const reviewBody = panel.querySelector(".si-review-body") as HTMLElement;
-    const reviewTree = panel.querySelector(".si-review-tree") as HTMLElement;
+    const reviewTree = reviewTreeEl;
     const reviewDivider = panel.querySelector(".si-review-divider") as HTMLElement;
     const measureTree = () => {
       if (!reviewBody) return;
@@ -2659,164 +3650,197 @@ export class SessionInner {
     treeRo.observe(panel);
     measureTree();
 
-    // Draggable divider between diff and tree (mirrors editor divider).
+    // Draggable divider between diff and tree. The tree width is scoped to the
+    // active workspace (workspace mode) or session (normal mode).
     if (reviewDivider && reviewTree) {
-      let rResizing = false, rStartX = 0, rStartW = 0;
-      reviewDivider.addEventListener("mousedown", (e) => {
-        rResizing = true;
-        rStartX = e.clientX;
-        rStartW = reviewTree.offsetWidth;
-        reviewDivider.classList.add("resizing");
-        document.body.style.cursor = "col-resize";
-        document.body.style.userSelect = "none";
-        e.preventDefault();
-      });
-      document.addEventListener("mousemove", (e) => {
-        if (!rResizing) return;
-        const newW = Math.max(120, Math.min(480, rStartW - (e.clientX - rStartX)));
-        reviewTree.style.flex = "0 0 " + newW + "px";
-      });
-      document.addEventListener("mouseup", () => {
-        if (!rResizing) return;
-        rResizing = false;
-        reviewDivider.classList.remove("resizing");
-        document.body.style.cursor = "";
-        document.body.style.userSelect = "";
-        // Persist tree width
-        const w = reviewTree.offsetWidth;
-        try { localStorage.setItem("review-tree-width", String(w)); } catch {}
-      });
-
-      // Restore saved width
-      try {
-        const saved = localStorage.getItem("review-tree-width");
-        if (saved) {
-          const w = parseInt(saved, 10);
-          if (w >= 120 && w <= 480) reviewTree.style.flex = "0 0 " + w + "px";
-        }
-      } catch {}
+      const treeWidthKey = this._layoutStorageKey("review-tree-width");
+      const restoredTreeWidth = readLayoutSize(
+        treeWidthKey,
+        240,
+        150,
+        560,
+        LEGACY_REVIEW_TREE_WIDTH_KEY,
+      );
+      reviewTree.style.flex = `0 0 ${restoredTreeWidth}px`;
+      this._reviewCleanups.push(bindResizeSash(reviewDivider, {
+        min: 150,
+        max: 560,
+        getSize: () => reviewTree.offsetWidth,
+        setSize: (w) => { reviewTree.style.flex = `0 0 ${w}px`; },
+        onCommit: (w) => writeLayoutSize(treeWidthKey, w, LEGACY_REVIEW_TREE_WIDTH_KEY),
+      }));
     }
 
-    // Wheel routing for the whole review body (diff + sash + tree).  Chromium
-    // latches a wheel gesture onto whatever scroller the first tick hit, so a
-    // tick that slipped onto the directory list kept scrolling the list even
-    // after the pointer moved back over the diff — the diff pane's right-hand
-    // area then appeared to drag the list along.  Decide by geometry instead
-    // of by the event target: only a wheel whose pointer is actually over the
-    // directory list may scroll it; every other tick scrolls the diff.
     if (reviewBody) {
-      const routeWheel = (e: WheelEvent) => {
-        const treeShown = !!reviewTree && !reviewBody.classList.contains("tree-collapsed")
-          && reviewTree.offsetParent !== null;
-        if (treeShown) {
-          const tr = reviewTree.getBoundingClientRect();
-          if (e.clientX >= tr.left && e.clientX <= tr.right) return;
-        }
+      // ── Ordinary wheel / trackpad: 100% native Chromium scrolling ────────
+      // Plain vertical wheel is 100% native (no preventDefault on deltaY-dominant
+      // events), so `.si-review-tree` and `.si-review-diff` scroll vertically on
+      // hover without cross-talk. Horizontal intent (Shift+wheel or a trackpad's
+      // deltaX-dominant gesture) is explicitly applied to the hovered card's
+      // `.rv-code-scroll` so long lines always scroll sideways deterministically.
+      const onHorizWheel = (e: WheelEvent) => {
+        const target = e.target as Element | null;
+        const codeScroller = target?.closest<HTMLElement>(".rv-code-scroll, .rv-split-side");
+        if (!codeScroller) return;
+        const wantX = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
+        if (!wantX) return;
+        const dx = e.deltaX !== 0 ? e.deltaX : e.deltaY;
+        if (!dx) return;
         e.preventDefault();
-        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? diffEl.clientHeight : 1;
-        const dy = e.deltaY * unit;
-        // Horizontal scrolling is opt-in: Shift+wheel, or a gesture that is
-        // clearly horizontal (trackpad swipe). Pointer devices and vertical
-        // wheels often carry a tiny stray deltaX on every tick — feeding that
-        // into scrollLeft made the board drift sideways while the user was
-        // only scrolling down ("the diff scrolls on its own").
-        const shiftWheel = e.shiftKey && !e.deltaX;
-        const horizontal = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
-        const vdy = shiftWheel ? 0 : dy;
-        const dx = shiftWheel ? dy : (horizontal ? e.deltaX * unit : 0);
-        // Split view: the two columns own their scrolling; move both in sync.
-        const sides = diffEl.querySelectorAll<HTMLElement>(".rv-split-side");
-        if (sides.length) {
-          sides.forEach((side) => {
-            if (vdy) side.scrollTop += vdy;
-            if (dx) side.scrollLeft += dx;
-          });
+        codeScroller.scrollLeft += dx;
+      };
+      reviewBody.addEventListener("wheel", onHorizWheel, { passive: false });
+      this._reviewCleanups.push(() => reviewBody.removeEventListener("wheel", onHorizWheel));
+
+      // ── Middle-click toggle autoscroll: 2D (X+Y) custom loop ─────────────
+      // Native AutoscrollController locks the container hit-tested at press,
+      // so we suppress its default action and run one RAF loop that scrolls
+      // whichever pane is under the cursor vertically and the hovered card's
+      // `.rv-code-scroll` horizontally. Cursor stays the plain system arrow.
+      let autoActive = false;
+      let autoRaf = 0;
+      let anchorX = 0;
+      let anchorY = 0;
+      let curX = 0;
+      let curY = 0;
+      let lastTick = 0;
+      let remX = 0;
+      let remY = 0;
+
+      const targetPaneAt = (x: number, y: number): "tree" | "diff" => {
+        if (!reviewTree || reviewBody.classList.contains("tree-collapsed")
+          || reviewTree.offsetParent === null) return "diff";
+        const tr = reviewTree.getBoundingClientRect();
+        return (x >= tr.left && x <= tr.right && y >= tr.top && y <= tr.bottom) ? "tree" : "diff";
+      };
+      const scrollVertical = (pane: "tree" | "diff", dy: number): void => {
+        if (pane === "tree") treeEl.scrollTop += dy;
+        else diffEl.scrollTop += dy;
+      };
+      const scrollHorizontal = (x: number, y: number, dx: number): void => {
+        const hit = document.elementFromPoint(x, y);
+        const codeScroller = (hit && hit.closest<HTMLElement>(".rv-code-scroll, .rv-split-side"))
+          || diffEl.querySelector<HTMLElement>(".rv-code-scroll");
+        if (codeScroller) codeScroller.scrollLeft += dx;
+      };
+      const stopAuto = () => {
+        if (!autoActive) return;
+        autoActive = false;
+        if (autoRaf) cancelAnimationFrame(autoRaf);
+        autoRaf = 0;
+        document.documentElement.classList.remove("review-autoscroll");
+      };
+      const tickAuto = (now: number) => {
+        if (!autoActive) return;
+        if (!panel.isConnected || !reviewBody.isConnected) {
+          stopAuto();
           return;
         }
-        // Inline view: the pane itself is the only scroll container.
-        if (vdy) diffEl.scrollTop += vdy;
-        if (dx) diffEl.scrollLeft += dx;
+        const dt = Math.min(3, lastTick ? (now - lastTick) / 16.667 : 1);
+        lastTick = now;
+        const br = reviewBody.getBoundingClientRect();
+        const clampedX = Math.max(br.left + 1, Math.min(br.right - 1, curX));
+        const clampedY = Math.max(br.top + 1, Math.min(br.bottom - 1, curY));
+        const pane = targetPaneAt(clampedX, clampedY);
+        const dy = curY - anchorY;
+        if (Math.abs(dy) > 5) {
+          const mag = Math.min(32, (Math.abs(dy) - 5) * 0.22) * dt;
+          remY += (dy > 0 ? 1 : -1) * mag;
+          const stepY = Math.trunc(remY);
+          remY -= stepY;
+          if (stepY) scrollVertical(pane, stepY);
+        }
+        const dx = curX - anchorX;
+        if (pane === "diff" && Math.abs(dx) > 5) {
+          const mag = Math.min(32, (Math.abs(dx) - 5) * 0.22) * dt;
+          remX += (dx > 0 ? 1 : -1) * mag;
+          const stepX = Math.trunc(remX);
+          remX -= stepX;
+          if (stepX) scrollHorizontal(clampedX, clampedY, stepX);
+        }
+        autoRaf = requestAnimationFrame(tickAuto);
       };
-      reviewBody.addEventListener("wheel", routeWheel, { passive: false, capture: true });
+      const startAuto = (x: number, y: number) => {
+        anchorX = x;
+        anchorY = y;
+        curX = x;
+        curY = y;
+        remX = 0;
+        remY = 0;
+        autoActive = true;
+        lastTick = 0;
+        document.documentElement.classList.add("review-autoscroll");
+        autoRaf = requestAnimationFrame(tickAuto);
+      };
+
+      const onPointerMove = (e: PointerEvent) => {
+        if (autoActive) {
+          curX = e.clientX;
+          curY = e.clientY;
+        }
+      };
+      const onPointerDown = (e: PointerEvent) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!reviewBody.isConnected) { stopAuto(); return; }
+          if (autoActive) stopAuto();
+          else if (reviewBody.contains(e.target as Node)) startAuto(e.clientX, e.clientY);
+        } else if (e.button === 0 && autoActive) {
+          stopAuto();
+        }
+      };
+      const onAuxClick = (e: MouseEvent) => {
+        if (e.button === 1 && reviewBody.contains(e.target as Node)) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      };
+      const onMouseDownCapture = (e: MouseEvent) => {
+        if (e.button === 1 && (autoActive || reviewBody.contains(e.target as Node))) {
+          e.preventDefault();
+        }
+      };
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === "Escape" && autoActive) stopAuto();
+      };
+      const onBlur = () => stopAuto();
+
+      window.addEventListener("pointermove", onPointerMove, { capture: true, passive: true });
+      window.addEventListener("pointerdown", onPointerDown, { capture: true });
+      window.addEventListener("auxclick", onAuxClick, { capture: true });
+      window.addEventListener("mousedown", onMouseDownCapture, { capture: true, passive: false });
+      window.addEventListener("keydown", onKeyDown, { capture: true });
+      window.addEventListener("blur", onBlur);
+
+      this._reviewCleanups.push(() => {
+        stopAuto();
+        window.removeEventListener("pointermove", onPointerMove, true);
+        window.removeEventListener("pointerdown", onPointerDown, true);
+        window.removeEventListener("auxclick", onAuxClick, true);
+        window.removeEventListener("mousedown", onMouseDownCapture, true);
+        window.removeEventListener("keydown", onKeyDown, true);
+        window.removeEventListener("blur", onBlur);
+      });
     }
 
     // Apply CSS-class-driven toggles to the diff container.
     const applyContainerClasses = () => {
       if (!this._reviewDiffEl) return;
       this._reviewDiffEl.classList.toggle("rv-wrap", this._reviewWrap && !this._reviewSplitView);
-      this._reviewDiffEl.classList.toggle("rv-split", this._reviewSplitView);
+      this._reviewDiffEl.classList.remove("rv-split");
       this._reviewDiffEl.classList.toggle("rv-collapsed", this._reviewCollapsed);
     };
     applyContainerClasses();
-
-    // Update the collapse/split button icons to reflect the current state.
-    // Lucide's createIcons() replaces <i> with <svg>, so the icon element
-    // no longer has data-lucide on the next call — rebuild the inner HTML.
-    const updateToolIcons = () => {
-      collapseBtn.innerHTML = `${lucideIcon(this._reviewCollapsed ? "plus" : "minus", "lucide lucide-sm")}`;
-      splitBtn.innerHTML = `${lucideIcon(this._reviewSplitView ? "columns" : "list", "lucide lucide-sm")}`;
-      if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: collapseBtn });
-        (window as any).lucide.createIcons({ root: splitBtn });
-      }
-    };
-    updateToolIcons();
 
     // Settings → Assist → Review must land on the mounted panel, not only on
     // the next one: expose the re-apply closure the settings push calls.
     this._reviewApply = () => {
       applyContainerClasses();
-      updateToolIcons();
-      buildActionItems();
       if (currentReviewPath) load(currentReviewPath, true);
       else load(undefined, true);
     };
 
-    // Collapse / expand all diff bodies.
-    collapseBtn.addEventListener("click", () => {
-      this._reviewCollapsed = !this._reviewCollapsed;
-      applyContainerClasses();
-      updateToolIcons();
-    });
-
-    // Toggle split (two-column) view. Mutually exclusive with word diff.
-    splitBtn.addEventListener("click", () => {
-      this._reviewSplitView = !this._reviewSplitView;
-      if (this._reviewSplitView) {
-        this._reviewWordDiff = false;
-      }
-      applyContainerClasses();
-      updateToolIcons();
-      buildActionItems();
-      if (currentReviewPath) load(currentReviewPath, true);
-      else load(undefined, true);
-    });
-
-    // Git action dropdown: commit / push / pull.
-    const gitActionItems: Array<{ action: "commit" | "push" | "pull"; icon: string; labelKey: string }> = [
-      { action: "commit", icon: "git-commit-horizontal", labelKey: "reviewActionCommit" },
-      { action: "push", icon: "upload", labelKey: "reviewActionPush" },
-      { action: "pull", icon: "download", labelKey: "reviewActionPull" },
-    ];
-    const buildGitActionItems = () => {
-      gitDropdown.innerHTML = gitActionItems.map((item) =>
-        `<div class="settings-dropdown-item review-action-item${item.action === this._reviewGitAction ? " checked" : ""}${item.action === "push" ? " si-review-git-disabled" : ""}" data-git-action="${item.action}">
-          ${lucideIcon(item.icon, "lucide lucide-xs")}
-          <span>${this.esc(t("sessionInner." + item.labelKey))}</span>
-        </div>`
-      ).join("");
-      if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: gitDropdown });
-      }
-      // Update the trigger icon to the currently-selected action.
-      const sel = gitActionItems.find((i) => i.action === this._reviewGitAction);
-      gitIcon.setAttribute("data-lucide", sel?.icon || "git-commit-horizontal");
-      gitTrigger.dataset.tooltip = sel ? t("sessionInner." + sel.labelKey) : "";
-      if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: gitTrigger });
-      }
-    };
-    buildGitActionItems();
     // Move dropdowns to document.body so they escape the sidebar's stacking
     // context (transform) and overflow:clip. Position with fixed coords.
     const moveToBody = (dd: HTMLElement) => {
@@ -2825,158 +3849,671 @@ export class SessionInner {
       // host has to know to dismiss it when the conversation or view changes.
       registerSurface(dd, { scope: "ephemeral", onClose: () => dd.classList.remove("open") });
     };
-    moveToBody(actionDropdown);
-    moveToBody(gitDropdown);
-    // The git dropdown lives under document.body, so the generic
-    // `.settings-dropdown-wrap:has(.settings-dropdown.open)` chevron-rotate
-    // rule never matches. Mirror the open state onto the wrap so the
-    // trigger's chevron flips like every other dropdown.
-    const gitOpenObs = new MutationObserver(() => {
-      gitWrap.classList.toggle("dd-open", gitDropdown.classList.contains("open"));
-    });
-    this._reviewObservers.push(gitOpenObs);
-    gitOpenObs.observe(gitDropdown, { attributes: true, attributeFilter: ["class"] });
+    moveToBody(menuDropdown);
+    moveToBody(branchDropdown);
+    // Body-portalled dropdowns do not match the generic `:has(.open)` CSS
+    // chevron rule, so mirror their open state onto the wrap.
+    const syncOpenState = (dd: HTMLElement, wrap: HTMLElement) => {
+      const obs = new MutationObserver(() => wrap.classList.toggle("dd-open", dd.classList.contains("open")));
+      this._reviewObservers.push(obs);
+      obs.observe(dd, { attributes: true, attributeFilter: ["class"] });
+    };
+    syncOpenState(menuDropdown, menuWrap);
+    syncOpenState(branchDropdown, branchWrap);
     const positionDropdown = (dd: HTMLElement, trigger: HTMLElement) => {
       moveToBody(dd);
       showAnchoredDropdown(dd, trigger);
     };
-    // Git trigger: clicking anywhere on the trigger opens/closes the action
-    // dropdown (same interaction as the filter dropdown). The action only
-    // runs when an item inside the dropdown is clicked, so the trigger can
-    // no longer fire commit/push by accident.
-    gitTrigger.addEventListener("click", (e) => {
+    // Branch switcher (reuses the composer model-selector `.input-selector`
+    // trigger + shared menu item grammar). Selecting a branch checks it out,
+    // then every filter (all/unstaged/staged) reloads for that branch.
+    branchTrigger.addEventListener("click", (e) => {
       e.stopPropagation();
-      const isOpen = gitDropdown.classList.contains("open");
+      const isOpen = branchDropdown.classList.contains("open");
       document.querySelectorAll(".settings-dropdown.open").forEach((dd) => dd.classList.remove("open"));
       if (!isOpen) {
-        buildGitActionItems();
-        gitDropdown.classList.add("open");
-        positionDropdown(gitDropdown, gitTrigger);
+        buildBranchDropdown();
+        branchDropdown.classList.add("open");
+        positionDropdown(branchDropdown, branchTrigger);
       }
     });
-    gitDropdown.addEventListener("click", (e) => {
+    branchDropdown.addEventListener("click", async (e) => {
       const target = e.target as HTMLElement;
-      const item = target.closest(".settings-dropdown-item") as HTMLElement;
+      const item = target.closest<HTMLElement>(".si-review-branch-item");
       if (!item) return;
       e.stopPropagation();
-      const action = (item.getAttribute("data-git-action") || "commit") as "commit" | "push" | "pull";
-      this._reviewGitAction = action;
-      buildGitActionItems();
-      gitDropdown.classList.remove("open");
-      // Selecting an item runs it immediately (command-menu style).
-      void runGitAction();
+      branchDropdown.classList.remove("open");
+      const err = await switchBranchFromMenu(item.dataset.branch || "");
+      if (err) showToast(err, "", "error", t("sessionInner.tabReview"));
     });
+    // ── Source-control menu ("..."): view toggles + Git actions/submenus ────
+    // One menu owns both the diff-view options and the VS Code Git commands;
+    // the toolbar keeps only the filter, branch, refresh, and this menu.
+    menuTrigger.dataset.tooltip = t("sessionInner.reviewMenuTitle");
+    menuTrigger.addEventListener("dblclick", (e) => e.preventDefault());
+    refreshBtn.addEventListener("click", () => {
+      currentReviewPath = undefined;
+      cachedEntries = null;
+      cachedBranches = null;
+      cachedBranch = "";
+      void load(undefined, true);
+    });
+    interface GitMenuItem {
+      id: string;
+      label: string;
+      arg?: string;
+      submenu?: string;
+      checked?: boolean;
+      disabled?: boolean;
+      danger?: boolean;
+      divider?: boolean;
+    }
+    let gitRemotes: Array<{ name: string; url: string }> = [];
+    let gitTags: string[] = [];
+    let gitStashes: Array<{ index: number; ref: string; message: string }> = [];
+    // Real branch/remote state parsed from `git status -b` + remotes; defaults
+    // to conservative (unavailable) until confirmed so Push never looks
+    // available on an unborn branch or when there is nothing to push.
+    const syncState = { hasCommits: false, hasRemote: false, upstream: "", ahead: 0, behind: 0 };
+    const applyBranchSyncStatus = (output: string) => {
+      const line = (output || "").split("\n").map((l) => l.replace(/\r$/, "")).find((l) => l.startsWith("## ")) || "";
+      syncState.hasCommits = !!line && !/no commits yet/i.test(line);
+      syncState.upstream = line.split("...")[1]?.split(" ")[0] || "";
+      syncState.ahead = Number(/ahead (\d+)/.exec(line)?.[1] || 0);
+      syncState.behind = Number(/behind (\d+)/.exec(line)?.[1] || 0);
+    };
 
-    // Trigger the selected git action when the trigger button is clicked directly
-    // (not the chevron area). For commit, open the inline input; push/pr run directly.
-    gitTrigger.addEventListener("dblclick", (e) => e.preventDefault());
-    const runGitAction = async () => {
+    const gitItemHtml = (item: GitMenuItem): string => {
+      if (item.divider) return `<div class="settings-dropdown-divider"></div>`;
+      const cls = `settings-dropdown-item si-git-item${item.checked ? " checked" : ""}${item.disabled ? " disabled" : ""}${item.danger ? " si-git-danger" : ""}`;
+      const attrs = [
+        `class="${cls}"`,
+        `data-git-id="${this.esc(item.id)}"`,
+        item.arg !== undefined ? `data-git-arg="${this.esc(item.arg)}"` : "",
+        item.submenu ? `data-git-submenu="${this.esc(item.submenu)}"` : "",
+        item.disabled ? `aria-disabled="true"` : "",
+      ].filter(Boolean).join(" ");
+      return `<div ${attrs}>
+        <span class="si-git-item-label">${this.esc(item.label)}</span>
+        ${item.checked ? lucideIcon("check", "lucide lucide-xs si-git-item-check") : ""}
+        ${item.submenu ? lucideIcon("chevron-right", "lucide lucide-xs si-git-item-arrow") : ""}
+      </div>`;
+    };
+
+    // Root menu — mirrors VS Code's Source Control "..." entries, plus the
+    // diff-view toggles in a "View" submenu (single menu for the whole panel).
+    const gitRootItems = (): GitMenuItem[] => {
+      const { hasCommits, hasRemote, upstream, ahead, behind } = syncState;
+      const canPush = hasRemote && hasCommits && (!upstream || ahead > 0);
+      const canPull = hasRemote && hasCommits && !!upstream;
+      return [
+        { id: "view-tree", label: t("sessionInner.reviewViewAsTree"), checked: this._reviewViewAsTree },
+        { id: "views", label: t("sessionInner.reviewMenuView"), submenu: "views" },
+        { id: "_d1", label: "", divider: true },
+        { id: "pull", label: t("sessionInner.reviewActionPull"), disabled: !canPull },
+        {
+          id: "push",
+          label: ahead > 0 ? `${t("sessionInner.reviewActionPush")} (${ahead})` : t("sessionInner.reviewActionPush"),
+          disabled: !canPush,
+        },
+        { id: "fetch", label: t("sessionInner.reviewActionFetch"), disabled: !hasRemote },
+        { id: "sync", label: t("sessionInner.reviewActionSync"), disabled: !canPull || (ahead === 0 && behind === 0) },
+        { id: "_d2", label: "", divider: true },
+        { id: "checkout", label: t("sessionInner.reviewMenuCheckout"), submenu: "checkout" },
+        { id: "commit", label: t("sessionInner.reviewMenuCommit"), submenu: "commit" },
+        { id: "changes", label: t("sessionInner.reviewMenuChanges"), submenu: "changes" },
+        { id: "branch", label: t("sessionInner.reviewMenuBranch"), submenu: "branch" },
+        { id: "remote", label: t("sessionInner.reviewMenuRemote"), submenu: "remote" },
+        { id: "stash", label: t("sessionInner.reviewMenuStash"), submenu: "stash" },
+        { id: "tags", label: t("sessionInner.reviewMenuTags"), submenu: "tags" },
+        { id: "_d3", label: "", divider: true },
+        { id: "clone", label: t("sessionInner.reviewActionClone") },
+        { id: "output", label: t("sessionInner.reviewShowGitOutput") },
+      ];
+    };
+
+    const currentBranchName = (): string => cachedBranches?.find((b) => b.current)?.name || cachedBranch;
+
+    const branchMenuItems = (): GitMenuItem[] => {
+      const cur = currentBranchName();
+      const items: GitMenuItem[] = (cachedBranches || []).map((b) => ({
+        id: "branch-switch",
+        arg: b.name,
+        label: b.name === cur ? `${b.name} (${t("sessionInner.reviewBranchCurrent")})` : b.name,
+        checked: b.name === cur,
+        disabled: b.name === cur,
+      }));
+      items.push({ id: "_bd", label: "", divider: true });
+      items.push({ id: "branch-create", label: t("sessionInner.reviewCreateBranch") });
+      return items;
+    };
+
+    const gitSubmenuItems = (id: string): GitMenuItem[] => {
+      switch (id) {
+        case "views":
+          return [
+            { id: "view-wrap", label: t("sessionInner.reviewAutoWrap"), checked: this._reviewWrap },
+            { id: "view-worddiff", label: t("sessionInner.reviewWordDiff"), checked: this._reviewWordDiff },
+            { id: "view-hidews", label: t("sessionInner.reviewHideWhitespace"), checked: this._reviewHideWs },
+            { id: "view-fullfile", label: t("sessionInner.reviewNotFullFile"), checked: !this._reviewFullFile },
+            { id: "_vd", label: "", divider: true },
+            { id: "view-collapse", label: t("sessionInner.reviewCollapse"), checked: this._reviewCollapsed },
+            { id: "view-split", label: t("sessionInner.reviewSplitView"), checked: this._reviewSplitView },
+          ];
+        case "checkout":
+        case "branch":
+          return branchMenuItems();
+        case "commit": {
+          const entries = cachedEntries || [];
+          const stagedCount = entries.filter((e) => e.staged !== " " && e.staged !== "?").length;
+          return [
+            { id: "commit-all", label: t("sessionInner.reviewMenuCommitAll"), disabled: entries.length === 0 },
+            { id: "commit-staged", label: t("sessionInner.reviewMenuCommitStaged"), disabled: stagedCount === 0 },
+            { id: "commit-amend", label: t("sessionInner.reviewMenuCommitAmend"), disabled: !syncState.hasCommits },
+            { id: "undo-commit", label: t("sessionInner.reviewMenuUndoCommit"), disabled: !syncState.hasCommits },
+          ];
+        }
+        case "changes": {
+          const entries = cachedEntries || [];
+          const stagedCount = entries.filter((e) => e.staged !== " " && e.staged !== "?").length;
+          const unstagedCount = entries.filter((e) => e.unstaged !== " ").length;
+          return [
+            { id: "stage-all", label: t("sessionInner.reviewStageAll"), disabled: unstagedCount === 0 },
+            { id: "unstage-all", label: t("sessionInner.reviewUnstageAll"), disabled: stagedCount === 0 },
+            { id: "discard-all", label: t("sessionInner.reviewDiscardAll"), disabled: unstagedCount === 0, danger: true },
+          ];
+        }
+        case "remote": {
+          const items: GitMenuItem[] = gitRemotes.map((r) => ({
+            id: "remote-info", arg: r.url, label: `${r.name} — ${r.url}`, disabled: true,
+          }));
+          if (items.length) items.push({ id: "_rd", label: "", divider: true });
+          items.push({ id: "remote-add", label: t("sessionInner.reviewRemoteAdd") });
+          items.push({ id: "fetch", label: t("sessionInner.reviewActionFetch"), disabled: gitRemotes.length === 0 });
+          return items;
+        }
+        case "stash": {
+          const hasChanges = (cachedEntries || []).length > 0;
+          const items: GitMenuItem[] = gitStashes.map((s) => ({
+            id: "stash-info", arg: s.ref, label: `${s.ref} ${s.message}`, disabled: true,
+          }));
+          if (items.length) items.push({ id: "_sd", label: "", divider: true });
+          items.push({ id: "stash-push", label: t("sessionInner.reviewStashPush"), disabled: !hasChanges });
+          items.push({ id: "stash-push-untracked", label: t("sessionInner.reviewStashPushUntracked"), disabled: !hasChanges });
+          items.push({ id: "_sd2", label: "", divider: true });
+          items.push({ id: "stash-pop", label: t("sessionInner.reviewStashPop"), disabled: gitStashes.length === 0 });
+          items.push({ id: "stash-drop", label: t("sessionInner.reviewStashDrop"), disabled: gitStashes.length === 0, danger: true });
+          return items;
+        }
+        case "tags": {
+          const items: GitMenuItem[] = gitTags.map((tag) => ({ id: "tag-info", arg: tag, label: tag, disabled: true }));
+          if (items.length) items.push({ id: "_td", label: "", divider: true });
+          items.push({ id: "tag-create", label: t("sessionInner.reviewTagCreate") });
+          return items;
+        }
+        default:
+          return [];
+      }
+    };
+
+    // ── In-place sub-page navigation (model-selector grammar) ───────────────
+    // Submenus replace the dropdown's content inside the same panel and start
+    // with a back-arrow header (like the composer model picker's reasoning /
+    // permission pages) — never a second floating flyout beside the menu.
+    let gitMenuPage: string | null = null;
+
+    const buildGitMenu = () => {
+      const rootItems = gitRootItems();
+      const headerLabel = gitMenuPage
+        ? rootItems.find((i) => i.submenu === gitMenuPage)?.label || ""
+        : "";
+      const items = gitMenuPage ? gitSubmenuItems(gitMenuPage) : rootItems;
+      menuDropdown.innerHTML = gitMenuPage
+        ? `<div class="settings-dropdown-item si-git-item si-git-back" data-git-back>
+            ${lucideIcon("arrow-left", "lucide lucide-xs si-git-back-icon")}
+            <span class="si-git-item-label">${this.esc(headerLabel)}</span>
+          </div><div class="settings-dropdown-divider"></div>` + items.map(gitItemHtml).join("")
+        : items.map(gitItemHtml).join("");
+      this.hydrateLucide(menuDropdown);
+    };
+    buildGitMenu();
+
+    // Rebuild the current page in place (checkmarks / dynamic lists) and
+    // re-anchor because swapping pages changes the menu's height.
+    const refreshMenu = () => {
+      buildGitMenu();
+      if (menuDropdown.classList.contains("open")) positionDropdown(menuDropdown, menuTrigger);
+    };
+
+    // Refresh remote / tag / stash / branch data for the dynamic submenus.
+    let gitMenuSeq = 0;
+    const refreshGitMenuData = async () => {
       const ws = getState().activeWorkspace;
-      if (!ws) return;
-      if (this._reviewGitAction === "commit") {
-        showAnimated(commitWrap);
-        registerSurface(commitWrap, { scope: "ephemeral", onClose: () => hideAnimated(commitWrap) });
+      const api = (window as any).electronAPI;
+      if (!ws || !api) return;
+      const seq = ++gitMenuSeq;
+      try {
+        const [br, rm, tg, st, gs] = await Promise.all([
+          api.gitBranches ? api.gitBranches(ws) : Promise.resolve(null),
+          api.gitRemotes ? api.gitRemotes(ws) : Promise.resolve(null),
+          api.gitTags ? api.gitTags(ws) : Promise.resolve(null),
+          api.gitStash ? api.gitStash(ws, "list") : Promise.resolve(null),
+          api.gitStatus ? api.gitStatus(ws) : Promise.resolve(null),
+        ]);
+        if (seq !== gitMenuSeq) return;
+        if (br && !br.error && Array.isArray(br.branches)) cachedBranches = br.branches;
+        if (rm && !rm.error && Array.isArray(rm.remotes)) gitRemotes = rm.remotes;
+        syncState.hasRemote = gitRemotes.length > 0;
+        if (gs && !gs.error && typeof gs.output === "string") applyBranchSyncStatus(gs.output);
+        if (!syncState.upstream) {
+          syncState.upstream = cachedBranches?.find((b) => b.current)?.upstream || "";
+        }
+        if (tg && !tg.error && Array.isArray(tg.tags)) gitTags = tg.tags;
+        if (st && !st.error && Array.isArray(st.stashes)) gitStashes = st.stashes;
+        refreshMenu();
+      } catch { /* dynamic lists simply keep their last snapshot */ }
+    };
+
+    // ── Inline commit box ────────────────────────────────────────────────────
+    const syncCommitBtn = () => {
+      const hasMsg = !!commitInput.value.trim();
+      commitBtn.disabled = !hasMsg || committing;
+      commitInput.style.height = "auto";
+      commitInput.style.height = `${Math.min(160, Math.max(52, commitInput.scrollHeight))}px`;
+    };
+    syncCommitBtn();
+
+    // Shared commit runner: returns an error message instead of toasting so
+    // in-panel form sub-pages can show it inline.
+    const performCommit = async (message: string, opts: { stageAll?: boolean; amend?: boolean } = {}): Promise<string | null> => {
+      const ws = getState().activeWorkspace;
+      const api = (window as any).electronAPI;
+      if (!ws || !api || committing) return null;
+      committing = true;
+      syncCommitBtn();
+      try {
+        if (opts.stageAll) {
+          const st = await api.gitStage(ws);
+          noteGitOutput("add -A", st);
+          if (st?.error) return String(st.error);
+        }
+        const res = await api.gitCommit(ws, message, opts.amend);
+        noteGitOutput(opts.amend ? "commit --amend" : "commit", res);
+        if (res?.error) return String(res.error);
         commitInput.value = "";
-        commitInput.focus();
+        await reloadReview(true);
+        return null;
+      } finally {
+        committing = false;
+        syncCommitBtn();
+      }
+    };
+
+    // Menu-driven commits: use the inline box when it has text; otherwise open
+    // the commit message sub-page inside the review panel (no floating dialog).
+    const doCommit = async (opts: { stageAll?: boolean; amend?: boolean } = {}): Promise<void> => {
+      const ws = getState().activeWorkspace;
+      const api = (window as any).electronAPI;
+      if (!ws || !api || committing) return;
+      const typed = commitInput.value.trim();
+      if (!typed) {
+        openReviewForm({
+          title: t("sessionInner.reviewActionCommit"),
+          fields: [{ name: "message", label: t("sessionInner.reviewCommitPrompt"), placeholder: t("sessionInner.reviewCommitNeedsMessage"), required: true, multiline: true, rows: 3 }],
+          submitLabel: t("sessionInner.reviewCommitBtn"),
+          onSubmit: async (values) => {
+            const err = await performCommit(values.message, opts);
+            return err ?? true;
+          },
+        });
         return;
       }
-      const api = (window as any).electronAPI;
-      if (!api) return;
-      if (this._reviewGitAction === "push") {
-        const res = await api.gitPush(ws);
-        if (res.error) { showToast(res.error, "", "error", "Review"); }
-      } else if (this._reviewGitAction === "pull") {
-        const res = await api.gitPull(ws);
-        if (res.error) { showToast(res.error, "", "error", "Review"); }
-      }
-      if (currentReviewPath) load(currentReviewPath, true);
-      else load(undefined, true);
+      const err = await performCommit(typed, opts);
+      if (err) showToast(err, "", "error", t("sessionInner.tabReview"));
     };
 
-    // Commit input area handlers.
-    const commitCommit = () => {
+    const commitCommit = async (): Promise<void> => {
       const ws = getState().activeWorkspace;
-      const message = commitInput.value.trim();
-      if (!ws || !message) return;
       const api = (window as any).electronAPI;
-      if (!api) return;
-      api.gitCommit(ws, message).then((res: any) => {
-        if (res.error) { showToast(res.error, "", "error", "Review"); return; }
-        hideAnimated(commitWrap);
-        currentReviewPath = undefined;
-        cachedEntries = null;
-        cachedBranch = "";
-        load(undefined, true);
-      });
+      const message = commitInput.value.trim();
+      if (!ws || !api || !message || committing) return;
+      const entries = cachedEntries || [];
+      if (entries.length === 0) {
+        showToast(t("sessionInner.reviewNothingToCommit"), "", "info", t("sessionInner.tabReview"));
+        return;
+      }
+      const stagedCount = entries.filter((e) => e.staged !== " " && e.staged !== "?").length;
+      if (stagedCount === 0) {
+        const ok = await reviewConfirm(
+          t("sessionInner.reviewNoStagedTitle"),
+          t("sessionInner.reviewNoStagedMsg"),
+          t("sessionInner.reviewStageAllCommitBtn"),
+        );
+        if (!ok) return;
+      }
+      const err = await performCommit(message, { stageAll: stagedCount === 0 });
+      if (err) showToast(err, "", "error", t("sessionInner.tabReview"));
     };
+
+    commitInput.addEventListener("input", syncCommitBtn);
     commitInput.addEventListener("keydown", (e: KeyboardEvent) => {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
-        commitCommit();
-      } else if (e.key === "Escape") {
-        hideAnimated(commitWrap);
-        commitInput.value = "";
+        void commitCommit();
       }
     });
-    // Click outside the palette (on the dimmed overlay) closes it, matching
-    // the search overlay's behavior in bindSearchOverlay().
-    commitWrap.addEventListener("click", (e: MouseEvent) => {
-      if (e.target === commitWrap) {
-        hideAnimated(commitWrap);
-        commitInput.value = "";
-      }
-    });
+    commitBtn.addEventListener("click", () => { void commitCommit(); });
 
-    // Action menu dropdown - use delegation for dynamically built items.
-    actionTrigger.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const isOpen = actionDropdown.classList.contains("open");
-      document.querySelectorAll(".settings-dropdown.open").forEach((dd) => dd.classList.remove("open"));
-      if (!isOpen) {
-        buildActionItems();
-        actionDropdown.classList.add("open");
-        positionDropdown(actionDropdown, actionTrigger);
-      }
-    });
-    actionDropdown.addEventListener("click", (e) => {
-      const target = e.target as HTMLElement;
-      const item = target.closest(".settings-dropdown-item") as HTMLElement;
-      if (!item) return;
-      e.stopPropagation();
-      const action = item.getAttribute("data-action") || "";
-      if (action === "refresh") {
-        currentReviewPath = undefined;
+    // ── Git menu actions ─────────────────────────────────────────────────────
+    const runSimpleGit = async (
+      label: string,
+      fn: () => Promise<{ output?: string; error?: string } | undefined>,
+      opts?: { reload?: boolean; resetSelection?: boolean },
+    ): Promise<boolean> => {
+      let res: { output?: string; error?: string } | undefined;
+      try { res = await fn(); } catch (e) { res = { error: String(e) }; }
+      noteGitOutput(label, res);
+      if (res?.error) { showToast(String(res.error), "", "error", t("sessionInner.tabReview")); return false; }
+      if (opts?.reload !== false) await reloadReview(!!opts?.resetSelection);
+      return true;
+    };
+
+    const switchBranchFromMenu = async (name: string, create = false): Promise<string | null> => {
+      const ws = getState().activeWorkspace;
+      const api = (window as any).electronAPI;
+      if (!ws || !api || !name || switchingBranch) return null;
+      if (!create && name === currentBranchName()) return null;
+      switchingBranch = true;
+      try {
+        const res = await api.gitSwitchBranch(ws, name, create || undefined);
+        noteGitOutput(create ? `checkout -b ${name}` : `checkout ${name}`, res);
+        if (res?.error) {
+          return t("sessionInner.reviewSwitchFailed", { error: String(res.error) });
+        }
         cachedEntries = null;
-        cachedBranch = "";
-        load(undefined, true);
-        actionDropdown.classList.remove("open");
+        cachedBranches = null;
+        cachedBranch = name;
+        currentReviewPath = undefined;
+        await load(undefined, true);
+        return null;
+      } finally {
+        switchingBranch = false;
+      }
+    };
+
+    // Clone directory helpers: clone targets are `<parent>/<repo>` like VS
+    // Code's Clone Repository flow, so picking a parent folder never tries to
+    // `git clone` into an existing non-empty directory.
+    const repoNameFromUrl = (raw: string): string => {
+      let u = (raw || "").trim().replace(/[?#].*$/, "").replace(/[\\/]+$/, "");
+      const m = u.match(/(?:^|[\\/:])([^\\/:]+)$/);
+      let name = m ? m[1] : u;
+      name = name.replace(/\.git$/i, "");
+      try { name = decodeURIComponent(name); } catch { /* keep raw */ }
+      return name || "repository";
+    };
+    const joinClonePath = (parent: string, name: string): string => {
+      const p = (parent || "").trim().replace(/[\\/]+$/, "");
+      if (!p) return name;
+      const sep = p.includes("\\") && !p.includes("/") ? "\\" : p.includes("/") ? "/" : "\\";
+      return p + sep + name;
+    };
+
+    // Clone flow built purely on the shared Dialog.promptFields form and
+    // Dialog.progress built-in succeed/fail states (no hand-built DOM or
+    // custom result boxes). Target is `<parent>/<repo>` like VS Code's clone.
+    const openCloneDialog = async (): Promise<void> => {
+      const api = (window as any).electronAPI;
+      if (!api?.gitClone) return;
+
+      const values = await Dialog.promptFields(
+        t("sessionInner.reviewActionClone"),
+        [
+          {
+            label: t("sessionInner.reviewCloneUrlPrompt"),
+            placeholder: "https://github.com/example/repo.git",
+            required: true,
+          },
+          {
+            label: t("sessionInner.reviewCloneParentLabel"),
+            placeholder: t("sessionInner.reviewCloneParentPlaceholder"),
+            required: true,
+            onBrowse: async () => (api.pickDirectory ? await api.pickDirectory() : null),
+          },
+        ],
+        {
+          scope: "app",
+          primary: t("sessionInner.reviewActionClone"),
+          secondary: t("common.cancel"),
+        },
+      );
+      if (!values) return;
+
+      const url = values[0].trim();
+      const dest = joinClonePath(values[1], repoNameFromUrl(url));
+      const progress = Dialog.progress(t("sessionInner.reviewActionClone"), t("sessionInner.reviewCloning"), {
+        scope: "app",
+        indeterminate: true,
+        cancellable: false,
+      });
+      progress.setSubMessage(t("sessionInner.reviewCloneTarget", { path: dest }));
+      let res: { output?: string; error?: string } | undefined;
+      try { res = await api.gitClone(url, dest); } catch (e) { res = { error: String(e) }; }
+      noteGitOutput(`clone ${url}`, res);
+
+      const out = String(res?.output || "").trim();
+      if (res?.error) {
+        progress.setSubMessage(String(res.error));
+        progress.fail(t("sessionInner.reviewActionClone"));
         return;
       }
-      // Overflow buttons merged from the toolbar when narrow.
-      if (action === "_overflow_collapse") { collapseBtn.click(); actionDropdown.classList.remove("open"); return; }
-      if (action === "_overflow_split") { splitBtn.click(); actionDropdown.classList.remove("open"); return; }
-      if (action === "_overflow_git") { gitTrigger.click(); actionDropdown.classList.remove("open"); return; }
-      // Toggle handlers: flip state, re-render, refresh checkmarks.
-      let changed = false;
-      if (action === "wrap") { this._reviewWrap = !this._reviewWrap; changed = true; }
-      else if (action === "fullFile") { this._reviewFullFile = !this._reviewFullFile; changed = true; }
-      else if (action === "wordDiff") {
-        this._reviewWordDiff = !this._reviewWordDiff;
-        if (this._reviewWordDiff) this._reviewSplitView = false;
-        changed = true;
-      }
-      else if (action === "hideWs") { this._reviewHideWs = !this._reviewHideWs; changed = true; }
-      if (changed) {
-        applyContainerClasses();
-        updateToolIcons();
-        if (currentReviewPath) {
-          load(currentReviewPath, true);
-        } else {
-          load(undefined, true);
+      progress.setSubMessage(out || t("sessionInner.reviewCloneTarget", { path: dest }));
+      progress.succeed(t("sessionInner.reviewCloneDone", { path: dest }));
+    };
+
+    const runGitMenuAction = async (id: string, arg?: string): Promise<void> => {
+      const ws = getState().activeWorkspace;
+      const api = (window as any).electronAPI;
+      if (!ws || !api) return;
+      switch (id) {
+        case "view-tree":
+          this._reviewViewAsTree = !this._reviewViewAsTree;
+          refreshMenu();
+          renderTree();
+          return;
+        case "view-wrap":
+        case "view-worddiff":
+        case "view-hidews":
+        case "view-fullfile":
+        case "view-collapse":
+        case "view-split": {
+          if (id === "view-wrap") this._reviewWrap = !this._reviewWrap;
+          else if (id === "view-worddiff") {
+            this._reviewWordDiff = !this._reviewWordDiff;
+            if (this._reviewWordDiff) this._reviewSplitView = false;
+          } else if (id === "view-hidews") this._reviewHideWs = !this._reviewHideWs;
+          else if (id === "view-fullfile") this._reviewFullFile = !this._reviewFullFile;
+          else if (id === "view-collapse") this._reviewCollapsed = !this._reviewCollapsed;
+          else if (id === "view-split") {
+            this._reviewSplitView = !this._reviewSplitView;
+            if (this._reviewSplitView) this._reviewWordDiff = false;
+          }
+          applyContainerClasses();
+          refreshMenu();
+          await load(currentReviewPath, true);
+          return;
         }
-        buildActionItems();
+        case "output":
+          gitOutputOpen = true;
+          renderGitOutput();
+          return;
+        case "pull":
+          await runSimpleGit("pull", () => api.gitPull(ws));
+          return;
+        case "push":
+          await runSimpleGit("push", () => api.gitPush(ws), { reload: true });
+          return;
+        case "fetch":
+          await runSimpleGit("fetch", () => api.gitFetch(ws), { reload: false });
+          return;
+        case "sync": {
+          const pulled = await runSimpleGit("pull", () => api.gitPull(ws), { reload: false });
+          if (!pulled) return;
+          await runSimpleGit("push", () => api.gitPush(ws), { reload: true });
+          return;
+        }
+        case "commit-all":
+          await doCommit({ stageAll: true });
+          return;
+        case "commit-staged":
+          await doCommit({});
+          return;
+        case "commit-amend":
+          await doCommit({ amend: true });
+          return;
+        case "undo-commit":
+          await runSimpleGit("reset --soft HEAD~1", () => api.gitUndoCommit(ws), { resetSelection: true });
+          return;
+        case "stage-all":
+        case "unstage-all":
+        case "discard-all":
+          await handleTreeAction(id, undefined, "changes");
+          return;
+        case "branch-switch": {
+          const err = await switchBranchFromMenu(arg || "");
+          if (err) showToast(err, "", "error", t("sessionInner.tabReview"));
+          return;
+        }
+        case "branch-create":
+          openReviewForm({
+            title: t("sessionInner.reviewCreateBranch"),
+            fields: [{ name: "name", label: t("sessionInner.reviewCreateBranchPrompt"), required: true }],
+            submitLabel: t("dialog.create"),
+            onSubmit: async (values) => {
+              const err = await switchBranchFromMenu(values.name, true);
+              return err ?? true;
+            },
+          });
+          return;
+        case "remote-add":
+          openReviewForm({
+            title: t("sessionInner.reviewRemoteAdd"),
+            fields: [
+              { name: "name", label: t("sessionInner.reviewRemoteNamePrompt"), placeholder: "origin", required: true },
+              { name: "url", label: t("sessionInner.reviewRemoteUrlPrompt"), placeholder: "https://...", required: true },
+            ],
+            submitLabel: t("dialog.save"),
+            onSubmit: async (values) => {
+              const res = await api.gitAddRemote(ws, values.name, values.url);
+              noteGitOutput(`remote add ${values.name} ${values.url}`, res);
+              if (res?.error) return String(res.error);
+              await refreshGitMenuData();
+              return true;
+            },
+          });
+          return;
+        case "stash-push":
+        case "stash-push-untracked": {
+          const includeUntracked = id === "stash-push-untracked";
+          openReviewForm({
+            title: t(includeUntracked ? "sessionInner.reviewStashPushUntracked" : "sessionInner.reviewStashPush"),
+            fields: [{ name: "message", label: t("sessionInner.reviewStashMessagePrompt"), placeholder: t("sessionInner.reviewStashMessagePlaceholder"), multiline: true, rows: 2 }],
+            submitLabel: t("sessionInner.reviewMenuStash"),
+            onSubmit: async (values) => {
+              const res = await api.gitStash(ws, "push", { message: values.message, includeUntracked });
+              noteGitOutput(includeUntracked ? "stash push -u" : "stash push", res);
+              if (res?.error) return String(res.error);
+              await reloadReview(false);
+              return true;
+            },
+          });
+          return;
+        }
+        case "stash-pop":
+          await runSimpleGit("stash pop", () => api.gitStash(ws, "pop"));
+          return;
+        case "stash-drop": {
+          const ok = await reviewConfirm(
+            t("sessionInner.reviewStashDrop"),
+            t("sessionInner.reviewStashDropConfirm"),
+            t("sessionInner.reviewDiscardBtn"),
+          );
+          if (!ok) return;
+          await runSimpleGit("stash drop", () => api.gitStash(ws, "drop", { index: 0 }), { reload: false });
+          await refreshGitMenuData();
+          return;
+        }
+        case "tag-create":
+          openReviewForm({
+            title: t("sessionInner.reviewTagCreate"),
+            fields: [{ name: "name", label: t("sessionInner.reviewTagNamePrompt"), required: true }],
+            submitLabel: t("dialog.create"),
+            onSubmit: async (values) => {
+              const res = await api.gitCreateTag(ws, values.name);
+              noteGitOutput(`tag ${values.name}`, res);
+              if (res?.error) return String(res.error);
+              await refreshGitMenuData();
+              return true;
+            },
+          });
+          return;
+        case "clone":
+          await openCloneDialog();
+          return;
+        default:
+          return;
       }
-      actionDropdown.classList.remove("open");
+    };
+
+    // Click delegation: back header / in-place submenu drill-in / actions.
+    const onGitMenuClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+      const item = target.closest<HTMLElement>(".si-git-item");
+      if (!item) return;
+      e.stopPropagation();
+      if (item.hasAttribute("data-git-back")) {
+        gitMenuPage = null;
+        refreshMenu();
+        return;
+      }
+      if (item.classList.contains("disabled") || item.getAttribute("aria-disabled") === "true") return;
+      const sub = item.dataset.gitSubmenu;
+      if (sub) {
+        gitMenuPage = sub;
+        refreshMenu();
+        return;
+      }
+      const id = item.dataset.gitId || "";
+      // View toggles stay open so their checkmarks update in place.
+      if (!id.startsWith("view")) {
+        menuDropdown.classList.remove("open");
+        gitMenuPage = null;
+      }
+      void runGitMenuAction(id, item.dataset.gitArg);
+    };
+    menuDropdown.addEventListener("click", onGitMenuClick);
+
+    const onGitDocClick = (e: MouseEvent) => {
+      if (!menuDropdown.contains(e.target as Node)) {
+        menuDropdown.classList.remove("open");
+      }
+    };
+    document.addEventListener("click", onGitDocClick);
+    this._reviewCleanups.push(() => {
+      document.removeEventListener("click", onGitDocClick);
+    });
+
+    menuTrigger.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const isOpen = menuDropdown.classList.contains("open");
+      document.querySelectorAll(".settings-dropdown.open").forEach((dd) => dd.classList.remove("open"));
+      if (!isOpen) {
+        gitMenuPage = null;
+        buildGitMenu();
+        menuDropdown.classList.add("open");
+        positionDropdown(menuDropdown, menuTrigger);
+        void refreshGitMenuData();
+      }
     });
 
     // Build filter dropdown items (left dropdown — mode/filter selection)
@@ -2988,8 +4525,6 @@ export class SessionInner {
           { filter: "all", labelKey: "reviewAllChanges" },
           { filter: "unstaged", labelKey: "reviewUnstaged" },
           { filter: "staged", labelKey: "reviewStaged" },
-          { filter: "branch", labelKey: "reviewBranch" },
-          { filter: "commit", labelKey: "reviewCommitChanges" },
           { filter: "lastRound", labelKey: "reviewLastRound" },
         );
       } else {
@@ -3002,12 +4537,10 @@ export class SessionInner {
         this._reviewMode = "artifact";
       }
       modeWrap.style.display = ws ? "" : "none";
-      actionWrap.style.display = ws ? "" : "none";
-      // In normal mode (no workspace) all review buttons are disabled -
-      // only the modified-file artifact list is shown.
-      collapseBtn.style.display = ws ? (this._reviewOverflow <= 0 ? "" : "none") : "none";
-      splitBtn.style.display = ws ? (this._reviewOverflow <= 1 ? "" : "none") : "none";
-      gitWrap.style.display = ws ? (this._reviewOverflow <= 2 ? "" : "none") : "none";
+      branchWrap.style.display = ws && this._reviewFilter !== "lastRound" ? "" : "none";
+      // In normal mode (no workspace) the toolbar only shows the filter; the
+      // refresh button and the "..." menu belong to workspace source control.
+      toolbarActions.style.display = ws ? "" : "none";
       modeDropdown.innerHTML = items.map((item) =>
         `<div class="settings-dropdown-item${item.filter === this._reviewFilter ? " selected" : ""}" data-filter="${item.filter}">${this.esc(t("sessionInner." + item.labelKey))}</div>`
       ).join("");
@@ -3016,8 +4549,6 @@ export class SessionInner {
         all: t("sessionInner.reviewAllChanges"),
         unstaged: t("sessionInner.reviewUnstaged"),
         staged: t("sessionInner.reviewStaged"),
-        branch: t("sessionInner.reviewBranch"),
-        commit: t("sessionInner.reviewCommitChanges"),
         lastRound: t("sessionInner.reviewLastRound"),
       };
       modeLabel.textContent = labelMap[this._reviewFilter] || t("sessionInner.reviewLastRound");
@@ -3048,13 +4579,18 @@ export class SessionInner {
       currentReviewPath = undefined;
       cachedEntries = null;
       cachedBranch = "";
+      cachedBranches = null;
       modeDropdown.classList.remove("open");
       load(undefined, true);
     });
-    document.addEventListener("click", (e) => {
+    const onFilterDocClick = (e: MouseEvent) => {
       if (!modeWrap.contains(e.target as Node)) {
         modeDropdown.classList.remove("open");
       }
+    };
+    document.addEventListener("click", onFilterDocClick);
+    this._reviewCleanups.push(() => {
+      document.removeEventListener("click", onFilterDocClick);
     });
 
     // Always load the review panel state when opened, even without a pending file
@@ -3552,6 +5088,25 @@ export class SessionInner {
     return emptyState("check-circle-2", t("sessionInner.reviewNoChanges"));
   }
 
+  /** Empty state for a workspace with no Git repository yet: the message plus
+   *  the VS Code-style "Initialize Repository" button (handled by the
+   *  delegated click listener in `setupReviewPanel`). */
+  private reviewNoRepoMarkup(): string {
+    return emptyCenter(
+      lucideIcon("folder-git-2")
+      + emptyTitle(this.esc(t("sessionInner.reviewNoGit")))
+      + emptySub(this.esc(t("sessionInner.reviewNoGitHint")))
+      + `<button class="btn btn--primary btn-sm si-review-init-btn" type="button">${this.esc(t("sessionInner.reviewInitRepo"))}</button>`,
+    );
+  }
+
+  /** Render any lucide placeholders inside `root` (idempotent when none). */
+  private hydrateLucide(root: HTMLElement): void {
+    if (root.querySelector("[data-lucide]") && typeof (window as any).lucide !== "undefined") {
+      (window as any).lucide.createIcons({ root });
+    }
+  }
+
   /** Full .si-empty-center block for embedding inside the diff/tree area. */
   private reviewEmptyMarkup(): string {
     return this.reviewEmptyInner();
@@ -3580,6 +5135,7 @@ export class SessionInner {
       diffEl.innerHTML = binary;
       diffEl.scrollTop = 0;
       diffEl.scrollLeft = 0;
+      this.hydrateLucide(diffEl);
       return;
     }
     mountReviewDiff(diffEl, output, {
@@ -3595,6 +5151,10 @@ export class SessionInner {
       emptyHtml: this.reviewEmptyMarkup(),
     });
     setupSplitViewScrollSync(diffEl);
+    // Empty-state icons are lucide placeholders; hydrate them here so every
+    // diff-pane empty state renders the same icon+text block as the panel
+    // empty state.
+    this.hydrateLucide(diffEl);
   }
 
   /** Git-style diff text for one artifact — the single source the artifact
@@ -3706,26 +5266,7 @@ export class SessionInner {
       const isMd = !isDir && ext === "md";
       const baseName = path.split(/[/\\]/).pop() || path;
       const sendToChat = () => {
-        const att: AttachmentMeta = isDir
-          ? { name: baseName, path, content: "", mime_type: "text/x-directory", size: 0, is_binary: false }
-          : { name: baseName, path, content: "", mime_type: "", size: 0, is_binary: false };
-        if (isDir) {
-          addAttachments([att]);
-          return;
-        }
-        void api?.readFile(path).then((result: any) => {
-          if (!result) return;
-          addAttachments([
-            {
-              name: baseName,
-              path,
-              content: result.content,
-              mime_type: result.mime_type || "",
-              size: result.size,
-              is_binary: result.is_binary,
-            },
-          ]);
-        });
+        void attachFilePaths([path]);
       };
       // ── Shared entry actions (VS Code parity) ──────────────────────
       /** Path relative to the tree root, always with "/" separators. */
@@ -3845,24 +5386,8 @@ export class SessionInner {
 
     const treeCtxAction = async (action: string, path: string, isDir: boolean): Promise<void> => {
       const api = treeApi;
-      if (action === "send-file" && api) {
-        const result = await api.readFile(path);
-        if (result) {
-          const name = path.split(/[/\\]/).pop() || path;
-          addAttachments([
-            {
-              name,
-              path,
-              content: result.content,
-              mime_type: result.mime_type || "",
-              size: result.size,
-              is_binary: result.is_binary,
-            },
-          ]);
-        }
-      } else if (action === "send-folder" && api) {
-        const name = path.split(/[/\\]/).pop() || path;
-        addAttachments([{ name, path, content: "", mime_type: "text/x-directory", size: 0, is_binary: false }]);
+      if (action === "send-file" || action === "send-folder") {
+        if (api) await attachFilePaths([path]);
       } else if (action === "preview" && api) {
         const result = await api.readFile(path);
         if (result) {
@@ -4970,24 +6495,9 @@ export class SessionInner {
 
   /** Add the (possibly modified) content of a code editor to the conversation. */
   private async _sendCodeToChat(view: any, filePath: string): Promise<void> {
-    const api = (window as any).electronAPI;
     const name = filePath.split(/[/\\]/).pop() || filePath;
-    let mime = "text/plain";
-    if (api && filePath) {
-      try {
-        const r = await api.readFile(filePath);
-        if (r) mime = r.mime_type || "text/plain";
-      } catch {}
-    }
     const content = view.getValue() || "";
-    const att: AttachmentMeta = {
-      name, path: filePath,
-      content,
-      mime_type: mime,
-      size: content.length,
-      is_binary: false,
-    };
-    addAttachments([att]);
+    await attachTextContent(name, content);
   }
 
   private _reviewLoad: ((filePath?: string, forceRefresh?: boolean) => Promise<void>) | null = null;
@@ -5013,14 +6523,13 @@ export class SessionInner {
   private _reviewHideWs = false;       // dim whitespace-only lines
   private _reviewSplitView = false;    // two-column split diff
   private _reviewCollapsed = false;    // collapse all diff bodies
+  // VS Code-style source-control layout toggles for the change list.
+  private _reviewViewAsTree = false;   // false = flat list, true = nested folders
+  private _reviewSecCollapsed: { staged?: boolean; changes?: boolean } = {};
   // Context key last used to render the review panel (workspace/session/mode).
   // Switching context resets per-panel view toggles so one session's collapse
   // /split state doesn't leak into another conversation or mode.
   private _reviewContextKey = "";
-  // Selected git action for the commit/push/pr trigger.
-  private _reviewGitAction: "commit" | "push" | "pull" = "commit";
-  // How many side buttons are currently merged into the overflow menu.
-  private _reviewOverflow = 0;
   private _reviewDiffEl: HTMLElement | null = null;  // ref for CSS class toggling
   // Live re-apply hook owned by the mounted review panel: it re-reads the two
   // Settings-owned toggles and re-renders when the split flag flips (see
@@ -5031,21 +6540,16 @@ export class SessionInner {
   // so repeatedly rendering the review panel doesn't accumulate live
   // observers on detached panels.
   private _reviewObservers: Array<ResizeObserver | MutationObserver> = [];
+  private _reviewCleanups: Array<() => void> = [];
 
   /** Public entry point called from App when a "View Changes" button is clicked. */
   /** Un-hide the panel so a tab opened from the chat is actually visible.
    *  A hidden panel still accepts tabs -- they just land where nobody can
    *  see them, which read as "clicking the file does nothing". */
   public revealPanel(): void {
-    const panel = document.getElementById("session-inner-sidebar");
-    const mainBody = document.getElementById("main-body");
-    if (!panel || !mainBody || !panel.classList.contains("hidden")) return;
-    panel.classList.remove("hidden");
-    mainBody.classList.remove("sidebar-hidden");
-    document.getElementById("app")?.classList.add("sidebar-collapsed");
+    if (!this.isSidebarHidden()) return;
     // Re-render info panel content since it was skipped while hidden
-    this.renderForce();
-    this.saveSidebarVisibility();
+    this.openSidebar({ render: true });
   }
 
   public showReviewTab(path: string, artifact?: ArtifactItem): void {
@@ -5066,10 +6570,8 @@ export class SessionInner {
     this.openReviewTab(path);
   }
 
-  /** Open (or focus) the Workflow / Team sidebar tab. With a toolCallId the
-   *  tab lands on that run's automation-history-style list; without one it
-   *  opens the session index of every workflow/team run. */
-  public openOrchestrationTab(toolCallId?: string): void {
+  /** Open (or focus) the Workflow / Team sidebar tab (empty shell). */
+  public openOrchestrationTab(_toolCallId?: string): void {
     this.revealPanel();
     let tab = this.tabs.find((t) => t.type === "orchestration");
     if (!tab) {
@@ -5077,84 +6579,22 @@ export class SessionInner {
       this.tabs.push(tab);
       _saveTabs(this.tabs);
     }
-    this._orchestrationView = toolCallId
-      ? { toolCallId, taskIndex: null, showIndex: false }
-      : { toolCallId: null, taskIndex: null, showIndex: true };
     this.activeTab = tab.id;
+    this._teamDetail = null;
+    this._teamLeaderOpen = false;
+    (window as any).__pendingTeamMemberView = undefined;
     this.requestRender();
     void this.renderTabs();
+    this._requestTeamState();
   }
 
   private setupOrchestrationPanel(panel: HTMLElement): void {
-    panel.innerHTML = `<div class="orchestration-panel-root"></div>`;
-    const root = panel.querySelector(".orchestration-panel-root") as HTMLElement;
-    const refresh = () => {
-      if (!root) return;
-      const calls: ToolCallState[] = [];
-      const seen = new Set<string>();
-      for (const msg of getState().messages) {
-        for (const tc of msg.toolCalls || []) {
-          if (isOrchestrationToolCall(tc) && !seen.has(tc.id)) {
-            seen.add(tc.id);
-            calls.push(tc);
-          }
-        }
-      }
-      const view = this._orchestrationView;
-      if (!view.toolCallId && !view.showIndex && calls.length === 1) {
-        view.toolCallId = calls[0].id;
-      }
-      let tc = view.toolCallId ? calls.find((c) => c.id === view.toolCallId) : undefined;
-      if (view.toolCallId && !tc) {
-        view.toolCallId = null;
-        view.taskIndex = null;
-        view.showIndex = true;
-      }
-      if (!view.toolCallId) {
-        root.innerHTML = renderOrchestrationIndexHtmlImpl(calls);
-      } else {
-        const running = tc!.status === "running" || tc!.status === "pending";
-        root.innerHTML = view.taskIndex === null
-          ? renderOrchestrationOverviewHtmlImpl(tc!, running, view.showIndex && calls.length > 1)
-          : renderOrchestrationTaskDetailHtmlImpl(tc!, running, view.taskIndex);
-      }
-      const openRow = (el: HTMLElement) => {
-        const idx = el.dataset.orchestrationTask;
-        if (idx !== undefined) {
-          view.taskIndex = Number(idx);
-          refresh();
-          return;
-        }
-        const callId = el.dataset.orchestrationCall;
-        if (callId) {
-          view.toolCallId = callId;
-          view.taskIndex = null;
-          refresh();
-        }
-      };
-      root.querySelectorAll<HTMLElement>("[data-orchestration-task], [data-orchestration-call]").forEach((row) => {
-        row.addEventListener("click", () => openRow(row));
-        row.addEventListener("keydown", (ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            openRow(row);
-          }
-        });
-      });
-      root.querySelector<HTMLElement>("[data-orchestration-back]")?.addEventListener("click", () => {
-        view.taskIndex = null;
-        refresh();
-      });
-      root.querySelector<HTMLElement>("[data-orchestration-back-index]")?.addEventListener("click", () => {
-        view.toolCallId = null;
-        view.taskIndex = null;
-        view.showIndex = true;
-        refresh();
-      });
-      safeCreateIcons(root);
-    };
+    panel.innerHTML = `<div class="team-panel-root"></div>`;
+    const root = panel.querySelector(".team-panel-root") as HTMLElement;
+    const refresh = () => this._renderTeamPanel(root);
     (panel as any)._siRefreshOrchestration = refresh;
     refresh();
+    this._requestTeamState();
   }
 
   private closeReviewTab(): void {
@@ -5261,7 +6701,7 @@ export class SessionInner {
             kind: "tab",
             radius: "var(--radius-sm)",
           });
-          this._showDragOverlay();
+          showDragOverlay();
         }
         if (!this.wasDragged) return;
         moveDragVisual(e.clientX, e.clientY);
@@ -5326,7 +6766,7 @@ export class SessionInner {
         const from = this.dragIdx;
         const slot = this.dragSlot;
         const moved = this.wasDragged;
-        this._hideDragOverlay();
+        hideDragOverlay();
         setDropIndicator(null);
 
         if (moved) {
@@ -5436,6 +6876,12 @@ export class SessionInner {
     if (idx < 0) return;
     const tab = this.tabs[idx];
 
+    if (tab.type === "orchestration") {
+      this._teamDetail = null;
+      this._teamLeaderOpen = false;
+      (window as any).__pendingTeamMemberView = undefined;
+    }
+
     // Unsaved code editors and Office documents: ask for confirmation inside the sidebar before closing.
     if ((tab.type === "code" || tab.type === "office") && this._dirtyTabs.get(id)) {
       const name = tab.label || (tab.filePath ? tab.filePath.split(/[/\\]/).pop() || tab.filePath : tab.id);
@@ -5529,99 +6975,155 @@ export class SessionInner {
     refreshDocks();
   }
 
-  /* ── Drag overlay ──────────────────────────────────────────────── */
-  /* A full-window transparent overlay shown while dragging. Electron's
-     <webview> runs as a separate process and swallows mouse events once the
-     cursor enters the page, which would freeze document-level mousemove/
-     mouseup handlers. Covering it with an overlay keeps events in the main
-     document so drags (tab reorder / resize) keep working over a webpage. */
-
-  private _showDragOverlay(): void {
-    let ov = document.getElementById("si-drag-overlay") as HTMLElement | null;
-    if (!ov) {
-      ov = document.createElement("div");
-      ov.id = "si-drag-overlay";
-      ov.style.cssText = "position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;background:transparent;";
-      document.body.appendChild(ov);
-    }
-    ov.style.display = "block";
-  }
-
-  private _hideDragOverlay(): void {
-    const ov = document.getElementById("si-drag-overlay");
-    if (ov) ov.style.display = "none";
-  }
-
   /* ── Resize ─────────────────────────────────────────────────────── */
 
   private bindResize(): void {
-    const handle = this.el.querySelector(".si-resize-handle") as HTMLElement;
+    const handle = this.el.querySelector(".ea-resize-sash") as HTMLElement;
     if (!handle) return;
-
-    const placeResizeLine = (clientY: number) => {
-      const rect = this.el.getBoundingClientRect();
-      handle.style.setProperty("--si-resize-y", `${clientY - rect.top}px`);
+    const applyWidth = (w: number): void => {
+      this.applySidebarWidth(w);
     };
-
-    handle.addEventListener("mousemove", (e) => placeResizeLine(e.clientY));
-
-    handle.addEventListener("mousedown", (e) => {
-      this.resizing = true;
-      handle.classList.add("resizing");
-      placeResizeLine(e.clientY);
-      this.resizeStartX = e.clientX;
-      this.resizeStartW = this.el.offsetWidth;
-      this._showDragOverlay();
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
-      e.preventDefault();
-    });
-
-    document.addEventListener("mousemove", (e) => {
-      if (!this.resizing) return;
-      placeResizeLine(e.clientY);
-      const dx = this.resizeStartX - e.clientX;
-      const newW = Math.min(800, Math.max(200, this.resizeStartW + dx));
-      this.el.style.setProperty("--sidebar-w", newW + "px");
-      document.getElementById("main-body")?.style.setProperty("--sidebar-w", newW + "px");
-      this.el.classList.add("is-resizing");
-    });
-
-    document.addEventListener("mouseup", () => {
-      if (!this.resizing) return;
-      this.resizing = false;
-      const handle = this.el.querySelector(".si-resize-handle") as HTMLElement;
-      if (handle) handle.classList.remove("resizing");
-      this._hideDragOverlay();
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-      this.el.classList.remove("is-resizing");
-      this.sidebarWidth = this.el.offsetWidth;
-      try { localStorage.setItem("session-sidebar-width", String(this.sidebarWidth)); } catch {}
+    bindResizeSash(handle, {
+      min: 200,
+      max: 800,
+      getSize: () => this.sidebarWidth,
+      setSize: applyWidth,
+      resizingClassTarget: this.el,
+      onCommit: (size) => {
+        // Fullscreen stretches the panel to the full content width; a stray
+        // commit there must not overwrite the split width.
+        if (this.innerSidebarFullscreen) return;
+        applyWidth(Math.min(800, Math.max(200, size)));
+        this.persistSidebarWidth();
+      },
     });
   }
 
-  getSavedWidth(): number {
-    return this.sidebarWidth;
+  private restoreSidebarWidthForScope(): void {
+    const s = getState();
+    const scoped = !!(s.sessionId || s.activeWorkspace);
+    const legacy = scoped
+      ? [this._layoutStorageKey("sidebar-width", "global"), LEGACY_SIDEBAR_WIDTH_KEY]
+      : undefined;
+    const width = readLayoutSize(
+      this._layoutStorageKey("sidebar-width", "workspace"),
+      280,
+      200,
+      800,
+      legacy,
+    );
+    this.applySidebarWidth(width);
+  }
+
+  private persistSidebarWidth(): void {
+    writeLayoutSize(
+      this._layoutStorageKey("sidebar-width", "workspace"),
+      this.sidebarWidth,
+      [this._layoutStorageKey("sidebar-width", "global"), LEGACY_SIDEBAR_WIDTH_KEY],
+    );
   }
 
   saveWidth(): void {
-    this.sidebarWidth = this.el.offsetWidth;
-    try { localStorage.setItem("session-sidebar-width", String(this.sidebarWidth)); } catch {}
+    // Fullscreen stretches the panel to the whole content area; measuring that
+    // would overwrite the user's draggable split width.
+    if (this.innerSidebarFullscreen) return;
+    this.persistSidebarWidth();
+  }
+
+  /** Publish the requested split width and its live clamped baseline in one
+   *  place; every resize/open path goes through here. */
+  private applySidebarWidth(w: number): void {
+    this.sidebarWidth = w;
+    this.el.style.setProperty("--sidebar-w", w + "px");
+    this.syncSidebarBaseWidth();
+  }
+
+  private syncSidebarBaseWidth(): void {
+    const mainBody = document.getElementById("main-body");
+    const maxW = mainBody ? mainBody.getBoundingClientRect().width / 2 : this.sidebarWidth;
+    const base = Math.max(0, Math.min(this.sidebarWidth, maxW));
+    this.el.style.setProperty("--sidebar-base-w", `${base}px`);
   }
 
   restoreWidth(): void {
-    this.el.style.setProperty("--sidebar-w", this.sidebarWidth + "px");
-    document.getElementById("main-body")?.style.setProperty("--sidebar-w", this.sidebarWidth + "px");
+    this.applySidebarWidth(this.sidebarWidth);
   }
 
-  saveSidebarVisibility(): void {
-    // The subwindow's tab layer is always the whole window; its visibility is
-    // not the main window's sidebar state and must not be remembered as such.
+  /** Persisted open/closed flag of the inner sidebar for the active layout
+   *  scope (`this._tabKey`: `session:<sid>` in normal mode, `ws:<path>` in
+   *  workspace mode — the same scope as `sidebar-width`). Single source of
+   *  truth, so a close survives session switches and app restarts. */
+  private _writeStoredSidebarVisible(visible: boolean): void {
+    if (!this._tabKey) return;
+    writeLayoutString(layoutStorageKey("sidebar-visible", this._tabKey), visible ? "1" : "0");
+  }
+
+  private _readStoredSidebarVisible(): boolean {
+    if (!this._tabKey) return false;
+    return readLayoutString(layoutStorageKey("sidebar-visible", this._tabKey), "0") === "1";
+  }
+
+  /** Persist the live visibility of `this._tabKey`'s scope. The subwindow's
+   *  tab layer is always the whole window; its visibility is not the main
+   *  window's sidebar state and must not be remembered as such. */
+  private saveSidebarVisibility(): void {
     if (inChildWindow()) return;
-    const panel = document.getElementById("session-inner-sidebar");
-    if (!panel) return;
-    this._sessionSidebarVisible.set(this._tabKey, !panel.classList.contains("hidden"));
+    this._writeStoredSidebarVisible(!this.isSidebarHidden());
+  }
+
+  /** Single source of truth for the inner sidebar's open state. */
+  isSidebarHidden(): boolean {
+    return this.el.classList.contains("hidden");
+  }
+
+  /** Canonical open path: sidebar markup, main-body reserve class and app
+   *  sidebar collapse always change together here. Showing the panel always
+   *  records it as the scope's visible state. */
+  public openSidebar(opts: { render?: boolean } = {}): void {
+    const mainBody = document.getElementById("main-body");
+    const mainW = mainBody ? mainBody.getBoundingClientRect().width : this.sidebarWidth;
+    this.animateSidebarState(() => {
+      this.el.classList.remove("hidden");
+      document.getElementById("main-body")?.classList.remove("sidebar-hidden");
+    }, { targetWidth: Math.min(this.sidebarWidth, mainW / 2) });
+    (window as any).__appSetSidebarCollapsed?.(true);
+    if (opts.render) this.renderForce();
+    // The mutation above ran synchronously; record the resulting open state.
+    this.saveSidebarVisibility();
+  }
+
+  /** Canonical close path: leaving fullscreen, saving width/visibility and
+   *  hiding always happen in one batched state mutation here. Programmatic
+   *  cleanup passes `preserveFullscreen` so the session's fullscreen state
+   *  survives settings / in-session teardown; only an explicit user close exits it.
+   *
+   *  `saveVisibility` means "this close is the user's decision for the scope":
+   *  the closed state is persisted AFTER the panel is hidden. Programmatic
+   *  teardown (session switch, settings, mode switch) omits it so the stored
+   *  visibility of the scope is preserved and the panel comes back the way the
+   *  user left it. (Saving before hiding used to record the pre-close `visible`
+   *  state, so a closed sidebar reopened on the next visit to the session.) */
+  public closeSidebar(opts: { saveWidth?: boolean; saveVisibility?: boolean; restoreAppSidebar?: boolean; preserveFullscreen?: boolean } = {}): void {
+    if (opts.preserveFullscreen && this.innerSidebarFullscreen) {
+      if (!this.isSidebarHidden() && opts.saveWidth) this.saveWidth();
+      return;
+    }
+    if (this.innerSidebarFullscreen) this._writeStoredFullscreen(false);
+    if (this.floatingDock?.isActive()) {
+      this.floatingDock.close({ onSettled: () => this.closeSidebar(opts) });
+      return;
+    }
+    if (!this.isSidebarHidden() && opts.saveWidth) this.saveWidth();
+    const mainBody = document.getElementById("main-body");
+    const leavingFullscreen = this.innerSidebarFullscreen;
+    const fullWidth = mainBody ? mainBody.getBoundingClientRect().width : undefined;
+    this.animateSidebarState(() => {
+      if (this.innerSidebarFullscreen) this.applyInnerSidebarFullscreen(false);
+      this.el.classList.add("hidden");
+      mainBody?.classList.add("sidebar-hidden");
+    }, { targetWidth: 0, pinContentWidth: leavingFullscreen ? fullWidth : undefined });
+    if (opts.saveVisibility) this.saveSidebarVisibility();
+    if (opts.restoreAppSidebar) (window as any).__appRestoreSidebar?.();
   }
 
   /**
@@ -5637,8 +7139,10 @@ export class SessionInner {
     if (!sid) return;
     const key = "session:" + sid;
     this._sessionTabs.delete(key);
-    this._sessionSidebarVisible.delete(key);
     this._sessionReviewState.delete(key);
+    for (const surface of ["float-chat-width", "float-chat-height", "float-chat-side", "float-chat-open", "sidebar-width", "sidebar-visible", "inner-sidebar-fullscreen"]) {
+      try { localStorage.removeItem(this._layoutStorageKey(surface, "session", sid)); } catch { /* storage unavailable */ }
+    }
   }
 
   /** Record whether the user manually collapsed the inner sidebar. Persisted
@@ -5662,23 +7166,21 @@ export class SessionInner {
 
   restoreSidebarVisibility(): void {
     if (inChildWindow()) return;
-    const panel = document.getElementById("session-inner-sidebar");
     const mainBody = document.getElementById("main-body");
-    const appEl = document.getElementById("app");
-    if (!panel || !mainBody) return;
-    const visible = this._sessionSidebarVisible.get(this._tabKey) ?? false;
+    if (!mainBody) return;
+    this.syncStoredFullscreenForScope();
+    if (this.innerSidebarFullscreen) {
+      this.restoreWidth();
+      this.applyStoredFullscreenShell();
+      this.syncFloatingDockState({ refreshLayout: true });
+      return;
+    }
+    const visible = this._readStoredSidebarVisible();
     if (visible) {
       this.restoreWidth();
-      panel.classList.remove("hidden");
-      mainBody.classList.remove("sidebar-hidden");
-      appEl?.classList.add("sidebar-collapsed");
-      this.renderForce();
+      this.openSidebar({ render: true });
     } else {
-      panel.classList.add("hidden");
-      mainBody.classList.add("sidebar-hidden");
-      // The inner sidebar's open state collapsed the app sidebar; undo that
-      // so switching to a session without the inner sidebar re-expands it.
-      (window as any).__appRestoreSidebar?.();
+      this.closeSidebar({ restoreAppSidebar: true });
     }
   }
 
@@ -5773,11 +7275,10 @@ export class SessionInner {
 
   private renderProgressPanel(st: ReturnType<typeof getState>): string {
     const items = st.planItems || [];
-    const sessionLoading = !!st.sessionId && isResumePending(st.sessionId);
     let bodyHTML = "";
 
     if (items.length === 0) {
-      bodyHTML = sessionLoading ? loadingCenter() : emptyState("list-checks", t("sessionInner.noProgress"));
+      bodyHTML = emptyState("list-checks", t("sessionInner.noProgress"));
     } else {
       bodyHTML = items.map((item) => {
         let iconClass = "si-todo-pending";
@@ -5798,11 +7299,10 @@ export class SessionInner {
 
   private renderArtifactsPanel(st: ReturnType<typeof getState>): string {
     const artifacts = st.artifacts;
-    const sessionLoading = !!st.sessionId && isResumePending(st.sessionId);
     let bodyHTML = "";
 
     if (!artifacts || artifacts.length === 0) {
-      bodyHTML = sessionLoading ? loadingCenter() : emptyState("file-code-2", t("sessionInner.noArtifacts"));
+      bodyHTML = emptyState("file-code-2", t("sessionInner.noArtifacts"));
     } else {
       const countBadge = `${t("sessionInner.changedFiles")} ${artifacts.length}`;
       bodyHTML = `<div class="si-artifacts-header">
@@ -5836,8 +7336,7 @@ export class SessionInner {
     });
 
     if (filteredRefs.length === 0) {
-      const sessionLoading = !!st.sessionId && isResumePending(st.sessionId);
-      const bodyHTML = sessionLoading ? loadingCenter() : emptyState("link-2", t("sessionInner.noRefs"));
+      const bodyHTML = emptyState("link-2", t("sessionInner.noRefs"));
       return siPanel(this.panelHeader("references", t("sessionInner.references"), "link-2"), bodyHTML, this.collapsedPanels.has("references"));
     }
 

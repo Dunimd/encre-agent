@@ -18,6 +18,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from __future__ import annotations
+
 """Quickstart: run one agent turn and stream its events.
 
 Prerequisites:

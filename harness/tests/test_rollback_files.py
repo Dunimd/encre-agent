@@ -1,3 +1,25 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
 """Regression tests for the file-version rollback path.
 
 These pin the four behaviours the user reported as unstable in the
@@ -16,7 +38,6 @@ rollback-fix history):
   after the target, so legacy rows without a seq and duplicate seqs are cut too).
 """
 
-from __future__ import annotations
 
 import json
 from pathlib import Path
@@ -317,24 +338,13 @@ def test_commit_blob_is_bounded(tmp_path, monkeypatch):
     assert len(json.dumps(blob)) < 20 * 1024 * 1024
 
 
-def test_rollback_root_follows_env_and_set_data_root_dynamically(tmp_path, monkeypatch):
-    """Even after module import, rollback paths follow data-root redirects."""
+def test_rollback_root_is_logical_namespace_not_host_path(tmp_path, monkeypatch):
+    """Rollback keys live in the logical ``rollback`` namespace; the store owns the root."""
     import encre.rollback as rollback_mod
-    from encre.paths import set_data_root
 
-    set_data_root(None)
-    try:
-        monkeypatch.setenv("ENCRE_DATA_DIR", str(tmp_path / "env_data"))
-        expected_env = (tmp_path / "env_data" / "rollback").resolve()
-        assert rollback_mod._base().resolve() == expected_env
-        assert rollback_mod._session_dir("s1").resolve() == expected_env / "s1"
-
-        set_data_root(tmp_path / "injected")
-        expected_inj = (tmp_path / "injected" / "rollback").resolve()
-        assert rollback_mod._base().resolve() == expected_inj
-        assert rollback_mod._index_file().resolve() == expected_inj / "index.json"
-    finally:
-        set_data_root(None)
+    assert rollback_mod._base() == "rollback"
+    assert rollback_mod._session_dir("s1") == "rollback/s1"
+    assert rollback_mod._index_file() == "rollback/index.json"
 def test_rollback_restores_commit_state_within_same_millisecond(
     tmp_path: Path, monkeypatch
 ) -> None:

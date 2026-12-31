@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.events` |
-| Size | 1124 lines |
+| Size | 1126 lines |
 | Tag | — |
 | `__all__` | KIND_CONFIG_RELOADED, PHASE_PRE_MODEL_REQUEST, PHASE_SESSION_END, PHASE_SESSION_START, PHASE_TURN_END, PHASE_TURN_START, EventSourcedBus, HandlerCircuitBreaker, LedgerEvent |
 | Source | [ledger.py](../../../harness/encre/events/ledger.py) |
@@ -139,6 +139,6 @@ Visibility: **EXPOSED** · The system-wide append-only event backbone.
 
 * `_LEDGER_ONLY_FIELDS = ("domain",)` — `from_envelope` promotes `domain` out of the payload onto the ledger event so persistence records keep their domain after a round trip.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - `encre.storage.io.append_jsonl` / `read_jsonl_lines` are imported lazily inside `_flush_pending_locked` / `_replay_records` so `encre.events` has no module-level dependency on `encre.storage` (breaks non-target package SCC); behavior and persistence format are unchanged.

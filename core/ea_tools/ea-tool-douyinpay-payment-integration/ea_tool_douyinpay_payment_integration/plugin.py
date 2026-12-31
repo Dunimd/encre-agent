@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA douyinpay-payment-integration tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA douyinpay-payment-integration tool plugin.
 
 This plugin registers the ``douyinpay-payment-integration`` tool with the
 Encre Agent plugin system. The tool integrates Douyin Pay flows — creating
@@ -29,7 +31,6 @@ orders, querying payment status and reconciling results — so the agent can
 drive a payment journey without exposing raw API details.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

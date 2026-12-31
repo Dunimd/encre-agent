@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA theme-factory skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA theme-factory skill plugin.
 
 Registers the bundled theme-factory skill. This is a system-default
 skill: it ships with the product and is always available, so users can
 generate and apply design themes without an extra install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

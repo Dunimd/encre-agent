@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Recovery phase: post-stream decisions, text-only finish gates, turn tail.
+from __future__ import annotations
+
+__doc__ = """Recovery phase: post-stream decisions, text-only finish gates, turn tail.
 
 Extracted verbatim from the original monolithic ``_run_impl``.  Contains
 ``_phase_post_stream`` -- the unified error orchestrator's post-stream
@@ -34,7 +36,6 @@ Plan-Do-Review advancement) and the assistant message materialisation
 The turn tail lives in :mod:`encre.loop.phases.end_of_turn`.
 """
 
-from __future__ import annotations
 
 from collections import deque
 from collections.abc import AsyncGenerator
@@ -43,7 +44,6 @@ from typing import Any
 from encre.features import adapters as _features
 from encre.logging_config import get_logger
 from encre.loop.phase_api import LoopPhase, PhaseContext, PhaseResult
-from encre.loop.phases.end_of_turn import _cleanup_terminal_sessions
 from encre.loop.phases.goal_check import PhaseGoalCheckMixin
 from encre.loop.stability import (
     MAX_DELIBERATION_RETRIES,
@@ -68,7 +68,6 @@ from encre.loop.turn_state.transition import TurnTransition
 from encre.recovery import PostStreamAction
 from encre.recovery.loop import (
     ESCALATED_MAX_TOKENS,
-    MAX_OUTPUT_TOKENS_RECOVERY_LIMIT,
     build_max_tokens_recovery_message,
     build_slot_escalation_message,
 )
@@ -188,7 +187,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                 # Cancel short-circuit: a cancelled turn must never spin
                 # another model round through any retry-family branch below.
                 logger.info(
-                    "[run] cancel short-circuits post-stream retry turn=%d",
+                    "cancel short-circuits post-stream retry turn=%d",
                     self.session.turn_count,
                 )
                 self._materialize_assistant(t)
@@ -202,7 +201,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                         turn=self.session.turn_count,
                         detail=f"{self.config.default_slot_tokens} -> {self.config.max_tokens}",
                     )
-                logger.info("[slot] escalating from %d -> %d turn=%d",
+                logger.info("escalating from %d -> %d turn=%d",
                             self.config.default_slot_tokens,
                             self.config.max_tokens, self.session.turn_count)
                 # Internal loop-control nudge: goes into the session context
@@ -233,7 +232,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                         turn=self.session.turn_count,
                         detail=post_decision.detail,
                     )
-                logger.info("[max_tokens] recovery %s turn=%d",
+                logger.info("recovery %s turn=%d",
                             post_decision.detail, self.session.turn_count)
                 # Same as slot escalation: model-context-only nudge, never
                 # rendered in the client timeline.
@@ -248,7 +247,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                         turn=self.session.turn_count,
                         detail=post_decision.detail,
                     )
-                logger.warning("[run] empty response, %s turn=%d",
+                logger.warning("empty response, %s turn=%d",
                                post_decision.detail, self.session.turn_count)
                 retry_count = self.recovery_engine._empty_response_retry_count
                 self.session.add_message(
@@ -265,7 +264,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                         turn=self.session.turn_count,
                         detail=post_decision.detail + f" tool={_tc_name}",
                     )
-                logger.warning("[run] truncated tool call '%s', %s turn=%d",
+                logger.warning("truncated tool call '%s', %s turn=%d",
                                _tc_name, post_decision.detail, self.session.turn_count)
                 t.tool_call_buffers.clear()
                 self.session.add_message(
@@ -275,17 +274,39 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
             t.do_continue = True
             return
 
-        if ((post_decision.action == PostStreamAction.STOP or
-             (t.slot_finish_reason in ("max_tokens", "length") and
-              not self.recovery_engine._slot_escalated and
-              self.recovery_engine._max_output_tokens_recovery_count
-              >= MAX_OUTPUT_TOKENS_RECOVERY_LIMIT)) and
-            is_empty_response(t.text_parts, t.tool_call_buffers, t.thinking_parts)):
-            # Empty response exhausted
-            logger.warning("[run] empty response retries exhausted turn=%d",
-                           self.session.turn_count)
-            self.session.add_message("assistant",
-                "(No response generated. Please try rephrasing your request.)")
+        if post_decision.action == PostStreamAction.STOP:
+            if is_empty_response(t.text_parts, t.tool_call_buffers, t.thinking_parts):
+                # Empty response exhausted (retry limit or shared retry budget).
+                logger.warning(
+                    "empty response retries exhausted (%s) turn=%d",
+                    post_decision.detail or "exhausted",
+                    self.session.turn_count,
+                )
+                self.session.add_message(
+                    "assistant",
+                    "(No response generated. Please try rephrasing your request.)",
+                )
+                yield create_finish("stop")
+                raise TurnExit()
+            if t.tool_call_buffers:
+                # A truncated tool call must never be materialised or executed
+                # once recovery is exhausted -- its arguments are incomplete.
+                logger.warning(
+                    "truncated tool call retries exhausted (%s) turn=%d",
+                    post_decision.detail or "exhausted",
+                    self.session.turn_count,
+                )
+                t.tool_call_buffers.clear()
+                self.session.add_message(
+                    "assistant",
+                    "(Response interrupted: the tool call was truncated and could not be executed.)",
+                )
+                yield create_finish("stop")
+                raise TurnExit()
+            # Stop hooks: a blocking hook injects its reason and runs another
+            # model round instead of finishing (bounded by MAX_STOP_HOOK_BLOCKS).
+            if await self._maybe_block_stop(t):
+                return
             yield create_finish("stop")
             raise TurnExit()
 
@@ -359,8 +380,6 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                 self._clear_pending_stream()
                 t.assistant_materialized = True
 
-            await self.hook_system.emit_session_end()
-            await _cleanup_terminal_sessions()
             logger.debug("Agent finished (text-only response, %s chars)", len(full_text))
 
 
@@ -374,7 +393,6 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
             _is_stub = (
                 not merged
                 and t.slash_command_mode not in ("goal", "spec")
-                and not t.checkpoint_injected_this_run
                 and is_stub_response(t.text_parts, t.tool_call_buffers, t.thinking_parts, t.prompt)
             )
             if _is_stub and not self._cancelled():
@@ -392,7 +410,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                             detail=f"retry={_stub_count + 1}/{MAX_STUB_RESPONSE_RETRIES}",
                         )
                     logger.info(
-                        "[run] stub response detected, retrying turn=%d retry=%d/%d",
+                        "stub response detected, retrying turn=%d retry=%d/%d",
                         self.session.turn_count, _stub_count + 1, MAX_STUB_RESPONSE_RETRIES,
                     )
                     t.do_continue = True
@@ -407,12 +425,11 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
             # thinking-only) that re-decides the same question over and
             # over, with no tool calls and no committed answer.  Nudge it
             # to either act or ask one concise question.  Same gating as
-            # the stub check (no merge, no goal/spec mode, no checkpoint).
+            # the stub check (no merge, no goal/spec mode).
             if (
                 not _is_stub
                 and not merged
                 and t.slash_command_mode not in ("goal", "spec")
-                and not t.checkpoint_injected_this_run
                 and not self._cancelled()
             ):
                 if is_deliberation_loop(t.text_parts, t.tool_call_buffers, t.thinking_parts):
@@ -423,7 +440,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                     )
                     if not _adjudicated_loop:
                         logger.info(
-                            "[run] deliberation heuristic overruled by LLM adjudication turn=%d",
+                            "deliberation heuristic overruled by LLM adjudication turn=%d",
                             self.session.turn_count,
                         )
                     else:
@@ -444,7 +461,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                                     ),
                                 )
                             logger.info(
-                                "[run] deliberation loop detected, retrying turn=%d retry=%d/%d",
+                                "deliberation loop detected, retrying turn=%d retry=%d/%d",
                                 self.session.turn_count, _dl_count + 1, MAX_DELIBERATION_RETRIES,
                             )
                             t.do_continue = True
@@ -465,7 +482,6 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                 _pause_pm is not None
                 and _pause_pm.mode_paused
                 and t.slash_command_mode in ("goal", "spec")
-                and not t.checkpoint_injected_this_run
             ):
                 if self._state is not None:
                     self._state.transitions.record(
@@ -474,7 +490,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                         detail="drive_paused",
                     )
                 logger.info(
-                    "[drive] paused -- turn finished normally, no new round turn=%d",
+                    "paused -- turn finished normally, no new round turn=%d",
                     self.session.turn_count,
                 )
                 self._materialize_assistant(t)
@@ -500,7 +516,6 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                 self._profile.auto_continue
                 and self.config.token_budget > 0
                 and not t.tool_call_buffers
-                and not t.checkpoint_injected_this_run
                 and t.backend_usage
                 and not _pdr_plan_complete
             ):
@@ -508,6 +523,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                     t.backend_usage.get("output_tokens", 0)
                     + t.backend_usage.get("input_tokens", 0)
                 )
+                t.budget_usage_accounted = True
                 self.session.metadata[BudgetState.META_KEY] = self._budget_state.checkpoint()
                 # Dead-plan gate: with an active plan whose remaining steps
                 # are all FAILED/BLOCKED there is nothing runnable left --
@@ -531,7 +547,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                             )
                         ]
                         logger.error(
-                            "[run] dead plan (%d stuck step(s)) turn=%d -- blocked finish",
+                            "dead plan (%d stuck step(s)) turn=%d -- blocked finish",
                             len(_stuck), self.session.turn_count,
                         )
                         self._materialize_assistant(t)
@@ -569,7 +585,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                     and self._auto_continue_last_output < self._profile.auto_continue_min_delta
                 ):
                     logger.warning(
-                        "[run] auto-continue diminishing returns (output=%d) turn=%d -- stopping",
+                        "auto-continue diminishing returns (output=%d) turn=%d -- stopping",
                         _out_tokens, self.session.turn_count,
                     )
                     _auto_continue = False
@@ -589,7 +605,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                             detail=f"token={self._budget_state.used_tokens}/{self._budget_state.max_tokens}",
                         )
                     logger.info(
-                        "[run] auto-continue turn=%s token=%d/%d",
+                        "auto-continue turn=%s token=%d/%d",
                         self.session.turn_count,
                         self._budget_state.used_tokens,
                         self._budget_state.max_tokens,
@@ -610,7 +626,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                     return
             elif _pdr_plan_complete and self._profile.auto_continue:
                 logger.info(
-                    "[run] plan complete -- auto-continue suppressed turn=%d",
+                    "plan complete -- auto-continue suppressed turn=%d",
                     self.session.turn_count,
                 )
 
@@ -640,7 +656,6 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                 if (
                     _verify_ok
                     and _unverified
-                    and not t.checkpoint_injected_this_run
                     and self._verify_on_stop_nudges < self._profile.verify_on_stop_nudges
                 ):
                     self._verify_on_stop_nudges += 1
@@ -651,7 +666,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                         is_synthetic=True,
                     )
                     logger.info(
-                        "[run] verify-on-stop nudge %d/%d for %d files turn=%d failed=%s",
+                        "verify-on-stop nudge %d/%d for %d files turn=%d failed=%s",
                         self._verify_on_stop_nudges, self._profile.verify_on_stop_nudges,
                         len(_unverified), self.session.turn_count, _failed,
                     )
@@ -667,14 +682,13 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                 # ── Forced review escalation ─────────────────────────
                 # If verify nudges were exhausted but a verification still
                 # failed, do not silently finish: demand a critical review
-                # (code-review skill / critic sub-agent) as the review stage
+                # (code-review skill / reviewer sub-agent) as the review stage
                 # of the implement -> verify -> review -> fix loop.  Bounded
                 # by _MAX_FORCED_REVIEWS so it can never deadlock.
                 if (
                     _verify_ok
                     and _unverified
                     and self._verif_ledger.has_failed_evidence()
-                    and not t.checkpoint_injected_this_run
                     and self._forced_review_count < self._profile.forced_reviews
                 ):
                     self._forced_review_count += 1
@@ -687,7 +701,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                         is_synthetic=True,
                     )
                     logger.info(
-                        "[run] forced review escalation %d/%d for %d files turn=%d",
+                        "forced review escalation %d/%d for %d files turn=%d",
                         self._forced_review_count, self._profile.forced_reviews,
                         len(_unverified), self.session.turn_count,
                     )
@@ -713,7 +727,6 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                 if (
                     _verify_ok
                     and _unverified
-                    and not t.checkpoint_injected_this_run
                     and self._verify_hard_gate_count < self._profile.verify_hard_gate
                 ):
                     self._verify_hard_gate_count += 1
@@ -727,7 +740,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                         is_synthetic=True,
                     )
                     logger.warning(
-                        "[run] hard verification gate %d/%d for %d files turn=%d",
+                        "hard verification gate %d/%d for %d files turn=%d",
                         self._verify_hard_gate_count, self._profile.verify_hard_gate,
                         len(_unverified), self.session.turn_count,
                     )
@@ -746,7 +759,6 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                 if (
                     _verify_ok
                     and _unverified
-                    and not t.checkpoint_injected_this_run
                     and self._profile.verify_budget_total() > 0
                 ):
                     if self._state is not None:
@@ -756,7 +768,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                             detail="verification_blocked",
                         )
                     logger.error(
-                        "[run] verification gate blocked %d files after "
+                        "verification gate blocked %d files after "
                         "%d hard-gate turns -- blocked finish",
                         len(_unverified), self._verify_hard_gate_count,
                     )
@@ -837,7 +849,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                                 detail="auto_drive_stalled",
                             )
                         logger.info(
-                            "[goal] no progress detected "
+                            "no progress detected "
                             "(exact=%s window=%s) -- drive paused turn=%d",
                             _sig is not None and _sig == _prev_sig,
                             _norm is not None and _norm in _sigs,
@@ -865,7 +877,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                                 detail="auto_drive_cap",
                             )
                         logger.info(
-                            "[drive] cap %s reached after %s round(s) -- stopping turn=%d",
+                            "cap %s reached after %s round(s) -- stopping turn=%d",
                             _cfg.get("max_rounds"), _cfg.get("rounds"), self.session.turn_count,
                         )
                         yield create_finish(
@@ -888,7 +900,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                             detail="auto_drive",
                         )
                     logger.info(
-                        "[drive] forced round %d/%s turn=%d",
+                        "forced round %d/%s turn=%d",
                         _cfg.get("rounds"), _cfg.get("max_rounds"), self.session.turn_count,
                     )
                     t.do_continue = True
@@ -957,7 +969,7 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                         _next = self._pdr.start_next_step()
                         if _next is not None and _next.status == _features.StepStatus.IN_PROGRESS:
                             logger.info(
-                                "[run] Plan-Do-Review step %d/%d completed, advancing to next step",
+                                "Plan-Do-Review step %d/%d completed, advancing to next step",
                                 self._pdr.plan.current_step_index + 1, len(self._pdr.plan.steps),
                             )
                             self._materialize_assistant(t)
@@ -974,12 +986,41 @@ class PhaseRecoveryMixin(PhaseGoalCheckMixin):
                             t.do_continue = True
                             return
                 self._materialize_assistant(t)
+                if await self._maybe_block_stop(t):
+                    return
                 yield create_finish("stop", usage=t.backend_usage, context_usage=t.context_usage)
                 # Main session: text-only ends this run. User sends next message.
                 # Sub-agent: text-only completes the sub-agent task.
                 raise TurnExit()
 
         self._materialize_assistant(t)
+
+    async def _maybe_block_stop(self, t: TurnContext) -> bool:
+        """Run Stop hooks; return True when one blocks and injected a reason.
+
+        A blocked stop re-enters the turn loop (``t.do_continue``) with the
+        hook output as a synthetic user message.  Bounded per run by
+        :data:`~encre.loop.turn_state.stop_hooks.MAX_STOP_HOOK_BLOCKS`.
+        """
+        from encre.loop.turn_state.stop_hooks import run_stop_hooks
+
+        messages, self._stop_hook_blocks = await run_stop_hooks(
+            self.hook_system,
+            "".join(getattr(t, "text_parts", None) or []) or str(getattr(t, "assistant_content", "") or ""),
+            len(getattr(t, "prepared", None) or []),
+            self.session.turn_count,
+            block_count=getattr(self, "_stop_hook_blocks", 0),
+        )
+        if not messages:
+            return False
+        for msg in messages:
+            self.session.add_message(
+                msg["role"],
+                msg["content"],
+                is_synthetic=bool(msg.get("is_synthetic", False)),
+            )
+        t.do_continue = True
+        return True
 
 
 class PostStreamPhase(LoopPhase):

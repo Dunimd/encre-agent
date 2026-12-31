@@ -36,7 +36,7 @@ AGENTS/
 │   ├── README.md
 │   ├── main/                  # main.ts, preload.ts, build.js
 │   └── renderer/              # mirrors renderer/src/<folder>/<file>.md
-├── 50-plugins/                # SDK, CLI, registry, 256 bundled packages
+├── 50-plugins/                # SDK, CLI, registry, 205 bundled packages
 │   ├── README.md
 │   ├── cli/, sdk/, registry/
 │   └── packages/              # one .md per ea-* package
@@ -81,7 +81,7 @@ Get-ChildItem AGENTS/20-harness/pluginapi -Filter *.md
 | `20-harness` | per Python module (root + 41 packages) |
 | `30-gateway` | per Python module (root + 9 packages) |
 | `40-desktop` | per TypeScript file in main/preload/renderer |
-| `50-plugins` | per SDK/CLI/registry file + 256 plugin packages |
+| `50-plugins` | per SDK/CLI/registry file + 205 plugin packages |
 | `60-build-ci`, `70-conventions`, `00-overview` | curated (hand-written) |
 
 ## Non-negotiable

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""The single recovery engine for the agent platform.
+from __future__ import annotations
+
+__doc__ = """The single recovery engine for the agent platform.
 
 Owns every recovery decision in one place:
 
@@ -840,14 +842,31 @@ class RecoveryEngine:
         session: Any = None,  # noqa: ARG002 -- reserved
         turn_count: int = 0,  # noqa: ARG002 -- reserved for audit
     ) -> PostStreamDecision:
-        """Classify post-stream conditions and decide the next action."""
+        """Classify post-stream conditions and decide the next action.
+
+        Every granted retry spends one unit of the shared ``model`` retry
+        budget before it is issued.  The post-stream counters reset before
+        each model call (so a new round can still recover), while the turn
+        budget is cumulative -- without charging it here a model that keeps
+        returning empty or truncated output would retry forever.
+        """
         # 1. Max output tokens
         if finish_reason in ("max_tokens", "length"):
             if not self._slot_escalated:
+                if not self._grant_model_retry():
+                    return PostStreamDecision(
+                        PostStreamAction.STOP if is_empty else PostStreamAction.FALL_THROUGH,
+                        detail="model retry budget exhausted",
+                    )
                 self._slot_escalated = True
                 self._recoveries_this_turn += 1
                 return PostStreamDecision(PostStreamAction.CONTINUE, detail="slot escalation")
             if self._max_output_tokens_recovery_count < MAX_OUTPUT_TOKENS_RECOVERY_LIMIT:
+                if not self._grant_model_retry():
+                    return PostStreamDecision(
+                        PostStreamAction.STOP if is_empty else PostStreamAction.FALL_THROUGH,
+                        detail="model retry budget exhausted",
+                    )
                 self._max_output_tokens_recovery_count += 1
                 self._recoveries_this_turn += 1
                 return PostStreamDecision(
@@ -857,32 +876,57 @@ class RecoveryEngine:
                         f"{self._max_output_tokens_recovery_count}/{MAX_OUTPUT_TOKENS_RECOVERY_LIMIT}"
                     ),
                 )
+            if is_empty:
+                return PostStreamDecision(
+                    PostStreamAction.STOP,
+                    detail="max_tokens recovery exhausted",
+                )
 
         # 2. Empty response
-        if is_empty and self._empty_response_retry_count < EMPTY_RESPONSE_RETRY_LIMIT:
-            self._empty_response_retry_count += 1
-            self._recoveries_this_turn += 1
+        if is_empty:
+            if self._empty_response_retry_count < EMPTY_RESPONSE_RETRY_LIMIT:
+                if not self._grant_model_retry():
+                    return PostStreamDecision(
+                        PostStreamAction.STOP,
+                        detail="model retry budget exhausted",
+                    )
+                self._empty_response_retry_count += 1
+                self._recoveries_this_turn += 1
+                return PostStreamDecision(
+                    PostStreamAction.CONTINUE,
+                    detail=(
+                        f"empty retry {self._empty_response_retry_count}/"
+                        f"{EMPTY_RESPONSE_RETRY_LIMIT}"
+                    ),
+                )
             return PostStreamDecision(
-                PostStreamAction.CONTINUE,
-                detail=(
-                    f"empty retry {self._empty_response_retry_count}/"
-                    f"{EMPTY_RESPONSE_RETRY_LIMIT}"
-                ),
+                PostStreamAction.STOP,
+                detail="empty response retries exhausted",
             )
 
         # 3. Truncated tool call
-        if is_truncated and self._truncated_tool_call_retry_count < TRUNCATED_TOOL_CALL_RETRY_LIMIT:
-            self._truncated_tool_call_retry_count += 1
-            self._recoveries_this_turn += 1
+        if is_truncated:
+            if self._truncated_tool_call_retry_count < TRUNCATED_TOOL_CALL_RETRY_LIMIT:
+                if not self._grant_model_retry():
+                    return PostStreamDecision(
+                        PostStreamAction.STOP,
+                        detail="model retry budget exhausted",
+                    )
+                self._truncated_tool_call_retry_count += 1
+                self._recoveries_this_turn += 1
+                return PostStreamDecision(
+                    PostStreamAction.CONTINUE,
+                    detail=(
+                        "truncated retry "
+                        f"{self._truncated_tool_call_retry_count}/{TRUNCATED_TOOL_CALL_RETRY_LIMIT}"
+                    ),
+                )
             return PostStreamDecision(
-                PostStreamAction.CONTINUE,
-                detail=(
-                    "truncated retry "
-                    f"{self._truncated_tool_call_retry_count}/{TRUNCATED_TOOL_CALL_RETRY_LIMIT}"
-                ),
+                PostStreamAction.STOP,
+                detail="truncated tool call retries exhausted",
             )
 
-        # 4. Fall through (normal processing or exhausted retries)
+        # 4. Fall through (normal processing)
         return PostStreamDecision(PostStreamAction.FALL_THROUGH)
 
     # --- Tool-call decisions -------------------------------------------
@@ -901,7 +945,7 @@ class RecoveryEngine:
         original error intact, never a fabricated success.
         """
         logger.debug(
-            "[recovery] tool failure tool=%s attempt=%s error=%s",
+            "tool failure tool=%s attempt=%s error=%s",
             tool_name,
             attempt,
             error_message[:200],
@@ -1104,6 +1148,7 @@ class RetryableExecutor:
                     session_id=session_scope,
                 )
         guarded = idempotency is not None and bool(idem_key)
+        from encre.execution.kernel import InjectedFault, fault_point
 
         while state.attempts < RecoveryConfig.MAX_RETRIES + 1:
             if guarded and idempotency is not None:
@@ -1141,6 +1186,7 @@ class RetryableExecutor:
                         idempotency=idempotency_mode,
                         call_id=call_id,
                     )
+                    fault_point("effect_intent_persisted", tool_name)
                 elif state.last_category not in _IDEM_SAFE_CODES:
                     state.succeeded = False
                     state.final_result = (
@@ -1153,7 +1199,11 @@ class RetryableExecutor:
                     idempotency.mark_result(idem_key, "failed", state.final_result, turn_key)
                     return state
             try:
+                fault_point("before_tool_execute", tool_name)
                 result = await execute_fn(current_args)
+                fault_point("after_tool_execute", tool_name)
+            except InjectedFault:
+                raise
             except Exception as e:
                 from encre.execution.kernel import LostExecutionOwnership
 

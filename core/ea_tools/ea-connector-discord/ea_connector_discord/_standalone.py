@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Standalone REST sender used when no live Discord adapter exists.
 """
 
-from __future__ import annotations
 
 import inspect
 import json

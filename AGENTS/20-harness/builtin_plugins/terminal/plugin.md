@@ -5,10 +5,12 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.terminal` |
-| Size | 79 lines |
+| Size | 81 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [plugin.py](../../../../harness/encre/builtin_plugins/terminal/plugin.py) |
+
+Declares `resources={"network": ["*"], "network_listen": ["*"], "file_read": ["**"], "file_write": ["**"], "process_spawn": ["*"]}` for the built-in terminal capability; all host access goes through `encre.pluginapi`.
 
 ## Exposed / public API
 

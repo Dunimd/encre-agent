@@ -20,13 +20,14 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Provider hook for locating the shared evolution engine without layering cycles.
+from __future__ import annotations
+
+__doc__ = """Provider hook for locating the shared evolution engine without layering cycles.
 
 ``improve.evolution.engine`` registers its factory on import; ``memdir`` reads
 through this holder so the package dependency stays one-way (``improve -> memdir``).
 """
 
-from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any

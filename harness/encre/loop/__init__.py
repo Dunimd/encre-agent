@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Encre agent loop package.
+__doc__ = """Encre agent loop package.
 
 The former monolithic ``encre/loop.py`` is split into:
 

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""GPU info provider — platform-specific GPU detection."""
+__doc__ = """GPU info provider — platform-specific GPU detection."""
 
 import shutil
 import subprocess
@@ -48,6 +48,31 @@ class GPUInfoProvider(DeviceProvider):
         except Exception:
             return None
 
+    def _wmi_video_controllers(self) -> list[dict[str, Any]]:
+        """Query Win32_VideoController inside a helper frame.
+
+        Keeping every COM proxy local to this function guarantees they are
+        released when the helper returns, before the caller tears down the
+        COM apartment with ``CoUninitialize``.  Releasing proxies after
+        uninitialising COM crashes the interpreter with an access violation.
+        """
+        import win32com.client
+
+        locator = win32com.client.Dispatch("WbemScripting.SWbemLocator")
+        service = locator.ConnectServer(".", "root\\cimv2")
+        rows = service.ExecQuery(
+            "SELECT Name,AdapterRAM,DriverVersion FROM Win32_VideoController"
+        )
+        found: list[dict[str, Any]] = []
+        for row in rows:
+            found.append({
+                "name": row.Name or "",
+                "memory_mb": round(int(row.AdapterRAM or 0) / (1024 ** 2)),
+                "driver": row.DriverVersion or "",
+                "vendor": "unknown",
+            })
+        return found
+
     def _detect_gpus(self) -> list[dict[str, Any]]:
         gpus: list[dict[str, Any]] = []
 
@@ -71,7 +96,7 @@ class GPUInfoProvider(DeviceProvider):
                             "vendor": "nvidia",
                         })
             except Exception:
-                logger.debug("[gpu] nvidia-smi query failed")
+                logger.debug("nvidia-smi query failed")
 
         if gpus:
             return gpus
@@ -87,27 +112,21 @@ class GPUInfoProvider(DeviceProvider):
                 _pythoncom.CoInitialize()
                 com_initialized = True
             except Exception as exc:
-                logger.debug("[gpu] CoInitialize skipped: %s", exc)
+                logger.debug("CoInitialize skipped: %s", exc)
             try:
-                import win32com.client
-
-                wmi = win32com.client.Dispatch("WbemScripting.SWbemLocator")
-                svc = wmi.ConnectServer(".", "root\\cimv2")
-                for gpu in svc.ExecQuery("SELECT Name,AdapterRAM,DriverVersion FROM Win32_VideoController"):
-                    gpus.append({
-                        "name": gpu.Name or "",
-                        "memory_mb": round(int(gpu.AdapterRAM or 0) / (1024 ** 2)),
-                        "driver": gpu.DriverVersion or "",
-                        "vendor": "unknown",
-                    })
+                if com_initialized:
+                    gpus.extend(self._wmi_video_controllers())
             except Exception:
                 logger.debug("exception suppressed", exc_info=True)
             finally:
                 if com_initialized and pythoncom is not None:
                     try:
+                        import gc
+
+                        gc.collect()
                         pythoncom.CoUninitialize()
                     except Exception as exc:
-                        logger.debug("[gpu] CoUninitialize failed: %s", exc)
+                        logger.debug("CoUninitialize failed: %s", exc)
 
             return gpus
 

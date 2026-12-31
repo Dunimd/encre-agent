@@ -23,24 +23,22 @@
 
 from __future__ import annotations
 
-"""Process and runtime-status helpers for the gateway.
+__doc__ = """Process and runtime-status helpers for the gateway.
 
-Three utilities live here:
+Two utilities live here:
 
 - Scoped identity locking so two platform adapters (IRC nick, LINE token, ...)
   cannot claim the same identity inside one process.
-- PID liveness and start-time checks, used by WhatsApp bridge cleanup to verify
-  a process is still the one the gateway started before signalling it.
 - Runtime status parsing backing the /api/status and /v1/ready endpoints.
 """
 
 
-import logging
 import threading
 from pathlib import Path
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # ----------------------------------------------------------------------
 # Scoped identity locks (per-platform, per-identity)
@@ -111,54 +109,6 @@ def release_scoped_lock(platform: str, lock_key: str) -> None:
 
 
 # ----------------------------------------------------------------------
-# Process liveness helpers (WhatsApp bridge cleanup)
-# ----------------------------------------------------------------------
-
-
-def _pid_exists(pid: int) -> bool:
-    """Return whether a process with *pid* is alive.
-
-    Thin delegate to the harness capability seam
-    :func:`encre.capabilities.process.pid_exists` -- the single implementation
-    of the OS liveness probe.
-    """
-    from encre.capabilities.process import pid_exists
-
-    return pid_exists(pid)
-
-
-def get_process_start_time(pid: int) -> float | None:
-    """Return the process start time in epoch seconds, or ``None``.
-
-    Uses ``psutil`` when available; falls back to ``None`` when psutil is not
-    installed or the process is gone.
-
-    Args:
-        pid: The process id to query.
-
-    Returns:
-        The start time as epoch seconds, or ``None`` when it cannot be read.
-    """
-    try:
-        import psutil
-
-        proc = psutil.Process(pid)
-        return proc.create_time()
-    except (ImportError, psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-        return None
-
-
-def _read_process_cmdline(pid: int) -> str | None:
-    """Return the joined command line of *pid*, or ``None``.
-
-    Thin delegate to :func:`encre.capabilities.process.read_process_cmdline`.
-    """
-    from encre.capabilities.process import read_process_cmdline
-
-    return read_process_cmdline(pid)
-
-
-# ----------------------------------------------------------------------
 # Runtime status parsed from the gateway loop's shared runtime.json
 # ----------------------------------------------------------------------
 
@@ -178,7 +128,7 @@ def read_runtime_status(runtime_path: str | Path | None = None) -> dict[str, Any
         The parsed dict, or ``None`` if the file is missing or corrupt.
     """
     if runtime_path is None:
-        from encre import get_data_dir
+        from encre_agent.paths import get_data_dir
 
         runtime_path = get_data_dir("gateway") / "runtime.json"
     path = Path(runtime_path)

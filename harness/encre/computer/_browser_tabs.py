@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Tab-management collaborator for the Encre Agent browser session.
+from __future__ import annotations
+
+__doc__ = """Tab-management collaborator for the Encre Agent browser session.
 
 A collaborator mixin: it imports nothing from :mod:`encre.computer.browser`,
 so the import arrow stays one-way (``browser -> _browser_tabs``).  Unlike the
@@ -31,7 +33,6 @@ host session owns and provides via `self`.  Owns target refresh, tab listing,
 switching, creation and closing.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

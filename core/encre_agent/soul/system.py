@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 EncreSoulSystem -- agent identity, personality, and user-relationship files.
 
 Manages three markdown documents that define the agent's core identity and its
@@ -44,12 +44,14 @@ a file does not exist yet.  Updates are persisted immediately, so learned
 knowledge survives across agent sessions.
 """
 
-import os
+import contextlib
 from dataclasses import dataclass
 from typing import Any
 
 from encre.logging_config import get_logger
-from encre.capabilities.fs import makedirs
+from encre.storage.io import read_text as _store_read_text
+from encre.storage.io import write_text as _store_write_text
+from encre.storage.keys import join_storage_path
 from encre.time_format import format_datetime
 
 logger = get_logger("encre.soul")
@@ -58,53 +60,49 @@ _SOUL_FILENAME = "SOUL.md"
 _IDENTITY_FILENAME = "IDENTITY.md"
 _USER_FILENAME = "USER.md"
 
+#: Per-turn prompt budget for ``USER.md``.  The file is per-user and can grow
+#: without bound (appended notes), so the prompt keeps the opening profile plus
+#: the most recent entries and points at the full record instead of injecting
+#: everything every turn.  Nothing is truncated on disk.
+_USER_PROMPT_MAX_CHARS = 1600
+_USER_PROMPT_HEAD_CHARS = 700
+
+
+def _clip_user_doc(text: str) -> str:
+    """Bound the ``USER.md`` prompt injection while keeping identity + recency."""
+    text = (text or "").strip()
+    if len(text) <= _USER_PROMPT_MAX_CHARS:
+        return text
+    head = text[:_USER_PROMPT_HEAD_CHARS].rstrip()
+    tail_len = _USER_PROMPT_MAX_CHARS - _USER_PROMPT_HEAD_CHARS
+    tail = text[-tail_len:].lstrip()
+    omitted = len(text) - len(head) - len(tail)
+    return (
+        f"{head}\n\n… ({omitted} chars omitted; full USER.md via `memory_profile` "
+        f"or `file_read`) …\n\n{tail}"
+    )
+
 
 def _read_file(filepath: str) -> str:
-    """Read one soul file, decrypting it when needed.
-
-    Content that already starts with a plaintext marker (a ``---`` frontmatter
-    block or a ``#`` heading) is returned as-is; anything else is treated as
-    ciphertext written by :func:`_write_file` and decrypted.  Probing the
-    markers first keeps ordinary plaintext reads from emitting needless
-    decrypt-failure warnings.
-
-    Every failure -- missing file, undecryptable content, permission errors --
-    yields an empty string, which callers treat as "absent" and replace with a
-    default value.
-    """
-    if not os.path.isfile(filepath):
-        return ""
+    """Read one soul file through the active store (decrypting at rest)."""
     try:
-        with open(filepath, encoding="utf-8") as f:
-            raw = f.read().strip()
+        raw = _store_read_text(filepath, default="").strip()
         if not raw:
             return ""
-        # A frontmatter block or a markdown heading marks plaintext that needs
-        # no decryption.
         if raw.startswith("---") or raw.startswith("#"):
             return raw
         from encre_agent.crypto import decrypt
-        return decrypt(raw)
+        with contextlib.suppress(Exception):
+            return decrypt(raw)
+        return raw
     except Exception:
         # Failure is non-fatal here: the caller substitutes a default instead.
         return ""
 
 
 def _write_file(filepath: str, content: str) -> None:
-    """Encrypt *content* and store it at *filepath*, creating parent dirs.
-
-    Encryption happens before anything touches the disk, and an encryption
-    failure is deliberately left uncaught: identity data must never be written
-    as plaintext, so the call fails loudly rather than degrading.
-
-    Parent directories are created on demand because a fresh install has no
-    soul directory yet.
-    """
-    from encre.capabilities.fs import atomic_write
-    from encre_agent.crypto import encrypt
-    # Fail closed: an encryption error must never degrade to plaintext.
-    encrypted = encrypt(content)
-    atomic_write(filepath, encrypted.encode("utf-8"))
+    """Persist *content* through the active store (product cipher encrypts)."""
+    _store_write_text(filepath, content)
 
 
 @dataclass
@@ -156,11 +154,13 @@ class EncreSoulSystem:
                 default data-directory location.
         """
         if soul_dir is None:
-            from encre import get_data_dir
-            soul_dir = str(get_data_dir() / "memory" / "soul")
-        self._soul_dir = soul_dir
+            soul_dir = "memory/soul"
+        self._soul_dir = str(soul_dir)
         self._files = SoulFiles()
         self._loaded = False
+
+    def _path(self, filename: str) -> str:
+        return join_storage_path(self._soul_dir, filename)
 
     def ensure_defaults(self) -> None:
         """Create the three soul files with default content when they are absent.
@@ -170,22 +170,20 @@ class EncreSoulSystem:
         this so the agent starts with a baseline identity before the user has
         customised anything.
         """
-        makedirs(self._soul_dir)
-
-        soul_path = os.path.join(self._soul_dir, _SOUL_FILENAME)
-        if not os.path.isfile(soul_path):
+        soul_path = self._path(_SOUL_FILENAME)
+        if not _store_read_text(soul_path, default=""):
             default_soul = self._default_soul()
             _write_file(soul_path, default_soul)
             logger.info("Created default SOUL.md")
 
-        identity_path = os.path.join(self._soul_dir, _IDENTITY_FILENAME)
-        if not os.path.isfile(identity_path):
+        identity_path = self._path(_IDENTITY_FILENAME)
+        if not _store_read_text(identity_path, default=""):
             default_identity = self._default_identity()
             _write_file(identity_path, default_identity)
             logger.info("Created default IDENTITY.md")
 
-        user_path = os.path.join(self._soul_dir, _USER_FILENAME)
-        if not os.path.isfile(user_path):
+        user_path = self._path(_USER_FILENAME)
+        if not _store_read_text(user_path, default=""):
             default_user = self._default_user()
             _write_file(user_path, default_user)
             logger.info("Created default USER.md")
@@ -201,9 +199,9 @@ class EncreSoulSystem:
             The cached :class:`SoulFiles` container, with defaults substituted
             where a file could not be read.
         """
-        soul_path = os.path.join(self._soul_dir, _SOUL_FILENAME)
-        identity_path = os.path.join(self._soul_dir, _IDENTITY_FILENAME)
-        user_path = os.path.join(self._soul_dir, _USER_FILENAME)
+        soul_path = self._path(_SOUL_FILENAME)
+        identity_path = self._path(_IDENTITY_FILENAME)
+        user_path = self._path(_USER_FILENAME)
 
         self._files = SoulFiles(
             soul=_read_file(soul_path),
@@ -257,7 +255,7 @@ class EncreSoulSystem:
 
         if self._files.user:
             parts.append("## About the User")
-            parts.append(self._files.user)
+            parts.append(_clip_user_doc(self._files.user))
             parts.append("")
 
         return "\n".join(parts)
@@ -272,8 +270,7 @@ class EncreSoulSystem:
             content: Full replacement markdown content for ``SOUL.md``.
         """
         self._files.soul = content
-        path = os.path.join(self._soul_dir, _SOUL_FILENAME)
-        _write_file(path, content)
+        _write_file(self._path(_SOUL_FILENAME), content)
 
     def update_identity(self, content: str) -> None:
         """Replace ``IDENTITY.md`` content and persist it to disk.
@@ -285,8 +282,7 @@ class EncreSoulSystem:
             content: Full replacement markdown content for ``IDENTITY.md``.
         """
         self._files.identity = content
-        path = os.path.join(self._soul_dir, _IDENTITY_FILENAME)
-        _write_file(path, content)
+        _write_file(self._path(_IDENTITY_FILENAME), content)
 
     def update_user(self, content: str) -> None:
         """Replace ``USER.md`` content with a full rewrite.
@@ -299,8 +295,7 @@ class EncreSoulSystem:
             content: Complete new content for ``USER.md``.
         """
         self._files.user = content
-        path = os.path.join(self._soul_dir, _USER_FILENAME)
-        _write_file(path, content)
+        _write_file(self._path(_USER_FILENAME), content)
 
     def append_user_note(self, note: str) -> None:
         """Append a timestamped note to ``USER.md``.

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 2522 lines |
+| Size | 2643 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [base.py](../../../../core/encre_agent/protocol/handlers/base.py) |
@@ -19,7 +19,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_LARGE_FRAME_CHARS`, `_FIRMIANA_DIRECT_SEND_ALLOWED`, `_json_size_hint`, `_payload_is_large`, `_BroadcastWs`, `_apply_session_files_dir`, `_inject_context_windows`, `_resolve_model_context_windows`
+Do not import these across components: `_LARGE_FRAME_CHARS`, `_FIRMIANA_DIRECT_SEND_ALLOWED`, `_json_size_hint`, `_payload_is_large`, `_BroadcastWs`, `_apply_session_files_dir`, `_resolve_model_window_value`, `_inject_context_windows`, `_resolve_model_context_windows`
 
 ## Classes
 
@@ -39,6 +39,7 @@ Visibility: **PUBLIC** · Connection state, frame send, and session bootstrap fo
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `__init__` | `def __init__(session_manager: SessionManager, config: EncreConfig \| None=None, adapter_manager=None, scheduler=None) -> None` | Initialise handler state and register the sessions-changed callback. | PUBLIC |
+| `_track_task` | `def _track_task(task: asyncio.Task[Any], bucket: set[asyncio.Task[Any]]) -> None` | Track a task in a bucket and log unhandled failures on completion. | INTERNAL |
 | `_spawn_background` | `def _spawn_background(coro) -> asyncio.Task[Any]` | Spawn server-owned background work, tracked for the server's lifetime. | INTERNAL |
 | `_connection_for` | `def _connection_for(ws: Any) -> ConnectionState` | Return the :class:`ConnectionState` that owns *ws*. | INTERNAL |
 | `_queue_drain_blocked` | `def _queue_drain_blocked(session_id: str) -> bool` | Whether queued prompts must be held back for *session_id*. | INTERNAL |
@@ -48,7 +49,7 @@ Visibility: **PUBLIC** · Connection state, frame send, and session bootstrap fo
 | `_on_queue_changed` | `async def _on_queue_changed(backlog: SubmitBacklog, session_id: str) -> None` | Broadcast one conversation's queue state to every connection. | INTERNAL |
 | `_broadcast_queued_run_started` | `async def _broadcast_queued_run_started(session_id: str, entry: dict[str, Any]) -> None` | Announce that a drained queue entry started running. | INTERNAL |
 | `_send_topic_shards` | `async def _send_topic_shards(ws, topic: str, meta: dict \| None, items: list) -> None` | Push any large data set as one sharded topic over the WebSocket. | INTERNAL |
-| `_send` | `async def _send(ws, msg_type: str, **kwargs) -> None` | Serialise a server message and hand it to the connection's writer. Frames scoped to `firmiana-main` are suppressed except proactive `firmiana_message` and `permission_request`, keeping Firmiana direct-send runs response/status-free. | INTERNAL |
+| `_send` | `async def _send(ws, msg_type: str, **kwargs) -> None` | Serialise a server message and hand it to the connection's writer. Frames scoped to `firmiana-main` are suppressed except proactive `firmiana_message`, in-run `permission_request`, and the explicit resume replay `session_ready`, keeping Firmiana direct-send runs response/status-free while still allowing a `resume` to restore its persisted transcript. | INTERNAL |
 | `_push_if_changed` | `async def _push_if_changed(ws: Any, key: str, msg_type: str, **kwargs: Any) -> bool` | Send an unsolicited push frame only when its payload digest differs from the last one sent under *key*. Response frames must use `_send` directly. | INTERNAL |
 | `_writer_loop` | `async def _writer_loop(state: ConnectionState) -> None` | Drain one connection's outbox in order: encrypt, then write. | INTERNAL |
 | `_send_direct` | `async def _send_direct(state: ConnectionState, payload: str, msg_type: str) -> None` | Write one already-serialised frame without the writer pipeline. | INTERNAL |
@@ -70,9 +71,11 @@ Visibility: **PUBLIC** · Connection state, frame send, and session bootstrap fo
 | `_apply_command` | `async def _apply_command(ws, session, name: str, prompt: str='', icon: str='', title: str='') -> None` | Apply a slash-command activation or clear through the single entry point. | INTERNAL |
 | `_restore_persisted_command` | `def _restore_persisted_command(session) -> None` | Re-apply a session's persisted slash command after reload. | INTERNAL |
 | `_renderer_session_messages` | `@staticmethod def _renderer_session_messages(session: Any) -> list[dict[str, Any]]` | Return visible history without dropping renderer-only tool IDs. | INTERNAL |
+| `_load_sub_agent_transcript` | `def _load_sub_agent_transcript(session_id: str) -> tuple[Any, list[dict[str, Any]]] \| None` | Load one persisted sub-agent run from `<data>/sub_agents/<sid>/` once, cached by directory mtime; canonical reader shared by automation history and the breadcrumb transcript viewer. | INTERNAL |
 | `_resolve_startup_mode` | `def _resolve_startup_mode() -> str` | Resolve startup_session_mode: settings.json takes priority over config default. | INTERNAL |
 | `_resolve_startup_behavior` | `def _resolve_startup_behavior() -> str` | Resolve startup_session_behavior: settings.json takes priority over config default. | INTERNAL |
 | `_get_or_create_session` | `def _get_or_create_session()` | Lazily create a session on first use or after a new-session request. | INTERNAL |
+| `_touch_active_session` | `def _touch_active_session() -> None` | Refresh the idle-cleanup clock for the resident `_current_session_id` only; read-only/control handlers use this instead of `_get_or_create_session()` so they never mint a hidden persisted session. | INTERNAL |
 | `_build_tools_info` | `@staticmethod def _build_tools_info(info: Any) -> dict[str, Any]` | Snapshot of tool catalog for the client UI. | INTERNAL |
 | `_apply_panel_settings` | `@staticmethod def _apply_panel_settings(cd: dict[str, Any], panel_config: Any) -> None` | Overlay process-global panel fields onto a config payload, build `ui_settings`, and merge the `plugin_config` group. | INTERNAL |
 | `_build_config_data` | `def _build_config_data(info) -> dict[str, Any]` | Build the full config_data payload (CPU-heavy, run in a worker), including the `ui_settings` settings-panel bag. | INTERNAL |
@@ -80,7 +83,7 @@ Visibility: **PUBLIC** · Connection state, frame send, and session bootstrap fo
 | `_send_plane` | `async def _send_plane(ws, name: str, kwarg: str, payload: Any) -> None` | Send one list/dict plane, sharding large lists. | INTERNAL |
 | `_send_config_patch` | `async def _send_config_patch(ws, info, before: dict[str, Any]) -> dict[str, Any] \| None` | Diff the config snapshot against *before*, push only the delta, and return it for panel relay. | INTERNAL |
 | `_broadcast_panel_settings` | `async def _broadcast_panel_settings(source_ws: Any, patch: dict[str, Any] \| None) -> None` | Forward only `ui_settings` to other desktop connections, omitting language for workspace overrides. | INTERNAL |
-| `_cancel_current_task` | `def _cancel_current_task(state: ConnectionState) -> None` | Cancel the running agent task for the current session (on disconnect). | INTERNAL |
+| `_cancel_current_task` | `def _cancel_current_task(state: ConnectionState) -> None` | Cancel the running agent task for the current session on disconnect via `SessionManager.force_kill_session(timeout=0.0, finalize=True)` (single cancel/finalize chain). | INTERNAL |
 | `broadcast_gateway_status` | `def broadcast_gateway_status(status: dict) -> None` | Called by :class:`encre_agent.gateway.run.GatewayRunner` when adapter state changes. | PUBLIC |
 | `_poll_wechat_scan` | `async def _poll_wechat_scan(ws, adapter, qrcode_token: str, platform: str='weixin') -> None` | Poll platform QR code status in background and notify frontend. | INTERNAL |
 | `_persist_config` | `def _persist_config(info: Any) -> None` | Persist the whole configuration through the single writer; adapter credentials and every key in `config_store.PANEL_SETTING_KEYS` are synced from `_default_config` first so a stale session snapshot cannot erase a fresher panel value (including proxy settings) on disk. | INTERNAL |
@@ -104,3 +107,4 @@ same bag shape as full `config_data` frames.
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `safe_pkg_name` | `def safe_pkg_name(name: str) -> str` | Normalise a user-provided name into a safe plugin package suffix. | PUBLIC |
+| `_enqueue_outbox` | `async def _enqueue_outbox(state: ConnectionState, payload: str, already_encrypted: bool) -> bool` | Queue a frame with backpressure that wakes immediately when the connection closes. | INTERNAL |

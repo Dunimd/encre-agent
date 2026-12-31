@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Router backend -- task-aware routing across multiple backends.
 
 :class:`RouterBackend` inspects the last user message and classifies it into
@@ -38,7 +38,6 @@ pricing) so callers can observe spend across the routed backends.
 """
 
 import contextlib
-import logging
 import re
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
@@ -52,8 +51,9 @@ from encre.backends.connection import (
 )
 from encre.errors import classify_exception, is_network
 from encre.utils.types import BackendEvent, BackendFinish
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.backends.router")
+logger = get_logger("encre.backends.router")
 
 
 class TaskCategory:

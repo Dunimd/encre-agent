@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Background sub-agent lifecycle ownership for one :class:`EncreLoop`.
+__doc__ = """Background sub-agent lifecycle ownership for one :class:`EncreLoop`.
 
 A background sub-agent is started through the single :class:`DelegationEngine`
 so it has the same durable claim, permission policy and transcript handling as
@@ -70,6 +70,8 @@ class BackgroundSubAgent:
     created_at: float = field(default_factory=time.time)
     finished_at: float = 0.0
     notice: str = ""
+    prompt: str = ""
+    origin_metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class BackgroundSubAgentManager:
@@ -116,13 +118,11 @@ class BackgroundSubAgentManager:
         """
         from encre.sandbox.guard import host_scope
 
-        metadata: dict[str, Any] = {
-            "background": True,
-            "agent_name": agent_name or "default",
-        }
-        if origin_metadata:
-            metadata.update(origin_metadata)
+        metadata: dict[str, Any] = dict(origin_metadata or {})
+        # Reserved background markers must win over caller-supplied origin
+        # metadata; otherwise a plugin can spawn an untracked foreground run.
         metadata["background"] = True
+        metadata["agent_name"] = agent_name or "default"
         request = DelegationRequest(
             prompt=prompt,
             system_prompt=system_prompt,
@@ -142,6 +142,8 @@ class BackgroundSubAgentManager:
                 session_id=resume_session_id or handle.session_id or session_id or handle.id,
                 agent_name=agent_name or "default",
                 status=getattr(getattr(handle, "status", None), "value", "running"),
+                prompt=prompt,
+                origin_metadata=dict(metadata),
             )
             self._records[handle.id] = record
             task = getattr(handle, "task", None)
@@ -159,12 +161,57 @@ class BackgroundSubAgentManager:
                 return record
             watcher = asyncio.create_task(self._watch(record, handle, timeout_seconds))
             self._watchers.add(watcher)
-            watcher.add_done_callback(self._watchers.discard)
+            watcher.add_done_callback(self._on_watcher_done)
             return record
+
+    def _on_watcher_done(self, done: asyncio.Task[Any]) -> None:
+        """Release the watcher ref and log any unhandled watcher failure."""
+        self._watchers.discard(done)
+        if done.cancelled():
+            return
+        exc = done.exception()
+        if exc is not None:
+            logger.error(
+                "watcher failed: %s",
+                exc,
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
 
     def list_records(self) -> list[BackgroundSubAgent]:
         """Return a snapshot of every tracked background run."""
         return list(self._records.values())
+
+    def cancel_all(self) -> None:
+        """Cancel every still-running background handle (loop teardown).
+
+        Called from ``EncreLoop.cancel`` so terminating a Team Leader takes
+        its detached members down with it instead of orphaning them (an
+        orphan would run to completion and try to wake a cancelled parent).
+        Idempotent: terminal records are skipped, ``cancel_by_id`` is
+        idempotent itself.
+        """
+        delegation = getattr(self._loop, "delegation", None)
+        for record in list(self._records.values()):
+            if record.status != "running":
+                continue
+            if delegation is not None:
+                try:
+                    delegation.cancel_by_id(record.handle_id)
+                except Exception:
+                    logger.debug(
+                        "cancel_all failed for %s",
+                        record.handle_id,
+                        exc_info=True,
+                    )
+            record.status = "cancelled"
+            record.finished_at = time.time()
+        # A wake already scheduled or a completion notice queued before the
+        # parent was cancelled must not fire afterwards: drop both with the
+        # running children.
+        self._pending_notices.clear()
+        for task in list(self._wake_tasks):
+            if not task.done():
+                task.cancel()
 
     def get(self, handle_id: str) -> BackgroundSubAgent | None:
         """Return the record for *handle_id* or the sub-agent session id."""
@@ -205,9 +252,28 @@ class BackgroundSubAgentManager:
                 if inspect.isawaitable(outcome):
                     task = asyncio.create_task(outcome)
                     self._wake_tasks.add(task)
-                    task.add_done_callback(self._wake_tasks.discard)
+
+                    def _on_wake_done(
+                        done: asyncio.Task[Any],
+                        _notice: str = notice,
+                    ) -> None:
+                        self._wake_tasks.discard(done)
+                        if done.cancelled():
+                            return
+                        exc = done.exception()
+                        if exc is not None:
+                            # Preserve the notice for the next turn instead of
+                            # silently losing a completed sub-agent result.
+                            self._pending_notices.insert(0, _notice)
+                            logger.warning(
+                                "wake handler failed: %s",
+                                exc,
+                                exc_info=(type(exc), exc, exc.__traceback__),
+                            )
+
+                    task.add_done_callback(_on_wake_done)
             except Exception:
-                logger.warning("[bg_sub_agent] wake handler failed", exc_info=True)
+                logger.warning("wake handler failed", exc_info=True)
                 remaining.extend(notices[index:])
                 break
         if remaining:
@@ -249,10 +315,41 @@ class BackgroundSubAgentManager:
             record.finished_at = time.time()
             if record.status == "running":
                 record.status = "cancelled" if task.cancelled() else "failed"
+            self._record_team_member(record)
             self._deliver(record)
+
+    def _record_team_member(self, record: BackgroundSubAgent) -> None:
+        """Persist a Team Leader's detached child on the parent Team record."""
+        try:
+            md = getattr(getattr(self._loop, "session", None), "metadata", None) or {}
+            team_id = str(md.get("team_id") or "")
+            if not (md.get("team_leader") and team_id):
+                return
+            from encre.tools import record_session_team_member
+
+            origin = record.origin_metadata or {}
+            role = str(origin.get("agent_name") or origin.get("role") or record.agent_name or "member")
+            failed = record.status in ("failed", "cancelled", "timed_out", "error")
+            record_session_team_member(
+                parent_session_id=str(md.get("parent_session_id") or ""),
+                team_id=team_id,
+                role=role,
+                prompt=record.prompt,
+                session_id=record.session_id,
+                content=record.content or record.error,
+                failed=failed,
+            )
+        except Exception:
+            logger.debug("failed to record team member", exc_info=True)
 
     def _deliver(self, record: BackgroundSubAgent) -> None:
         """Format the completion notice and either inject it or wake the parent."""
+        if record.status == "cancelled":
+            # A cancelled child is not a completion result: delivering it would
+            # inject a stale "[BACKGROUND SUB-AGENT COMPLETED]" system prompt on
+            # the next turn and could even wake an idle parent after Stop.
+            record.notice = ""
+            return
         body = record.content.strip()
         if len(body) > MAX_NOTICE_CHARS:
             body = body[:MAX_NOTICE_CHARS] + "\n... (truncated; full transcript in the sub-agent session)"
@@ -273,7 +370,7 @@ class BackgroundSubAgentManager:
         record.notice = "\n".join(parts)
         self._pending_notices.append(record.notice)
         logger.info(
-            "[bg_sub_agent] finished handle=%s session=%s status=%s",
+            "finished handle=%s session=%s status=%s",
             record.handle_id,
             record.session_id,
             record.status,

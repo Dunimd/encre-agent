@@ -29,6 +29,7 @@ pub mod embedding;
 pub mod fs;
 pub mod landlock;
 pub mod ledger;
+pub mod logging;
 pub mod lsp_proto;
 pub mod memmath;
 pub mod path_guard;

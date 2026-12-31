@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.features` |
-| Size | 118 lines |
+| Size | 219 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [adapters.py](../../../harness/encre/features/adapters.py) |

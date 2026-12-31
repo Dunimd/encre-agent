@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_chart._shared
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_chart._shared
 
 Shared rendering infrastructure for the chart tool's action modules.
 
@@ -43,7 +45,6 @@ its own geometry:
 - **Output** (:func:`save_or_encode`): file save or base64 PNG payload.
 """
 
-from __future__ import annotations
 
 import base64
 import io

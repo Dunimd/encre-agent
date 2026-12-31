@@ -22,14 +22,16 @@
 
 /**
  * Provider create/edit dialog: model rows, the per-model detail sub-page
- * (context window, capabilities, sampling), and the Save & Test / Save Only
- * paths. The validation cache lets unchanged models reuse their last
- * verified capabilities instead of re-probing the endpoint.
+ * (context window, sampling), the provider-level model-capabilities sub-page,
+ * and the Save & Test / Save Only paths. Saves are incremental: unchanged
+ * configured items reuse their stored data while only changed items are
+ * live-probed.
  *
  * Every function takes the settings panel as `this` and uses its helpers for
  * escaping, dropdowns, dialogs and panel repaints.
  */
 import { getState, setProviders, showToast, openRoutedLink } from "../core/state.js";
+import { isCustomProviderBackend } from "../core/types.js";
 import { send } from "../core/ws.js";
 import { waitForModelValidation, waitForModelsFetched } from "../core/stream.js";
 import { t } from "../features/i18n.js";
@@ -37,6 +39,7 @@ import { Dialog } from "../ui/dialog.js";
 import { iconButton } from "../ui/icon-button.js";
 import type { DropdownOption } from "../ui/dropdown.js";
 import { runListReorder } from "../ui/drag.js";
+import { createFetchPicker } from "../ui/fetch-picker.js";
 import { lucideIcon, settingsCard, settingsItemRow, settingsItemInfo, settingsItemControl, modelFormRow, modelFormLabel, modelFormHelpButton, spinnerHtml } from "../ui/primitives.js";
 
 /** Wraps an async operation with a loading spinner on the button. */
@@ -66,7 +69,7 @@ const CTX_PRESETS: Array<{ v: number; label: string }> = [
   { v: 16384, label: "16K" },
   { v: 32768, label: "32K" },
   { v: 65536, label: "64K" },
-  { v: 131072, label: "128K" },
+  { v: 128000, label: "128K" },
   { v: 200000, label: "200K" },
   { v: 262144, label: "256K" },
   { v: 400000, label: "400K" },
@@ -76,55 +79,139 @@ const CTX_PRESETS: Array<{ v: number; label: string }> = [
   { v: 10000000, label: "10M" },
 ];
 
+/**
+ * Build the context-window dropdown options for a stored value.
+ *
+ * Auto always stays first; an unlisted value is inserted below it. A value
+ * matching a preset exactly uses that preset, so backend default 128000 and
+ * the 128K preset are one and the same option.
+ */
+function _contextWindowSelect(current: number): { options: DropdownOption[]; value: string } {
+  const options: DropdownOption[] = CTX_PRESETS.map((p) => ({ id: String(p.v), label: p.label }));
+  // Older builds stored the 128K fallback as 131072; fold it into the single
+  // canonical 128K preset.
+  const value = current > 0 ? (current === 131072 ? 128000 : current) : 0;
+  const exact = CTX_PRESETS.find((p) => p.v === value);
+  if (exact) return { options, value: String(exact.v) };
+  const label = `${Math.round(value / 1000)}K`;
+  const sameLabel = CTX_PRESETS.find((p) => p.label === label);
+  if (sameLabel) return { options, value: String(sameLabel.v) };
+  return {
+    options: [options[0], { id: String(value), label }, ...options.slice(1)],
+    value: String(value),
+  };
+}
+
 // Fallback window persisted when a probe resolves no context window at all.
 // A row that runs unvalidated against an unbounded window never triggers
 // compaction, so 128K is the safe default instead of "unknown".
-const DEFAULT_CONTEXT_WINDOW = 131072;
+const DEFAULT_CONTEXT_WINDOW = 128000;
 
-// Validation outcomes are cached so a slow or failing endpoint never forces a
-// full re-run: the next save only re-probes the models that failed, timed out
-// or whose configuration changed.  The cache key is the identity of the probe
-// inputs (backend, endpoint, credentials, headers, model ID and display name);
-// any change to those re-validates the row.
-const VALIDATION_CACHE_TTL_MS = 30 * 60 * 1000;
-let _validationCache: Map<string, { result: unknown; at: number }> = new Map();
+// User-facing capability catalogue shown inside the per-model capability
+// sub-page. Internal protocol nodes (chat / models / responses / batches /
+// fine-tuning / realtime) are intentionally not listed: only product
+// capabilities the user can actually choose to use are selectable.
+type CapabilityNodeDef = { id: string; labelKey: string };
+type CapabilityGroupDef = { id: string; titleKey: string; hintKey: string; items: CapabilityNodeDef[] };
 
-function _validationSignature(backend: string, baseUrl: string, apiKey: string, headers: Record<string, string>, modelId: string, name: string): string {
-  return JSON.stringify([backend, baseUrl, apiKey, Object.keys(headers).sort().map((k) => [k, headers[k]]), modelId, name]);
+const CAPABILITY_GROUPS: CapabilityGroupDef[] = [
+  {
+    id: "input",
+    titleKey: "settings.capabilityGroupInput",
+    hintKey: "settings.capabilityGroupInputHint",
+    items: [
+      { id: "multimodal_input", labelKey: "settings.capabilityVision" },
+      { id: "images_generation", labelKey: "settings.capabilityImageGeneration" },
+      { id: "images_edit", labelKey: "settings.capabilityImageEdit" },
+      { id: "images_variation", labelKey: "settings.capabilityImageVariation" },
+      { id: "video_generation", labelKey: "settings.capabilityVideoGeneration" },
+    ],
+  },
+  {
+    id: "audio",
+    titleKey: "settings.capabilityGroupAudio",
+    hintKey: "settings.capabilityGroupAudioHint",
+    items: [
+      { id: "audio_transcription", labelKey: "settings.capabilityAudioTranscription" },
+      { id: "audio_translation", labelKey: "settings.capabilityAudioTranslation" },
+      { id: "text_to_speech", labelKey: "settings.capabilityTextToSpeech" },
+    ],
+  },
+  {
+    id: "retrieval",
+    titleKey: "settings.capabilityGroupRetrieval",
+    hintKey: "settings.capabilityGroupRetrievalHint",
+    items: [
+      { id: "embeddings", labelKey: "settings.capabilityEmbeddings" },
+      { id: "moderation", labelKey: "settings.capabilityModeration" },
+      { id: "rerank", labelKey: "settings.capabilityRerank" },
+    ],
+  },
+  {
+    id: "data",
+    titleKey: "settings.capabilityGroupData",
+    hintKey: "settings.capabilityGroupDataHint",
+    items: [
+      { id: "files", labelKey: "settings.capabilityFiles" },
+      { id: "decisions", labelKey: "settings.capabilityDecisions" },
+    ],
+  },
+];
+
+const CAPABILITY_ORDER: string[] = CAPABILITY_GROUPS.flatMap((group) => group.items.map((item) => item.id));
+const SELECTABLE_CAPABILITY_IDS = new Set(CAPABILITY_ORDER);
+
+/** Selected capability nodes in stable catalogue order. */
+function _selectedCapabilityNodes(capabilities: Record<string, string>): string[] {
+  return CAPABILITY_ORDER.filter((node) => capabilities[node] === "supported");
 }
 
-function _validationCacheKey(signature: string, multimodal: boolean, probeReasoning: boolean, tokensDefault: number): string {
-  // "v3" busts persisted stamps computed by Save Only runs that predate the
-  // refreshed context window and the answer-checked vision probe: every saved
-  // row re-probes once and persists the resolved context window.
-  return JSON.stringify(["v3", signature, multimodal, probeReasoning, tokensDefault]);
-}
-
-function _cachePut(key: string, result: unknown): void {
-  _validationCache.set(key, { result, at: Date.now() });
-}
-
-function _cacheGet(key: string): unknown | null {
-  const hit = _validationCache.get(key);
-  if (!hit) return null;
-  if (Date.now() - hit.at > VALIDATION_CACHE_TTL_MS) {
-    _validationCache.delete(key);
-    return null;
+/** Capability verdicts for the given nodes from one model payload. */
+function _selectedVerdicts(result: any, nodes: string[]): Record<string, string> {
+  const verdicts: Record<string, string> = {};
+  for (const node of nodes) {
+    let verdict = result?.capabilities?.[node];
+    if (node === "multimodal_input" && verdict === undefined) verdict = result?.multimodal_support;
+    if (verdict === "supported" || verdict === "unsupported") verdicts[node] = verdict;
   }
-  return hit.result;
+  return verdicts;
 }
 
-// The in-memory cache dies with the renderer, so an app restart -- or an edit
-// days later -- re-probed every model of a provider even when only one row
-// was new. This digest is the persistent counterpart: it is saved with the
-// model (ModelConfig.validated_key) and recomputed on every save. A row
-// whose digest matches already passed validation for exactly this config, so
-// the probe is skipped and its stored results are reused; any change to
-// credentials, endpoint, headers, model id, name or capability toggles moves
-// the digest and re-validates just that row. The API key feeds the digest
-// but is never stored in it.
-function _validationStamp(cacheKey: string, apiKey: string): string {
-  const input = `${cacheKey}\u0000${apiKey}`;
+// Provider saves are incremental: unchanged configured items keep their
+// stored data, while only changed capabilities/models are live-probed.  The
+// digest below records the full validation state of a model in
+// ModelConfig.validated_key so a Save Only edit cannot look fully validated
+// after changing wire-relevant or probe-relevant settings.
+function _validationSignature(
+  backend: string,
+  baseUrl: string,
+  headers: Record<string, string>,
+  protocol: string,
+  capabilityNodes: string[],
+  tokensDefault: number,
+  detail: ProvModelDetail,
+  modelId: string,
+  name: string,
+): string {
+  return JSON.stringify([
+    backend,
+    baseUrl,
+    Object.keys(headers).sort().map((k) => [k, headers[k]]),
+    protocol,
+    capabilityNodes,
+    tokensDefault,
+    modelId,
+    name,
+    detail.thinking,
+    detail.level || "",
+    detail.temperature ?? null,
+    detail.top_p ?? null,
+    detail.top_k ?? null,
+  ]);
+}
+
+function _validationStamp(signature: string, apiKey: string): string {
+  const input = `${signature}\u0000${apiKey}`;
   let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
   for (let i = 0; i < input.length; i++) {
     const ch = input.charCodeAt(i);
@@ -133,25 +220,23 @@ function _validationStamp(cacheKey: string, apiKey: string): string {
   }
   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+  return `v6:${(4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36)}`;
 }
 
 /** Per-model detail state edited inside the model sub-page. Every field is
  * scoped to one model row: same provider, different models may differ. */
 type ProvModelDetail = {
   context_window: number;
+  /** True once the user explicitly picked a window in the sub-page; an
+   * untouched stored value is only a previous probe and must be refreshable. */
+  context_window_manual?: boolean;
   level: string;
-  multimodal: boolean;
-  /** Last recorded live verdict for the multimodal toggle. */
-  multimodal_support?: "supported" | "unsupported" | "unknown";
   thinking: boolean;
   temperature?: number;
   top_p?: number;
   top_k?: number;
   /** Digest of the validation probe this row passed (empty = unvalidated). */
   validated_key?: string;
-  /** OpenAI-family wire protocol override; empty = backend family default. */
-  protocol?: string;
 };
 
 /** Provenance payload returned by the backend's ``validate_model`` probe. */
@@ -163,58 +248,29 @@ type ProbeResult = {
 };
 
 function _defaultModelDetail(): ProvModelDetail {
-  return { context_window: 0, level: "", multimodal: false, multimodal_support: "unknown", thinking: true };
+  return { context_window: 0, level: "", thinking: true };
 }
 
 /** Build a probe-shaped result from a saved model row. */
 function _metaProbeResult(m: import("../core/types.js").ProviderModelMeta): ProbeResult {
+  // Preserve this model's own stored capability verdicts; untouched rows must
+  // not lose their declaration when another row/item is saved incrementally.
+  const capabilities: Record<string, string> = {};
+  for (const [node, verdict] of Object.entries(m.capabilities || {})) {
+    if (SELECTABLE_CAPABILITY_IDS.has(node) && (verdict === "supported" || verdict === "unsupported")) {
+      capabilities[node] = verdict;
+    }
+  }
+  if (m.thinking_config?.selectable) capabilities.reasoning = "supported";
   return {
     multimodal_support: m.multimodal_support,
     reasoning_levels: Array.isArray(m.reasoning_levels) ? m.reasoning_levels : [],
-    capabilities: m.capabilities || {},
+    capabilities,
     context_window: m.context_window,
   };
 }
 
-/**
- * Merge a Save Only result with the stored probe payload.
- *
- * Save Only refreshes exactly two things -- the context window and the
- * reasoning levels -- so the full-validation facts (multimodal verdict and
- * the per-kind capability map) are kept only while the row's validation stamp
- * still matches.  A changed endpoint/credential drops them, so the next
- * Save & Test re-probes instead of persisting a stale verdict.
- */
-function _mergeSaveOnlyResult(
-  result: ProbeResult,
-  prev: import("../core/types.js").ProviderModelMeta | undefined,
-  keepPrev: boolean,
-): ProbeResult {
-  const reasoning = Array.isArray(result.reasoning_levels) && result.reasoning_levels.length > 0
-    ? result.reasoning_levels
-    : keepPrev && Array.isArray(prev?.reasoning_levels) ? prev!.reasoning_levels! : [];
-  return {
-    multimodal_support: keepPrev ? (prev?.multimodal_support ?? "unknown") : "unknown",
-    reasoning_levels: reasoning,
-    capabilities: {
-      ...(keepPrev ? prev?.capabilities || {} : {}),
-      ...(result.capabilities || {}),
-    },
-    context_window: Number(result.context_window) > 0
-      ? Number(result.context_window)
-      : 0,
-  };
-}
-
 function _buildValidatedModel(r: { model_id: string; name: string; enabled: boolean; detail: ProvModelDetail }, result: any, tokensDefault: number): import("../core/types.js").ProviderModelMeta {
-  // Capability outcomes: only a definitive probe negative keeps the
-  // capability off for that model. An inconclusive probe ("unknown" -- 400
-  // quirks, 429, WAF, timeout) must never veto the user's explicit toggle:
-  // relays often reject the tiny probe image yet accept real ones, and the
-  // probe's own contract says unknown is not a permanent negative.
-  // Capabilities and sampling come from the per-model sub-page, never from a
-  // provider-level switch.
-  const multiOk = r.detail.multimodal && result?.multimodal_support !== "unsupported";
   // Thinking is opt-in and evidence-backed: only a definitive positive probe
   // ("supported", or a non-empty verified level list) keeps it on. An
   // inconclusive probe ("unknown"/timeout) must not enable reasoning tokens,
@@ -227,9 +283,13 @@ function _buildValidatedModel(r: { model_id: string; name: string; enabled: bool
   // When the probe resolves nothing at all, fall back to 128K so the row is
   // never persisted without a window.
   const probedWindow = Number(result?.context_window) > 0 ? Number(result.context_window) : 0;
-  const contextWindow = r.detail.context_window > 0
+  const manualWindow = r.detail.context_window_manual && r.detail.context_window > 0;
+  const contextWindow = manualWindow
     ? r.detail.context_window
-    : probedWindow > 0 ? probedWindow : DEFAULT_CONTEXT_WINDOW;
+    : probedWindow > 0 ? probedWindow
+      : r.detail.context_window > 0 ? r.detail.context_window : DEFAULT_CONTEXT_WINDOW;
+  const modelCapabilities = _selectedVerdicts(result, CAPABILITY_ORDER);
+  const visionVerdict = modelCapabilities.multimodal_input;
   return {
     name: r.name || r.model_id,
     model_id: r.model_id,
@@ -238,10 +298,14 @@ function _buildValidatedModel(r: { model_id: string; name: string; enabled: bool
     ...(tokensDefault > 0 ? { max_tokens: tokensDefault } : {}),
     context_window: contextWindow,
     enabled: r.enabled,
-    multimodal: multiOk,
-    multimodal_support: result?.multimodal_support,
+    // Vision state comes from this model's own verdict map, not the provider
+    // summary: sibling models under one provider can differ.
+    multimodal: visionVerdict === "supported",
+    multimodal_support: visionVerdict === "supported"
+      ? "supported"
+      : visionVerdict === "unsupported" ? "unsupported" : "unknown",
+    capabilities: modelCapabilities,
     reasoning_levels: Array.isArray(result?.reasoning_levels) ? result.reasoning_levels : [],
-    capabilities: result?.capabilities || {},
     thinking_config: thinkingOn
       ? { type: "enabled" as const, enabled: true, level: r.detail.level, selectable: true }
       : { type: "disabled" as const, enabled: false, level: "", selectable: false },
@@ -249,10 +313,6 @@ function _buildValidatedModel(r: { model_id: string; name: string; enabled: bool
     ...(r.detail.top_p !== undefined ? { top_p: r.detail.top_p } : {}),
     ...(r.detail.top_k !== undefined ? { top_k: Math.round(r.detail.top_k) } : {}),
     ...(r.detail.validated_key ? { validated_key: r.detail.validated_key } : {}),
-    // Protocol is a stored, user-chosen setting (not a probe result), so it
-    // must survive a settings save verbatim instead of falling back to the
-    // backend default.
-    ...(r.detail.protocol ? { protocol: r.detail.protocol } : {}),
   };
 }
 
@@ -269,7 +329,43 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
   const providerOptions: DropdownOption[] = catalogProviders.map(p => ({ id: p.id, label: p.label }));
   const initialBackend = existing?.backend_type || (catalogProviders.length > 0 ? catalogProviders[0].id : "");
   const catalogProvider = this._findProvider(initialBackend);
+  const officialBaseUrl = catalogProvider?.base_url || "";
+  const storedBaseUrl = existing?.base_url?.trim() || "";
+  // Legacy saves could carry another provider's endpoint (e.g. DeepSeek's URL
+  // stuck on every newly created provider). Built-in providers whose stored
+  // URL is another catalog default are repaired to their own official URL;
+  // genuine user mirrors that match no catalog default are preserved.
+  const inheritedOtherBaseUrl = !!storedBaseUrl
+    && !isCustomProviderBackend(initialBackend)
+    && storedBaseUrl !== officialBaseUrl
+    && catalogProviders.some(p => p.id !== initialBackend && p.base_url === storedBaseUrl);
+  const initialBaseUrl = inheritedOtherBaseUrl ? officialBaseUrl : (storedBaseUrl || officialBaseUrl);
   const tokensDefault = this._maxTokensDefault(initialBackend);
+  const initialSupportsProtocols = !!catalogProvider?.supports_protocols;
+  let providerProtocol = existing?.protocol
+    || (initialSupportsProtocols ? (catalogProvider?.default_protocol || "openai-chat") : "");
+  // Provider-level capability checklist: union of manually declared provider
+  // capabilities and every model's supported declaration. A capability counts
+  // for the provider when at least one configured model supports it.
+  const initialProviderCapabilities: Record<string, string> = {};
+  if (existing?.capabilities) {
+    for (const [node, verdict] of Object.entries(existing.capabilities)) {
+      if (SELECTABLE_CAPABILITY_IDS.has(node) && verdict === "supported") {
+        initialProviderCapabilities[node] = "supported";
+      }
+    }
+  }
+  for (const m of existing?.models || []) {
+    for (const [node, verdict] of Object.entries(m.capabilities || {})) {
+      if (SELECTABLE_CAPABILITY_IDS.has(node) && verdict === "supported") {
+        initialProviderCapabilities[node] = "supported";
+      }
+    }
+    if (m.multimodal && m.multimodal_support === "supported" && !initialProviderCapabilities.multimodal_input) {
+      initialProviderCapabilities.multimodal_input = "supported";
+    }
+  }
+  let providerCapabilities: Record<string, string> = { ...initialProviderCapabilities };
 
   // Model rows: model ID + display name + detail entry (opens the
   // per-model sub-page) + delete + enable. Context window, capabilities
@@ -280,20 +376,20 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
     top_p: existing?.top_p,
     top_k: existing?.top_k,
   };
-  const detailFromMeta = (m?: import("../core/types.js").ProviderModelMeta): ProvModelDetail => ({
-    context_window: m?.context_window || 0,
-    level: m?.thinking_config?.level || "",
-    multimodal: m?.multimodal ?? false,
-    multimodal_support: m?.multimodal_support ?? "unknown",
-    thinking: m ? m.thinking_config?.selectable !== false : true,
-    // Provider-level sampling stored on the provider itself seeds each model
-    // so the per-model values survive the migration on first save.
-    temperature: m?.temperature ?? legacySampling.temperature,
-    top_p: m?.top_p ?? legacySampling.top_p,
-    top_k: m?.top_k ?? legacySampling.top_k,
-    validated_key: m?.validated_key || "",
-    protocol: m?.protocol || "",
-  });
+  const detailFromMeta = (m?: import("../core/types.js").ProviderModelMeta): ProvModelDetail => {
+    return {
+      context_window: m?.context_window || 0,
+      context_window_manual: false,
+      level: m?.thinking_config?.level || "",
+      thinking: m ? m.thinking_config?.selectable !== false : true,
+      // Provider-level sampling stored on the provider itself seeds each model
+      // so the per-model values survive the migration on first save.
+      temperature: m?.temperature ?? legacySampling.temperature,
+      top_p: m?.top_p ?? legacySampling.top_p,
+      top_k: m?.top_k ?? legacySampling.top_k,
+      validated_key: m?.validated_key || "",
+    };
+  };
   const initialDetails: ProvModelDetail[] = [];
   const makeModelRow = (m?: import("../core/types.js").ProviderModelMeta): string => {
     initialDetails.push(m ? detailFromMeta(m) : _defaultModelDetail());
@@ -340,7 +436,7 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
       `)}
       ${modelFormRow(`${modelFormLabel("prov-name")}<span class="model-form-required">*</span>${t("settings.providerName")}</label>
         <input type="text" id="prov-name" class="model-form-input" placeholder="${t("settings.providerNamePlaceholder")}" value="${existing?.name ? this.esc(existing.name) : ""}" autocomplete="off" />
-      `, ` id="prov-name-row" style="${initialBackend === "openai_compatible" ? "" : "display:none"}"`)}
+      `, ` id="prov-name-row" style="${isCustomProviderBackend(initialBackend) ? "" : "display:none"}"`)}
       ${modelFormRow(`${modelFormLabel("prov-apikey")}
           <span class="model-form-required" id="prov-key-required">*</span>${t("settings.apiKey")}
           ${catalogProvider?.docs ? `<a href="${this.esc(catalogProvider.docs)}" class="model-get-apikey-link">${t("settings.getApiKey")}</a>` : ""}
@@ -349,12 +445,12 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
           <input type="password" id="prov-apikey" class="model-form-input model-form-input--reveal" placeholder="${t("settings.enterApiKey")}" value="${existing ? this.esc(existing.api_key) : ""}" autocomplete="off" />
           <button class="model-form-eye-btn" type="button" data-eye-target="prov-apikey" title="${t("settings.revealSecret")}"><i data-lucide="eye"></i></button>
         </div>
-      `)}
+      `, ` id="prov-key-row"`)}
       ${modelFormRow(`<label class="model-form-label model-form-label--inline" for="prov-url">
           <span class="model-form-required">*</span>${t("settings.baseUrl")}
           ${modelFormHelpButton(t("settings.baseUrlHint"))}
         </label>
-        <input type="text" id="prov-url" class="model-form-input" placeholder="${t("settings.baseUrlPlaceholder")}" value="${existing ? this.esc(existing.base_url) : (catalogProvider ? this.esc(catalogProvider.base_url) : "")}" />
+        <input type="text" id="prov-url" class="model-form-input" placeholder="${t("settings.baseUrlPlaceholder")}" value="${this.esc(initialBaseUrl)}" />
       `)}
       <div class="model-form-row" style="flex-direction:column;align-items:stretch">
         <div class="prov-sec-row">
@@ -370,6 +466,12 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
         </div>
         <div id="prov-model-list">${initialRows}</div>
       </div>
+      <div class="prov-sec-row prov-cap-row" id="prov-capabilities-row" role="button" tabindex="0">
+        <span class="prov-sec-label">${t("settings.modelCapabilities")}</span>
+        <button type="button" class="btn-icon" id="prov-capabilities-open" data-tooltip="${t("settings.modelCapabilities")}">
+          ${lucideIcon("chevron-right")}
+        </button>
+      </div>
       <div class="model-form-row" style="flex-direction:column;align-items:stretch">
         <div class="prov-sec-row">
           <span class="prov-sec-label">${t("settings.customHeaders")}</span>
@@ -380,15 +482,16 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
         <div id="prov-header-list">${initialHeaderRows}</div>
       </div>
       </div>
-      <div id="prov-model-view" style="display:none"></div>`;
+      <div id="prov-model-view" style="display:none"></div>
+      <div id="prov-capabilities-view" style="display:none"></div>`;
 
   const { overlay, close, registerDirtyProbe } = this._showFormDialog(title, bodyHtml, true);
   const okBtn = overlay.querySelector("#dialog-form-ok") as HTMLButtonElement;
-  // Two save paths: "Save & Test" (default confirm) runs the live endpoint
-  // probes before persisting; "Save Only" persists without probing.  Both
-  // share one save routine below.
-  okBtn.textContent = t("settings.saveAndTest");
   const footerEl = overlay.querySelector(".dialog-footer") as HTMLElement | null;
+  // Two intentionally different save paths: "Save & Test" runs the full live
+  // validation and capability probes; "Save Only" only refreshes context
+  // window / reasoning levels so a rate-limited endpoint can still be saved.
+  okBtn.textContent = t("settings.saveAndTest");
   const saveOnlyBtn = document.createElement("button");
   saveOnlyBtn.type = "button";
   saveOnlyBtn.className = "btn";
@@ -438,26 +541,26 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
       .join("|"),
   );
 
-  // ── Per-model sub-page (workspace-settings style) ───────────────────
-  // Same dialog container, swapped views: the model list hides while the
-  // detail page (context window / capabilities / sampling) shows. Every
-  // field is scoped to one model -- never shared across the provider.
+  // ── Dialog sub-pages (workspace-settings style) ─────────────────────
+  // Same dialog container, swapped views: the main provider form, the
+  // per-model detail page (thinking / context window / sampling), and the
+  // provider-level capabilities page (protocol + capability checklist).
   const mainView = overlay.querySelector("#prov-main-view") as HTMLElement;
   const modelView = overlay.querySelector("#prov-model-view") as HTMLElement;
+  const capabilitiesView = overlay.querySelector("#prov-capabilities-view") as HTMLElement;
   const titleEl = (overlay.querySelector(".panel-editor-title-text") as HTMLElement | null)
     || (overlay.querySelector(".toast-title") as HTMLElement | null);
   const mainTitle = titleEl?.textContent || "";
   const panelBack = overlay.querySelector(".panel-editor-back") as HTMLElement | null;
   // The footer (Cancel / Confirm) belongs to the main page only: both
-  // buttons always operate on the whole provider, never on a single model
-  // sub-page. Two consequences under the shared arrow contract: a
-  // save/cancel main page auto-hides the top-bar arrow (no reveal needed
-  // here), and the sub-page navigates back via the arrow instead.
-  // `footerEl` is declared above (Save-Only button insertion).
-  let inDetail = false;
+  // buttons always operate on the whole provider, never on a sub-page.
+  let activeView: "main" | "model" | "capabilities" = "main";
   let curDetail: ProvModelDetail | null = null;
+  let curModelTitle = "";
 
   const goBackToMain = () => {
+    capabilitiesView.innerHTML = "";
+    capabilitiesView.style.display = "none";
     modelView.innerHTML = "";
     modelView.style.display = "none";
     mainView.style.display = "";
@@ -465,10 +568,11 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
     if (panelBack) panelBack.style.display = "none";
     if (footerEl) footerEl.style.display = "";
     curDetail = null;
-    inDetail = false;
+    curModelTitle = "";
+    activeView = "main";
   };
 
-  // Sampling range checks run on the way out of the sub-page so a typo
+  // Sampling range checks run on the way out of the model sub-page so a typo
   // cannot poison the model config.
   const _detailNum = (root: HTMLElement, id: string): number | undefined => {
     const raw = (root.querySelector(id) as HTMLInputElement)?.value?.trim() ?? "";
@@ -498,43 +602,89 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
     return true;
   };
 
+  // Provider-level capabilities sub-page: interface protocol (OpenAI-family
+  // providers only) plus the product capability checklist shared by every
+  // model under this provider.  Saving probes selected nodes per model and
+  // keeps only those confirmed supported.
+  const openCapabilitiesDetail = () => {
+    const currentBackend = (overlay.querySelector("#prov-backend-hidden") as HTMLInputElement)?.value || initialBackend;
+    const protocolProvider = this._findProvider(currentBackend);
+    const supportsProtocols = !!protocolProvider?.supports_protocols;
+    const defaultProtocol = protocolProvider?.default_protocol || "openai-chat";
+    if (!supportsProtocols) providerProtocol = "";
+    const protocolId = `prov-cap-protocol-${detailSeq++}`;
+    const infoBtn = (hint: string) =>
+      `<button type="button" class="model-form-help-btn cap-info-btn" data-tooltip="${hint}" tabindex="-1">${lucideIcon("info", "lucide lucide-sm")}</button>`;
+    const protocolRow = supportsProtocols ? settingsItemRow(
+      settingsItemInfo(t("settings.modelProtocol"), t("settings.modelProtocolHint")),
+      `${settingsItemControl()}
+        <div class="model-form-dropdown-row">
+          ${this.renderDropdown(protocolId, [
+            { id: "openai-chat", label: t("settings.protocolChat") },
+            { id: "openai-responses", label: t("settings.protocolResponses") },
+          ], providerProtocol || defaultProtocol, () => {})}
+        </div>
+      </div>`,
+      ' id="prov-cap-protocol-row"',
+    ) : "";
+    // Mirrors the keyboard-shortcuts settings card: one card, muted uppercase
+    // category labels with an info button, then full-width setting rows.
+    const groupsHtml = CAPABILITY_GROUPS.map((group) => `
+        <div class="shortcut-category-label cap-category-label">
+          <span>${t(group.titleKey)}</span>
+          ${infoBtn(t(group.hintKey))}
+        </div>
+        ${group.items.map((item) => settingsItemRow(
+          settingsItemInfo(t(item.labelKey)),
+          `<label class="toggle-switch">
+            <input type="checkbox" class="prov-cap-toggle" data-cap-node="${item.id}" ${providerCapabilities[item.id] === "supported" ? "checked" : ""} />
+            <span class="toggle-slider"></span>
+          </label>`,
+        )).join("")}`).join("");
+    capabilitiesView.innerHTML = `${settingsCard(' id="prov-capabilities-card"')}${protocolRow}${groupsHtml}</div>`;
+    if (supportsProtocols) {
+      this.bindDropdown(protocolId, (val: string) => {
+        providerProtocol = val;
+      });
+    }
+    capabilitiesView.querySelectorAll<HTMLInputElement>(".prov-cap-toggle").forEach((input) => {
+      input.addEventListener("change", () => {
+        const node = input.dataset.capNode || "";
+        if (!node) return;
+        if (input.checked) providerCapabilities[node] = "supported";
+        else delete providerCapabilities[node];
+      });
+    });
+    if (typeof (window as any).lucide !== "undefined") {
+      (window as any).lucide.createIcons({ root: capabilitiesView });
+    }
+    mainView.style.display = "none";
+    modelView.style.display = "none";
+    capabilitiesView.style.display = "";
+    if (titleEl) titleEl.textContent = t("settings.modelCapabilities");
+    if (panelBack) panelBack.style.display = "";
+    if (footerEl) footerEl.style.display = "none";
+    activeView = "capabilities";
+  };
+  overlay.querySelector("#prov-capabilities-row")?.addEventListener("click", () => openCapabilitiesDetail());
+  overlay.querySelector("#prov-capabilities-row")?.addEventListener("keydown", (e: Event) => {
+    const key = (e as KeyboardEvent).key;
+    if (key === "Enter" || key === " ") {
+      e.preventDefault();
+      openCapabilitiesDetail();
+    }
+  });
+
   let detailSeq = 0;
   const openModelDetail = (row: HTMLElement) => {
     const detail = rowDetail(row);
     const modelId = (row.querySelector(".prov-m-id") as HTMLInputElement)?.value?.trim() || "";
     const modelName = (row.querySelector(".prov-m-name") as HTMLInputElement)?.value?.trim() || modelId;
     const cw = detail.context_window || 0;
-    const known = CTX_PRESETS.some(p => p.v === cw);
-    const ctxOptions: DropdownOption[] = (known ? CTX_PRESETS : [{ v: cw, label: `${Math.round(cw / 1000)}K` }, ...CTX_PRESETS])
-      .map(p => ({ id: String(p.v), label: p.label }));
+    const ctxSelect = _contextWindowSelect(cw);
+    if (Number(ctxSelect.value) !== cw) detail.context_window = Number(ctxSelect.value);
     const ctxId = `prov-m-ctx-${detailSeq++}`;
-    // Surface the recorded probe verdict so the dialog never silently keeps
-    // saying "unknown" after a Save & Test verified (or rejected) the model.
-    const mmStatusText = detail.multimodal_support === "supported"
-      ? t("settings.multimodalStatusSupported")
-      : detail.multimodal_support === "unsupported"
-        ? t("settings.multimodalStatusUnsupported")
-        : t("settings.multimodalStatusUnknown");
     modelView.innerHTML = `
-        ${settingsCard(' style="margin-bottom:var(--space-3)"')}
-          ${settingsItemRow(settingsItemInfo(`${t("settings.contextWindow")}`, `${t("settings.contextWindowHint")}`), `
-            ${settingsItemControl()}
-              <div class="model-form-dropdown-row">
-                ${this.renderDropdown(ctxId, ctxOptions, String(cw), () => {})}
-              </div>
-            </div>`)}
-        </div>
-        <div class="model-form-thinking-card" style="margin-bottom:var(--space-3)">
-          <div class="model-form-thinking-info">
-            <div class="model-form-thinking-title">${t("settings.multimodalToggle")}</div>
-            <div class="model-form-thinking-desc">${t("settings.multimodalHint")}</div>
-            <div class="model-form-thinking-desc">${mmStatusText}</div>
-          </div>
-          <label class="toggle-switch">
-            <input type="checkbox" id="prov-m-multimodal" ${detail.multimodal ? "checked" : ""} />
-            <span class="toggle-slider"></span>
-          </label>
-        </div>
         <div class="model-form-thinking-card" style="margin-bottom:var(--space-3)">
           <div class="model-form-thinking-info">
             <div class="model-form-thinking-title">${t("settings.enableThinkingLevel")}</div>
@@ -544,6 +694,14 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
             <input type="checkbox" id="prov-m-thinking" ${detail.thinking ? "checked" : ""} />
             <span class="toggle-slider"></span>
           </label>
+        </div>
+        ${settingsCard(' style="margin-bottom:var(--space-3)"')}
+          ${settingsItemRow(settingsItemInfo(`${t("settings.contextWindow")}`, `${t("settings.contextWindowHint")}`), `
+            ${settingsItemControl()}
+              <div class="model-form-dropdown-row">
+                ${this.renderDropdown(ctxId, ctxSelect.options, ctxSelect.value, () => {})}
+              </div>
+            </div>`)}
         </div>
         ${modelFormRow(`<label class="model-form-label model-form-label--inline" for="prov-m-temperature">${t("settings.temperature")}
             ${modelFormHelpButton(t("settings.temperatureHint"))}
@@ -570,16 +728,14 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
     // sub-page stays a pure editor over one model's configuration.
     this.bindDropdown(ctxId, (val: string) => {
       detail.context_window = parseInt(val, 10) || 0;
-    });
-    modelView.querySelector("#prov-m-multimodal")?.addEventListener("change", (e) => {
-      detail.multimodal = (e.target as HTMLInputElement).checked;
+      detail.context_window_manual = true;
     });
     modelView.querySelector("#prov-m-thinking")?.addEventListener("change", (e) => {
       detail.thinking = (e.target as HTMLInputElement).checked;
     });
     // Sampling inputs write through immediately (same pattern as the ctx
-    // dropdown and the toggles above): no matter which path leaves the
-    // sub-page, the typed value is already on the model's detail state.
+    // dropdown above): no matter which path leaves the sub-page, the typed
+    // value is already on the model's detail state.
     // The exit hook (_applyDetail) only re-reads for range validation.
     const bindSampling = (id: string, key: "temperature" | "top_p" | "top_k") => {
       modelView.querySelector(`#${id}`)?.addEventListener("input", () => {
@@ -594,28 +750,34 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
       (window as any).lucide.createIcons({ root: modelView });
     }
     mainView.style.display = "none";
+    capabilitiesView.innerHTML = "";
+    capabilitiesView.style.display = "none";
     modelView.style.display = "";
-    if (titleEl) titleEl.textContent = modelName ? `Model : ${modelName}` : "Model";
+    curModelTitle = modelName ? `Model : ${modelName}` : "Model";
+    if (titleEl) titleEl.textContent = curModelTitle;
     if (panelBack) panelBack.style.display = "";
     // Hide the footer on the sub-page: Cancel/Confirm are whole-provider
     // operations and live on the main page only (see goBackToMain).
     if (footerEl) footerEl.style.display = "none";
     curDetail = detail;
-    inDetail = true;
+    activeView = "model";
   };
 
-  // Capture-phase routing while the sub-page is open: the top-bar back
-  // arrow means "back to the model list" (syncing the sub-page inputs into
-  // the row's detail state first) and must not trigger the editor-level
+  // Capture-phase routing while sub-pages are open: the top-bar back arrow
+  // returns to the main provider form and must not trigger the editor-level
   // close handler that shares the same button.
   overlay.addEventListener("click", (e: Event) => {
-    if (!inDetail) return;
+    if (activeView === "main") return;
     const target = e.target as HTMLElement;
     const back = target.closest(".panel-editor-back");
     if (back) {
       e.stopPropagation();
       e.preventDefault();
-      if (curDetail && _applyDetail(curDetail)) goBackToMain();
+      if (activeView === "model") {
+        if (curDetail && _applyDetail(curDetail)) goBackToMain();
+        return;
+      }
+      goBackToMain();
     }
   }, true);
 
@@ -632,25 +794,39 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
       openRoutedLink(url);
     };
   };
+  const _syncAuthField = (backend: string) => {
+    const entry = this._findProvider(backend);
+    const needsKey = entry ? !["none", "aws_iam"].includes(entry.auth) : true;
+    const row = overlay.querySelector("#prov-key-row") as HTMLElement | null;
+    if (row) row.style.display = needsKey ? "" : "none";
+    const req = overlay.querySelector("#prov-key-required") as HTMLElement | null;
+    if (req) req.style.display = needsKey ? "" : "none";
+  };
+  _syncAuthField(initialBackend);
   _wireApiKeyLink();
 
   this.bindDropdown("prov-backend", (v: string) => {
     const hidden = overlay.querySelector("#prov-backend-hidden") as HTMLInputElement;
     if (hidden) hidden.value = v;
     _wireApiKeyLink();
-    // Custom providers (OpenAI-Compatible) reveal the user-defined name
-    // field; built-in ones hide it (their identity is the catalog label).
+    _syncAuthField(v);
+    // Custom compatible providers reveal the user-defined name field;
+    // built-in ones hide it (their identity is the catalog label).
     const nameRow = overlay.querySelector("#prov-name-row") as HTMLElement | null;
-    if (nameRow) nameRow.style.display = v === "openai_compatible" ? "" : "none";
-    // Switching providers prefills the official endpoint, but a manually
-    // edited URL always wins (same rule as the MCP dialog).
+    if (nameRow) nameRow.style.display = isCustomProviderBackend(v) ? "" : "none";
+    // Switching the backend always refreshes the URL field from that
+    // provider's real catalog endpoint. Keeping a URL edited for the previous
+    // backend leaked it onto every subsequently selected provider.
     const urlEl = overlay.querySelector("#prov-url") as HTMLInputElement;
     const p = this._findProvider(v);
-    if (urlEl && !urlEl.dataset.userModified) urlEl.value = p?.base_url || "";
-  });
-  overlay.querySelector("#prov-url")?.addEventListener("input", () => {
-    const el = overlay.querySelector("#prov-url") as HTMLInputElement;
-    if (el) el.dataset.userModified = "true";
+    if (urlEl) urlEl.value = p?.base_url || "";
+    // Likewise, an API key typed for one backend must never be submitted to a
+    // different backend; only returning to the edited provider restores its saved key.
+    const keyEl = overlay.querySelector("#prov-apikey") as HTMLInputElement | null;
+    if (keyEl) {
+      if (v === initialBackend && existing) keyEl.value = existing.api_key || "";
+      else if (v !== initialBackend) keyEl.value = "";
+    }
   });
 
   const modelList = overlay.querySelector("#prov-model-list") as HTMLElement | null;
@@ -700,22 +876,39 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
     idInput.addEventListener("input", sync);
   };
 
+  const fillModelRow = (row: HTMLElement, modelId: string): void => {
+    const idInput = row.querySelector<HTMLInputElement>(".prov-m-id");
+    if (idInput) idInput.value = modelId;
+    const nameInput = row.querySelector<HTMLInputElement>(".prov-m-name");
+    if (nameInput && !nameInput.value.trim()) nameInput.value = modelId;
+    bindRowNameSync(row);
+  };
+
   const appendModelRow = (modelId: string): void => {
     if (!modelList) return;
     const tmp = document.createElement("div");
     tmp.innerHTML = makeModelRow();
     const row = tmp.firstElementChild as HTMLElement | null;
     if (!row) return;
-    const idInput = row.querySelector<HTMLInputElement>(".prov-m-id");
-    if (idInput) idInput.value = modelId;
-    const nameInput = row.querySelector<HTMLInputElement>(".prov-m-name");
-    if (nameInput) nameInput.value = modelId;
-    bindRowNameSync(row);
+    fillModelRow(row, modelId);
     modelList.appendChild(row);
     (row as any)._detail = _defaultModelDetail();
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({ root: row });
     }
+  };
+
+  /** Fill the first still-empty model row (e.g. the blank row shown for a new
+   * provider) before appending; avoids leaving an empty row beside picked ids. */
+  const fillOrAppendModelRow = (modelId: string): void => {
+    if (!modelList) return;
+    const emptyRow = Array.from(modelList.querySelectorAll<HTMLElement>(".prov-model-row"))
+      .find((row) => !(row.querySelector<HTMLInputElement>(".prov-m-id")?.value || "").trim());
+    if (emptyRow) {
+      fillModelRow(emptyRow, modelId);
+      return;
+    }
+    appendModelRow(modelId);
   };
   overlay.querySelector("#prov-fetch-models")?.addEventListener("click", (e: Event) => {
     const btn = e.currentTarget as HTMLButtonElement;
@@ -729,7 +922,7 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
       return;
     }
     if (!baseUrl) {
-      showToast(t("common.pleaseFillRequired"), t("settings.baseUrlPlaceholder"), "error", "Settings");
+      showToast(t("common.pleaseFillRequired"), t("settings.baseUrl"), "error", "Settings");
       return;
     }
     void withLoading(btn, async () => {
@@ -761,84 +954,21 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
         seen.add(key);
         items.push({ id, added: presentIds.has(key) });
       }
-      const contentEl = document.createElement("div");
-      contentEl.className = "prov-fetch-wrap";
-      if (items.length === 0) {
-        // Nothing usable came back — show the app's standard empty state
-        // instead of a blank list.
-        contentEl.innerHTML = `
-          <div class="si-empty-center prov-fetch-empty">
-            ${lucideIcon("inbox", "lucide", "width:30px;height:30px;color:var(--text-muted);opacity:0.4;")}
-            <span class="si-empty-title">${t("settings.fetchModelsEmpty")}</span>
-          </div>`;
-      } else {
-        contentEl.innerHTML = `
-          <div class="prov-fetch-list">
-            ${items.map((it) => `
-              <label class="prov-fetch-item${it.added ? " prov-fetch-item--added" : ""}">
-                <input type="checkbox" class="prov-fetch-check" value="${this.esc(it.id)}" ${it.added ? "disabled" : "checked"} />
-                <span class="prov-fetch-id">${this.esc(it.id)}</span>
-                ${it.added ? `<span class="prov-fetch-badge">${t("settings.fetchModelsAlreadyAdded")}</span>` : ""}
-              </label>
-            `).join("")}
-          </div>`;
-      }
-      // Stacked on top of the open provider dialog via the Dialog queue
-      // (a second `_showFormDialog` would replace the provider editor for
-      // this panel — panel editors are one-per-panel).
-      // Inline SVGs (not lucide placeholders): lucide's createIcons replaces
-      // the <i> node after mount and the icon can be lost when the dialog
-      // is re-queued/toggled — static SVG always renders.
-      const SEARCH_SVG = '<svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>';
-      const CLOSE_SVG = '<svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
-      const titleSearch = document.createElement("div");
-      titleSearch.className = "prov-fetch-titlesearch";
-      titleSearch.innerHTML = `
-        <div class="market-search prov-fetch-search">
-          <input type="text" class="market-search-input" placeholder="${t("settings.fetchModelsSearchPlaceholder")}" autocomplete="off" />
-        </div>
-        <button type="button" class="btn-icon prov-fetch-search-btn" data-tooltip="${t("settings.fetchModelsSearchPlaceholder")}">
-          ${SEARCH_SVG}
-        </button>`;
-      const searchInput = titleSearch.querySelector("input.market-search-input") as HTMLInputElement | null;
-      const searchToggle = titleSearch.querySelector(".prov-fetch-search-btn") as HTMLButtonElement | null;
-      const setSearchOpen = (open: boolean): void => {
-        titleSearch.classList.toggle("open", open);
-        if (searchToggle) searchToggle.innerHTML = open ? CLOSE_SVG : SEARCH_SVG;
-        if (open) searchInput?.focus();
-        else if (searchInput) {
-          searchInput.value = "";
-          searchInput.dispatchEvent(new Event("input"));
-        }
-      };
-      if (searchToggle && searchInput) {
-        searchToggle.addEventListener("click", () => {
-          setSearchOpen(!titleSearch.classList.contains("open"));
-        });
-        searchInput.addEventListener("input", () => {
-          const q = searchInput.value.trim().toLowerCase();
-          contentEl.querySelectorAll(".prov-fetch-item").forEach((el: Element) => {
-            const id = (el.querySelector(".prov-fetch-id") as HTMLElement)?.textContent?.toLowerCase() || "";
-            (el as HTMLElement).style.display = !q || id.includes(q) ? "" : "none";
-          });
-        });
-        searchInput.addEventListener("keydown", (e: KeyboardEvent) => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            setSearchOpen(false);
-            searchToggle.focus();
-          }
-        });
-      }
+      const picker = createFetchPicker({
+        items,
+        emptyText: t("settings.fetchModelsEmpty"),
+        searchPlaceholder: t("settings.fetchModelsSearchPlaceholder"),
+        alreadyAddedText: t("settings.fetchModelsAlreadyAdded"),
+      });
+      const contentEl = picker.contentEl;
+      const titleSearch = picker.titleSearch;
       const commit = (close: () => void) => {
-        const checked = Array.from(contentEl.querySelectorAll(".prov-fetch-check") as NodeListOf<HTMLInputElement>)
-          .filter((c) => c.checked && !c.disabled)
-          .map((c) => c.value);
+        const checked = picker.getSelected();
         if (checked.length === 0) {
           showToast(t("settings.fetchModelsNoneSelected"), "", "error", "Settings");
           return;
         }
-        for (const id of checked) appendModelRow(id);
+        for (const id of checked) fillOrAppendModelRow(id);
         close();
       };
       const buttons: Array<{ label: string; primary?: boolean; onClick: (close: () => void) => void }> = [
@@ -896,15 +1026,20 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
     if (btn) (btn.closest(".prov-header-row") as HTMLElement | null)?.remove();
   });
 
-  // One save routine, two entry points: "Save & Test" probes every model
-  // against the live endpoint first; "Save Only" persists immediately and
-  // keeps each model's last known capabilities.  The footer's confirm button
-  // is Save & Test; the extra Save Only button sits beside it.
+  // Two entry points sharing one save routine: "Save & Test" runs
+  // connectivity + live capability probes and keeps only verified-supported
+  // capabilities; "Save Only" probes only context window / reasoning levels
+  // and persists the current capability checklist as manually declared, so a
+  // rate-limited endpoint can still be configured.
   const saveProvider = async (runTests: boolean, btn: HTMLButtonElement) => {
     try {
-      // Inside the model sub-page the footer is hidden, so this guard is a
-      // safety net only: apply the sub-page inputs and go back to the list.
-      if (inDetail && curDetail) {
+      // Sub-page safety net: the footer is hidden there, so just either
+      // return to the provider form or apply the model detail edits first.
+      if (activeView === "capabilities") {
+        goBackToMain();
+        return;
+      }
+      if (activeView === "model" && curDetail) {
         if (_applyDetail(curDetail)) goBackToMain();
         return;
       }
@@ -912,6 +1047,10 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
       const apiKey = (overlay.querySelector("#prov-apikey") as HTMLInputElement)?.value.trim();
       const baseUrl = (overlay.querySelector("#prov-url") as HTMLInputElement)?.value.trim();
       const catalogEntry = this._findProvider(backend);
+      const supportsProtocols = !!catalogEntry?.supports_protocols;
+      const defaultProtocol = catalogEntry?.default_protocol || "openai-chat";
+      const effectiveProtocol = supportsProtocols ? (providerProtocol || defaultProtocol) : "";
+      const selectedCapabilityNodes = _selectedCapabilityNodes(providerCapabilities);
       // Local / IAM-style providers do not take a static API key.
       const needsKey = catalogEntry ? !["none", "aws_iam"].includes(catalogEntry.auth) : true;
       if (needsKey && !apiKey) {
@@ -923,7 +1062,7 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
       // are exempt.
       const needsUrl = backend !== "local" && !(catalogEntry && catalogEntry.auth === "aws_iam");
       if (needsUrl && !baseUrl) {
-        showToast(t("common.pleaseFillRequired"), t("settings.baseUrlPlaceholder"), "error", "Settings");
+        showToast(t("common.pleaseFillRequired"), t("settings.baseUrl"), "error", "Settings");
         return;
       }
 
@@ -932,19 +1071,20 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
       // ones by the user-defined name. A custom provider may not reuse any
       // existing name -- e.g. "DeepSeek" is refused while the built-in
       // DeepSeek provider is configured.
-      const providerName = backend === "openai_compatible"
+      const customProvider = isCustomProviderBackend(backend);
+      const providerName = customProvider
         ? ((overlay.querySelector("#prov-name") as HTMLInputElement)?.value.trim() || "")
         : "";
-      if (backend === "openai_compatible" && !providerName) {
+      if (customProvider && !providerName) {
         showToast(t("common.pleaseFillRequired"), t("settings.providerNamePlaceholder"), "error", "Settings");
         return;
       }
-      const resolvedName = backend === "openai_compatible"
+      const resolvedName = customProvider
         ? providerName
         : this._providerLabel(backend);
       const duplicate = (getState().providers || []).some((p, i) => {
         if (isEdit && i === editIdx) return false;
-        const other = p.backend_type === "openai_compatible"
+        const other = isCustomProviderBackend(p.backend_type)
           ? (p.name || "").trim()
           : this._providerLabel(p.backend_type);
         return !!other && other.toLowerCase() === resolvedName.toLowerCase();
@@ -954,18 +1094,20 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
         return;
       }
 
-      // Collect model rows; every row needs at least a model ID.  Capabilities
-      // and sampling come from each row's per-model detail state (sub-page).
+      // Collect model rows; every row needs at least a model ID.  Protocol and
+      // provider capabilities are configured once for the whole provider;
+      // sampling and thinking remain per-model detail state.
       const rows: Array<{ model_id: string; name: string; enabled: boolean; detail: ProvModelDetail }> = [];
       let rowMissing = false;
       overlay.querySelectorAll(".prov-model-row").forEach((row: Element) => {
         const modelId = (row.querySelector(".prov-m-id") as HTMLInputElement)?.value?.trim() || "";
         if (!modelId) { rowMissing = true; return; }
+        const detail = rowDetail(row);
         rows.push({
           model_id: modelId,
           name: (row.querySelector(".prov-m-name") as HTMLInputElement)?.value?.trim() || "",
           enabled: (row.querySelector(".prov-m-enabled") as HTMLInputElement | null)?.checked !== false,
-          detail: rowDetail(row),
+          detail,
         });
       });
       if (rowMissing) {
@@ -992,54 +1134,101 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
       const prevActiveId = getState().modelConfigs[getState().activeModelIndex]?.model_id || "";
       const validatedModels: import("../core/types.js").ProviderModelMeta[] = [];
       const failures: string[] = [];
-      // Last known probe results per model id: "Save Only" falls back to them
-      // (then to unknown) so a model keeps its verified capabilities without
-      // re-probing the endpoint.
+      // Last known probe payload per model id: unchanged items reuse it
+      // instead of hitting the endpoint again.
       const prevMetaById = new Map<string, import("../core/types.js").ProviderModelMeta>();
       (existing?.models || []).forEach((m) => { if (m.model_id) prevMetaById.set(m.model_id, m); });
+      // A connection-level edit (backend/endpoint/key/headers/protocol)
+      // invalidates every stored probe payload; smaller edits only touch their item.
+      const normalizeHeaders = (h?: Record<string, string>): string =>
+        JSON.stringify(Object.keys(h || {}).sort().map((k) => [k, (h || {})[k]]));
+      const connectionChanged = !existing
+        || existing.backend_type !== backend
+        || (existing.api_key || "") !== (apiKey || "")
+        || (existing.base_url || "") !== (baseUrl || "")
+        || (existing.protocol || "") !== effectiveProtocol
+        || normalizeHeaders(existing.headers) !== normalizeHeaders(headers);
+      // Save & Test probes capability nodes per model: each row reuses its own
+      // stored verdicts (supported or unsupported) and only probes selected
+      // nodes it has no verdict for yet (new model / newly checked node), or
+      // every selected node after a connection-level edit. Save Only skips
+      // capability probing entirely.
       // Correlation ids for probe responses: model ids repeat across
       // providers, so every in-flight validate_model gets its own unique
       // request_id and the response is routed by it, not by model_id.
       let validationSeq = 0;
-      // One loop for both buttons.  Save & Test runs the full live probe;
-      // Save Only sends the same request with ``save_only`` so the backend
-      // refreshes exactly the context window and (when the thinking toggle is
-      // on) the reasoning levels -- no multimodal or other capability probe.
-      // On Save & Test, rows whose persisted validation digest still matches
-      // are reused without a network call, so adding one model to a validated
-      // provider re-probes only that row.
       await withLoading(btn, async () => {
-        const pending: {
-          row: typeof rows[number];
-          cacheKey: string;
+        type RowPlan = {
           prev?: import("../core/types.js").ProviderModelMeta;
+          probeConnectivity: boolean;
+          probeContext: boolean;
+          probeCapabilities: string[];
+          probeReasoning: boolean;
+        };
+        type RowOutcome = {
+          result: ProbeResult | null;
+          error: string;
+          plan: RowPlan;
+        };
+        const outcomes = new Map<number, RowOutcome>();
+        const pending: {
+          index: number;
+          row: typeof rows[number];
+          plan: RowPlan;
           promise: Promise<any>;
         }[] = [];
-        for (const r of rows) {
-          const signature = _validationSignature(backend, baseUrl, apiKey || "", headers, r.model_id, r.name);
-          // Capability toggles are per-model now, so they participate in
-          // the cache key alongside the row identity.
-          const cacheKey = _validationCacheKey(signature, r.detail.multimodal, r.detail.thinking, tokensDefault);
-          const stamp = _validationStamp(cacheKey, apiKey || "");
+
+        // Phase 1: diff each model row against its saved configuration and
+        // queue only the probes whose corresponding item actually changed.
+        rows.forEach((r, index) => {
           const prev = prevMetaById.get(r.model_id);
-          if (runTests) {
-            const cached = _cacheGet(cacheKey);
-            if (cached !== null) {
-              r.detail.validated_key = stamp;
-              const built = _buildValidatedModel(r, cached, tokensDefault);
-              r.detail.multimodal_support = built.multimodal_support;
-              validatedModels.push(built);
-              continue;
-            }
-            if (prev && prev.validated_key === stamp) {
-              // Validated for exactly this config in an earlier validation --
-              // reuse the stored probe results, no network call.
-              r.detail.validated_key = stamp;
-              const built = _buildValidatedModel(r, _metaProbeResult(prev), tokensDefault);
-              r.detail.multimodal_support = built.multimodal_support;
-              validatedModels.push(built);
-              continue;
-            }
+          const prevThinkingOn = !!prev
+            && prev.thinking_config?.type !== "disabled"
+            && prev.thinking_config?.selectable !== false;
+          const samplingChanged = !prev
+            || prev.temperature !== r.detail.temperature
+            || prev.top_p !== r.detail.top_p
+            || prev.top_k !== r.detail.top_k
+            || (prev.max_tokens || 0) !== (tokensDefault || 0);
+          const contextNeedsProbe = !r.detail.context_window_manual && (
+            !prev || connectionChanged || !(Number(prev.context_window) > 0)
+          );
+          const prevLevels = Array.isArray(prev?.reasoning_levels) ? (prev?.reasoning_levels || []) : [];
+          const reasoningNeedsProbe = r.detail.thinking && (
+            !prev || connectionChanged || !prevThinkingOn
+            || prevLevels.length === 0
+            || (!!r.detail.level && !prevLevels.includes(r.detail.level))
+          );
+          const prevCapabilities = _selectedVerdicts(
+            prev ? { capabilities: prev.capabilities, multimodal_support: prev.multimodal_support } : undefined,
+            CAPABILITY_ORDER,
+          );
+          const probeCapabilities = runTests
+            ? selectedCapabilityNodes.filter((node) =>
+                connectionChanged || !prev
+                || (prevCapabilities[node] !== "supported" && prevCapabilities[node] !== "unsupported"))
+            : [];
+          const connectivityNeedsProbe = runTests && (
+            !prev || connectionChanged || samplingChanged
+          );
+          const plan: RowPlan = {
+            prev,
+            probeConnectivity: connectivityNeedsProbe,
+            probeContext: contextNeedsProbe,
+            probeCapabilities,
+            probeReasoning: reasoningNeedsProbe,
+          };
+          const requested = plan.probeConnectivity
+            || plan.probeContext
+            || plan.probeCapabilities.length > 0
+            || plan.probeReasoning;
+          if (!requested) {
+            outcomes.set(index, {
+              result: prev ? _metaProbeResult(prev) : { multimodal_support: "unknown" },
+              error: "",
+              plan,
+            });
+            return;
           }
           const requestId = `${r.model_id}#${++validationSeq}-${Date.now()}`;
           send({
@@ -1047,59 +1236,114 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
             base_url: baseUrl, model_id: r.model_id,
             ...(tokensDefault > 0 ? { max_tokens: tokensDefault } : {}),
             name: r.name,
-            // Save Only never probes multimodal; Save & Test does so only for
-            // rows whose per-model toggle is enabled.
-            multimodal: runTests && r.detail.multimodal,
-            probe_reasoning: r.detail.thinking,
-            save_only: !runTests,
+            multimodal: plan.probeCapabilities.includes("multimodal_input"),
+            capabilities: plan.probeCapabilities,
+            protocol: supportsProtocols ? effectiveProtocol : undefined,
+            probe_connectivity: plan.probeConnectivity,
+            probe_context_window: plan.probeContext,
+            probe_reasoning: plan.probeReasoning,
             headers: Object.keys(headers).length > 0 ? headers : undefined,
             // Sampling overrides ride along so the probe hits the relay
             // with the exact config the model will run with.
             temperature: r.detail.temperature, top_p: r.detail.top_p, top_k: r.detail.top_k,
             request_id: requestId,
           } as any);
-          pending.push({ row: r, cacheKey, prev, promise: waitForModelValidation(r.model_id, requestId) });
-        }
-        // Await every outstanding probe concurrently; results are re-sorted
-        // back into row order so provider.models keeps its UI order.
-        const outcomes = await Promise.all(
-          pending.map(async ({ row, cacheKey, prev, promise }) => {
+          pending.push({ index, row: r, plan, promise: waitForModelValidation(r.model_id, requestId) });
+        });
+
+        // Phase 2: await all changed probes concurrently, keyed by row index.
+        const settled = await Promise.all(
+          pending.map(async ({ index, row, plan, promise }) => {
             try {
-              const result = await promise;
-              return { row, cacheKey, prev, result, error: "" };
+              return { index, row, plan, result: await promise, error: "" };
             } catch (e: any) {
-              return { row, cacheKey, prev, result: null, error: `${row.model_id}: ${t("common.connectionFailed")}${e ? `: ${e}` : ""}` };
+              return {
+                index, row, plan, result: null,
+                error: `${row.model_id}: ${t("common.connectionFailed")}${e ? `: ${e}` : ""}`,
+              };
             }
           })
         );
-        for (const o of outcomes) {
-          const stamp = _validationStamp(o.cacheKey, apiKey || "");
-          if (o.result) {
+        for (const s of settled) {
+          outcomes.set(s.index, { result: s.result, error: s.error, plan: s.plan });
+        }
+
+        // Phase 3: overlay only probed fields on the stored payload, then
+        // write models in original row order. Each model keeps its own
+        // capability verdicts; the provider checklist is their supported union.
+        const rowResults: Array<{ row: typeof rows[number]; result: ProbeResult }> = [];
+        for (let index = 0; index < rows.length; index++) {
+          const r = rows[index];
+          const o = outcomes.get(index)!;
+          if (!o.result) {
+            r.detail.validated_key = "";
             if (runTests) {
-              _cachePut(o.cacheKey, o.result);
-              o.row.detail.validated_key = stamp;
-            } else {
-              // Save Only does not run the full probe, so it only keeps a
-              // validation stamp that was already earned for this exact config.
-              o.row.detail.validated_key = o.prev && o.prev.validated_key === stamp ? stamp : "";
+              failures.push(o.error);
+              continue;
             }
-            const result = runTests
-              ? o.result
-              : _mergeSaveOnlyResult(o.result, o.prev, !!o.prev && o.prev.validated_key === stamp);
-            const built = _buildValidatedModel(o.row, result, tokensDefault);
-            o.row.detail.multimodal_support = built.multimodal_support;
-            validatedModels.push(built);
-          } else if (runTests) {
-            o.row.detail.validated_key = "";
-            failures.push(o.error);
-          } else {
-            // Save Only must still persist even when the reasoning probe
-            // fails: fall back to the row's recorded probe payload.
-            const fallback = o.prev ? _metaProbeResult(o.prev) : { multimodal_support: "unknown" as const };
-            const built = _buildValidatedModel(o.row, fallback, tokensDefault);
-            o.row.detail.multimodal_support = built.multimodal_support;
-            validatedModels.push(built);
+            // Save Only still persists when its lightweight probe fails,
+            // falling back to the row's recorded payload.
+            const prevResult = o.plan.prev ? _metaProbeResult(o.plan.prev) : { multimodal_support: "unknown" as const };
+            rowResults.push({ row: r, result: prevResult });
+            continue;
           }
+          const prevResult = o.plan.prev ? _metaProbeResult(o.plan.prev) : undefined;
+          const probed = o.result;
+          const capabilitiesWereProbed = o.plan.probeCapabilities.length > 0 || o.plan.probeReasoning;
+          const merged: ProbeResult = {
+            multimodal_support: o.plan.probeCapabilities.includes("multimodal_input")
+              ? (probed.multimodal_support ?? "unknown")
+              : (prevResult?.multimodal_support ?? probed.multimodal_support ?? "unknown"),
+            reasoning_levels: o.plan.probeReasoning
+              ? (Array.isArray(probed.reasoning_levels) ? probed.reasoning_levels : [])
+              : (prevResult?.reasoning_levels ?? []),
+            capabilities: {
+              ...(prevResult?.capabilities || {}),
+              ...(capabilitiesWereProbed ? (probed.capabilities || {}) : {}),
+            },
+            context_window: o.plan.probeContext && Number(probed.context_window) > 0
+              ? Number(probed.context_window)
+              : (prevResult?.context_window || 0),
+          };
+          const mergedCapabilities = {
+            ...(prevResult?.capabilities || {}),
+            ...(capabilitiesWereProbed ? (probed.capabilities || {}) : {}),
+          };
+          const selectedVerdicts = _selectedVerdicts(
+            { capabilities: mergedCapabilities, multimodal_support: merged.multimodal_support },
+            selectedCapabilityNodes,
+          );
+          merged.capabilities = {
+            ...selectedVerdicts,
+            ...(mergedCapabilities.reasoning ? { reasoning: String(mergedCapabilities.reasoning) } : {}),
+          };
+          const signature = _validationSignature(
+            backend, baseUrl, headers, effectiveProtocol, selectedCapabilityNodes,
+            tokensDefault, r.detail, r.model_id, r.name,
+          );
+          const stamp = _validationStamp(signature, apiKey || "");
+          r.detail.validated_key = runTests || o.plan.prev?.validated_key === stamp ? stamp : "";
+          rowResults.push({ row: r, result: merged });
+        }
+
+        if (runTests) {
+          // Provider summary: a capability is valid when at least one model
+          // declares it supported. Per-model verdicts were merged above, so
+          // unchanged rows still contribute their stored support.
+          const finalCaps: Record<string, string> = {};
+          for (const { result } of rowResults) {
+            const verdicts = _selectedVerdicts(result, selectedCapabilityNodes);
+            for (const node of selectedCapabilityNodes) {
+              if (verdicts[node] === "supported") finalCaps[node] = "supported";
+            }
+          }
+          providerCapabilities = finalCaps;
+        }
+        // Save Only skips capability probing and persists the checked provider
+        // checklist as user-declared; each model keeps its own stored verdicts
+        // only, without inheriting the provider aggregate.
+        for (const { row, result } of rowResults) {
+          validatedModels.push(_buildValidatedModel(row, result, tokensDefault));
         }
       });
       if (failures.length > 0) {
@@ -1107,12 +1351,14 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
         return;
       }
 
-      // Sampling overrides live on each model now (sub-page); the provider
-      // keeps only credentials + headers.
+      // Protocol and capabilities are provider-owned (one setting per
+      // provider); sampling overrides live per model.
       const newProvider: import("../core/types.js").ProviderConfigMeta = {
         backend_type: backend,
         ...(providerName ? { name: providerName } : {}),
         api_key: apiKey || "", base_url: baseUrl || "",
+        protocol: effectiveProtocol,
+        capabilities: providerCapabilities,
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
         // Preserve the provider's master switch across an edit: saving the
         // provider must never silently switch a disabled provider back on.
@@ -1146,8 +1392,8 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
       // A throw anywhere above (unexpected saved metadata, DOM drift, a
       // backend reply that never arrived) would otherwise reject the click
       // handler silently: the dialog would just sit there and nothing would
-      // be saved.  Surface it so the save-only action can never fail without
-      // telling the user why.
+      // be saved.  Surface it so saving can never fail without telling the
+      // user why.
       console.error("[saveProvider]", err);
       showToast(t("settings.error"), String((err as Error)?.message || err || ""), "error", "Settings");
     }

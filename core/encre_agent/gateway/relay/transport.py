@@ -23,11 +23,11 @@
 
 from __future__ import annotations
 
-"""Relay transport interface.
+__doc__ = """Relay transport interface.
 
 A :class:`RelayTransport` Protocol describing the contract between
-:class:`encre.gateway.relay.adapter.RelayAdapter` and a concrete transport (the
-production :class:`encre.gateway.relay.ws_transport.WebSocketRelayTransport`, or
+:class:`encre_agent.gateway.relay.adapter.RelayAdapter` and a concrete transport (the
+production :class:`encre_agent.gateway.relay.ws_transport.WebSocketRelayTransport`, or
 a test double).
 
 The Protocol carries **normalized event and action dicts**, never raw bytes.
@@ -38,12 +38,12 @@ of this interface is what lets the gateway remain vendor-agnostic: no adapter
 method here needs to know which platform is being fronted.
 
 The Protocol is intentionally transport-agnostic.  A
-:class:`encre.gateway.relay.ws_transport.WebSocketRelayTransport` implements it
+:class:`encre_agent.gateway.relay.ws_transport.WebSocketRelayTransport` implements it
 over an outbound WebSocket, but an implementation could just as well sit on a
 message queue or a test harness.  The adapter is written against this Protocol
 only, so it never imports the WebSocket implementation -- and indeed the only
 implementation coupling that exists is the import in
-:mod:`encre.gateway.relay.__init__`, which does the wiring.
+:mod:`encre_agent.gateway.relay.__init__`, which does the wiring.
 
 Public API:
 
@@ -57,10 +57,10 @@ from encre_agent.gateway.relay.descriptor import CapabilityDescriptor
 
 @runtime_checkable
 class RelayTransport(Protocol):
-    """The transport surface a :class:`encre.gateway.relay.adapter.RelayAdapter` depends on.
+    """The transport surface a :class:`encre_agent.gateway.relay.adapter.RelayAdapter` depends on.
 
     The gateway dials **out** to the connector's ``/relay`` endpoint, receives a
-    :class:`encre.gateway.relay.descriptor.CapabilityDescriptor` at handshake,
+    :class:`encre_agent.gateway.relay.descriptor.CapabilityDescriptor` at handshake,
     then exchanges normalized ``MessageEvent`` envelopes (inbound) and action
     dicts (outbound) over a per-turn bidirectional connection.
 

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Network seam: the only way the agent reaches the network.
+from __future__ import annotations
+
+__doc__ = """Network seam: the only way the agent reaches the network.
 
 Docker's default bridge gives a container no route unless one is attached
 and, when attached, a firewall decides what may leave.  This module is the
@@ -48,7 +50,6 @@ Nothing in this module retries, retries with different hosts, or reads
 proxy settings itself; those policies stay in the caller.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -191,7 +192,7 @@ def set_egress_policy(patterns: Mapping[str, str] | None = None, default: str = 
     # The proxy handles subprocess / shell egress; keep both sides identical
     # so a command cannot reach a host the in-process client would deny.
     get_policy_proxy().set_policy(_PATTERNS, _DEFAULT)
-    logger.debug("[capabilities.net] egress policy: default={} patterns={}", _DEFAULT, len(_PATTERNS))
+    logger.debug("egress policy: default={} patterns={}", _DEFAULT, len(_PATTERNS))
 
 
 def _build_scope(

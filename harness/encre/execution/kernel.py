@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""One durable ownership kernel for every Encre execution.
+__doc__ = """One durable ownership kernel for every Encre execution.
 
 The kernel stores a small execution record through :class:`StorePort` and
 mutates it only with atomic compare-and-swap. A claim carries an owner id,
@@ -234,9 +234,9 @@ class ExecutionKernel:
         max_attempts: int = 20,
     ) -> None:
         if root is None:
-            from encre.paths import get_data_dir
+            from encre.storage.keys import storage_key
 
-            root = get_data_dir("execution")
+            root = storage_key("execution")
         self.store = store or get_store()
         self.root = str(root)
         self.owner_id = owner_id or make_owner_id()
@@ -249,8 +249,10 @@ class ExecutionKernel:
     # ------------------------------------------------------------------
 
     def _key(self, execution_id: str) -> str:
+        from encre.storage.keys import join_storage_path
+
         digest = hashlib.sha256(execution_id.encode("utf-8")).hexdigest()
-        return str(Path(self.root) / f"{digest}.json")
+        return join_storage_path(self.root, f"{digest}.json")
 
     def _read_raw(self, execution_id: str) -> bytes | None:
         return self.store.read(self._key(execution_id))
@@ -353,13 +355,16 @@ class ExecutionKernel:
                         f"execution {execution_id!r} is owned by {record.owner_id!r}"
                     )
             if record.attempt >= self.max_attempts:
+                # Return the quarantined record so compare-and-swap commits the
+                # terminal state; the outer call raises after the durable write.
                 record.status = ExecutionStatus.QUARANTINED
                 record.owner_id = ""
+                record.run_id = ""
                 record.claim_token = ""
                 record.lease_until = 0.0
                 record.updated_at = now
                 record.error = "execution attempt budget exhausted"
-                raise ExecutionConflict(record.error)
+                return record
             token = uuid.uuid4().hex
             record.kind = kind
             if payload:
@@ -376,7 +381,10 @@ class ExecutionKernel:
             record.result = {}
             return record
 
-        return self._mutate(execution_id, mutate).claim()
+        updated = self._mutate(execution_id, mutate)
+        if updated.status is ExecutionStatus.QUARANTINED:
+            raise ExecutionConflict(updated.error or "execution attempt budget exhausted")
+        return updated.claim()
 
     def heartbeat(self, claim: ExecutionClaim) -> ExecutionClaim:
         """Renew a live lease; stale or superseded claims are rejected."""
@@ -535,6 +543,17 @@ class ExecutionKernel:
         for visible in self.list_records():
             if not visible.status.active:
                 continue
+            # An unclaimed QUEUED record is waiting for a future owner, not
+            # orphaned. Treating it as dead on every recovery sweep bumped its
+            # recovery_count (eventually quarantining it) and rewrote the
+            # record on every call. Only records that actually held (or tried
+            # to hold) ownership can become orphaned.
+            owns_claim = bool(
+                visible.owner_id or visible.claim_token or visible.run_id
+                or visible.lease_until > 0
+            )
+            if not owns_claim:
+                continue
             lease_dead = visible.lease_until <= now
             owner_dead = bool(visible.owner_id) and not self._owner_is_alive(visible.owner_id)
             if not lease_dead and not owner_dead:
@@ -543,6 +562,15 @@ class ExecutionKernel:
             def mutate(current: ExecutionRecord | None) -> ExecutionRecord:
                 if current is None:
                     raise ExecutionConflict("execution disappeared during recovery")
+                # The snapshot was taken before this CAS loop.  If any field
+                # changed meanwhile (a fresh claim, heartbeat, or another
+                # recovery), never overwrite newer ownership from stale state.
+                if current.to_bytes() != visible.to_bytes():
+                    raise ExecutionConflict(
+                        "execution changed during recovery"
+                    )
+                if not current.status.active:
+                    raise ExecutionConflict("execution is no longer active")
                 current.recovery_count += 1
                 current.owner_id = ""
                 current.run_id = ""
@@ -594,29 +622,56 @@ class ExecutionKernel:
 
 _KERNEL: ExecutionKernel | None = None
 _KERNEL_STORE: Any = None
-_KERNEL_ROOT: str = ""
 _KERNEL_LOCK = threading.Lock()
 
 
 def get_execution_kernel() -> ExecutionKernel:
     """Return the process-wide kernel bound to the active store."""
-    global _KERNEL, _KERNEL_STORE, _KERNEL_ROOT
+    global _KERNEL, _KERNEL_STORE
     store = get_store()
-    from encre.paths import data_root
-
-    root = str(data_root())
     with _KERNEL_LOCK:
-        if _KERNEL is None or _KERNEL_STORE is not store or _KERNEL_ROOT != root:
+        if _KERNEL is None or _KERNEL_STORE is not store:
             _KERNEL = ExecutionKernel(store=store)
             _KERNEL_STORE = store
-            _KERNEL_ROOT = root
         return _KERNEL
 
 
 def reset_execution_kernel() -> None:
     """Drop the cached kernel after a host changes its StorePort."""
-    global _KERNEL, _KERNEL_STORE, _KERNEL_ROOT
+    global _KERNEL, _KERNEL_STORE
     with _KERNEL_LOCK:
         _KERNEL = None
         _KERNEL_STORE = None
-        _KERNEL_ROOT = ""
+
+
+class InjectedFault(RuntimeError):
+    """Raised at a configured kill point to simulate process termination."""
+
+    def __init__(self, point: str, capability: str = "") -> None:
+        self.point = point
+        self.capability = capability
+        detail = f"{point}:{capability}" if capability else point
+        super().__init__(f"injected fault at kill point {detail}")
+
+
+def fault_injection_active() -> bool:
+    """Return True when any kill point is configured."""
+    return bool(os.environ.get("ENCRE_FAULT_INJECT", "").strip())
+
+
+def _selected(points: set[str], point: str, capability: str) -> bool:
+    if point in points or "*" in points:
+        return True
+    if capability and f"{point}:{capability}" in points:
+        return True
+    return False
+
+
+def fault_point(point: str, capability: str = "") -> None:
+    """Raise :class:`InjectedFault` when ``point`` is selected for the call."""
+    raw = os.environ.get("ENCRE_FAULT_INJECT", "")
+    if not raw.strip():
+        return
+    points = {item.strip() for item in raw.split(",") if item.strip()}
+    if _selected(points, point, capability):
+        raise InjectedFault(point, capability)

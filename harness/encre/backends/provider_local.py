@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Local backend -- Hugging Face Transformers (CPU/GPU inference).
+__doc__ = """Local backend -- Hugging Face Transformers (CPU/GPU inference).
 
 This backend runs models locally using the Hugging Face ``transformers``
 library. It supports any causal language model available on the Hugging
@@ -107,27 +107,20 @@ class LocalBackend(BaseBackend):
         Builds a ``text-generation`` pipeline with the configured model and
         device, then caches the model, tokenizer, and tool-support detection
         result. No-op when the pipeline is already loaded.
-
-        Raises:
-            ImportError: If ``transformers``/``torch`` is not installed.
         """
         if self._pipe is not None:
             return
-        try:
-            from transformers import pipeline
-            self._pipe = pipeline(
-                "text-generation",
-                model=self.model_name,
-                device=self.device,
-                **self._pipeline_kwargs,
-            )
-            self._model = self._pipe.model
-            self._tokenizer = self._pipe.tokenizer
-            self._detect_tool_support()
-        except ImportError as e:
-            raise ImportError(
-                "transformers/torch not installed. Install with: pip install encre[local]"
-            ) from e
+        from transformers import pipeline
+
+        self._pipe = pipeline(
+            "text-generation",
+            model=self.model_name,
+            device=self.device,
+            **self._pipeline_kwargs,
+        )
+        self._model = self._pipe.model
+        self._tokenizer = self._pipe.tokenizer
+        self._detect_tool_support()
 
     def _detect_tool_support(self) -> None:
         """Detect whether the loaded model supports tool calling.
@@ -233,11 +226,7 @@ class LocalBackend(BaseBackend):
             :class:`BackendToolCall`, :class:`BackendFinish`, or
             :class:`BackendError`.
         """
-        try:
-            await self._ensure_model()
-        except ImportError as e:
-            yield create_backend_error(str(e))
-            return
+        await self._ensure_model()
 
         import asyncio
 

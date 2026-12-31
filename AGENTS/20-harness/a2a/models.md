@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.a2a` |
-| Size | 469 lines |
+| Size | 470 lines |
 | Tag | — |
 | `__all__` | A2A_PROTOCOL_VERSION, TERMINAL_STATES, NON_TERMINAL_STATES, TextPart, Message, TaskStatus, A2AArtifact, Task, AgentSkill, AgentCapabilities, extract_text, new_id, part_from_dict, part_to_dict, utc_now_iso |
 | Source | [models.py](../../../harness/encre/a2a/models.py) |

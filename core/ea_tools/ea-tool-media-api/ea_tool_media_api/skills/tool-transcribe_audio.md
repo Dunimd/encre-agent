@@ -28,8 +28,12 @@ context: inline
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `file` | string | yes | Local audio file path **or** base64-encoded audio data. |
+| `file` | string | yes | Local audio path, URL, data URI, or base64-encoded audio data. |
 | `language` | string | no | ISO language code (`en`, `zh`, `fr`, ...) to guide transcription; omit for auto-detection. |
+| `model` | string | no | Transcription model id (e.g. `whisper-1` or `gpt-4o-transcribe`). |
+| `response_format` | string | no | `json` (default), `text`, `srt`, or `vtt`. |
+| `temperature` | number | no | Sampling temperature, default `0.0`. |
+| `prompt` | string | no | Optional context prompt. |
 
 ### Parameter Notes
 

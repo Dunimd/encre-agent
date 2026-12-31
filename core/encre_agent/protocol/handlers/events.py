@@ -23,13 +23,13 @@
 
 from __future__ import annotations
 
-"""Agent-event to WebSocket-frame bridge.
+__doc__ = """Agent-event to WebSocket-frame bridge.
 
 This is the producer half of the protocol: where the other modules in this
 package all consume client frames, :class:`EventDispatchMixin` consumes agent
 events produced by the Encre Agent Core loop and turns each one into a server
 frame.  It is composed last into
-:class:`encre.transport.ws.EncreWSHandler` because it is not a client-message
+:class:`encre_agent.transport.ws.EncreWSHandler` because it is not a client-message
 domain and therefore has no entry in ``_DISPATCH`` -- it is invoked from the
 per-connection event path that the session router drives.
 
@@ -55,28 +55,28 @@ Public API:
 """
 
 import contextlib
-import logging
 import time
 from typing import Any
 
 from encre import SessionSnapshot, project_event, session_snapshot_need
 from encre_agent.protocol.render import renderer_session_messages
 from encre_agent.server.session_manager import SessionState
-from encre import count_message_tokens
+from encre import count_conversation_tokens
 from encre import PermissionRequest, TextDelta, ThinkingDelta, ToolCallStart, ToolResult
 from encre import AssistantBoundary, CompactFailed, CompactNotification, CompactStarting, Finish, ModelSwitch, PlanUpdate, SystemMessage
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 
 class EventDispatchMixin:
     """Turns typed agent events into server frames plus their server side effects.
 
-    Mixed into :class:`encre.transport.ws.EncreWSHandler`.  The class holds no
+    Mixed into :class:`encre_agent.transport.ws.EncreWSHandler`.  The class holds no
     state; every method works from ``_info`` (the
-    :class:`~encre.server.session_manager.SessionInfo` attached to the event)
+    :class:`~encre_agent.server.session_manager.SessionInfo` attached to the event)
     and the collaborators installed by
-    :class:`~encre.protocol.handlers.base.HandlerBase` (``_manager``,
+    :class:`~encre_agent.protocol.handlers.base.HandlerBase` (``_manager``,
     ``_session_snapshot``, ``_send``, ``_renderer_session_messages``).
 
     Lifecycle: stateless, constructed once per server with the composed handler.
@@ -93,7 +93,7 @@ class EventDispatchMixin:
 
     Args:
         None.  Inherits ``__init__`` from
-        :class:`~encre.protocol.handlers.base.HandlerBase` through the composed
+        :class:`~encre_agent.protocol.handlers.base.HandlerBase` through the composed
         handler.
     """
 
@@ -126,7 +126,9 @@ class EventDispatchMixin:
         if session is None:
             return None
         ctx_msgs = session.get_context_messages()
-        ctx_tokens = count_message_tokens(ctx_msgs)
+        # System prompt is its own breakdown segment: count non-system messages
+        # here so the frozen system message is never added a second time.
+        ctx_tokens = count_conversation_tokens(ctx_msgs)
         loop = getattr(info.agent, "loop", None)
         backend = getattr(loop, "backend", None)
         window = 0
@@ -146,7 +148,6 @@ class EventDispatchMixin:
                 breakdown = adjust_context_usage_for_messages(
                     cached,
                     ctx_msgs,
-                    message_tokens=ctx_tokens,
                 )
             elif loop is not None:
                 recompute = getattr(loop, "current_context_usage", None)
@@ -177,7 +178,7 @@ class EventDispatchMixin:
             # assistant message was persisted; reconcile it with the live
             # context so the post-turn gauge is exact.
             reconciled = adjust_context_usage_for_messages(
-                breakdown, ctx_msgs, message_tokens=ctx_tokens,
+                breakdown, ctx_msgs,
             )
             if reconciled:
                 breakdown = reconciled
@@ -349,17 +350,15 @@ class EventDispatchMixin:
             # A compaction or a model switch both change what the canvas gauge
             # must show: the compaction rewrote the context, and a switch
             # (manual or pool cycling) may have changed the context WINDOW
-            # itself.  Refresh the mirror and the gauge together.
+            # itself.  Refresh the mirror and the gauge together; a switch
+            # also refreshes the model list so the toolbar selector follows it.
             await _send_agent_state()
             await _send_context_usage()
             if isinstance(event, ModelSwitch) and _info is not None:
-                # The loop rotated to another pool model: re-announce the model
-                # list so the input-toolbar selector follows the switch instead
-                # of showing the model that just failed.
                 try:
                     await self._send_models_updated(ws, _info)
                 except Exception:
-                    logger.debug("[dispatch] models_updated push failed", exc_info=True)
+                    logger.debug("models_updated push failed", exc_info=True)
         elif isinstance(event, SystemMessage):
             await _send_context_usage()
         elif isinstance(event, (TextDelta, ThinkingDelta)):

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 171 lines |
+| Size | 197 lines |
 | Tag | FROZEN PLUGIN API |
 | `__all__` | 161 names (dynamic: `sorted(_EXPORTS)`) |
 | Source | [system.py](../../../harness/encre/pluginapi/system.py) |
@@ -14,8 +14,10 @@
 
 `install_facade(globals(), _EXPORTS, __all__)` registers lazy resolvers for every name in
 `_EXPORTS`; `encre.pluginapi.<name>` is the only surface plugins may import. Each entry maps
-a public name to the module that actually defines it (harness module `encre.*` or product
-module `encre_agent.*`).
+a public name either directly to a harness module `encre.*` or to the `@registered` `system`
+source group. The product layer adapts through the base contract by calling
+`register_host_sources("system", (...))` in `core/encre_agent/gateway/__init__.py`; the harness
+facade contains no product module paths.
 
 ## Exports
 
@@ -39,7 +41,7 @@ module `encre_agent.*`).
 | `CronSchedule` | `encre.scheduler` |
 | `DATE_FORMATS` | `encre.time_format` |
 | `DangerLevel` | `encre.safety` |
-| `DecryptionError` | `encre_agent.crypto` |
+| `DecryptionError` | `@registered` group `system` |
 | `DelegationHandle` | `encre.contracts.delegation` |
 | `DelegationKind` | `encre.contracts.delegation` |
 | `DelegationRequest` | `encre.contracts.delegation` |
@@ -51,7 +53,7 @@ module `encre_agent.*`).
 | `EXTENSION_MAP` | `encre.capabilities.search.lsp.manager` |
 | `EncreAutoSafetyClassifier` | `encre.safety` |
 | `EncreBrowserSession` | `encre.computer.browser` |
-| `EncreCommandRegistry` | `encre_agent.commands` |
+| `EncreCommandRegistry` | `@registered` group `system` |
 | `EncreConfig` | `encre.config` |
 | `EncreLSPClient` | `encre.capabilities.search.lsp.manager` |
 | `EncreLSPManager` | `encre.capabilities.search.lsp.manager` |
@@ -76,8 +78,8 @@ module `encre_agent.*`).
 | `Location` | `encre.capabilities.search.lsp.manager` |
 | `LostExecutionOwnership` | `encre.scheduler` |
 | `ModelConfig` | `encre.config` |
-| `PROFILES` | `encre_agent.provider_catalog` |
-| `PROVIDERS` | `encre_agent.provider_catalog` |
+| `PROFILES` | `@registered` group `system` |
+| `PROVIDERS` | `@registered` group `system` |
 | `PolicyEntry` | `encre.safety` |
 | `Position` | `encre.capabilities.search.lsp.manager` |
 | `ProviderConfig` | `encre.config` |
@@ -87,7 +89,7 @@ module `encre_agent.*`).
 | `SessionCheckpoint` | `encre.session` |
 | `SkillContext` | `encre.skills.types` |
 | `SkillSource` | `encre.skills.types` |
-| `SlashCommandDef` | `encre_agent.commands` |
+| `SlashCommandDef` | `@registered` group `system` |
 | `StaleFenceError` | `encre.execution` |
 | `SubAgentConfig` | `encre.config` |
 | `TIME_FORMATS` | `encre.time_format` |
@@ -95,12 +97,12 @@ module `encre_agent.*`).
 | `TurnExit` | `encre.loop` |
 | `UserDecisionRecord` | `encre.safety` |
 | `WakeIntent` | `encre.scheduler` |
-| `all_commands` | `encre_agent.commands` |
+| `all_commands` | `@registered` group `system` |
 | `analyze_bash_command` | `encre.safety` |
-| `append_jsonl` | `encre_agent.secure_io` |
+| `append_jsonl` | `@registered` group `system` |
 | `assert_side_effect_fence` | `encre.execution` |
-| `build_slack_manifest` | `encre_agent.slack_cli` |
-| `catalog_payload` | `encre_agent.provider_catalog` |
+| `build_slack_manifest` | `@registered` group `system` |
+| `catalog_payload` | `@registered` group `system` |
 | `cfg_get` | `encre.config` |
 | `compact_notice_anchor` | `encre.session` |
 | `configured_date_format` | `encre.time_format` |
@@ -109,35 +111,35 @@ module `encre_agent.*`).
 | `create_backend` | `encre.loop` |
 | `create_subprocess_run` | `encre.device.context.providers.display` |
 | `current_fence_context` | `encre.execution` |
-| `decrypt` | `encre_agent.crypto` |
-| `decrypt_bytes` | `encre_agent.crypto` |
-| `encrypt` | `encre_agent.crypto` |
-| `encrypt_bytes` | `encre_agent.crypto` |
-| `ensure_keyfile` | `encre_agent.crypto` |
+| `decrypt` | `@registered` group `system` |
+| `decrypt_bytes` | `@registered` group `system` |
+| `encrypt` | `@registered` group `system` |
+| `encrypt_bytes` | `@registered` group `system` |
+| `ensure_keyfile` | `@registered` group `system` |
 | `execution_fence_scope` | `encre.execution` |
 | `extract_file_paths_from_messages` | `encre.session` |
 | `format_date` | `encre.time_format` |
 | `format_datetime` | `encre.time_format` |
 | `format_prompt_date` | `encre.time_format` |
 | `format_time` | `encre.time_format` |
-| `get_command` | `encre_agent.commands` |
-| `get_data_dir` | `encre.config` |
+| `get_command` | `@registered` group `system` |
+| `get_data_dir` | `@registered` group `system` |
 | `get_env_value` | `encre.config` |
 | `get_execution_kernel` | `encre.scheduler` |
-| `get_label` | `encre_agent.provider_catalog` |
-| `get_log_dir` | `encre.logging_config` |
-| `get_log_file` | `encre.logging_config` |
-| `get_logger` | `encre.scheduler` |
-| `get_recent_logs` | `encre.logging_config` |
-| `install_providers` | `encre_agent.provider_catalog` |
+| `get_label` | `@registered` group `system` |
+| `get_log_dir` | `@registered` group `system` |
+| `get_log_file` | `@registered` group `system` |
+| `get_logger` | `encre.logging_config` |
+| `get_recent_logs` | `@registered` group `system` |
+| `install_providers` | `@registered` group `system` |
 | `is_contract_role` | `encre.modes.architecture_contract` |
-| `is_encrypted` | `encre_agent.secure_io` |
-| `is_gateway_known_command` | `encre_agent.commands` |
+| `is_encrypted` | `@registered` group `system` |
+| `is_gateway_known_command` | `@registered` group `system` |
 | `imap_fetch_messages` | `encre.capabilities.mail` |
 | `imap_list_folders` | `encre.capabilities.mail` |
 | `is_synthetic_user_message` | `encre.session` |
-| `keyfile_path` | `encre_agent.crypto` |
-| `known_provider_labels` | `encre_agent.provider_catalog` |
+| `keyfile_path` | `@registered` group `system` |
+| `known_provider_labels` | `@registered` group `system` |
 | `latest_contract_mtime` | `encre.modes.architecture_contract` |
 | `load_architecture_contract` | `encre.modes.architecture_contract` |
 | `load_env_store` | `encre.config` |
@@ -146,24 +148,24 @@ module `encre_agent.*`).
 | `local_month_key` | `encre.time_format` |
 | `locale_time_defaults` | `encre.time_format` |
 | `make_owner_id` | `encre.execution` |
-| `masked_secret_prompt` | `encre_agent.secret_prompt` |
-| `migrate_keyfile` | `encre_agent.crypto` |
+| `masked_secret_prompt` | `@registered` group `system` |
+| `migrate_keyfile` | `@registered` group `system` |
 | `model_pool_key` | `encre.config` |
 | `ocr_image` | `encre.computer.ocr` |
-| `print_header` | `encre_agent.setup` |
-| `print_info` | `encre_agent.setup` |
-| `print_success` | `encre_agent.setup` |
-| `print_warning` | `encre_agent.setup` |
-| `prompt` | `encre_agent.setup` |
-| `prompt_yes_no` | `encre_agent.setup` |
-| `provider_label` | `encre_agent.provider_catalog` |
+| `print_header` | `@registered` group `system` |
+| `print_info` | `@registered` group `system` |
+| `print_success` | `@registered` group `system` |
+| `print_warning` | `@registered` group `system` |
+| `prompt` | `@registered` group `system` |
+| `prompt_yes_no` | `@registered` group `system` |
+| `provider_label` | `@registered` group `system` |
 | `provider_pool_key` | `encre.config` |
-| `read_bytes` | `encre_agent.secure_io` |
-| `read_json` | `encre_agent.secure_io` |
-| `read_jsonl` | `encre_agent.secure_io` |
+| `read_bytes` | `@registered` group `system` |
+| `read_json` | `@registered` group `system` |
+| `read_jsonl` | `@registered` group `system` |
 | `read_stored_text` | `encre.scheduler` |
-| `read_text` | `encre_agent.secure_io` |
-| `register_command` | `encre_agent.commands` |
+| `read_text` | `@registered` group `system` |
+| `register_command` | `@registered` group `system` |
 | `replace` | `encre.scheduler` |
 | `reset_execution_kernel` | `encre.execution` |
 | `resolve_timezone` | `encre.time_format` |
@@ -172,16 +174,16 @@ module `encre_agent.*`).
 | `scrub_contract_mentions` | `encre.modes.architecture_contract` |
 | `session_execution_id` | `encre.execution` |
 | `setup_logging` | `encre.logging_config` |
-| `slack_native_slashes` | `encre_agent.commands` |
-| `slack_subcommand_map` | `encre_agent.commands` |
+| `slack_native_slashes` | `@registered` group `system` |
+| `slack_subcommand_map` | `@registered` group `system` |
 | `smtp_send_message` | `encre.capabilities.mail` |
 | `to_configured_datetime` | `encre.time_format` |
 | `windows_hide_flags` | `encre.capabilities.process` |
-| `write_bytes` | `encre_agent.secure_io` |
-| `write_json` | `encre_agent.secure_io` |
+| `write_bytes` | `@registered` group `system` |
+| `write_json` | `@registered` group `system` |
 | `write_stored_text` | `encre.scheduler` |
-| `write_text` | `encre_agent.secure_io` |
-| `build_full_manifest` | `encre.pluginapi.system (defined here)` |
+| `write_text` | `@registered` group `system` |
+| `build_full_manifest` | `@registered` group `system` (`build_slack_manifest` alias) |
 
 ## Notes
 

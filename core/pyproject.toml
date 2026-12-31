@@ -25,7 +25,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "encre-agent"
 version = "0.5.1"
-description = "Encre Agent — flagship product layer built on the encre-harness base (wire protocol, transports, gateway platform adapters)"
+description = "Encre Agent — core product layer built on the encre-harness base (wire protocol, transports, gateway platform adapters)"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 readme = "README.md"

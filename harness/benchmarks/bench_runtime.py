@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Runtime performance benchmarks for the agent harness.
+from __future__ import annotations
+
+__doc__ = """Runtime performance benchmarks for the agent harness.
 
 These are the *control group* for every optimisation batch: run them before
 and after a change, compare, and only claim a win when the numbers move.
@@ -43,7 +45,6 @@ Usage::
 Exit code is always 0 (this is a measurement tool, not a gate).
 """
 
-from __future__ import annotations
 
 import argparse
 import json

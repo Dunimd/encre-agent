@@ -10,3 +10,5 @@
 | Symbol | Kind | Declaration | Visibility |
 |---|---|---|---|
 | `TransitionHelper` | class | `export class TransitionHelper {` | PUBLIC |
+
+Motion stays stylesheet-driven; width-folding panels sample their live rendered width per frame through `animateWidthPanelState` in `ui/animate.ts` (documented in `animate.md`).

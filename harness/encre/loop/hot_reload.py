@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Configuration hot reload for an already-built agent loop.
+__doc__ = """Configuration hot reload for an already-built agent loop.
 
 :func:`apply_config_reload` re-applies a new
 :class:`~encre.config.EncreConfig` to a live
@@ -149,7 +149,7 @@ def config_fingerprint(config: Any) -> str:
             # A config-like object whose ``to_dict`` takes no arguments.
             payload = to_dict()
     except Exception:
-        logger.warning("[reload] config is not serialisable", exc_info=True)
+        logger.warning("config is not serialisable", exc_info=True)
         return ""
     try:
         canonical = json.dumps(
@@ -159,7 +159,7 @@ def config_fingerprint(config: Any) -> str:
             ensure_ascii=False,
         )
     except Exception:
-        logger.warning("[reload] config fingerprint failed", exc_info=True)
+        logger.warning("config fingerprint failed", exc_info=True)
         return ""
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -241,7 +241,7 @@ def apply_config_reload(loop: Any, new_config: Any) -> ReloadReport:
         warnings=tuple(failures),
     )
     logger.info(
-        "[reload] config_changed=%s skills=%d warnings=%d",
+        "config_changed=%s skills=%d warnings=%d",
         report.config_changed,
         report.skills_reloaded,
         len(report.warnings),
@@ -267,7 +267,7 @@ def _step(
     try:
         return action()
     except Exception as exc:
-        logger.warning("[reload] %s refresh failed", name, exc_info=True)
+        logger.warning("%s refresh failed", name, exc_info=True)
         failures.append(f"{name}: {type(exc).__name__}: {exc}")
         return None
 
@@ -327,42 +327,20 @@ def _clear_rule_cache(loop: Any) -> None:
 
 
 def _refresh_project_skills(loop: Any) -> int:
-    """Re-read project ``.encre/skills`` definitions into the loop's skill registry.
+    """Re-read repository skills (``.encre/skills`` + ``.agents/skills``).
 
-    Plugin-owned (``MANAGED``) and user skills keep their priority; previously
-    registered ``PROJECT`` entries from the scanned tree are replaced rather
-    than skipped by the registry's first-wins tie rule.
+    Delegates to :func:`encre.skills.registry.sync_workspace_skills` so initial load,
+    workspace switching and hot reload share one discovery path.  Plugin,
+    user and bundled skills keep their priority; project entries are refreshed
+    in place.
     """
-    import os
-
-    from encre.skills.registry import EncreSkillRegistry
-    from encre.skills.types import SkillSource
+    from encre.skills.registry import sync_workspace_skills
 
     registry = getattr(loop, "skill_registry", None)
     if registry is None:
         return 0
     workspace = str(getattr(getattr(loop, "config", None), "workspace", "") or "")
-    if not workspace:
-        return 0
-    skills_dir = os.path.join(workspace, ".encre", "skills")
-    if not os.path.isdir(skills_dir):
-        return 0
-
-    fresh = EncreSkillRegistry()
-    fresh.load_from_dir(skills_dir, source=SkillSource.PROJECT)
-    reloaded = 0
-    for skill in fresh.list_all():
-        existing = next(
-            (item for item in registry.list_all() if item.name == skill.name),
-            None,
-        )
-        if existing is not None and existing.source == SkillSource.PROJECT:
-            registry.unregister(skill.name)
-        registry.register(skill)
-        if registry.lookup(skill.name) is skill:
-            reloaded += 1
-    return reloaded
-
+    return sync_workspace_skills(registry, workspace, force=True)
 
 def _refresh_learned_policies(loop: Any) -> None:
     """Re-push persisted learned permission policies into the Rust engine."""

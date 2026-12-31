@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Encre hook system: runtime registry & emit API.
+from __future__ import annotations
+
+__doc__ = """Encre hook system: runtime registry & emit API.
 
 Implements :class:`EncreHookSystem`, which holds the registered
 :data:`~encre.hooks.types.HookHandler` callables (keyed by
@@ -33,14 +35,15 @@ order.  File-backed hooks are loaded into it via
 """
 
 import asyncio
-import logging
 import uuid
 from collections.abc import Callable
 from typing import Any
 
 from encre.events.ledger import HandlerCircuitBreaker
 from encre.events.stream import EventStream
+from encre.logging_config import get_logger
 from encre.hooks.types import (
+    ALL_HOOK_EVENTS,
     HookEventType,
     HookHandler,
     HookResponseEvent,
@@ -48,7 +51,7 @@ from encre.hooks.types import (
     HookStartedEvent,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 #: Default per-handler wall-clock budget in seconds.  A handler exceeding it
 #: is treated as failed (and fails closed on veto-capable events) but can
@@ -94,32 +97,7 @@ class EncreHookSystem:
       - extra_context: str -- inject into output
     """
 
-    _ALL_EVENTS: tuple[HookEventType, ...] = (
-        "pre_tool_exec",
-        "post_tool_exec",
-        "on_tool_progress",
-        "pre_bash",
-        "on_session_start",
-        "on_session_end",
-        "on_checkpoint",
-        "on_turn_start",
-        "on_turn_end",
-        "pre_model_request",
-        "post_model_response",
-        "on_permission_request",
-        "on_permission_response",
-        "on_error",
-        "on_backend_error",
-        "on_rate_limit",
-        "pre_compact",
-        "post_compact",
-        "pre_sub_agent",
-        "post_sub_agent",
-        "on_goal_progress",
-        "on_file_change",
-        "on_user_message_persisted",
-        "on_telemetry",
-    )
+    _ALL_EVENTS: tuple[HookEventType, ...] = ALL_HOOK_EVENTS
 
     def __init__(self) -> None:
         self._handlers: dict[HookEventType, list[tuple[str, HookHandler]]] = {e: [] for e in self._ALL_EVENTS}
@@ -141,6 +119,33 @@ class EncreHookSystem:
         # doubles on every re-open; successes reset it.  It only gates
         # attempts -- arbitration authority stays with the built-in code.
         self._breaker = HandlerCircuitBreaker()
+        # Runtime context injected into external hook payloads (session id,
+        # cwd, permission mode, transcript path).  The loop binds a provider;
+        # an unbound system publishes empty/default values.
+        self._runtime_context_provider: Any = None
+        # Set by emit_stop so a later emit_turn_end for the same turn does not
+        # dispatch the Stop handlers twice.
+        self._stop_emitted_turn: int | None = None
+
+    def set_runtime_context_provider(self, provider: Any) -> None:
+        """Bind a zero-argument callable returning hook runtime context.
+
+        The returned dict may carry ``session_id``, ``cwd``, ``permission_mode``
+        and ``transcript_path``; external command hooks receive it using the
+        standard Claude Code payload field names.
+        """
+        self._runtime_context_provider = provider
+
+    def runtime_context(self) -> dict[str, Any]:
+        """Return the bound runtime context (empty when none is bound)."""
+        provider = self._runtime_context_provider
+        if not callable(provider):
+            return {}
+        try:
+            value = provider()
+        except Exception:
+            return {}
+        return dict(value) if isinstance(value, dict) else {}
 
     @property
     def enabled(self) -> bool:
@@ -299,7 +304,38 @@ class EncreHookSystem:
         await self._run_handlers("on_turn_start", "_turn", {"turn": turn})
 
     async def emit_turn_end(self, turn: int, event_count: int = 0) -> None:
+        if self._stop_emitted_turn == turn:
+            # Stop hooks already ran for this turn through ``emit_stop``.
+            self._stop_emitted_turn = None
+            return
         await self._run_handlers("on_turn_end", "_turn", {"turn": turn, "event_count": event_count})
+
+    async def emit_stop(
+        self,
+        response_text: str,
+        tool_count: int,
+        turn_count: int,
+    ) -> list[HookResult]:
+        """Dispatch Stop hooks and return their raw results.
+
+        Built on the existing ``on_turn_end`` event (Claude Code's ``Stop``
+        maps to it).  Results retain the normalized ``block`` /
+        ``block_reason`` / ``extra_context`` shape; callers decide whether a
+        block re-enters the loop.
+        """
+        if not self._enabled:
+            return []
+        self._stop_emitted_turn = turn_count
+        return await self._run_handlers(
+            "on_turn_end",
+            "_stop",
+            {
+                "response_text": response_text,
+                "tool_count": tool_count,
+                "turn": turn_count,
+                "stop_hook_active": False,
+            },
+        )
 
     # --- Model hooks ---
 

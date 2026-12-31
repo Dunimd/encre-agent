@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Thinking configuration resolution.
+__doc__ = """Thinking configuration resolution.
 
 The base ships no built-in model table and performs no model-name or
 provider-name inference: whether a model supports native reasoning tokens is

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 743 lines |
+| Size | 745 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [discovery_cache.py](../../../harness/encre/plugins/discovery_cache.py) |

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Re-export the plugin factory for the douyinpay-payment-integration tool.
+from __future__ import annotations
+
+__doc__ = """Re-export the plugin factory for the douyinpay-payment-integration tool.
 
 The package is the importable entry point of the
 ``ea-tool-douyinpay-payment-integration`` plugin. It only re-exports
@@ -29,7 +31,6 @@ The package is the importable entry point of the
 without importing implementation details.
 """
 
-from __future__ import annotations
 
 from ea_tool_douyinpay_payment_integration.plugin import create_plugin
 

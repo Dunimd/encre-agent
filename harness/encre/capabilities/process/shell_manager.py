@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Background shell manager.
+from __future__ import annotations
+
+__doc__ = """Background shell manager.
 
 Maintains running shell processes started via the bash tool with
 ``run_in_background=true``. Output is accumulated into per-shell buffers,
@@ -32,54 +34,20 @@ confinement core (``SandboxSession``); it is surfaced in every result
 envelope.
 """
 
-from __future__ import annotations
 
 import asyncio
 import os
 import secrets
-import shutil
-import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from encre.capabilities._encoding import decode_bytes
 from encre.capabilities.process.sandbox import ConfinedProcess, spawn_confined_shell
+from encre.capabilities.process.shell_discovery import shell_one_shot_argv
 from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
-
-# One-shot (single command, then exit) launch flags per shell type.  Used by
-# ``spawn`` so a background shell honours the model's terminal choice instead
-# of always falling back to the platform default (cmd.exe / /bin/bash -lc).
-_ONE_SHOT_FLAGS: dict[str, tuple[str, ...]] = {
-    "powershell": ("-NoProfile", "-Command"),
-    "pwsh": ("-NoProfile", "-Command"),
-    "cmd": ("/C",),
-    "bash": ("-lc",),
-    "zsh": ("-lc",),
-    "sh": ("-c",),
-}
-
-
-def _one_shot_launch(terminal: str, command: str) -> list[str] | None:
-    """Build the argv for a one-shot *terminal* running *command*.
-
-    Returns ``None`` when *terminal* is ``auto`` or unknown, so the caller
-    keeps its platform default; interpreter-style terminals (python/node/...)
-    run the command directly through the interpreter's ``-c`` equivalent.
-    """
-    exe = shutil.which(terminal) if terminal not in ("cmd",) else shutil.which("cmd.exe")
-    if exe is None:
-        return None
-    flags = _ONE_SHOT_FLAGS.get(terminal)
-    if flags is not None:
-        return [exe, *flags, command]
-    if terminal == "python":
-        return [exe, "-c", command]
-    if terminal == "node":
-        return [exe, "-e", command]
-    return None
 
 
 @dataclass
@@ -103,6 +71,10 @@ class _ShellRecord:
     isolation: str = "none"
     # Per-dimension confinement report from the Rust spawn.
     capabilities: dict[str, object] = field(default_factory=dict)
+    # Session that spawned this background shell; empty for shells created
+    # outside a session context (never matched by the per-session dock).
+    session_id: str = ""
+    terminal: str = "auto"
 
     @property
     def running(self) -> bool:
@@ -140,28 +112,30 @@ class BackgroundShellManager:
         workspace: str | None = None,
         grants: dict[str, Any] | None = None,
         env: dict[str, str] | None = None,
+        session_id: str | None = None,
+        posture: str | None = None,
     ) -> _ShellRecord:
         """Spawn a shell command in the background and return its record.
 
-        *terminal* selects the shell that runs *command*: ``auto`` keeps the
-        platform one-shot default (cmd.exe on Windows, /bin/bash -lc
-        elsewhere); any other value (powershell/pwsh/bash/zsh/sh/...) is
-        launched with the appropriate one-shot flags so the model's shell
-        choice applies to background shells too.
+        *terminal* selects the shell that runs *command*: ``auto`` uses the
+        host-discovered default shell; any other value is resolved against
+        real executables on this host and launched with its discovered
+        one-shot flags.  Raises ``FileNotFoundError`` when no usable shell
+        exists for the request.
 
         The child is spawned through the Rust confinement core
         (:func:`spawn_confined_shell`); *workspace* is the confinement root
         (Landlock / Seatbelt on POSIX, AppContainer on Windows; ``None``
-        spawns unconfined).
+        spawns unconfined).  *posture* selects the confinement level
+        (``read-only`` / ``workspace-write`` / ``danger-full-access``,
+        default ``workspace-write``).
         """
         shell_id = "shell_" + secrets.token_hex(4)
 
-        launch = _one_shot_launch(terminal, command)
+        launch = shell_one_shot_argv(terminal, command)
         if launch is None:
-            launch = (
-                ["cmd.exe", "/C", command]
-                if sys.platform == "win32"
-                else ["/bin/bash", "-lc", command]
+            raise FileNotFoundError(
+                f"no usable shell found on this system for terminal {terminal!r}"
             )
 
         # Same confinement path as the interactive terminal: AppContainer on
@@ -169,7 +143,7 @@ class BackgroundShellManager:
         # degrades loudly (degraded event + warning) and reports
         # isolation="none" honestly.
         proc = await spawn_confined_shell(
-            launch, cwd=cwd or None, workspace=workspace, grants=grants, env=env,
+            launch, cwd=cwd or None, workspace=workspace, grants=grants, env=env, posture=posture,
         )
 
         rec = _ShellRecord(
@@ -180,6 +154,8 @@ class BackgroundShellManager:
             process=proc,
             isolation=proc.isolation,
             capabilities=dict(proc.capabilities),
+            session_id=(session_id or "").strip(),
+            terminal=terminal,
         )
 
         rec.reader_tasks.append(asyncio.create_task(self._drain(rec, "stdout")))
@@ -333,10 +309,19 @@ class BackgroundShellManager:
     # List
     # ------------------------------------------------------------------
 
-    def list_shells(self) -> list[dict[str, Any]]:
-        """List shells."""
+    def list_shells(
+        self,
+        session_id: str | None = None,
+        running_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        """List shells, optionally filtered to one session / running only."""
+        filter_session = (session_id or "").strip()
         out: list[dict[str, Any]] = []
         for rec in self._shells.values():
+            if filter_session and rec.session_id != filter_session:
+                continue
+            if running_only and not rec.running:
+                continue
             out.append({
                 "id": rec.id,
                 "command": rec.command,
@@ -349,5 +334,18 @@ class BackgroundShellManager:
                 "capabilities": rec.capabilities,
                 "stdout_total_bytes": len(rec.stdout_buf),
                 "stderr_total_bytes": len(rec.stderr_buf),
+                "session_id": rec.session_id,
+                "terminal": rec.terminal,
             })
         return out
+
+
+def list_background_shells(
+    session_id: str | None = None,
+    running_only: bool = False,
+) -> list[dict[str, Any]]:
+    """Return background shells tracked by the process-wide manager."""
+    return BackgroundShellManager.instance().list_shells(
+        session_id=session_id,
+        running_only=running_only,
+    )

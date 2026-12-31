@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 187 lines |
+| Size | 188 lines |
 | Tag | — |
 | `__all__` | POLICY_VERSIONS, POLICY_VERSIONS_HASH, policy_versions_stamped |
 | Source | [policy_version.py](../../harness/encre/policy_version.py) |

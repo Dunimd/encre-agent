@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Per-model behaviour profiles (model capability tiering).
+__doc__ = """Per-model behaviour profiles (model capability tiering).
 
 Encre aggregates models from many providers, so the fleet is heterogeneous:
 frontier models thrive under the full harness behaviour while small/weak
@@ -41,7 +41,7 @@ A :class:`ModelProfile` is resolved once per model identity from:
 
 Name-marker heuristics were removed deliberately: marker vocabularies
 (``-mini``/``-flash``/``7b``...) are per-vendor naming accidents, not
-capability facts -- a frontier flagship can carry a light-sounding name
+capability facts -- a frontier core can carry a light-sounding name
 (a configured reasoning model) while a genuinely small model may not, and any static
 vocabulary goes stale as vendors rename their tiers.
 

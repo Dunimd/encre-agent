@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Kernel-owned services and ports.
+from __future__ import annotations
+
+__doc__ = """Kernel-owned services and ports.
 
 ``encre.kernel`` is the seam between the turn engine and the rest of the
 harness.  It owns process-wide shared state (``services``) and re-exports the
@@ -26,7 +28,6 @@ ports (``contracts.ports``) the kernel is allowed to depend on.  It must not
 import the agent surface, feature packages, or any backend.
 """
 
-from __future__ import annotations
 
 from encre.kernel.services import (
     ensure_plugins_discovered,

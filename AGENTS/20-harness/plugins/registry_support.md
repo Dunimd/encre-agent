@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 178 lines |
+| Size | 179 lines |
 | `__all__` | — |
 | Source | [registry_support.py](../../../harness/encre/plugins/registry_support.py) |
 

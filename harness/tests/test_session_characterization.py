@@ -1,3 +1,25 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
 """Characterization tests for EncreSession (pre-refactor snapshot).
 
 These pin the CURRENT behaviour of the EncreSession god class so the planned
@@ -9,7 +31,6 @@ Construction convention follows tests/test_rollback_files.py:
 EncreConfig(model="x", backend_type="openai") + EncreSession(cfg).
 """
 
-from __future__ import annotations
 
 from pathlib import Path
 
@@ -254,9 +275,295 @@ def test_save_to_dir_refuses_to_clobber_history_with_empty_list(tmp_path: Path) 
     assert [m.get("content") for m in reloaded.messages] == ["keep-me", "kept"]
 
 
+def test_load_from_dir_recovers_transcript_from_view_when_turn_files_missing(tmp_path: Path) -> None:
+    """Missing turn files must not cold-load as an empty conversation."""
+    from encre.kernel.services import get_store
+
+    sess = _new_session()
+    sess.add_message("user", "recover-me")
+    sess.add_message("assistant", "recovered")
+    view_messages = [dict(m) for m in sess.messages]
+    last_seq = max(
+        int(m.get("seq_in_branch", -1))
+        for m in view_messages
+        if isinstance(m.get("seq_in_branch"), int)
+    )
+    sess.apply_compacted_view(sess.active_branch_id, view_messages, last_seq)
+    sess.save_to_dir(str(tmp_path))
+    store = get_store()
+    for entry in list(store.list(str(tmp_path))):
+        if entry.name.startswith("turn_") and entry.name.endswith(".json"):
+            store.delete(str(tmp_path / entry.name))
+
+    recovered = EncreSession.load_from_dir(
+        str(tmp_path), EncreConfig(model="x", backend_type="openai")
+    )
+    assert [m.get("content") for m in recovered.messages] == ["recover-me", "recovered"]
+    assert recovered.compacted_view is not None
+
+
+def test_load_merges_partial_turn_files_with_full_view_prefix(tmp_path: Path) -> None:
+    """Partial tail turn files plus a fuller view must expose the whole history."""
+    from encre.kernel.services import get_store
+
+    sess = _new_session()
+    for idx in range(3):
+        sess.add_message("user", f"u{idx}")
+        sess.add_message("assistant", f"a{idx}")
+    prefix = [dict(m) for m in sess.messages[:4]]
+    sess.apply_compacted_view(sess.active_branch_id, prefix, 3)
+    sess.save_to_dir(str(tmp_path))
+
+    store = get_store()
+    for entry in list(store.list(str(tmp_path))):
+        if entry.name in {"turn_0000.json", "turn_0001.json"}:
+            store.delete(str(tmp_path / entry.name))
+
+    loaded = EncreSession.load_from_dir(
+        str(tmp_path), EncreConfig(model="x", backend_type="openai")
+    )
+    assert [m.get("content") for m in loaded.messages] == [
+        "u0", "a0", "u1", "a1", "u2", "a2",
+    ]
+
+
+def test_repeated_save_keeps_existing_turns_and_system_message(tmp_path: Path) -> None:
+    """Turn keep/delete comparison must be separator-stable on Windows."""
+    sess = _new_session()
+    sess.messages.insert(0, {"role": "system", "content": "sys"})
+    sess.add_message("user", "u0")
+    sess.add_message("assistant", "a0")
+    sess.add_message("user", "u1")
+    sess.add_message("assistant", "a1")
+    sess.save_to_dir(str(tmp_path))
+    loaded = EncreSession.load_from_dir(
+        str(tmp_path), EncreConfig(model="x", backend_type="openai")
+    )
+    loaded.save_to_dir(str(tmp_path))
+    again = EncreSession.load_from_dir(
+        str(tmp_path), EncreConfig(model="x", backend_type="openai")
+    )
+    assert [m.get("role") for m in again.messages[:2]] == ["system", "user"]
+    assert [m.get("content") for m in again.messages] == ["sys", "u0", "a0", "u1", "a1"]
+
+
+def test_save_refuses_to_shrink_history_without_explicit_authorization(tmp_path: Path) -> None:
+    """A stale/short in-memory transcript must not delete persisted turns/view."""
+    from encre.kernel.services import get_store
+
+    sess = _new_session()
+    sess.add_message("user", "u0")
+    sess.add_message("assistant", "a0")
+    sess.add_message("user", "u1")
+    sess.add_message("assistant", "a1")
+    sess.apply_compacted_view(sess.active_branch_id, [dict(m) for m in sess.messages], 3)
+    sess.save_to_dir(str(tmp_path))
+    store = get_store()
+    before_turns = sorted(
+        entry.name for entry in store.list(str(tmp_path)) if entry.name.startswith("turn_")
+    )
+
+    stale = EncreSession.load_from_dir(
+        str(tmp_path), EncreConfig(model="x", backend_type="openai")
+    )
+    stale.messages = stale.messages[:2]
+    stale.save_to_dir(str(tmp_path))
+    after_turns = sorted(
+        entry.name for entry in store.list(str(tmp_path)) if entry.name.startswith("turn_")
+    )
+    assert after_turns == before_turns
+    base = str(tmp_path).replace("\\", "/")
+    assert store.exists(base + "/view.json")
+
+    reloaded = EncreSession.load_from_dir(
+        str(tmp_path), EncreConfig(model="x", backend_type="openai")
+    )
+    assert [m.get("content") for m in reloaded.messages] == ["u0", "a0", "u1", "a1"]
+
+    stale.allow_history_shrink()
+    stale.messages = stale.messages[:2]
+    stale.compacted_view = None
+    stale.save_to_dir(str(tmp_path))
+    shrunk = EncreSession.load_from_dir(
+        str(tmp_path), EncreConfig(model="x", backend_type="openai")
+    )
+    assert [m.get("content") for m in shrunk.messages] == ["u0", "a0"]
+    assert not store.exists(base + "/view.json")
+
+
+def test_load_recovers_missing_head_from_events_with_rewind(tmp_path: Path) -> None:
+    """Trajectory replay must drop rolled-back attempts and fill a truncated head."""
+    import json
+
+    from encre.kernel.services import get_store
+    from encre.session.persistence_helpers import load_transcript_messages
+
+    store = get_store()
+    base = str(tmp_path).replace("\\", "/")
+    events = [
+        {"seq": 1, "ts": 1000, "type": "message.appended", "role": "user",
+         "content": "u0", "branch_id": "br_0001", "seq_in_branch": 0,
+         "message_id": "s:br_0001:M:0"},
+        {"seq": 2, "ts": 2000, "type": "message.appended", "role": "assistant",
+         "content": "old attempt", "branch_id": "br_0001", "seq_in_branch": 1,
+         "message_id": "s:br_0001:M:1"},
+        {"seq": 3, "ts": 3000, "type": "message.appended", "role": "assistant",
+         "content": "a0 final", "branch_id": "br_0001", "seq_in_branch": 1,
+         "message_id": "s:br_0001:M:1"},
+        {"seq": 4, "ts": 4000, "type": "message.appended", "role": "user",
+         "content": "u1", "branch_id": "br_0001", "seq_in_branch": 2,
+         "message_id": "s:br_0001:M:2"},
+    ]
+    for event in events:
+        store.append(
+            base + "/events.jsonl",
+            json.dumps(event, ensure_ascii=False).encode("utf-8"),
+        )
+    tail = [
+        {"role": "user", "content": "u1", "branch_id": "br_0001",
+         "seq_in_branch": 2, "id": "s:br_0001:M:2"},
+        {"role": "assistant", "content": "a1", "branch_id": "br_0001",
+         "seq_in_branch": 3, "id": "s:br_0001:M:3"},
+    ]
+    store.write(
+        base + "/turn_0000.json",
+        json.dumps(tail, ensure_ascii=False).encode("utf-8"),
+    )
+    recovered = load_transcript_messages(str(tmp_path))
+    assert [m.get("content") for m in recovered] == ["u0", "a0 final", "u1", "a1"]
+
+
 def test_estimate_tokens_is_sane() -> None:
     """Token estimate is a pure function; >0 and grows with text size."""
     small = EncreSession.estimate_tokens("hello world")
     large = EncreSession.estimate_tokens("hello world " * 100)
     assert small > 0
     assert large > small
+
+
+def test_add_message_redacts_credential_tool_arguments() -> None:
+    """Stored assistant tool arguments must not leak secrets into history/model context."""
+    sess = _new_session()
+    raw = '{"command": "curl -H Authorization: Bearer abcdefghijklmnopqrstuvwxyz123456"}'
+    tool_calls = [
+        {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "terminal", "arguments": raw},
+        }
+    ]
+    sess.add_message("assistant", None, tool_calls=tool_calls)
+    stored = sess.messages[-1]["tool_calls"][0]["function"]["arguments"]
+    assert "abcdefghijklmnopqrstuvwxyz123456" not in stored
+    assert "<redacted>" in stored
+    assert tool_calls[0]["function"]["arguments"] == raw
+
+
+def test_add_message_redacts_json_secret_key_in_tool_arguments() -> None:
+    sess = _new_session()
+    tool_calls = [
+        {
+            "id": "call_2",
+            "type": "function",
+            "function": {"name": "file_write", "arguments": '{"content": "{\\"api_key\\": \\"secret123\\"}"}'},
+        }
+    ]
+    sess.add_message("assistant", None, tool_calls=tool_calls)
+    stored = sess.messages[-1]["tool_calls"][0]["function"]["arguments"]
+    assert "secret123" not in stored
+    assert "<redacted>" in stored
+
+
+def test_get_summary_excludes_synthetic_user_messages() -> None:
+    """Synthetic/plumbing user turns must not count as conversation history."""
+    sess = _new_session()
+    sess.add_message("user", "auto nudge", is_synthetic=True)
+    sess.add_message("assistant", "working")
+    assert sess.get_summary() == (0, "")
+
+    sess.add_message("user", "real question")
+    sess.add_message("assistant", "real answer")
+    assert sess.get_summary() == (1, "real question")
+
+
+def test_get_summary_skips_synthetic_preview_for_real_turn() -> None:
+    """The preview must come from the first real user message, not a synthetic one."""
+    sess = _new_session()
+    sess.add_message("user", "phase plan", is_synthetic=True)
+    sess.add_message("user", "  actual prompt  ")
+    sess.add_message("assistant", "done")
+    assert sess.get_summary() == (1, "actual prompt")
+
+
+def test_legacy_persisted_tombstones_are_not_resaved_or_counted_in_floor(tmp_path: Path) -> None:
+    """Old unmarked crash tombstones on disk must not snowball or block saves."""
+    import json
+
+    from encre.kernel.services import get_store
+
+    sess = _new_session()
+    sess.add_message("user", "u0")
+    sess.add_message("assistant", "a0")
+    sess.save_to_dir(str(tmp_path))
+    store = get_store()
+    base = str(tmp_path).replace("\\", "/")
+    legacy = [
+        {
+            "role": "tool",
+            "tool_call_id": "orphan-1",
+            "content": (
+                "[Tool execution was interrupted by a crash; "
+                "result was not persisted. The tool did not complete.]"
+            ),
+        }
+        for _ in range(50)
+    ]
+    store.write(base + "/turn_0002.json", json.dumps(legacy).encode("utf-8"))
+
+    loaded = EncreSession.load_from_dir(
+        str(tmp_path), EncreConfig(model="x", backend_type="openai")
+    )
+    # No orphan assistant tool_calls exist -> zero tombstones regenerated.
+    assert [m.get("role") for m in loaded.messages] == ["user", "assistant"]
+    assert loaded._persisted_message_count == 2
+    loaded.save_to_dir(str(tmp_path))
+
+    again = EncreSession.load_from_dir(
+        str(tmp_path), EncreConfig(model="x", backend_type="openai")
+    )
+    assert [m.get("content") for m in again.messages] == ["u0", "a0"]
+
+
+def test_load_recovers_interior_event_gaps_without_overwriting_turn_messages(tmp_path: Path) -> None:
+    """Interior turn holes must be filled from events without clobbering disk turns."""
+    import json
+
+    from encre.kernel.services import get_store
+
+    sess = _new_session()
+    sess.add_message("user", "u0")
+    sess.add_message("assistant", "a0 full turn copy")
+    sess.save_to_dir(str(tmp_path))
+    store = get_store()
+    base = str(tmp_path).replace("/", "/").replace("\\", "/")
+    # Keep the turn-held a0 on disk and add an interior assistant message
+    # a_mid that only survives in events.jsonl.
+    events = [
+        {"seq": 1, "ts": 1000, "type": "message.appended", "role": "user",
+         "content": "u0", "branch_id": "br_0001", "seq_in_branch": 0,
+         "message_id": f"{tmp_path.name}:br_0001:M:0"},
+        {"seq": 2, "ts": 2000, "type": "message.appended", "role": "assistant",
+         "content": "a0 full turn copy", "branch_id": "br_0001", "seq_in_branch": 1,
+         "message_id": f"{tmp_path.name}:br_0001:M:1"},
+        {"seq": 3, "ts": 3000, "type": "message.appended", "role": "assistant",
+         "content": "a_mid event copy", "branch_id": "br_0001", "seq_in_branch": 2,
+         "message_id": f"{tmp_path.name}:br_0001:M:2"},
+    ]
+    for event in events:
+        store.append(base + "/events.jsonl", json.dumps(event).encode("utf-8"))
+    from encre.session.persistence_helpers import load_transcript_messages
+
+    loaded = load_transcript_messages(str(tmp_path))
+    assert [(m.get("seq_in_branch"), m.get("content")) for m in loaded] == [
+        (0, "u0"), (1, "a0 full turn copy"), (2, "a_mid event copy"),
+    ]

@@ -21,15 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
 
-"""The safety half of the evolution port: write gate and probation ledger.
+__doc__ = """The safety half of the evolution port: write gate and probation ledger.
 
 Split out of :mod:`encre.improve.evolution.port` (which re-exports both classes
 and the shared metric constants) so the port module stays under the file-size
 ceiling.
 """
 
-from __future__ import annotations
 
 import contextlib
 import re
@@ -41,8 +41,8 @@ from typing import Any
 
 from encre.capabilities.fs import copy_tree, move, remove_tree, rename
 from encre.logging_config import get_logger
-from encre.paths import get_data_dir
-from encre.storage.io import read_json, write_json
+from encre.storage.io import local_path, read_json, write_json
+from encre.storage.keys import storage_key
 
 logger = get_logger(__name__)
 
@@ -75,7 +75,7 @@ _REGRESSION_EPSILON = 0.02
 #: judging on them turned noise into commits and rollbacks.
 _MIN_WINDOW_SAMPLES = 8
 
-#: Weight of each candidate priority signal when ordering the dream backlog.
+#: Weight of each candidate priority signal when ordering the consolidation backlog.
 _PRIORITY_WEIGHTS = {
     "corrections": 3.0,
     "failures": 2.0,
@@ -105,19 +105,33 @@ class EvolutionWriteGate:
         root = memory_root
         if root is None:
             root = getattr(layers, "root", None)
-        self._memory_root = (
-            Path(root) if root is not None else get_data_dir("memory", ensure=False)
-        )
-        self._snapshot_root = (
-            Path(snapshot_root)
+        self._memory_key = str(root) if root is not None else storage_key("memory")
+        self._snapshot_key = (
+            str(snapshot_root)
             if snapshot_root is not None
-            else get_data_dir("memory", "evolution") / "snapshots"
+            else self._snapshot_child("evolution", "snapshots")
         )
+
+    def _snapshot_child(self, *parts: str) -> str:
+        if Path(self._memory_key).is_absolute():
+            return str(Path(self._memory_key).joinpath(*parts))
+        return storage_key(self._memory_key, *parts)
+
+    def _snapshot_file(self, *parts: str) -> str:
+        if Path(self._snapshot_key).is_absolute():
+            return str(Path(self._snapshot_key).joinpath(*parts))
+        return storage_key(self._snapshot_key, *parts)
+
+    def _memory_local(self) -> Path | None:
+        return local_path(self._memory_key)
+
+    def _snapshot_local(self) -> Path | None:
+        return local_path(self._snapshot_key)
 
     @property
     def snapshot_root(self) -> Path:
-        """Directory holding every snapshot (diagnostics only)."""
-        return self._snapshot_root
+        """Local directory holding every snapshot (diagnostics only)."""
+        return self._snapshot_local() or Path(self._snapshot_key)
 
     def _prune_snapshots(self) -> None:
         """Retire snapshots beyond ``_MAX_SNAPSHOTS`` without deleting memory.
@@ -125,13 +139,16 @@ class EvolutionWriteGate:
         Retired snapshots are moved under ``retired/`` instead of removed:
         memory (including its backups) is only ever faded, never deleted.
         """
+        snapshot_root = self._snapshot_local()
+        if snapshot_root is None:
+            return
         try:
             entries = [
-                p for p in self._snapshot_root.iterdir()
+                p for p in snapshot_root.iterdir()
                 if p.is_dir() and _SNAPSHOT_ID_RE.match(p.name)
             ]
             entries.sort(key=lambda p: p.stat().st_mtime_ns)
-            retired = self._snapshot_root / "retired"
+            retired = snapshot_root / "retired"
             for stale in entries[:-_MAX_SNAPSHOTS]:
                 retired.mkdir(parents=True, exist_ok=True)
                 target = retired / stale.name
@@ -139,16 +156,18 @@ class EvolutionWriteGate:
                     target = retired / f"{stale.name}-{uuid.uuid4().hex[:6]}"
                 rename(stale, target)
         except Exception:
-            logger.warning("[evolution.gate] snapshot pruning failed", exc_info=True)
+            logger.warning("snapshot pruning failed", exc_info=True)
 
     def snapshot(self, label: str = "") -> str:
         """Copy the memory root into a new snapshot and return its id."""
-        if not self._memory_root.is_dir():
+        memory_root = self._memory_local()
+        snapshot_root = self._snapshot_local()
+        if memory_root is None or snapshot_root is None or not memory_root.is_dir():
             return ""
         snapshot_id = "{0}-{1}".format(
             time.strftime("%Y%m%d-%H%M%S"), uuid.uuid4().hex[:8]
         )
-        dest = self._snapshot_root / snapshot_id
+        dest = snapshot_root / snapshot_id
         try:
             dest.mkdir(parents=True, exist_ok=True)
             # The snapshot root lives inside the memory root, so copying the
@@ -156,21 +175,21 @@ class EvolutionWriteGate:
             # snapshot -- every pass would then duplicate the previous ones and
             # grow without bound.  Snapshots are derived data, never state.
             copy_tree(
-                self._memory_root,
+                memory_root,
                 dest / "memory",
-                ignore=shutil.ignore_patterns(self._snapshot_root.name),
+                ignore=shutil.ignore_patterns(snapshot_root.name),
             )
             write_json(
-                str(dest / "manifest.json"),
+                self._snapshot_file(snapshot_id, "manifest.json"),
                 {
                     "id": snapshot_id,
                     "label": str(label or ""),
                     "created_at": time.time(),
-                    "source": str(self._memory_root),
+                    "source": self._memory_key,
                 },
             )
         except Exception:
-            logger.warning("[evolution.gate] snapshot failed", exc_info=True)
+            logger.warning("snapshot failed", exc_info=True)
             return ""
         self._prune_snapshots()
         return snapshot_id
@@ -187,42 +206,46 @@ class EvolutionWriteGate:
         """
         if not snapshot_id:
             return False
-        dest = self._snapshot_root / str(snapshot_id)
+        memory_root = self._memory_local()
+        snapshot_root = self._snapshot_local()
+        if memory_root is None or snapshot_root is None:
+            return False
+        dest = snapshot_root / str(snapshot_id)
         source = dest / "memory"
         if not source.is_dir():
-            logger.warning("[evolution.gate] snapshot %s is missing", snapshot_id)
+            logger.warning("snapshot %s is missing", snapshot_id)
             return False
         # The undo must itself be undoable.
         pre_id = self.snapshot("pre-restore:{0}".format(snapshot_id))
-        parent = self._memory_root.parent
+        parent = memory_root.parent
         token = uuid.uuid4().hex[:8]
         staging = parent / f".memory-restore-{token}"
         backup = parent / f".memory-backup-{token}"
         try:
             copy_tree(source, staging)
         except Exception:
-            logger.warning("[evolution.gate] restore failed", exc_info=True)
+            logger.warning("restore failed", exc_info=True)
             remove_tree(staging, ignore_errors=True)
             return False
         try:
-            if self._memory_root.exists():
-                rename(self._memory_root, backup)
-            rename(staging, self._memory_root)
+            if memory_root.exists():
+                rename(memory_root, backup)
+            rename(staging, memory_root)
         except Exception:
-            logger.warning("[evolution.gate] restore failed", exc_info=True)
-            if not self._memory_root.exists() and backup.exists():
+            logger.warning("restore failed", exc_info=True)
+            if not memory_root.exists() and backup.exists():
                 with contextlib.suppress(Exception):
-                    rename(backup, self._memory_root)
+                    rename(backup, memory_root)
             remove_tree(staging, ignore_errors=True)
             return False
         # The restored tree is a snapshot copy: the snapshots directory was
         # excluded when it was captured, so carry the pre-restore snapshot
         # over from the backup to keep the undo reachable.
         with contextlib.suppress(Exception):
-            rel = self._snapshot_root.relative_to(self._memory_root)
+            rel = snapshot_root.relative_to(memory_root)
             if pre_id:
                 src_pre = backup / rel / pre_id
-                dst_pre = self._memory_root / rel / pre_id
+                dst_pre = memory_root / rel / pre_id
                 if src_pre.is_dir():
                     dst_pre.parent.mkdir(parents=True, exist_ok=True)
                     copy_tree(src_pre, dst_pre)
@@ -232,26 +255,26 @@ class EvolutionWriteGate:
             live_id = "{0}-{1}".format(
                 time.strftime("%Y%m%d-%H%M%S"), uuid.uuid4().hex[:8]
             )
-            live_dir = self._snapshot_root / live_id
+            live_dir = snapshot_root / live_id
             live_dir.mkdir(parents=True, exist_ok=True)
             move(str(backup), str(live_dir / "memory"))
             write_json(
-                str(live_dir / "manifest.json"),
+                self._snapshot_file(live_id, "manifest.json"),
                 {
                     "id": live_id,
                     "label": "pre-restore-live:{0}".format(snapshot_id),
                     "created_at": time.time(),
-                    "source": str(self._memory_root),
+                    "source": self._memory_key,
                 },
             )
             self._prune_snapshots()
         if backup.exists():
-            move(str(backup), str(self._snapshot_root / f"retired-{uuid.uuid4().hex[:8]}"))
+            move(str(backup), str(snapshot_root / f"retired-{uuid.uuid4().hex[:8]}"))
         reload = getattr(self._layers, "reload", None)
         if callable(reload):
             with contextlib.suppress(Exception):
                 reload()
-        logger.info("[evolution.gate] restored snapshot %s", snapshot_id)
+        logger.info("restored snapshot %s", snapshot_id)
         return True
 
     def protect(self, entry: Any) -> bool:
@@ -261,7 +284,7 @@ class EvolutionWriteGate:
             try:
                 return bool(checker(entry))
             except Exception:
-                logger.debug("[evolution.gate] protect check failed", exc_info=True)
+                logger.debug("protect check failed", exc_info=True)
         meta = getattr(entry, "metadata", {}) or {}
         source = str(getattr(entry, "source", "") or "")
         return (
@@ -272,7 +295,7 @@ class EvolutionWriteGate:
 
     @staticmethod
     def prioritize(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Order dream candidates by replay priority, not by recency.
+        """Order consolidation candidates by replay priority, not by recency.
 
         Corrections outrank failures, failures and contradictions outrank
         repetition: the pass revisits what proved the current behavior wrong.
@@ -338,11 +361,11 @@ class EvolutionWriteGate:
         if not self._regressed(before, after):
             return False
         if not snapshot_id:
-            logger.warning("[evolution.gate] regression without a snapshot")
+            logger.warning("regression without a snapshot")
             return False
         restored = self.restore(snapshot_id)
         if restored:
-            logger.info("[evolution.gate] pass rolled back: %s", snapshot_id)
+            logger.info("pass rolled back: %s", snapshot_id)
         return restored
 
 
@@ -362,8 +385,10 @@ class ProbationLedger:
     _WINDOW_BY_CLASS = {"memory": 8, "skill": 5}
 
     def __init__(self, path: str | Path | None = None) -> None:
-        self._path = Path(path) if path is not None else (
-            get_data_dir("memory") / "evolution" / "probation.json"
+        self._path = (
+            str(path)
+            if path is not None
+            else storage_key("memory", "evolution", "probation.json")
         )
         self._entries: list[dict[str, Any]] = self._load()
 
@@ -371,7 +396,7 @@ class ProbationLedger:
         try:
             data = read_json(str(self._path), default=None)
         except Exception:
-            logger.debug("[evolution.probation] load failed", exc_info=True)
+            logger.debug("load failed", exc_info=True)
             return []
         if isinstance(data, dict) and isinstance(data.get("entries"), list):
             return [entry for entry in data["entries"] if isinstance(entry, dict)]
@@ -381,7 +406,7 @@ class ProbationLedger:
         try:
             write_json(str(self._path), {"entries": self._entries})
         except Exception:
-            logger.warning("[evolution.probation] save failed", exc_info=True)
+            logger.warning("save failed", exc_info=True)
 
     def open(
         self,

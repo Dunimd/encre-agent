@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA consulting-analysis skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA consulting-analysis skill plugin.
 
 This plugin registers the ``consulting-analysis`` skill with the Encre Agent
 plugin system. The skill helps a user structure and carry out management /
@@ -29,7 +31,6 @@ strategy consulting engagements by breaking a client problem into analytical
 workstreams and synthesis steps.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

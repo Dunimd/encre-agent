@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Built-in backend adapters -- the real dispatch table of the factory (P1.2).
+__doc__ = """Built-in backend adapters -- the real dispatch table of the factory (P1.2).
 
 Every entry the former hard-coded ``backend_map`` in :mod:`encre.backend`
 served is now a real :class:`~encre.backends.adapter_api.BackendAdapter`
@@ -152,6 +152,7 @@ def _build_failover_backends(
             cw = getattr(m, "context_window", 0) or 0
             eh = getattr(m, "headers", None) or None
             proto = getattr(m, "protocol", "") or ""
+            caps = getattr(m, "capabilities", None)
             # Provider "advanced config" sampling overrides (None = unset).
             temp = getattr(m, "temperature", None)
             topp = getattr(m, "top_p", None)
@@ -166,6 +167,7 @@ def _build_failover_backends(
             cw = m.get("context_window", 0) or 0
             eh = m.get("headers") or None
             proto = m.get("protocol", "") or ""
+            caps = m.get("capabilities", None)
             temp = m.get("temperature")
             topp = m.get("top_p")
             topk = m.get("top_k")
@@ -179,6 +181,7 @@ def _build_failover_backends(
             thinking_config=tc,
             context_window=cw,
             protocol=proto,
+            capabilities=caps,
             extra_headers=eh,
             temperature=temp,
             top_p=topp,
@@ -294,13 +297,17 @@ class FailoverAdapter:
 BUILTIN_ADAPTERS: tuple[Any, ...] = (
     # The four wire protocols.  Vendor-specific backends are declared as
     # ProviderProfile data in the product layer and registered at import
-    # time through ``encre_agent.provider_catalog.install_providers()``.
+    # time by the host product's provider registration entry point.
     SimpleBackendAdapter("openai", OpenAIBackend, protocol="openai-responses"),
     SimpleBackendAdapter("anthropic", AnthropicBackend, protocol="anthropic"),
     SimpleBackendAdapter("google", GoogleBackend, protocol="google"),
     SimpleBackendAdapter(
         "openai_compatible", OpenAICompatibleBackend, protocol="openai-chat"
     ),
+    SimpleBackendAdapter(
+        "anthropic_compatible", AnthropicBackend, protocol="anthropic"
+    ),
+    SimpleBackendAdapter("google_compatible", GoogleBackend, protocol="google"),
     FailoverAdapter(),
     SimpleBackendAdapter("router", RouterBackend, protocol=""),
 )

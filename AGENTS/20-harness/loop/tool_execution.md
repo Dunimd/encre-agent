@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 517 lines |
+| Size | 590 lines |
 | Tag | — |
 | `__all__` | GateOutcome, ToolExecutionOutcome, gate_tool_call, non_interactive_ask, normalize_policy_decision, normalize_tool_result, policy_port_for |
 | Source | [tool_execution.py](../../../harness/encre/loop/tool_execution.py) |
@@ -72,3 +72,10 @@ Visibility: **PUBLIC** · Normalized post-gateway tool result shared by every ex
 | `non_interactive_ask` | `def non_interactive_ask(loop: Any, permission: PolicyDecision) -> PolicyDecision` | Fail an ``ask`` closed on a machine-originated autonomy self-run. | PUBLIC |
 | `gate_tool_call` | `async def gate_tool_call(loop: Any, p: dict[str, Any], *, t: Any=None, interactive: bool=True, check_retry_guard: bool=True, pre_decided: PolicyDecision \| None=None) -> GateOutcome` | Run the canonical authorization + hook gate for one tool call. | PUBLIC |
 | `normalize_tool_result` | `async def normalize_tool_result(loop: Any, p: dict[str, Any], state: Any, *, latency_ms: float=0.0, apply_budget: bool=True, apply_wrap: bool=True, apply_fault: bool=True, emit_post: bool=True, apply_handoff: bool=False) -> ToolExecutionOutcome` | Normalize ``RecoveryState`` from ``_run_capability`` into a tool result. | PUBLIC |
+
+## Per-call sandbox escalation (P0, 2026-12-31)
+
+- `_take_sandbox_escalation(p)` reads `sandbox_permissions` + `justification` from a `bash` call and always strips any model-supplied `sandbox_posture` key.
+- A valid request (`sandbox_permissions="require_escalated"` with non-empty `justification`) promotes an engine ALLOW to an explicit user ASK (`policy_id="safety.sandbox_escalation"`, reason carries the justification); a policy DENY still wins and mentions that escalation cannot override it. Invalid requests are blocked without prompting.
+- On approval (`ASK` granted, or `pre_decided` resume approval) `_apply_sandbox_escalation(p)` writes `args["sandbox_posture"]="danger-full-access"` for that single call only; nothing is persisted to `config.sandbox_posture`.
+

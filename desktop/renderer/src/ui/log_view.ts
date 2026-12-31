@@ -31,8 +31,10 @@
  * outlive the view they belong to.
  *
  * Log lines come from the main process (`electronAPI.getLogs`), which reads
- * and parses `encre.log` itself; batches of 500 are appended as the body
- * scrolls, and a 5s size poll reloads from the top when the file changes.
+ * and parses the canonical `encre.log` record format itself (text or JSONL);
+ * batches of 500 are appended as the body scrolls, and a 5s size poll reloads
+ * from the top when the file changes.  Notifications are a separate channel
+ * and are never part of this diagnostic log.
  */
 
 import { t } from "../features/i18n.js";
@@ -48,6 +50,7 @@ import { escapeAttr as esc } from "../core/text.js";
 import { emptyState as emptyStateHtml } from "./primitives.js";
 import { renderDropdownImpl, bindDropdownImpl, type DropdownOption } from "./dropdown.js";
 import { mountDateRange, type DateRange, type DateRangeHandle } from "./date_range.js";
+import { pagerHtml, pagerPages } from "./pager.js";
 
 /** One parsed log line, as the main process returns it. */
 interface LogEntry {
@@ -55,6 +58,8 @@ interface LogEntry {
   level: string;
   source: string;
   message: string;
+  module?: string;
+  extra?: string;
 }
 
 const BATCH = 500;
@@ -78,6 +83,23 @@ export interface LogViewOptions {
    * table alone.
    */
   toolbar?: boolean;
+  /**
+   * Optional external mount point for the filter toolbar. The data center's
+   * run-log module puts it in the page header beside the breadcrumb (the same
+   * row every other module's filter lives on); without it the toolbar is drawn
+   * above the table inside `.log-view`.
+   */
+  toolbarHost?: HTMLElement;
+  /** Icon shown by the empty / filtered-empty state (defaults to scroll-text). */
+  emptyIcon?: string;
+  /** Copy shown by the empty / filtered-empty state. */
+  emptyText?: string;
+  /**
+   * When set, renders at most this many entries per page with the shared
+   * data-center pager instead of infinite scroll. The data center passes the
+   * globally unified PAGE_SIZE; Settings logs keeps the windowed scroll view.
+   */
+  pageSize?: number;
 }
 
 /** The three dropdown ids the toolbar owns (one instance per mount). */
@@ -87,13 +109,22 @@ const RANGE_ID = "log-filter-range";
 
 export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogViewHandle {
   const toolbar = opts.toolbar === true;
-  host.innerHTML = `
-    <div class="log-view">
-      ${toolbar ? `<div class="log-toolbar">
+  const pageSize = opts.pageSize && opts.pageSize > 0 ? opts.pageSize : 0;
+  const paged = pageSize > 0;
+  let currentPage = 1;
+  const externalToolbar = toolbar && opts.toolbarHost ? opts.toolbarHost : null;
+  const toolbarHtml = `<div class="log-toolbar">
         <span class="log-toolbar-slot" id="${LEVEL_ID}-slot"></span>
         <span class="log-toolbar-slot" id="${SOURCE_ID}-slot"></span>
         <span class="log-toolbar-slot" id="${RANGE_ID}-slot"></span>
-      </div>` : ""}
+      </div>`;
+  if (externalToolbar) {
+    externalToolbar.innerHTML = toolbarHtml;
+  }
+  const toolbarRoot: HTMLElement = externalToolbar ?? host;
+  host.innerHTML = `
+    <div class="log-view">
+      ${toolbar && !externalToolbar ? toolbarHtml : ""}
       <div class="log-table">
         <div class="log-table-body">
           <div class="log-table-header">
@@ -105,6 +136,8 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
           <div class="log-rows"></div>
         </div>
       </div>
+      <div class="log-pager"></div>
+      <div class="log-empty-slot"></div>
     </div>
     <div class="context-menu hidden"></div>`;
   paintIcons(host);
@@ -112,8 +145,10 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
   const tableEl = host.querySelector<HTMLElement>(".log-table");
   const scrollEl = host.querySelector<HTMLElement>(".log-table-body");
   const bodyEl = host.querySelector<HTMLElement>(".log-rows");
+  const pagerEl = host.querySelector<HTMLElement>(".log-pager");
+  const emptySlot = host.querySelector<HTMLElement>(".log-empty-slot");
   const ctxMenu = host.querySelector<HTMLElement>(".context-menu");
-  if (!tableEl || !scrollEl || !bodyEl || !ctxMenu) return { destroy(): void {} };
+  if (!tableEl || !scrollEl || !bodyEl || !pagerEl || !emptySlot || !ctxMenu) return { destroy(): void {} };
   // Branded loading state while the first batch is read.
   EALoader.mountCentered(bodyEl);
 
@@ -140,10 +175,15 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
     return true;
   });
 
-  const emptyState = (): void => {
-    tableEl!.classList.add("is-empty");
-    bodyEl!.innerHTML = emptyStateHtml("scroll-text", t("settings.aboutLogNoLogs"));
-    paintIcons(bodyEl!);
+  const emptyIcon = opts.emptyIcon || "scroll-text";
+  const emptyText = opts.emptyText || t("settings.aboutLogNoLogs");
+
+  const emptyState = (text = emptyText): void => {
+    EALoader.destroyMounted(bodyEl!);
+    tableEl!.hidden = true;
+    pagerEl!.innerHTML = "";
+    emptySlot!.innerHTML = emptyStateHtml(emptyIcon, text);
+    paintIcons(emptySlot!);
   };
 
   const render = (): void => {
@@ -156,22 +196,30 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
     }
     const shown = visible();
     if (shown.length === 0) {
-      // Lines were loaded, the filters hide them all: say so rather than
-      // claim the file is empty.
-      tableEl!.classList.add("is-empty");
-      bodyEl!.innerHTML = emptyStateHtml("filter", t("datacenter.statEmpty"));
-      paintIcons(bodyEl!);
+      // Lines were loaded, the filters hide them all: the unified centered
+      // empty state replaces the table instead of framing an empty card.
+      emptyState();
       return;
     }
-    tableEl!.classList.remove("is-empty");
-    bodyEl!.innerHTML = shown.map((e) => {
+    const pages = paged ? pagerPages(shown.length, pageSize) : 1;
+    if (paged) currentPage = Math.min(Math.max(1, currentPage), pages);
+    const pageRows = paged
+      ? shown.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+      : shown;
+    tableEl!.hidden = false;
+    emptySlot!.innerHTML = "";
+    pagerEl!.innerHTML = paged ? pagerHtml(currentPage, pages) : "";
+    if (paged) paintIcons(pagerEl!);
+    bodyEl!.innerHTML = pageRows.map((e) => {
       const levelClass = "log-lvl-" + e.level.toLowerCase();
       const ts = e.timestamp.replace(/,\d{3}$/, "");
+      const module = e.module ? `<div class="log-source-module">${esc(e.module)}</div>` : "";
+      const extra = e.extra ? `<div class="log-msg-extra">${esc(e.extra)}</div>` : "";
       return `<div class="log-row">
-        <div class="log-cell log-cell-ts">${ts}</div>
-        <div class="log-cell log-cell-lvl"><span class="log-level-badge ${levelClass}">${e.level}</span></div>
-        <div class="log-cell log-cell-src">${esc(e.source)}</div>
-        <div class="log-cell log-cell-msg"><span class="log-msg-text">${esc(e.message)}</span></div>
+        <div class="log-cell log-cell-ts">${esc(ts)}</div>
+        <div class="log-cell log-cell-lvl"><span class="log-level-badge ${levelClass}">${esc(e.level)}</span></div>
+        <div class="log-cell log-cell-src">${esc(e.source)}${module}</div>
+        <div class="log-cell log-cell-msg"><span class="log-msg-text">${esc(e.message)}</span>${extra}</div>
       </div>`;
     }).join("");
   };
@@ -189,8 +237,8 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
     const key = `${levels.join("|")}::${sources.join("|")}`;
     if (key !== optionKey) {
       optionKey = key;
-      const levelSlot = host.querySelector<HTMLElement>(`#${LEVEL_ID}-slot`);
-      const sourceSlot = host.querySelector<HTMLElement>(`#${SOURCE_ID}-slot`);
+      const levelSlot = toolbarRoot.querySelector<HTMLElement>(`#${LEVEL_ID}-slot`);
+      const sourceSlot = toolbarRoot.querySelector<HTMLElement>(`#${SOURCE_ID}-slot`);
       const levelOptions: DropdownOption[] = [
         { id: "", label: t("datacenter.filterAll") },
         ...levels.map((lv) => ({ id: lv, label: lv })),
@@ -201,10 +249,12 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
       ];
       const onLevel = (val: string): void => {
         levelFilter = val;
+        currentPage = 1;
         render();
       };
       const onSource = (val: string): void => {
         sourceFilter = val;
+        currentPage = 1;
         render();
       };
       if (levelSlot) {
@@ -218,10 +268,11 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
         paintIcons(sourceSlot);
       }
     }
-    const rangeSlot = host.querySelector<HTMLElement>(`#${RANGE_ID}-slot`);
+    const rangeSlot = toolbarRoot.querySelector<HTMLElement>(`#${RANGE_ID}-slot`);
     if (rangeSlot && !dateRange) {
       dateRange = mountDateRange(rangeSlot, RANGE_ID, (next) => {
         range = next;
+        currentPage = 1;
         render();
       });
     }
@@ -235,7 +286,11 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
     const idx = Array.from(bodyEl!.querySelectorAll(".log-row")).indexOf(row);
     const entry = visible()[idx];
     if (!entry) return;
-    const line = (e: LogEntry): string => `[${e.timestamp}] [${e.level}] ${e.source}: ${e.message}`;
+    const line = (e: LogEntry): string => {
+      const loc = e.module ? ` (${e.module})` : "";
+      const extra = e.extra ? ` | ${e.extra}` : "";
+      return `[${e.timestamp}] [${e.level}] ${e.source}${loc}: ${e.message}${extra}`;
+    };
     renderContextMenuItems(
       [
         {
@@ -267,6 +322,23 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
   document.addEventListener("contextmenu", onCtx);
   document.addEventListener("click", onDocClick, false);
 
+  const onPagerClick = (ev: MouseEvent): void => {
+    if (destroyed || !paged) return;
+    const btn = (ev.target as HTMLElement).closest("[data-page]") as HTMLButtonElement | null;
+    if (!btn || btn.disabled) return;
+    const pages = pagerPages(visible().length, pageSize);
+    const next = btn.dataset.page === "prev"
+      ? currentPage - 1
+      : btn.dataset.page === "next"
+        ? currentPage + 1
+        : currentPage;
+    if (next < 1 || next > pages || next === currentPage) return;
+    currentPage = next;
+    render();
+    scrollEl!.scrollTo({ top: 0 });
+  };
+  pagerEl.addEventListener("click", onPagerClick);
+
   // ── Windowed loading + refresh poll ────────────────────────────────
   let loadedCount = 0;
   let total = 0;
@@ -280,18 +352,47 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
     };
   }).electronAPI;
 
+  /** Pull every log entry (paged mode page switching + complete filters). */
+  const fetchAllLogs = async (): Promise<{ entries: LogEntry[]; total: number }> => {
+    const entries: LogEntry[] = [];
+    let offset = 0;
+    let totalCount = 0;
+    for (;;) {
+      const result = await api!.getLogs!({ offset, limit: BATCH });
+      const batch = result.entries ?? [];
+      totalCount = result.total ?? batch.length;
+      entries.push(...batch);
+      offset += batch.length;
+      if (batch.length === 0 || offset >= totalCount) break;
+    }
+    return { entries, total: totalCount };
+  };
+
   const loadMore = async (): Promise<void> => {
     if (!api?.getLogs || loading) return;
-    if (total > 0 && loadedCount >= total) return;
+    if (!paged && total > 0 && loadedCount >= total) return;
     loading = true;
     try {
-      const result = await api.getLogs({ offset: loadedCount, limit: BATCH });
-      if (result.entries && result.entries.length > 0) {
-        allEntries.push(...result.entries);
-        loadedCount += result.entries.length;
+      if (paged) {
+        const result = await fetchAllLogs();
+        allEntries = result.entries;
+        loadedCount = allEntries.length;
         total = result.total;
         syncToolbar();
         render();
+      } else {
+        const result = await api.getLogs({ offset: loadedCount, limit: BATCH });
+        if (result.entries && result.entries.length > 0) {
+          allEntries.push(...result.entries);
+          loadedCount += result.entries.length;
+          total = result.total;
+          syncToolbar();
+          render();
+        } else if (loadedCount === 0) {
+          // An existing but empty log file still leaves the loading state.
+          total = result.total ?? 0;
+          render();
+        }
       }
     } catch {
       if (loadedCount === 0) emptyState();
@@ -302,6 +403,7 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
   void loadMore();
 
   const onScroll = (): void => {
+    if (paged) return;
     const scrollBottom = scrollEl!.scrollTop + scrollEl!.clientHeight;
     if (scrollBottom >= scrollEl!.scrollHeight - 200) void loadMore();
   };
@@ -323,7 +425,9 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
         lastSize = info.size;
         // The file changed — reload from the top.
         loading = true;
-        const result = await api.getLogs!({ offset: 0, limit: BATCH });
+        const result = paged
+          ? await fetchAllLogs()
+          : await api.getLogs!({ offset: 0, limit: BATCH });
         if (result && result.entries) {
           allEntries = result.entries;
           loadedCount = result.entries.length;
@@ -344,9 +448,11 @@ export function mountLogView(host: HTMLElement, opts: LogViewOptions = {}): LogV
       document.removeEventListener("contextmenu", onCtx);
       document.removeEventListener("click", onDocClick, false);
       scrollEl.removeEventListener("scroll", onScroll);
+      pagerEl.removeEventListener("click", onPagerClick);
       dateRange?.destroy();
       if (poll !== undefined) window.clearInterval(poll);
       host.textContent = "";
+      if (externalToolbar) externalToolbar.textContent = "";
     },
   };
 }

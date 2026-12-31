@@ -30,9 +30,8 @@
     <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square"/>
 </a>
 
-**Encre Agent Harness** — Encre Agent 下面的可嵌入 Python 运行时。它负责回合循环、模型适配器、工具执行、权限判定、记忆、委派与插件契约。`native/` 下的 Rust 工作区（Encre Agent Core）通过 `_native` 扩展提供原生引擎。
+**Encre Agent Harness** — Encre Agent 下面的可嵌入 Python 运行时。它负责回合循环、模型适配器、工具执行、权限判定、记忆、委派与插件契约。`native/` 下的 Rust 工作区（Encre Agent Core）提供原生引擎，Python 只能通过 `encre.native_api` 这道接缝访问；编译产物 `_native` 属于 Harness 内部。
 
-Internal codename: **Firmiana**.
 
 </div>
 
@@ -40,7 +39,7 @@ Internal codename: **Firmiana**.
 
 ### 一句话简介
 
-Encre Agent Harness 是真正执行一次 Agent 回合的那一层。给它一个会话和一句提示词，它会规划回合、调用工具、流式输出事件、套用权限规则，并记录整个过程。它不带 UI、不带 HTTP 服务器、不带 IM 适配器。
+Encre Agent Harness 是真正执行一次 Agent 回合的那一层。给它一个会话和一句提示词，它会规划回合、调用工具、流式输出事件、套用权限规则，并记录整个过程。它不带 UI、不带 IM 适配器，也不带产品层 WebSocket 服务器；自身唯一的服务端面是可选的 A2A 端点（`encre.a2a`）与回环出口代理。
 
 ### 核心能力
 
@@ -48,15 +47,15 @@ Encre Agent Harness 是真正执行一次 Agent 回合的那一层。给它一�
 
 | 能力 | 具体做什么 |
 |:------|:------|
-| 🔁 **回合循环** | `EncreLoop` 用 7 个阶段跑完一个回合；状态落在账本里，进程崩溃后可恢复 |
-| 🧠 **模型适配器** | `encre/backends/` 下 22 个模块：OpenAI、Anthropic、Google、OpenAI 兼容、故障转移、路由、重试、健康检查 |
-| 🛠️ **工具运行时** | 注册表、执行器、发现、工具集、路径守卫、故障隔离、MCP 客户端与管理器 |
-| 🧩 **契约** | `encre/contracts/ports.py` 中 11 个 `Protocol` 端口 |
+| 🔁 **回合循环** | `EncreLoop` 用 10 个已注册阶段跑完一个回合；状态落在账本里，进程崩溃后可恢复 |
+| 🧠 **模型适配器** | `encre/backends/` 下 28 个模块：OpenAI、Anthropic、Google、OpenAI 兼容、Bedrock、Copilot、Ollama、本地推理、故障转移、路由、重试、健康检查 |
+| 🛠️ **工具运行时** | 注册表、发现、执行阶段、路径守卫、校验、故障隔离、MCP 客户端与管理器 |
+| 🧩 **契约** | `encre/contracts/ports.py` 中 9 个 `Protocol` 端口 |
 | ⚙️ **服务接缝** | 5 个可替换提供者，由 `ServiceRegistry` 以实时读取句柄持有 |
-| 🛡️ **权限闸门** | 9 种权限模式，每一次判定都在 Rust 侧算出 |
+| 🛡️ **权限闸门** | 7 种权限模式与 4 种运行模式，每一次判定都在 Rust 侧算出 |
 | 💾 **记忆** | 带权记忆图，含衰减、召回、合并与空闲整理 |
 | 🤝 **委派** | `DelegationEngine`、子智能体执行器、工作树隔离、DAG 执行器 |
-| 🔌 **插件 API** | `encre.pluginapi` 中 15 个冻结门面 |
+| 🔌 **插件 API** | `encre.pluginapi` 中 20 个冻结门面子模块 |
 
 </div>
 
@@ -78,24 +77,26 @@ Encre Agent 分四层，本仓库是最下面两层。
 |:------|:------|:------|:------|
 | **Encre Agent Core** | Rust | 异步引擎：文件 I/O、搜索、diff、Token 化、权限判定、沙箱、LSP 组帧 | `native/crates/encre-core` |
 | **Encre Agent Harness** | Python | Agent 本体：循环、后端、工具、技能、记忆、委派、插件 API | `encre/` |
-| **Encre Agent** | Python | 运行时本体：WebSocket/HTTP 服务器、IM 适配器、设置、市场目录 | 主仓 `encre-agent`，`core/encre/` |
+| **Encre Agent** | Python | 运行时本体：WebSocket/HTTP 服务器、IM 适配器、设置、市场目录 | 主仓 `encre-agent`，`core/encre_agent/` |
 | **Encre Agent Desktop** | Electron + TypeScript | 聊天界面、终端、编辑器、设置 | 主仓 `encre-agent`，`desktop/` |
 
 Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一个：运行时 → Harness → 原生引擎。
 
 #### 🔁 回合循环
 
-一次用户回合只走一个入口：`EncreLoop.run()`。阶段在 `loop/phase_registry.py` 注册，在 `loop/phases/` 定义：
+一次用户回合只走一个入口：`EncreLoop.run()`。阶段由 `loop/phase_registry.py` 的 `PhaseRegistry` 持有，内置管线在 `loop/wiring.py` 注册，阶段本身在 `loop/phases/` 定义：
 
 | 阶段文件 | 类 | 职责 |
 |:------|:------|:------|
 | `prompt.py` | `SessionStartPhase`、`SystemPromptPhase` | 构建并缓存系统提示词 |
 | `model.py` | `ModelPhase` | 准备后端请求，流式跑一个模型槽位 |
 | `tools.py` | `PrepareToolsPhase`、`SecondaryToolsPhase` | 工具准备、门禁、回合内工具 |
-| `execute.py` | `ExecuteToolsPhase`、`UndoStack` | 执行通过门禁的工具调用，记录撤销 |
+| `execute.py` | `ExecuteToolsPhase` | 执行通过门禁的工具调用；撤销栈本身在 `session/undo.py` |
 | `compact.py` | `PreModelCompactPhase`、`PostToolCompactPhase` | 请求前压缩，工具后总结 |
 | `recovery.py` | `PostStreamPhase` | 流式结束后的决策与收尾判定 |
 | `end_of_turn.py` | `EndOfTurnPhase` | 回合尾部：持久化与遥测 |
+
+这七个模块共注册 10 个阶段：先是跑一次的 `system_prompt` 与 `session_start`，然后是每回合依次执行的 `pre_model_compact` → `model` → `post_stream` → `prepare_tools` → `execute_tools` → `secondary_tools` → `post_tool_compact` → `end_of_turn`。
 
 循环由 mixin 拼装，不是一个大类：
 
@@ -105,10 +106,13 @@ Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一
 | `loop/state.py` | `LoopState`、`LoopStateMachine` —— 账本支撑，崩溃可恢复 |
 | `loop/turn_ctx.py` | `TurnContext`、`TurnExit` |
 | `loop/turn_state/` | `LoopTurnState`、`TurnTransition` |
-| `loop/stability.py` | `SteerQueue`、`BudgetState`、重试与修复判定 |
+| `loop/stability.py` | `SteerQueue`、`InterruptSignal`、`check_interrupt` |
+| `loop/stability_budget.py` | `BudgetState` |
+| `loop/stability_signals.py` | 重试与修复判定（`repair_messages`、`is_empty_response`、`is_stub_response`、`is_deliberation_loop`、`is_truncated_tool_call`） |
 | `loop/working_set.py` | `WorkingSetManager` |
 | `loop/trajectory.py` | `TrajectoryRecorder` |
-| `loop/context.py` | `PromptCache`、`ContextBuilder` |
+| `loop/context.py` | `ContextBuilder` |
+| `loop/context_cache.py` | `PromptCache` |
 | `loop/commands.py` | `CommandManager`（斜杠命令） |
 | `loop/skills.py` | `SkillManager` |
 | `loop/sub_agent.py` | `SubAgentRunner` |
@@ -119,7 +123,7 @@ Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一
 
 `encre/contracts/` 冻结循环可以依赖的东西。结构化类型，不要求继承：
 
-`ModelPort`、`ToolPort`、`DelegationPort`、`MemoryPort`、`EventPort`、`PolicyPort`、`StorePort`、`EvolutionStrategy`、`EvolutionPort`——所有保留端口都有主链真实消费者且签名与绑定实现一致（无人消费的装饰性 `ContextPort` / `ClockPort` 已删除）。
+`ModelPort`、`ToolPort`、`DelegationPort`、`MemoryPort`、`EventPort`、`PolicyPort`、`StorePort`、`EvolutionStrategy`、`EvolutionPort`——共 9 个端口。
 
 凡是可替换的都是服务，不是构造参数。循环持有 `ServiceRef`，每次使用都重新读取提供者，所以替换立即对所有消费者生效：
 
@@ -135,7 +139,7 @@ Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一
 
 #### 🧠 模型适配器
 
-`encre/backends/` 只管协议，不带提供商目录 —— 那份目录属于产品层（`core/encre/provider_catalog.py`，53 条）。
+`encre/backends/` 只管协议，不带提供商目录 —— 那份目录属于产品层（`core/encre_agent/provider_catalog.py`，43 个提供商档案）。
 
 | 模块 | 用途 |
 |:------|:------|
@@ -150,24 +154,27 @@ Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一
 | `adaptive.py`、`multimodal.py`、`model_profiles.py` | 能力规划、图像/音频分片、按模型解析 |
 | `stream_adapter.py` | `SSEStreamAdapter` |
 | `cache_edits.py` | 复用提示词缓存的微压缩 |
+| `adapters.py`、`registry.py`、`auth.py`、`structured.py` | 内置适配器表、后端注册表、鉴权管理、结构化输出处理 |
+| `provider_bedrock.py`、`provider_copilot.py`、`provider_local.py`、`provider_ollama.py` | 需要真实实现的提供商：Bedrock Converse、Copilot 鉴权、本地 Transformers、原生 Ollama |
 
 #### 🛠️ 工具运行时
 
 | 层 | 文件 |
 |:------|:------|
-| **注册** | `tools/registry.py`（`ToolRegistry`）、`tools/discovery.py`、`tools/toolset.py` |
-| **执行** | `tools/executor.py`、`tools/runtime.py`（循环上下文）、`tools/fault.py` |
-| **策略** | `tools/path_guard.py`、`tools/tool_ui.py`（UI 元数据） |
+| **注册** | `tools/registry.py`（`ToolRegistry`）、`tools/discovery.py`（`ToolDiscovery`）、`tools/base.py`（`EncreTool`、`build_tool`） |
+| **执行** | `loop/phases/execute.py`（`ExecuteToolsPhase`）、`tools/runtime.py`（共享循环上下文）、`tools/fault.py` |
+| **策略** | `tools/path_guard.py`、`tools/validation.py`、`tools/tool_ui.py`（UI 元数据） |
 | **外部** | `tools/mcp.py`（`MCPClient`）、`tools/mcp_manager.py`（`MCPManager`、`MCPServerSpec`） |
-| **内置包** | `builtin_plugins/`：`file_read`、`file_write`、`file_edit`、`terminal`、`web_search`、`memory`、`manage`、`plugin_api` |
+| **内置包** | `builtin_plugins/`：9 个包 —— `content_watch`、`file_edit`、`file_read`、`file_write`、`manage`、`memory`、`plugin_api`、`terminal`、`web_search` —— 共暴露 22 个工具 |
 | **控制工具** | `tools/builtin/`：`goal_complete`、`submit_review` |
 
 内置的文件、Shell 与网页工具在 `builtin_plugins/` 里就是普通的插件包，不是特权代码路径。它们和第三方工具走同一个注册表、同一道权限闸门、同一套 UI 元数据。
 
 #### 🎯 模式、技能与角色
 
-- **权限模式**（9 种）：`default`、`accept_edits`、`bypass`、`dont_ask`、`goal`、`spec`、`auto`、`blacklist`、`custom` —— 见 `utils/types.py` 的 `PermissionMode`
-- **运行模式**（4 种）：`general`、`workspace`、`automation`、`idle` —— 见 `modes/mode_profiles.py` 的 `AgentMode`
+- **权限模式**（7 种）：`default`、`accept_edits`、`bypass`、`dont_ask`、`auto`、`blacklist`、`custom` —— 见 `utils/types.py` 的 `PermissionMode`
+- **运行模式**（4 种）：`normal`、`goal`、`spec`、`automation` —— 见 `modes/run_mode.py` 的 `RunMode`
+- **能力档位**（4 种）：`general`、`workspace`、`automation`、`idle` —— 见 `modes/mode_profiles.py` 的 `AgentMode`
 - **技能**：`EncreSkillRegistry` 加载 `SKILL.md` 与 `tool-*.md`；`skills/builtin/plugin_dev` 自带 API、工具与 UI SDK 参考
 - **技能优先级**：托管 > 用户 > 项目 > 内置
 - **子智能体**：`delegation/engine.py` 驱动 `loop/sub_agent.py`；工作树与缓存隔离在 `sub_agent/`
@@ -188,37 +195,35 @@ Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一
 `encre/improve/` 让记忆图长大，而不是堆积日志：
 
 - `evolution.engine.SelfEvolutionEngine` —— 一套生命周期、一份配置来源、一条审计链
-- `autonomy.governor.AutonomyGovernor` —— 唯一心跳，按顺序跑控制请求、承诺扫描、梦境窗口与自主任务；任何活跃循环有回合在飞时它主动让出
-- `autonomy.bus.ProactiveReportBus` + `autonomy.gate.ProactiveReportGate` —— 带门禁、带证据类型的主动报告
+- 周期性后台驱动、主动报告与人格提示词由宿主层通过 `encre.contracts.host_hooks` 通用钩子提供（基座自身不出现任何产品概念）
 - `learning.engine.LearningEngine`、`learning.skill_generator.SkillGenerator` —— 通过验证的教训可以升级成技能
 - `feedback.learner.EncreFeedbackLearner` —— 基于 Jaccard 相似度的纠错匹配
 - `verification.SkillVerifier`、`eval.EvalRunner` —— 技能必须先通过验证才能出厂
 
-#### 🤝 委派与 Swarm
+#### 🤝 委派与 Team
 
 | 模块 | 内容 |
 |:------|:------|
 | `delegation/engine.py` | `DelegationEngine` —— 派生、句柄、状态、结果 |
 | `delegation/bundle.py` | `SubAgentBundle` —— 外部 Agent CLI 机制 |
 | `sub_agent/cache.py`、`sub_agent/worktree.py` | `CacheContext`、`WorktreeIsolation` |
-| `swarm/session.py` | `EncreSwarmSession` |
-| `swarm/roles.py` | `RoleRegistry` —— 角色提示词与逐角色工具白名单 |
-| `swarm/planner.py` | `EncreTaskPlanner` —— DAG 拆解 |
-| `swarm/blackboard.py`、`swarm/mailbox.py`、`swarm/dialogue.py` | 共享状态、消息传递、智能体对话 |
+| `team/runtime.py` | `run_team_task` (persistent session team) |
+| `team/roles.py` | `RoleRegistry` —— 7 个内置角色（`architect`、`coder`、`reviewer`、`tester`、`researcher`、`debugger`、`general`），带角色提示词与逐角色工具白名单 |
+| `dag/planner.py` | `EncreTaskPlanner` —— DAG 拆解 |
 | `dag/executor.py` | `DagExecutor`、`NodeResult` |
 
 #### ⚙️ 上下文与可靠性
 
-- `compact/pipeline.py` 固定顺序跑四个阶段：自动压缩判定 → 工具结果预算 → 上下文折叠 → 微压缩。只有真正重写消息的阶段才算作有效工作。
-- `context_compiler.py` 把 Token 预算分给系统提示词、历史与响应预留。
-- `session/` 提供 `EncreSession`、`SessionDB`、`SessionPersistence`、`SessionCheckpoints`。
+- `compact/pipeline.py` 固定顺序跑五个阶段：自动压缩判定 → 图片卸载 → 会话记忆压缩 → 工具结果预算 → 微压缩。只有真正重写消息的阶段才算作有效工作。
+- `context_compiler.py` 是上下文装配的唯一权威：它安排各个分区（身份、安全规则、引导消息、历史、记忆、工具结果、后台内容）的顺序，并按固定百分比分配 Token 预算。
+- `session/` 提供 `EncreSession`、`SessionPersistence`、`SessionCheckpoints`与 `RunState`。
 - `recovery/engine.py` 给失败分类，决定重试还是修复，并跟踪重试预算。
 - `events/ledger.py` 保存只追加的事件日志；`events/stream.py` 与 `events/wire.py` 把同样的事件送进传输层。
-- `encre/__init__.py` 惰性解析约 250 个公开名，导入叶子模块不会加载整个运行时。
+- `encre/__init__.py` 惰性解析其 76 个公开名，导入叶子模块不会加载整个运行时。
 
-#### 🧱 原生桥（`_native`）
+#### 🧱 原生桥（`encre.native_api`）
 
-`encre/native.py` 重新导出 Rust 扩展。每个符号都有会抛错的替代实现，所以构建缺失或过期时，错误出现在调用点并写明缺哪个符号、怎么修，而不是在导入阶段炸掉：
+`encre/native_api.py` 是唯一加载编译产物 `_native` Rust 扩展并重新导出其符号的模块；Harness 与产品代码导入 `encre.native_api`，插件则通过 `encre.pluginapi` 使用原生能力。每个符号都有会抛错的替代实现，所以构建缺失或过期时，错误出现在调用点并写明缺哪个符号、怎么修，而不是在导入阶段炸掉：
 
 | 分组 | 函数 |
 |:------|:------|
@@ -239,16 +244,24 @@ Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一
 
 ### 安装
 
+从 PyPI 安装（推荐）：
+
+```bash
+python -m pip install encre-harness
+```
+
+从源码安装：
+
 ```bash
 git clone https://github.com/Dunimd/Encre-Agent-Harness.git
 cd Encre-Agent-Harness
 python -m pip install -e .
 ```
 
-能力扩展按需安装，且全部惰性导入，核心安装保持精简：
+系统绑定类能力扩展（OCR、桌面自动化、各平台原生绑定）按需安装；运行时直接导入的依赖全部在主依赖集中：
 
 ```bash
-python -m pip install -e ".[pdf,ocr,desktop]"
+python -m pip install -e ".[ocr,desktop]"
 ```
 
 需要 **Python 3.11+**。`native/` 下的 Rust 工作区用 stable Rust 构建；预编译扩展走 `native` extra：
@@ -256,6 +269,16 @@ python -m pip install -e ".[pdf,ocr,desktop]"
 ```bash
 python -m pip install -e ".[native]"
 ```
+
+### 可运行示例
+
+最小可运行脚本在 [`examples/`](examples/)：
+
+- [`quickstart_agent.py`](examples/quickstart_agent.py) —— 流式跑完一个 Agent 回合（也可用 `collect` 批量取完）
+- [`memory_read_write.py`](examples/memory_read_write.py) —— 记忆目录：入口与基于存储层的记忆文件
+- [`mcp_client_mount.py`](examples/mcp_client_mount.py) —— 把外部 MCP 服务器挂到一次运行上
+
+运行时微基准（冷启动导入、账本吞吐、Token 估算、会话往返）记在 [`benchmarks/BENCHMARKS.md`](benchmarks/BENCHMARKS.md)，CI 每次推送都会记下机读记录。
 
 ### 嵌入 Agent
 
@@ -290,7 +313,7 @@ cd native
 cargo build --release -p encre-py
 ```
 
-源码检出场景下，把生成的 `_native` 二进制复制到 `encre/`。Rust crate 名为 `encre`，PyO3 模块名为 `_native`。
+源码检出场景下，把生成的 `_native` 二进制复制到 `encre/`。Rust crate 名为 `encre`，PyO3 模块名为 `_native`，它是只由 `encre.native_api` 加载的内部产物。
 
 ### 开发检查
 
@@ -322,7 +345,7 @@ python -m ruff check encre/
 
 **问：状态存哪里？**
 
-答：共享数据根目录（默认 `~/.dunimd/encre/`），可用 `ENCRE_DATA_DIR` 覆盖。会话、记忆图状态、日志与已安装插件都在那里，不写进源码树。
+答：共享数据根目录（默认 `~/.dunimd/encre/`），可用 `ENCRE_DATA_DIR` 覆盖。会话、记忆图、日志、配置（`<data_root>/config/`）与已安装插件（`<data_root>/plugins`）都在那里，不写进源码树。
 
 **问：能接任意 OpenAI 兼容端点吗？**
 
@@ -330,7 +353,7 @@ python -m ruff check encre/
 
 **问：`_native` 缺失时为什么 `import encre` 不报错？**
 
-答：`encre/native.py` 为每个原生符号提供了会抛错的替代实现。纯 Python 路径照常可用；真正需要原生引擎的代码会在调用点报错，并写明缺哪个符号、怎么修。
+答：`encre/native_api.py` 为每个原生符号提供了会抛错的替代实现，所以导入从不依赖编译扩展。纯 Python 路径照常可用；真正需要原生引擎的代码会在调用点报错，并写明缺哪个符号、怎么修。
 
 <h2 align="center">🌏 社区与许可</h2>
 

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Lightweight reflexion loop for the evolution subsystem.
+__doc__ = """Lightweight reflexion loop for the evolution subsystem.
 
 :class:`EncreReflexLoop` runs a *heuristic* (no-LLM) self-reflection after
 every turn, turning tool outcomes into a :class:`ReflexResult` carrying a

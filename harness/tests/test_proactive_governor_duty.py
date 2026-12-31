@@ -1,3 +1,25 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
 """Proactive governor duty tests: fade hints and self-directed windows.
 
 Locks three behaviours of ``improve/evolution/proactive.py``:
@@ -9,7 +31,6 @@ Locks three behaviours of ``improve/evolution/proactive.py``:
   cannot reset the cooldown.
 """
 
-from __future__ import annotations
 
 from encre.improve.evolution import proactive as proactive_mod
 from encre.improve.evolution.proactive import ProactiveGovernor
@@ -117,3 +138,26 @@ def test_self_directed_gated_by_usefulness(monkeypatch, tmp_path):
 def test_self_directed_can_be_switched_off(monkeypatch, tmp_path):
     gov = _governor(monkeypatch, tmp_path, {"autonomy_self_directed": False})
     assert gov.plan([], now=NOON) is None
+
+
+def test_usefulness_blends_single_verdict_from_prior(monkeypatch, tmp_path):
+    gov = _governor(monkeypatch, tmp_path)
+    assert gov._usefulness.value == 0.5
+    # One ignored verdict pulls the prior down by one alpha step, not to zero.
+    assert abs(gov._usefulness.update(0.0) - 0.35) < 1e-9
+
+
+def test_stale_low_usefulness_recovers_toward_prior(monkeypatch, tmp_path):
+    gov = _governor(monkeypatch, tmp_path)
+    gov._usefulness.restore(0.05)
+    gov._usefulness_at = NOON - 3 * 86400.0
+    plan = gov.plan([], now=NOON)
+    assert plan is not None and plan.kind == "self_directed"
+
+
+def test_daily_budget_persists_across_restart(monkeypatch, tmp_path):
+    gov = _governor(monkeypatch, tmp_path)
+    first = gov.plan([], now=NOON)
+    assert first is not None
+    restarted = _governor(monkeypatch, tmp_path)
+    assert restarted._budget.spent(NOON) == 1

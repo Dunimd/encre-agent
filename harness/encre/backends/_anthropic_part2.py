@@ -30,46 +30,75 @@ from typing import Any
 from encre.backends.multimodal import extract_image_source, extract_image_url, extract_media_source
 from typing import TYPE_CHECKING
 
+from ._anthropic_common import parse_anthropic_timestamp as _parse_anthropic_timestamp
+from encre.logging_config import get_logger
+
 if TYPE_CHECKING:
     from .anthropic import _parse_anthropic_batch as _parse_anthropic_batch
 
 
 class _AnthropicBackend_Part2:
-    async def list_models(self) -> list[str]:
-        """Fetch available models from Anthropic's models endpoint.
-
-        Returns a list of model IDs available to the API key.
-        Results are cached for 5 minutes.
-        """
+    async def _fetch_model_entries(self) -> list[dict[str, Any]]:
+        """Fetch and cache Anthropic's raw /models entries (5-minute TTL)."""
         import time
 
         now = time.time()
         cache_key = f"anthropic:{self.api_key[:8] if self.api_key else 'noauth'}"
         if (
-            hasattr(self, "_models_cache")
-            and hasattr(self, "_models_cache_ts")
-            and cache_key == getattr(self, "_models_cache_key", "")
-            and now - self._models_cache_ts < 300
+            hasattr(self, "_model_entries_cache")
+            and hasattr(self, "_model_entries_cache_ts")
+            and cache_key == getattr(self, "_model_entries_cache_key", "")
+            and now - self._model_entries_cache_ts < 300
         ):
-            return self._models_cache  # type: ignore[attr-defined]
+            return self._model_entries_cache  # type: ignore[attr-defined]
 
+        entries: list[dict[str, Any]] = []
         try:
-            resp = await self._client.get("/models")
-            resp.raise_for_status()
-            data = resp.json()
-            models: list[str] = []
-            for item in data.get("data", []):
-                model_id = item.get("id", "")
-                if model_id:
-                    models.append(model_id)
-            models.sort()
+            client = self._client
+            if client is not None:
+                resp = await client.get("/models")
+                resp.raise_for_status()
+                raw = resp.json().get("data", [])
+                entries = [item for item in raw if isinstance(item, dict)]
         except Exception:
-            models = []
+            entries = []
 
-        self._models_cache = models
-        self._models_cache_ts = now
-        self._models_cache_key = cache_key
-        return models
+        self._model_entries_cache = entries
+        self._model_entries_cache_ts = now
+        self._model_entries_cache_key = cache_key
+        return entries
+
+    async def list_models(self) -> list[str]:
+        """Return available model IDs from Anthropic's models endpoint."""
+        entries = await self._fetch_model_entries()
+        return sorted(str(e.get("id")) for e in entries if e.get("id"))
+
+    async def probe_context_window(self) -> int:
+        """Read the model's context window from Anthropic's Models API.
+
+        Reuses the cached model list first, then falls back to the single-model
+        endpoint (relays may expose only one of the two); uses the shared
+        metadata parser and finally :meth:`context_window_size`.
+        """
+        try:
+            entries = await self._fetch_model_entries()
+            item = next((e for e in entries if e.get("id") == self.model), None)
+            value = self._extract_context_window(item)
+            if value > 0:
+                return value
+            client = self._client
+            if client is not None:
+                from urllib.parse import quote
+
+                resp = await client.get(f"/models/{quote(self.model, safe='')}")
+                if resp.status_code < 400:
+                    value = self._extract_context_window(resp.json())
+                    if value > 0:
+                        return value
+        except Exception:
+
+            get_logger(__name__).debug("context window metadata probe failed", exc_info=True)
+        return self.context_window_size()
 
     @staticmethod
     def _project_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -348,18 +377,16 @@ class _AnthropicBackend_Part2:
     ):
         """Upload a file to Anthropic via the ``/v1/files`` endpoint.
 
-        Anthropic files are purpose-agnostic (the ``purpose`` field is
-        optional and currently informational).  Files are required for
-        document/image inputs to the Messages API when the content is
-        too large to inline as base64.
+        Anthropic files are purpose-agnostic; the shared ``purpose`` argument
+        is accepted for backend-contract compatibility and is not sent.
+        Large document/image inputs can reference the returned file id instead
+        of inlining base64.
         """
         from encre.utils.types import FileObject
 
         content = base64.b64decode(content_b64)
         files = {"file": (filename, content, mime_type)}
         data: dict[str, Any] = {}
-        if purpose:
-            data["purpose"] = purpose
         if extra_params:
             data.update(extra_params)
         response = await self._client.post("/files", files=files, data=data)
@@ -369,7 +396,7 @@ class _AnthropicBackend_Part2:
             id=str(payload.get("id", "")),
             object=str(payload.get("type", "file")),
             bytes=int(payload.get("size_bytes", 0)),
-            created_at=int(payload.get("created_at", 0)),
+            created_at=_parse_anthropic_timestamp(payload.get("created_at")),
             filename=str(payload.get("filename", filename)),
             mime_type=str(payload.get("mime_type", mime_type)),
             provider="anthropic",
@@ -390,18 +417,23 @@ class _AnthropicBackend_Part2:
 
     async def list_files(
         self,
-        _purpose: str | None = None,
+        purpose: str | None = None,
         limit: int = 100,
         after: str | None = None,
         order: str = "desc",
         extra_params: dict[str, Any] | None = None,
     ):
-        """List files via the Anthropic ``/v1/files`` endpoint."""
+        """List files via the Anthropic ``/v1/files`` endpoint.
+
+        Anthropic uses ``page`` / ``next_page`` pagination; ``purpose`` and
+        ``order`` are accepted for contract compatibility and not sent.
+        """
         from encre.utils.types import FileListResponse, FileObject
 
-        params: dict[str, Any] = {"limit": min(int(limit), 1000), "order": order}
+        _ = (purpose, order)
+        params: dict[str, Any] = {"limit": min(int(limit), 1000)}
         if after:
-            params["after_id"] = after
+            params["page"] = after
         if extra_params:
             params.update(extra_params)
         response = await self._client.get("/files", params=params)
@@ -415,7 +447,7 @@ class _AnthropicBackend_Part2:
                     id=str(item.get("id", "")),
                     object=str(item.get("type", "file")),
                     bytes=int(item.get("size_bytes", 0)),
-                    created_at=int(item.get("created_at", 0)),
+                    created_at=_parse_anthropic_timestamp(item.get("created_at")),
                     filename=str(item.get("filename", "")),
                     mime_type=str(item.get("mime_type", "")),
                     provider="anthropic",
@@ -434,7 +466,7 @@ class _AnthropicBackend_Part2:
                     },
                 )
             )
-        has_more = bool(payload.get("has_more", payload.get("last_id")))
+        has_more = bool(payload.get("next_page"))
         return FileListResponse(
             object="list",
             data=files,
@@ -455,7 +487,7 @@ class _AnthropicBackend_Part2:
             id=str(payload.get("id", file_id)),
             object=str(payload.get("type", "file")),
             bytes=int(payload.get("size_bytes", 0)),
-            created_at=int(payload.get("created_at", 0)),
+            created_at=_parse_anthropic_timestamp(payload.get("created_at")),
             filename=str(payload.get("filename", "")),
             mime_type=str(payload.get("mime_type", "")),
             provider="anthropic",
@@ -473,6 +505,14 @@ class _AnthropicBackend_Part2:
                 }
             },
         )
+
+    async def delete_file(
+        self,
+        file_id: str,
+    ) -> bool:
+        """Delete an uploaded Anthropic file."""
+        response = await self._client.delete(f"/files/{file_id}")
+        return response.status_code < 400
 
     async def download_file(
         self,
@@ -565,6 +605,16 @@ class _AnthropicBackend_Part2:
             data=batches,
             has_more=bool(data.get("has_more", data.get("last_id"))),
         )
+
+    async def retrieve_batch(
+        self,
+        batch_id: str,
+    ):
+        """Fetch a single Anthropic Messages Batch by id."""
+        response = await self._client.get(f"/messages/batches/{batch_id}")
+        response.raise_for_status()
+        data = response.json() if response.content else {}
+        return _parse_anthropic_batch(data, provider="anthropic")
 
     async def cancel_batch(
         self,

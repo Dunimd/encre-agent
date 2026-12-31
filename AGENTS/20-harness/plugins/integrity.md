@@ -50,7 +50,7 @@ Do not import these across components: `_cache_paths`, `_HASH_DIRTY`, `_SHUTTING
   memoises it (in-process dict + `integrity_hash_cache.json` keyed by a
   `(relpath, mtime_ns, size)` fingerprint).
 - The unsigned fallback baseline lives in `<data_root>/integrity.json` (resolved through
-  `encre.paths.get_data_dir`), keyed `name@version`; a digest it cannot compute is
+  the logical key under `cache/` through `StorePort`), keyed `name@version`; a digest it cannot compute is
   fail-closed (the plugin is refused).
 - A malformed or untrusted signature is fatal — there is no hash fallback for a package that
   ships a sidecar.

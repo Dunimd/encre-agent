@@ -18,13 +18,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """``encre-harness`` must work with only its own tree on ``sys.path``.
 
-This is the regression test for the historical ``from encre.spec import ...``
-bug: the public API imported a module that only existed in ``core/encre``.
+This is the regression test for the historical spec-engine import bug: the
+public API imported a module that only existed in ``core/encre`` (the spec
+engine now lives in ``encre.modes.spec`` inside the harness tree).
 """
 
-from __future__ import annotations
 
 import json
 import os
@@ -51,7 +53,7 @@ for name in encre.__all__:
         failures.append(f"{name}: {type(exc).__name__}: {exc}")
 
 from encre.contracts.version import API_VERSION
-from encre.spec import EncreSpecEngine  # noqa: F401
+from encre.modes.spec import EncreSpecEngine  # noqa: F401
 
 print(json.dumps({
     "file": encre.__file__,

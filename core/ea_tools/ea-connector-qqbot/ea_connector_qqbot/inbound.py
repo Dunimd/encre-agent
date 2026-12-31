@@ -26,7 +26,6 @@ from __future__ import annotations
 """Inbound event dispatch and message conversion mixin for ``QQAdapter``."""
 
 
-import logging
 
 
 import time
@@ -47,8 +46,9 @@ from .constants import (
 )
 
 from .attachments import _QQAttachmentsMixin
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _QQInboundMixin(_QQAttachmentsMixin):
@@ -93,7 +93,7 @@ class _QQInboundMixin(_QQAttachmentsMixin):
 
         # Primary dedup by msg_id.
         if msg_id and await self._is_duplicate(msg_id):
-            logger.debug("[%s] Duplicate msg_id: %s", self._log_tag, msg_id)
+            logger.debug('%s Duplicate msg_id: %s', self._log_tag, msg_id)
             return
 
         # Secondary dedup by content fingerprint (QQ Bot may dispatch the same
@@ -104,7 +104,7 @@ class _QQInboundMixin(_QQAttachmentsMixin):
         if author_id and content:
             fingerprint = f"{author_id}:{content}:{timestamp}"
             if await self._is_content_duplicate(fingerprint):
-                logger.debug("[%s] Duplicate content from %s: %s", self._log_tag, author_id, content[:50])
+                logger.debug('%s Duplicate content from %s: %s', self._log_tag, author_id, content[:50])
                 return
 
         # Route by event type to the appropriate handler.
@@ -152,7 +152,7 @@ class _QQInboundMixin(_QQAttachmentsMixin):
         text = content
         attachments_raw = d.get("attachments")
         logger.info(
-            "[%s] C2C message: id=%s content=%r attachments=%s",
+            '%s C2C message: id=%s content=%r attachments=%s',
             self._log_tag,
             msg_id,
             content[:50] if content else "",
@@ -162,7 +162,7 @@ class _QQInboundMixin(_QQAttachmentsMixin):
             for _i, _att in enumerate(attachments_raw):
                 if isinstance(_att, dict):
                     logger.info(
-                        "[%s] attachment[%d]: content_type=%s url=%s filename=%s",
+                        '%s attachment[%d]: content_type=%s url=%s filename=%s',
                         self._log_tag,
                         _i,
                         _att.get("content_type", ""),
@@ -186,7 +186,7 @@ class _QQInboundMixin(_QQAttachmentsMixin):
             text = (text + "\n\n" + attachment_info).strip() if text.strip() else attachment_info
 
         logger.info(
-            "[%s] After processing: images=%d, voice=%d",
+            '%s After processing: images=%d, voice=%d',
             self._log_tag,
             len(image_urls),
             len(voice_transcripts),
@@ -296,7 +296,7 @@ class _QQInboundMixin(_QQAttachmentsMixin):
         author_id = str(author.get("id", ""))
         if not self._is_group_allowed(guild_id or channel_id, author_id):
             logger.debug(
-                "[%s] Guild message blocked by ACL: channel=%s user=%s",
+                '%s Guild message blocked by ACL: channel=%s user=%s',
                 self._log_tag,
                 channel_id,
                 author_id,
@@ -365,7 +365,7 @@ class _QQInboundMixin(_QQAttachmentsMixin):
         author_id = str(author.get("id", ""))
         if not self._is_dm_intake_allowed(author_id):
             logger.debug(
-                "[%s] Guild DM blocked by ACL: guild=%s user=%s",
+                '%s Guild DM blocked by ACL: guild=%s user=%s',
                 self._log_tag,
                 guild_id,
                 author_id,

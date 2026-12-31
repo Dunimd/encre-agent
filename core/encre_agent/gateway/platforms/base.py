@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Base adapter contract and shared message model for Encre's IM gateway.
+__doc__ = """Base adapter contract and shared message model for Encre's IM gateway.
 
 This module is the single definition of what a messaging platform is inside
 Encre.  Every vendor adapter -- Telegram, Discord, WeChat, WhatsApp, Signal,
@@ -36,8 +36,8 @@ to know which vendor it talks to: everything speaks in terms of
 
 Topology:
 
-1. :class:`encre.gateway.run.GatewayRunner` constructs adapters from
-   :class:`encre.gateway.config.PlatformConfig`, wires the shared
+1. :class:`encre_agent.gateway.run.GatewayRunner` constructs adapters from
+   :class:`encre_agent.gateway.config.PlatformConfig`, wires the shared
    collaborators into them via the ``set_*`` setters, and drives the
    lifecycle with :meth:`connect` / :meth:`disconnect`.
 2. An adapter normalises raw vendor traffic into a :class:`MessageEvent`
@@ -46,7 +46,7 @@ Topology:
    to the handler the runner registered with
    :meth:`set_message_handler`.
 3. The agent executes in the Encre Agent Core, and
-   :class:`encre.gateway.stream_consumer.GatewayStreamConsumer` pushes the
+   :class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer` pushes the
    result back through the adapter's :meth:`send`.
 
 Because adapters run in-process, this module also carries the shared plumbing
@@ -62,13 +62,12 @@ Public API:
     * :func:`classify_send_error`, :data:`SEND_ERROR_KINDS`
     * :func:`validate_media_delivery_path`, :func:`merge_pending_message_event`
     * :func:`resolve_proxy_url`, :func:`is_network_accessible`
-    * :func:`cache_media_bytes`, :func:`utf16_len`, :func:`env_int`
+    * :func:`cache_media_bytes`, :func:`env_int`
     * :data:`MessageHandler`
 """
 
 import asyncio
 import enum
-import logging
 import os
 import re as _re
 from abc import ABC, abstractmethod
@@ -80,8 +79,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from encre_agent.gateway.config import Platform, PlatformConfig
 from encre_agent.gateway.session import SessionSource
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.platforms.base")
+logger = get_logger("encre_agent.gateway.platforms.base")
 
 
 def _word_split(text: str, limit: int, page_offset: int) -> list[str]:
@@ -192,7 +192,7 @@ class MessageEvent:
         text: Message body.  For pure-media messages this may be empty;
             media is described by :attr:`media_urls` instead.
         message_type: Content kind, defaulting to plain text.
-        source: :class:`encre.gateway.session.SessionSource` used for
+        source: :class:`encre_agent.gateway.session.SessionSource` used for
             authorization and session-key construction.  ``None`` only on
             synthetic events that have no real origin.
         raw_message: Vendor payload, retained for adapters that need to
@@ -206,7 +206,7 @@ class MessageEvent:
             new message id with the same update semantics.
         media_urls: Attachment locations -- either remote URLs or already
             cached local paths, produced by the helpers in
-            :mod:`encre.gateway.platforms.helpers`.
+            :mod:`encre_agent.gateway.platforms.helpers`.
         media_types: MIME type per :attr:`media_urls` entry, parallel by
             index.  Keep the two lists the same length.
         reply_to_message_id: Vendor id of the message being answered, or
@@ -336,7 +336,7 @@ class SendResult:
 
     Produced by :meth:`BasePlatformAdapter.send` and every ``send_*``
     convenience method, then read by
-    :class:`encre.gateway.stream_consumer.GatewayStreamConsumer` to decide
+    :class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer` to decide
     whether to retry, drop, or report the turn.  The two boolean plus
     machine-readable fields are the contract: consumers must key off
     :attr:`success` and :attr:`error_kind`, not parse :attr:`error`, which
@@ -1036,7 +1036,7 @@ def resolve_proxy_url(platform_env_var: str = "", *, target_hosts: list[str] | N
 
 # -- Media cache helpers ---------------------------------------
 # Each of these wraps the shared cache helper in
-# :mod:`encre.gateway.platforms.helpers`, giving adapters a per-kind
+# :mod:`encre_agent.gateway.platforms.helpers`, giving adapters a per-kind
 # function with a sensible default extension and temp-file prefix.  The
 # prefixes let an operator tell which kind of attachment a leftover temp
 # file was.
@@ -1266,20 +1266,6 @@ def cache_audio_from_url(url: str, ext: str = ".ogg") -> str | None:
     return cache_media_from_url(url, ext)
 
 
-def _prefix_within_utf16_limit(text: str, limit: int) -> str:
-    """Delegate to the single harness UTF-16 prefix helper."""
-    from encre.pluginapi.gateway import prefix_within_utf16_limit
-
-    return prefix_within_utf16_limit(text, limit)
-
-
-def utf16_len(text: str) -> int:
-    """Delegate to the single harness UTF-16 length helper."""
-    from encre.pluginapi.gateway import utf16_len as _canonical
-
-    return _canonical(text)
-
-
 def validate_inbound_media_size(size_bytes: int, max_bytes: int = 128 * 1024 * 1024) -> bool:
     """Gate an inbound attachment by declared size before downloading it.
 
@@ -1369,7 +1355,7 @@ def env_bool(name: str, default: bool) -> bool:
 
 # -- Message handler type -------------------------------------------------------
 
-#: Callback registered by :class:`encre.gateway.run.GatewayRunner` and
+#: Callback registered by :class:`encre_agent.gateway.run.GatewayRunner` and
 #: invoked by :meth:`BasePlatformAdapter.handle_message`.  Receives the
 #: adapter that owns the event plus the normalized event, and may return
 #: either nothing or a coroutine.  Both return shapes are awaited when
@@ -1480,9 +1466,9 @@ class BasePlatformAdapter(ABC):
 
     Lifecycle:
 
-    1. :class:`encre.gateway.run.GatewayRunner` constructs the adapter with
-       its :class:`encre.gateway.config.PlatformConfig` and
-       :class:`encre.gateway.config.Platform`.
+    1. :class:`encre_agent.gateway.run.GatewayRunner` constructs the adapter with
+       its :class:`encre_agent.gateway.config.PlatformConfig` and
+       :class:`encre_agent.gateway.config.Platform`.
     2. The runner injects collaborators through :meth:`set_message_handler`,
        :meth:`set_fatal_error_handler`, :meth:`set_session_store`,
        :meth:`set_authz` and :meth:`set_pairing`.
@@ -1593,7 +1579,7 @@ class BasePlatformAdapter(ABC):
             None.
 
         Returns:
-            The :class:`encre.gateway.config.Platform` value when it was
+            The :class:`encre_agent.gateway.config.Platform` value when it was
             supplied at construction, otherwise a ``_name`` attribute a
             subclass may define, else ``"unknown"``.  Downstream code uses
             this string as the session-key platform component, so it must
@@ -1681,8 +1667,8 @@ class BasePlatformAdapter(ABC):
         """Split *content* into chunks each within *max_length* characters.
 
         This is the shared chunker for adapters whose capability flags say
-        they do not split long messages themselves.  :class:`encre.gateway.stream_consumer.GatewayStreamConsumer`
-        and :class:`encre.gateway.run.GatewayRunner` rely on the return
+        they do not split long messages themselves.  :class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer`
+        and :class:`encre_agent.gateway.run.GatewayRunner` rely on the return
         value being sendable part by part, in order.
 
         Splitting is staged from most to least readable:
@@ -2111,7 +2097,7 @@ class BasePlatformAdapter(ABC):
         """Send a message to the specified chat.
 
         This is the single outbound method that
-        :class:`encre.gateway.stream_consumer.GatewayStreamConsumer` calls,
+        :class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer` calls,
         so its behaviour defines how agent output reaches a user on this
         vendor.
 
@@ -2292,7 +2278,7 @@ class BasePlatformAdapter(ABC):
     def set_message_handler(self, handler: MessageHandler) -> None:
         """Register the callback that receives incoming :class:`MessageEvent` objects.
 
-        Called by :class:`encre.gateway.run.GatewayRunner` once per
+        Called by :class:`encre_agent.gateway.run.GatewayRunner` once per
         adapter, before :meth:`connect` is invoked.  Messages arriving
         while no handler is registered are dropped with an error log, so
         registering this is a precondition for a useful adapter.
@@ -2448,7 +2434,7 @@ class BasePlatformAdapter(ABC):
                 result = self._authz.is_authorized(source, self.name)
                 if not result.authorized:
                     chat_id = source.chat_id
-                    logger.info("[%s] Unauthorized message from %s/%s: %s", self.name, source.platform, source.user_id, result.reason)
+                    logger.info('%s Unauthorized message from %s/%s: %s', self.name, source.platform, source.user_id, result.reason)
                     await self.send(chat_id, "⛔ Not authorized. Use /pair <code> to pair.")
                     return
             elif source:
@@ -2456,14 +2442,14 @@ class BasePlatformAdapter(ABC):
                 # user policy, so it is logged and allowed through.  Some
                 # vendors identify only the chat, and rejecting such
                 # sources would make the adapter unusable.
-                logger.warning("[%s] Message from %s has no user_id, skipping auth check", self.name, source.chat_id)
+                logger.warning('%s Message from %s has no user_id, skipping auth check', self.name, source.chat_id)
 
         if event.source and event.source.chat_id:
             self._default_push_chat_id = str(event.source.chat_id)
 
         if self._message_handler is None:
             logger.error(
-                "[%s] No message handler registered, dropping message from %s",
+                '%s No message handler registered, dropping message from %s',
                 self.name,
                 event.source.chat_id if event.source else "unknown",
             )
@@ -2474,7 +2460,7 @@ class BasePlatformAdapter(ABC):
                 try:
                     await self.send(event.source.chat_id, "⚠️ Gateway error: Message handler not registered. Please contact administrator.")
                 except Exception as send_err:
-                    logger.warning("[%s] Failed to send handler error notice: %s", self.name, send_err)
+                    logger.warning('%s Failed to send handler error notice: %s', self.name, send_err)
             return
 
         # Command hook evaluation.  Hooks run before dispatch, so a policy
@@ -2575,7 +2561,7 @@ class BasePlatformAdapter(ABC):
         except Exception as e:
             # A handler failure must not take down the receive loop; the
             # next message for this session still gets its turn.
-            logger.error("[%s] Message handler error: %s %s", self.name, type(e).__name__, e)
+            logger.error('%s Message handler error: %s %s', self.name, type(e).__name__, e)
         finally:
             if session_key:
                 # The claim stays held across the drain, so a message that
@@ -2596,7 +2582,7 @@ class BasePlatformAdapter(ABC):
                         except Exception as e:
                             # One bad queued message must not stop the
                             # remaining queued messages from being processed.
-                            logger.error("[%s] Drain handler error: %s %s", self.name, type(e).__name__, e)
+                            logger.error('%s Drain handler error: %s %s', self.name, type(e).__name__, e)
                 self._active_sessions.pop(session_key, None)
 
     def _persist_pending_row(self, session_key: str, event: MessageEvent) -> None:
@@ -2615,7 +2601,7 @@ class BasePlatformAdapter(ABC):
         try:
             self._session_store.add_pending_message(self.name, session_key, _event_to_payload(event))
         except Exception as e:
-            logger.warning("[%s] Failed to persist queued message: %s", self.name, e)
+            logger.warning('%s Failed to persist queued message: %s', self.name, e)
 
     def _pop_pending_rows(self, session_key: str) -> None:
         """Delete the durable copies of queued events now taken for processing.
@@ -2633,7 +2619,7 @@ class BasePlatformAdapter(ABC):
         try:
             self._session_store.pop_pending_messages(self.name, session_key)
         except Exception as e:
-            logger.warning("[%s] Failed to clear persisted queue rows: %s", self.name, e)
+            logger.warning('%s Failed to clear persisted queue rows: %s', self.name, e)
 
     async def replay_pending(self) -> None:
         """Re-run messages that were still queued when the process ended.
@@ -2652,15 +2638,15 @@ class BasePlatformAdapter(ABC):
         try:
             rows = self._session_store.pop_all_pending(self.name)
         except Exception as e:
-            logger.warning("[%s] Failed to load persisted queued messages: %s", self.name, e)
+            logger.warning('%s Failed to load persisted queued messages: %s', self.name, e)
             return
         if not rows:
             return
-        logger.info("[%s] Replaying %d persisted queued message(s)", self.name, len(rows))
+        logger.info('%s Replaying %d persisted queued message(s)', self.name, len(rows))
         for session_key, payload in rows:
             event = _event_from_payload(payload)
             if event is None:
-                logger.warning("[%s] Dropped an unserializable queued message", self.name)
+                logger.warning("Dropped an unserializable queued message", self.name)
                 continue
             if session_key in self._active_sessions:
                 self._pending_messages.setdefault(session_key, []).append(event)
@@ -2684,11 +2670,11 @@ class BasePlatformAdapter(ABC):
         is_bot: bool = False,
         **kwargs,
     ) -> SessionSource:
-        """Construct a :class:`encre.gateway.session.SessionSource` for this adapter.
+        """Construct a :class:`encre_agent.gateway.session.SessionSource` for this adapter.
 
         Centralizes source construction so every adapter fills the same
         fields identically.  The source is what authorization checks
-        against and what :func:`encre.gateway.session.build_session_key`
+        against and what :func:`encre_agent.gateway.session.build_session_key`
         hashes for routing, so an inconsistent source from one adapter
         would silently split a conversation across two sessions.
 
@@ -2753,7 +2739,7 @@ class BasePlatformAdapter(ABC):
         self._fatal_error_code = None
         self._fatal_error_message = None
         self._fatal_error_retryable = True
-        logger.info("[%s] Connected", self.name)
+        logger.info("Connected", self.name)
 
     def _mark_disconnected(self) -> None:
         """Mark the adapter as disconnected.
@@ -2775,7 +2761,7 @@ class BasePlatformAdapter(ABC):
         self._running = False
         if self.has_fatal_error:
             return
-        logger.info("[%s] Disconnected", self.name)
+        logger.info("Disconnected", self.name)
 
     def _set_fatal_error(self, code: str, message: str, *, retryable: bool = True) -> None:
         """Record an unrecoverable error and stop the adapter.
@@ -2807,7 +2793,7 @@ class BasePlatformAdapter(ABC):
         self._fatal_error_code = code
         self._fatal_error_message = message
         self._fatal_error_retryable = retryable
-        logger.error("[%s] Fatal error [%s]: %s", self.name, code, message)
+        logger.error('%s Fatal error [%s]: %s', self.name, code, message)
         # Notify out of band so a slow or wedged handler cannot block the
         # adapter's error path, and the error is recorded before any
         # notification runs.
@@ -2834,7 +2820,7 @@ class BasePlatformAdapter(ABC):
                 if asyncio.iscoroutine(result) or asyncio.isfuture(result):
                     await result
             except Exception as e:
-                logger.error("[%s] Fatal error handler raised: %s", self.name, e)
+                logger.error('%s Fatal error handler raised: %s', self.name, e)
 
     # -- Session interrupt support --
     # Per-session cancel handles that agent loops poll.
@@ -2849,7 +2835,7 @@ class BasePlatformAdapter(ABC):
 
         Args:
             session_key: Session key as built by
-                :func:`encre.gateway.session.build_session_key`.
+                :func:`encre_agent.gateway.session.build_session_key`.
 
         Returns:
             ``True`` when a matching session was active and signalled,
@@ -2960,7 +2946,7 @@ class BasePlatformAdapter(ABC):
             if not t.cancelled():
                 exc = t.exception()
                 if exc:
-                    logger.error("[%s] Background task %s failed: %s %s", self.name, t.get_name(), type(exc).__name__, exc)
+                    logger.error('%s Background task %s failed: %s %s', self.name, t.get_name(), type(exc).__name__, exc)
 
         task.add_done_callback(_log_exception)
         return task
@@ -3106,10 +3092,3 @@ def safe_url_for_log(url: str) -> str:
         return url
     except Exception:
         return "<invalid url>"
-
-
-def _ssrf_redirect_guard(url: str) -> str:
-    """Delegate to the single harness SSRF redirect guard."""
-    from encre.pluginapi.gateway import ssrf_redirect_guard
-
-    return ssrf_redirect_guard(url)

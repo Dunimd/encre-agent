@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Built-in file-write plugin."""
-
 from __future__ import annotations
+
+__doc__ = """Built-in file-write plugin."""
+
 
 from encre.builtin_plugins.file_write.tool import file_write_tool
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
@@ -51,6 +52,7 @@ class _FileWritePlugin(EncrePlugin):
         tags=["builtin", "filesystem"],
         provides_tools=["file_write"],
         activation_events=[],
+        resources={"file_read": ["**"], "file_write": ["**"]},
         permissions=["tools:register"],
     )
 

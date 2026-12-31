@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Layered system-prompt builder.
+from __future__ import annotations
+
+__doc__ = """Layered system-prompt builder.
 
 Assembles the agent's system prompt from reusable *blocks*.  Each block carries
 a ``priority`` (lower numbers are emitted earlier) and up to two independent
@@ -45,7 +47,6 @@ A ``__PROMPT_CACHE_BOUNDARY__`` marker is appended so callers can split the
 static (cacheable) prefix from the dynamic (session-specific) suffix.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

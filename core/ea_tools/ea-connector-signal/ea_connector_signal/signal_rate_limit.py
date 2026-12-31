@@ -56,12 +56,13 @@ Public API:
 """
 
 import asyncio
-import logging
 import re
 import time
 from typing import Any, Optional
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -461,7 +462,7 @@ class SignalAttachmentScheduler:
             self.last_refill = now
         # Large slow uploads are worth surfacing at INFO; small ones stay DEBUG.
         logger.log(
-            logging.INFO if rpc_duration > 10 and n_attachments > 5 else logging.DEBUG,
+            "INFO" if rpc_duration > 10 and n_attachments > 5 else "DEBUG",
             "Signal scheduler: RPC for %d att took %.1fs tokens %.1f →%.1f (deducted=%d, no upload refill credited, refill=%.4fs)",
             n_attachments,
             rpc_duration,

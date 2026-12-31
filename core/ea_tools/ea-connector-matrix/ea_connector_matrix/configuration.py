@@ -29,7 +29,6 @@ Matrix adapter state initialization from layered configuration.
 """
 
 import asyncio
-import logging
 import os
 import re
 from typing import Any, Dict, Optional, Set
@@ -40,8 +39,9 @@ from .common import _resolve_max_message_length
 from .crypto import _resolve_e2ee_mode
 from .interactions import _MatrixApprovalPrompt, _MatrixChoicePickerPrompt, _MatrixModelPickerPrompt
 from .rooms import MatrixRoomIdentity
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _MatrixConfigurationMixin:

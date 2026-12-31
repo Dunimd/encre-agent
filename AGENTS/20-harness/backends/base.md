@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 197 lines |
+| Size | 195 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [base.py](../../../harness/encre/backends/base.py) |
@@ -15,7 +15,7 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `format_backend_error` | function | `def format_backend_error(exc: BaseException, prefix: str='') -> str` | Render a backend/HTTP exception into a human-readable message. | PUBLIC |
-| `normalize_usage` | function | `def normalize_usage(raw: dict[str, Any] \| None) -> dict[str, Any]` | Normalize provider-specific usage fields to the standard key set. | PUBLIC |
+| `normalize_usage` | function | `def normalize_usage(raw: dict[str, Any] \| None, *, input_excludes_cache: bool=False) -> dict[str, Any]` | Normalize provider-specific usage fields to the standard key set; `input_tokens_total` is the canonical full prompt count (cache-hit denominator), and duplicate cache-hit/write aliases in one payload are de-duplicated with `max` instead of summed. Covers OpenAI Chat/Responses (`prompt_tokens_details` / `input_tokens_details` cached + cache-write tokens), Anthropic Messages, Google Gemini, AWS Bedrock Converse (`inputTokens` excludes cache reads/writes), DeepSeek, Tencent TokenHub, Kimi/Qwen cache-creation breakdowns, and llama.cpp `timings.cache_n`. | PUBLIC |
 | `BaseBackend` | class | `class BaseBackend` | Abstract base class for LLM provider backends. | PUBLIC |
 
 ## Module constants
@@ -88,3 +88,9 @@ Visibility: **PUBLIC** · Abstract base class for LLM provider backends.
 |---|---|---|---|
 | `format_backend_error` | `def format_backend_error(exc: BaseException, prefix: str='') -> str` | Render a backend/HTTP exception into a human-readable message. | PUBLIC |
 | `normalize_usage` | `def normalize_usage(raw: dict[str, Any] \| None) -> dict[str, Any]` | Normalize provider-specific usage fields to the standard key set. | PUBLIC |
+
+## Native compaction capability
+
+`native_compact(messages, *, max_tokens=4096)` returns a provider-native
+summary string or `None` (default) when the provider lacks server-side
+compaction; the compact engine falls back to its own summarisation call.

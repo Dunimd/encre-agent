@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Prompt file loader.
 
 Reads plaintext ``.prompt`` files from ``blocks/``, ``skills/``, etc. at
@@ -43,6 +43,10 @@ from typing import Any
 
 # Absolute path to the directory that contains the ``.prompt`` block files.
 _PROMPTS_ROOT: str = os.path.abspath(os.path.dirname(__file__))
+# Single project-wide prompt version.  Every prompt frontmatter ``version``
+# field uses this value; it tracks the Encre Agent package version (0.5.1)
+# instead of per-file counters.
+PROMPT_VERSION: str = "0.5.1"
 # Process-wide cache mapping "<category>/<name>" -> prompt text.
 _CACHE: dict[str, str] = {}
 

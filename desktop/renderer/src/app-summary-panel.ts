@@ -34,7 +34,6 @@ import { t, onLocaleChange } from "./features/i18n.js";
 import { CONNECTOR_ICON, lucideIcon, emptyState, spinnerHtml } from "./ui/primitives.js";
 import { getFileIcon } from "./features/files.js";
 import { refDedupeKey, stripRefTypePrefix, truncateRefText, extractRefUrl } from "./app.js";
-import { isOrchestrationToolCall } from "./chat/chat_tool_display.js";
 
 export function bindSummaryPanelImpl(this: any): void {
   const panel = document.getElementById("summary-panel");
@@ -49,6 +48,15 @@ export function bindSummaryPanelImpl(this: any): void {
     const btn = document.getElementById("btn-summary-panel");
     const target = e.target as Node | null;
     if (!btn || !target) return;
+
+    // Sub-agents entry row → open the Workflow / Team sidebar index.
+    if ((target as HTMLElement).closest?.("#summary-subagents-entry")) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.closeSummaryPanel();
+      this.sessionInner.openOrchestrationTab();
+      return;
+    }
 
     // "View all" link → open review tab in sidebar
     if ((target as HTMLElement).closest?.("#summary-view-all")) {
@@ -179,6 +187,8 @@ export function closeSummaryPanelImpl(this: any): void {
   this.summaryPanel.classList.add("hidden");
   const btn = document.getElementById("btn-summary-panel");
   if (btn) btn.classList.remove("active");
+  const ringBtn = document.getElementById("btn-context-ring");
+  if (ringBtn) ringBtn.classList.remove("active");
 }
 
 export function renderSummaryPanelImpl(this: any): void {
@@ -186,6 +196,8 @@ export function renderSummaryPanelImpl(this: any): void {
   // Context detail mode: the context section takes over the whole card and
   // the stacked sections hide; the session-bar ring owns opening/closing.
   this.summaryPanel.classList.toggle("ctx-detail-mode", this._summaryCtxDetail);
+  const ringBtn = document.getElementById("btn-context-ring");
+  if (ringBtn) ringBtn.classList.toggle("active", this.isSummaryPanelOpen() && this._summaryCtxDetail);
   this.renderContextRing(st);
   this.renderSummaryContext(st);
   this.renderSummaryProgress(st);
@@ -301,54 +313,67 @@ export function renderSummaryContextImpl(this: any, st: ReturnType<typeof getSta
 
 /** Full context-usage composition page shown inside the summary card. */
 export function renderSummaryContextDetailImpl(this: any, st: ReturnType<typeof getState>, used: number, win: number): string {
-  // No back arrow: the context page is reached through the session-bar
-  // ring button, and clicking the ring again folds the panel away.
-  const header = `<div class="si-ctx-detail-header">
-      <span class="si-ctx-detail-title">${t("summary.context")}</span>
-    </div>`;
+  // The panel's own section header already carries the "Context" title; the
+  // detail body starts straight with the hero figure so nothing is duplicated.
+  const messages = Array.isArray(st.messages) ? st.messages : [];
+  let latestCacheRate: number | undefined;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m: any = messages[i];
+    const rate = m?.role === "assistant" ? m?.tokenUsage?.cache_hit_rate : undefined;
+    if (typeof rate === "number" && Number.isFinite(rate)) {
+      latestCacheRate = Math.max(0, Math.min(1, rate));
+      break;
+    }
+  }
+  const cacheRateHtml = latestCacheRate !== undefined
+    ? `<div class="si-ctx-row si-ctx-row--cache"><span class="si-ctx-dot si-ctx-dot--cache"></span><span class="si-ctx-row-label">${this.esc(t("summary.cacheHitRate"))}</span><span class="si-ctx-row-tokens">${latestCacheRate <= 0 ? "0%" : (latestCacheRate * 100).toFixed(1) + "%"}</span></div>`
+    : "";
+  const cacheOnlyHtml = cacheRateHtml ? `<div class="si-ctx-rows">${cacheRateHtml}</div>` : "";
 
   const bd = st.contextUsageBreakdown;
-  if (Math.max(0, used) <= 0) {
+  const totalUsed = Math.max(0, used);
+  if (totalUsed <= 0) {
     // Without any counted usage there is nothing honest to draw: no bar,
-    // no rows — the header plus a muted hint about when the composition
-    // will appear (after the model has actually run a turn).
-    return `${header}${emptyState("pie-chart", t("summary.contextEmpty"))}`;
+    // no rows — a muted hint about when the composition will appear, plus
+    // the latest-turn cache hit rate when available.
+    return `${emptyState("pie-chart", t("summary.contextEmpty"))}${cacheOnlyHtml}`;
   }
-  // Stats line between the header and the composition bar: total
-  // percentage on the left, exact usage on the right — never on the
-  // title row itself.
-  const pctTotal = win > 0 ? Math.round((Math.max(0, used) / win) * 100) : null;
-  const stats = (pctTotal !== null && used > 0)
-    ? `<div class="si-ctx-stats">
-        <span class="si-ctx-stats-pct">${pctTotal}%</span>
-        <span class="si-ctx-stats-usage">${this.esc(`${this.spFmtTokens(used)}${win > 0 ? " / " + this.spFmtTokens(win) : ""}`)}</span>
-      </div>`
-    : "";
+
+  const hero = (() => {
+    const pctTotal = win > 0 ? Math.round((totalUsed / win) * 100) : null;
+    const pctHtml = pctTotal !== null
+      ? `<span class="si-ctx-hero-pct">${pctTotal}<span class="si-ctx-hero-pct-unit">%</span></span>`
+      : `<span class="si-ctx-hero-pct">${this.esc(this.spFmtTokens(totalUsed))}</span>`;
+    const metaHtml = `<span class="si-ctx-hero-meta">
+        <span class="si-ctx-hero-used">${this.esc(this.spFmtTokens(totalUsed))}</span>
+        ${win > 0 ? `<span class="si-ctx-hero-divider">/</span><span class="si-ctx-hero-window">${this.esc(this.spFmtTokens(win))}</span>` : ""}
+      </span>`;
+    return `<div class="si-ctx-hero">
+      <div class="si-ctx-hero-main">${pctHtml}</div>
+      ${metaHtml}
+    </div>`;
+  })();
+
   if (!bd) {
     // Usage is counted but no composition breakdown was reported. Show the
     // real total instead of the "nothing here" hint, and never draw invented
     // category rows.
-    const usageOnlyStats = stats || `<div class="si-ctx-stats">
-        <span class="si-ctx-stats-usage">${this.esc(this.spFmtTokens(used))}</span>
-      </div>`;
-    return `${header}${usageOnlyStats}`;
+    return `${hero}${cacheOnlyHtml}`;
   }
-  const barWrap = `<div class="si-ctx-bar-wrap si-ctx-bar-lg"><div class="si-ctx-bar">${this.spCtxBarHtml(st)}</div></div>`;
+  const barWrap = `<div class="si-ctx-bar-wrap"><div class="si-ctx-bar">${this.spCtxBarHtml(st)}</div></div>`;
 
   const denom = win > 0 ? win : Math.max(1, bd.total_tokens);
   const pct = (n: number) => `${Math.round((Math.max(0, n) / denom) * 100)}%`;
-  // Detail lines reuse the summary-panel row recipe verbatim (the
-  // sp-artifact-item flex row): colour chip, plain label left, small
-  // right-aligned percentage. Tools is a single row — its children
-  // (builtin / sub-agents / MCP / plugins) are not shown at all.
-  const row = (label: string, tokens: number, cls: string): string => `
-    <div class="sp-artifact-item">
+  const row = (label: string, tokens: number, cls: string): string => {
+    const value = Math.max(0, tokens || 0);
+    return `
+    <div class="si-ctx-row">
       <span class="si-ctx-dot ${cls}"></span>
-      <span class="sp-artifact-name">${label}</span>
-      <span class="sp-artifact-stats">
-        <span class="si-ctx-pct">${pct(tokens)}</span>
-      </span>
+      <span class="si-ctx-row-label">${this.esc(label)}</span>
+      <span class="si-ctx-row-tokens">${this.esc(this.spFmtTokens(value))}</span>
+      <span class="si-ctx-row-pct">${pct(value)}</span>
     </div>`;
+  };
 
   const tools = bd.tools_tokens || { total: 0, builtin: 0, mcp: 0, plugin: 0, subagents: 0 };
   const body = [
@@ -357,7 +382,7 @@ export function renderSummaryContextDetailImpl(this: any, st: ReturnType<typeof 
     row(t("sessionInner.ctxTools"), tools.total, "si-ctx-seg-tools"),
     row(t("sessionInner.ctxSkills"), bd.skills_tokens, "si-ctx-seg-skills"),
   ].join("");
-  return `${header}${stats}${barWrap}<div class="si-ctx-rows">${body}</div>`;
+  return `${hero}${barWrap}<div class="si-ctx-rows">${body}${cacheRateHtml}</div>`;
 }
 
 export function renderSummaryProgressImpl(this: any, st: ReturnType<typeof getState>): void {
@@ -445,59 +470,41 @@ export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof get
   const el = document.getElementById("summary-references-items");
   if (!el) return;
   const refs = st.references || [];
-  const orchCount = st.messages.reduce((n: number, m: any) => n + (m.toolCalls || []).filter((tc: any) => isOrchestrationToolCall(tc)).length, 0);
-  const orchEntry = `<div class="sp-ref-item sp-ref-item-action orchestration-ref-entry" data-open-orchestration>
-    ${lucideIcon("workflow", "lucide lucide-xs")}
-    <span class="sp-ref-item-text sp-ref-link">${this.esc(t("sessionInner.fromSubAgents") || "Sub-agents in this session")}</span>
-    ${orchCount > 0 ? `<span class="orchestration-ref-count">${orchCount}</span>` : ""}
-  </div>`;
   if (refs.length === 0) {
-    el.innerHTML = `<div style="padding:6px 0;font-size:12px;color:var(--text-muted)">${t("sessionInner.noRefs")}</div>${orchEntry}`;
-    el.querySelector<HTMLElement>("[data-open-orchestration]")?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.closeSummaryPanel();
-      (window as any).__openOrchestrationSidebar?.();
-    });
+    el.innerHTML = `<div style="padding:6px 0;font-size:12px;color:var(--text-muted)">${t("sessionInner.noRefs")}</div>`;
     return;
   }
 
-  // Low-value reference tools that should not clutter the panel:
-  //  - memory_search: the summary is just a search query string; the
-  //    actual results live in the chat transcript, not behind this row.
-  //  - memory_delete: the target file no longer exists, so the row
-  //    cannot be opened and only misleads the user.
-  const LOW_VALUE_REF_TOOLS = new Set(["memory_search", "memory_delete"]);
-
-  // De-duplicate across the ENTIRE session history (not just the last
-  // 12) so that removing noise above doesn't let stale duplicates
-  // slip back into the visible window.  Memory-file references
-  // collapse onto their normalized file name so create/read/update on
-  // the same memory all render as a single row; web-fetch URLs
-  // normalize away protocol/www/trailing-slash differences; web-search
-  // and memory-search queries collapse on whitespace-normalized text;
+  // References are web/MCP only.  Memory and profile calls are excluded
+  // entirely from this panel (no memory group, rows, or jump-to-memory
+  // interaction).  De-duplicate across the ENTIRE session history so that
+  // removing noise above doesn't let stale duplicates slip back into the
+  // visible window; web-fetch URLs normalize away protocol/www/trailing-slash
+  // differences; web-search queries collapse on whitespace-normalized text;
   // MCP calls collapse onto the tool name.
   const seen = new Set<string>();
   const unique: any[] = [];
   for (const r of refs) {
     const toolLc = (r.tool || "").toLowerCase();
-    if (LOW_VALUE_REF_TOOLS.has(toolLc)) continue;
+    if (toolLc.includes("memory") || toolLc.includes("profile")) continue;
     const key = refDedupeKey(r);
     if (seen.has(key)) continue;
     seen.add(key);
     unique.push(r);
   }
   const shown = unique.slice(-12).reverse();
+  if (shown.length === 0) {
+    el.innerHTML = `<div style="padding:6px 0;font-size:12px;color:var(--text-muted)">${t("sessionInner.noRefs")}</div>`;
+    return;
+  }
 
   const groups: { label: string; icon: string; refs: any[] }[] = [
     { label: t("sessionInner.referencesWeb") || "Web", icon: "globe", refs: [] },
-    { label: t("sessionInner.referencesMemory") || "Memory", icon: "brain", refs: [] },
     { label: t("sessionInner.referencesMcp") || "MCP", icon: CONNECTOR_ICON, refs: [] },
   ];
   for (const r of shown) {
     const tl = (r.tool || "").toLowerCase();
     if (tl.startsWith("mcp__")) {
-      groups[2].refs.push(r);
-    } else if (tl.includes("memory") || tl.includes("profile")) {
       groups[1].refs.push(r);
     } else {
       groups[0].refs.push(r);
@@ -509,16 +516,9 @@ export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof get
     const display = truncateRefText(text);
     // No per-row icon: the leading space is reserved via CSS padding so the
     // row text aligns with the group header's label above it.
-    if (refDedupeKey(r).startsWith("memory:")) {
-      const rawName = text.trim();
-      const fileName = rawName.toLowerCase().endsWith(".md") ? rawName : `${rawName}.md`;
-      return `<div class="sp-ref-item sp-ref-item-action" data-memory="${this.esc(fileName)}" title="${this.esc(r.summary)}">
-        <span class="sp-ref-item-text sp-ref-link">${this.esc(display)}</span>
-      </div>`;
-    }
-    // Try URL extraction for ALL non-memory references, not just
-    // web_* tools — an MCP result or unknown tool may legitimately
-    // carry a URL in its summary, and it should be clickable.
+    // Try URL extraction for any reference, not just web_* tools — an
+    // MCP result may legitimately carry a URL in its summary, and it
+    // should be clickable.
     const url = extractRefUrl(r.summary);
     if (url) {
       return `<div class="sp-ref-item">
@@ -547,32 +547,15 @@ export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof get
     </div>`);
   }
 
-  parts.push(orchEntry);
   el.innerHTML = parts.join("");
 
-  el.querySelector<HTMLElement>("[data-open-orchestration]")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    this.closeSummaryPanel();
-    (window as any).__openOrchestrationSidebar?.();
-  });
-
-  // Interactive reference rows: URL links open in the external browser,
-  // memory rows jump to the Firmiana settings panel with the file's detail
-  // dialog open.
+  // Interactive reference rows: URL links open in the external browser.
   el.querySelectorAll<HTMLAnchorElement>("a.sp-ref-link[href]").forEach((a) => {
     a.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
       const href = a.getAttribute("href") || "";
       if (href) openRoutedLink(href);
-    });
-  });
-  el.querySelectorAll<HTMLElement>(".sp-ref-item-action[data-memory]").forEach((row) => {
-    row.addEventListener("click", (e) => {
-      e.stopPropagation();
-      this.closeSummaryPanel();
-      const mem = row.dataset.memory || "";
-      if (mem) this.settings.openFirmianaMemoryDetail(mem);
     });
   });
 

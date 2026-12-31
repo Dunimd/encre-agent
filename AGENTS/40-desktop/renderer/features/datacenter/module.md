@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 578 lines |
+| Size | 603 lines |
 | Source | [module.ts](../../../../../desktop/renderer/src/features/datacenter/module.ts) |
 
 ## Owner drill-in
@@ -30,10 +30,31 @@ sessions that workspace really holds.
 
 ## Run log
 
-The `runlog` module mounts the shared viewer with the data-center toolbar:
-`mountLogView(this.slot(), { toolbar: true })`. That gives the log the same top-right
-matching as every other module — a level dropdown, a source dropdown and the shared date
-range — while the Settings logs page keeps mounting the same viewer bare.
+The `runlog` module mounts the shared viewer with the data-center toolbar and an
+external header host: `mountLogView(this.slot(), { toolbar: true, toolbarHost })`,
+where `toolbarHost` is `.dc-log-toolbar-slot` in `.dc-page-bar`. The level/source/date
+controls therefore sit on the breadcrumb row like every other module's filter instead of
+stacking under it; the `.log-view` uses the page gutter with a 1440px centred cap
+(`230-datacenter.css`) rather than the full-bleed edge-to-edge width or the narrower
+1080px record-table column. Every module empty state follows the project standard: the
+unified `.si-empty-center` (no table/card frame, centred both axes) with the module's own
+registry icon (including the shared `subagentGlyph()` for subagents) and
+`datacenter.emptyModule` (`暂无{name}`); the workspaces drill-in uses the workspace monitor
+icon with the drilled workspace name. The run-log viewer receives that icon/copy through
+`emptyIcon` / `emptyText` for both empty and filtered-empty results. The Settings logs
+page keeps mounting the same viewer bare.
+
+## Pagination
+
+Every list in the module renders at most `PAGE_SIZE` (50) rows from the shared
+`ui/pager.ts` and switches pages with `pagerHtml` instead of extending the page:
+generic record tables, session and workspace lists, automation/sub-agent owner and
+detail lists, the workspace drill-in, and the run-log viewer (receives `pageSize:
+PAGE_SIZE`). `renderPaged(rows, body)` slices the current filtered rows, appends the
+pager, and `bindPager(scope, rows, onPage)` re-renders on `[data-page]` clicks; the
+workspace drill-in passes its own `mine` rows and repaint closure so page clicks stay
+inside the drilled workspace. Page size and pager markup have one canonical
+implementation in `ui/pager.ts`.
 
 ## Exports
 

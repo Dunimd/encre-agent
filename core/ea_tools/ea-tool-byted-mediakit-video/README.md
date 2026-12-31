@@ -18,4 +18,4 @@ Requires `mediakit-cli` installed and authenticated (see `byted-mediakit-shared`
 
 ## Requirements
 
-Bundled with Encre Agent; requires `mediakit-cli` and Volcengine credentials. Activation declares `requires_bins = ["mediakit-cli"]` and installs `@volcengine/mediakit-cli` automatically via `npm install -g` when `mediakit-cli` is missing.
+Bundled with Encre Agent; requires `mediakit-cli` and Volcengine credentials. Activation and the runtime CLI readiness gate declare `requires_bins = ["mediakit-cli"]` and install `@volcengine/mediakit-cli` automatically via `npm install -g` when `mediakit-cli` is missing.

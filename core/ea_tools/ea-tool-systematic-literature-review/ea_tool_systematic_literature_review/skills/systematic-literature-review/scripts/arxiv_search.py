@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""arXiv search client for the systematic-literature-review skill.
+from __future__ import annotations
+
+__doc__ = """arXiv search client for the systematic-literature-review skill.
 
 Queries the public arXiv API (http://export.arxiv.org/api/query) and
 returns structured paper metadata as JSON. No API key required.
@@ -44,7 +46,6 @@ Design notes:
   bound. Larger surveys are out of scope for the MVP.
 """
 
-from __future__ import annotations
 
 import argparse
 import json

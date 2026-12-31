@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.contracts` |
-| Size | 279 lines |
+| Size | 280 lines |
 | Tag | — |
 | `__all__` | EventClass, EventEnvelope, classify_event, new_envelope |
 | Source | [events.py](../../../harness/encre/contracts/events.py) |

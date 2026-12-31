@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.memdir` |
-| Size | 110 lines |
+| Size | 109 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [entrypoint.py](../../../harness/encre/memdir/entrypoint.py) |

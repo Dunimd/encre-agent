@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Battery info provider — via psutil (cross-platform)."""
+__doc__ = """Battery info provider — via psutil (cross-platform)."""
 
 from typing import Any
 

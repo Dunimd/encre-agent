@@ -109,7 +109,7 @@ class _FakeLoop:
 def isolated_execution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Give each test a fresh in-memory store and execution kernel."""
     monkeypatch.setenv("ENCRE_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("encre.paths._INJECTED_ROOT", None)
+    monkeypatch.setattr("encre_agent.paths._INJECTED_ROOT", None)
     reset_shared_services()
     set_store(MemoryStore())
     reset_execution_kernel()

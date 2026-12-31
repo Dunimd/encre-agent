@@ -54,6 +54,42 @@ class PluginKind(Enum):
     TOOL: str
     CORE: str
 
+class PluginState(Enum):
+    DISCOVERED: str
+    ACTIVATED: str
+    FAILED: str
+    LAZY: str
+    PENDING: str
+
+class _CliGrantDecision:
+    plugin: str
+    program: str
+    grants: dict[str, Any] | None
+    allowed: bool
+    reason: str
+    env: dict[str, str]
+
+def resolve_cli_grants(command: str) -> _CliGrantDecision | None: ...
+
+class CliReadiness:
+    plugin: str
+    display_name: str
+    required_bins: list[str]
+    installed_bins: list[str]
+    missing_bins: list[str]
+    installable_bins: list[str]
+    auth_declared: bool
+    authenticated: bool | None
+    auth_status: dict[str, Any]
+    stage: str
+    ready: bool
+    message: str
+    install_errors: list[str]
+    def public_payload(self) -> dict[str, Any]: ...
+
+async def ensure_cli_ready_for_plugin(plugin_name: str, **kwargs: Any) -> CliReadiness | None: ...
+async def ensure_cli_ready_for_skill(skill_name: str, **kwargs: Any) -> CliReadiness | None: ...
+
 class ConnectorKind(Enum):
     IM: str
     MCP: str
@@ -403,12 +439,16 @@ class _FsApi:
 
     FsDenied: type[Exception]
     def atomic_write(self, path: str | PathLike, data: bytes, *, root: str | PathLike | None = ..., mkdirs: bool = ..., mode: int | None = ...) -> str: ...
+    def compute_diff(self, before: str, after: str) -> str: ...
     def confine(self, path: str | PathLike, *, root: str | PathLike | None = ..., roots: Iterable[str | PathLike] | None = ...) -> str: ...
     def copy_file(self, src: str | PathLike, dst: str | PathLike, *, root: str | PathLike | None = ...) -> str: ...
     def copy_tree(self, src: str | PathLike, dst: str | PathLike, *, dirs_exist_ok: bool = ..., ignore = ..., symlinks: bool = ..., ignore_dangling_symlinks: bool = ..., root: str | PathLike | None = ...) -> str: ...
     def ensure_private_dir(self, path: str | PathLike, *, root: str | PathLike | None = ...) -> str: ...
     def exists(self, path: str | PathLike) -> bool: ...
     def file_lock(self, path: str | PathLike, *, timeout_seconds: float = ...) -> Iterator[None]: ...
+    def file_size(self, path: str | PathLike) -> int: ...
+    def is_dir(self, path: str | PathLike) -> bool: ...
+    def is_file(self, path: str | PathLike) -> bool: ...
     def is_writable(self, path: str | PathLike, *, root: str | PathLike | None = ...) -> bool: ...
     def iter_bytes(self, path: str | PathLike, *, chunk_size: int = ...) -> Iterator[bytes]: ...
     def list_dir(self, path: str | PathLike) -> list[str]: ...
@@ -604,6 +644,7 @@ git_policy: Any
 plugin_manage: Any
 gateway: Any
 ssh: Any
+storage: Any
 skills: Any
 
 class EncreTool:
@@ -636,6 +677,7 @@ def create_transport(
     mode: str | None = ...,
 ) -> PluginTransport: ...
 def load_gateway_config() -> Any: ...
+def call_host_hook(name: str, *args: Any, **kwargs: Any) -> Any: ...
 def build_tool(
     *,
     name: str,

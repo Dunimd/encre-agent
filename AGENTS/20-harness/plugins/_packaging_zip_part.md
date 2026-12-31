@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 601 lines |
+| Size | 628 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_packaging_zip_part.py](../../../harness/encre/plugins/_packaging_zip_part.py) |
@@ -15,7 +15,7 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `remove_conflicting_installs` | function | `def remove_conflicting_installs(*, root: Path, canonical_name: str='', factory_target: str='', keep_dir: Path \| None=None, dir_names: tuple[str, ...] \| list[str]=()) -> list[Path]` | Remove other unpacked directories in *root* belonging to the same plugin. | PUBLIC |
-| `install_uploaded_package` | function | `def install_uploaded_package(data_b64: str, filename: str='') -> tuple[Path, str, str, str]` | Decode, validate and install one uploaded plugin archive. | PUBLIC |
+| `install_uploaded_package` | function | `def install_uploaded_package(registry: Any, data_b64: str, filename: str='') -> InstallResult` | Decode, validate and install one uploaded plugin archive through the canonical `_finalize_install` pipeline; deletes the landed directory on failure. | PUBLIC |
 
 ## Internal-only symbols
 
@@ -48,4 +48,4 @@ Do not import these across components: `_ea_names`, `_is_junk_zip_name`, `_clean
 | `_install_ea_package_zip` | `def _install_ea_package_zip(zf: zipfile.ZipFile) -> tuple[Path, str, str]` | Install a zip that already IS a standard EA Python package. | INTERNAL |
 | `_install_skill_zip` | `def _install_skill_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, str]` | Convert a plain skill zip (``SKILL.md`` + assets) into a standard package. | INTERNAL |
 | `_convert_legacy_zip` | `def _convert_legacy_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, str]` | Convert a legacy declarative ``encre-plugin.json`` zip into a standard package; parses `contributes.connectors` descriptors (im/mcp) into a unified connector `PackageSpec`. | INTERNAL |
-| `install_uploaded_package` | `def install_uploaded_package(data_b64: str, filename: str='') -> tuple[Path, str, str, str]` | Decode, validate and install one uploaded plugin archive. | PUBLIC |
+| `install_uploaded_package` | `def install_uploaded_package(registry: Any, data_b64: str, filename: str='') -> InstallResult` | Decode, validate and install one uploaded plugin archive; delegates registration/ledger/confirmation to `_finalize_install`. | PUBLIC |

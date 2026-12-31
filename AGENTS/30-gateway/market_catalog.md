@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent` |
-| Size | 855 lines |
+| Size | 863 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [market_catalog.py](../../core/encre_agent/market_catalog.py) |

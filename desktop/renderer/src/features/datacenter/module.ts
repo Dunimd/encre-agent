@@ -43,11 +43,12 @@
  */
 
 import { t } from "../i18n.js";
-import { emptyState, loadingCenter, lucideIcon } from "../../ui/primitives.js";
+import { emptyCenter, emptyState, emptyTitle, loadingCenter, lucideIcon, subagentGlyph } from "../../ui/primitives.js";
 import { renderCrumbs } from "../../ui/crumbs.js";
 import { bindDropdownImpl, renderDropdownImpl, type DropdownOption } from "../../ui/dropdown.js";
 import { mountLogView, type LogViewHandle } from "../../ui/log_view.js";
-import { buildList, buildPager, escapeAttr, escapeHtml } from "./list.js";
+import { PAGE_SIZE, pagerHtml } from "../../ui/pager.js";
+import { buildList, escapeAttr, escapeHtml } from "./list.js";
 import { buildSessionList, channelLabel, type SessionListOptions } from "./sessions.js";
 import { MODULES, categoryById } from "./registry.js";
 import type { ColumnDef, DataProvider, ModuleRows, Row } from "./types.js";
@@ -84,9 +85,6 @@ export interface ModulePageOptions {
    *  trace page the sessions module opens, with the sessions breadcrumb. */
   onOpenWorkspaceSession?(sid: string): void;
 }
-
-/** Records shown per page. */
-const PAGE_SIZE = 50;
 
 /** DOM ids of this page's filter dropdown, per `renderDropdownImpl`'s scheme. */
 const FILTER_ID = "datacenter-filter";
@@ -185,10 +183,20 @@ export class ModulePage {
       });
     }
 
-    // The run log is a live file the main process already parses and polls;
-    // there is no record reader for it and there never needs to be one.
+    // Run log reuses the shared log view, but its filter toolbar belongs on
+    // the module's page header row beside the breadcrumb -- the same row every
+    // other module's filter sits on -- instead of stacking under it and
+    // stretching the table across the whole page.
     if (opts.moduleId === "runlog") {
-      this.logView = mountLogView(this.slot(), { toolbar: true });
+      const meta = MODULES.runlog;
+      const toolbarHost = this.root.querySelector<HTMLElement>(".dc-log-toolbar-slot") ?? undefined;
+      this.logView = mountLogView(this.slot(), {
+        toolbar: true,
+        toolbarHost,
+        emptyIcon: meta?.icon,
+        emptyText: meta ? t("datacenter.emptyModule", { name: t(meta.labelKey) }) : undefined,
+        pageSize: PAGE_SIZE,
+      });
       return;
     }
 
@@ -235,7 +243,7 @@ export class ModulePage {
     // table's count and filter would only sit there doing nothing.
     const isLog = this.opts.moduleId === "runlog";
     const bar = isLog
-      ? ""
+      ? `<span class="dc-log-toolbar-slot"></span>`
       : (this.filterKey ? `<span class="dc-filter-slot" id="${FILTER_ID}-slot"></span>` : "");
     this.root.innerHTML = `
       <div class="dc-page-bar">
@@ -280,6 +288,7 @@ export class ModulePage {
    *  repeat, paths cannot. */
   private async enterWorkspace(ws: Row): Promise<void> {
     this.wsDrill = ws;
+    this.page = 1;
     this.renderTrail();
     const slot = this.slot();
     slot.innerHTML = loadingCenter();
@@ -299,12 +308,23 @@ export class ModulePage {
     const path = String(ws.path ?? "");
     const mine = sessions.rows.filter((r) => String(r.ws_path ?? "") === path);
     if (!mine.length) {
-      slot.innerHTML = emptyState("inbox", escapeHtml(t("datacenter.statEmpty")));
+      slot.innerHTML = emptyState(
+        "monitor",
+        escapeHtml(t("datacenter.emptyModule", { name: String(ws.name ?? t("datacenter.module.workspaces")) })),
+      );
       this.refreshIcons();
       return;
     }
-    slot.innerHTML = buildSessionList(mine, { icon: "message-square", chips: false });
-    this.refreshIcons();
+    const paint = (): void => {
+      if (!this.wsDrill || this.wsDrill !== ws) return;
+      const pages = Math.max(1, Math.ceil(mine.length / PAGE_SIZE));
+      this.page = Math.min(Math.max(1, this.page), pages);
+      const start = (this.page - 1) * PAGE_SIZE;
+      slot.innerHTML = `<div class="dc-list-wrap">${buildSessionList(mine.slice(start, start + PAGE_SIZE), { icon: "message-square", chips: false })}${pagerHtml(this.page, pages)}</div>`;
+      this.refreshIcons();
+      this.bindPager(slot, mine, paint);
+    };
+    paint();
   }
 
   /** Back from the drill-in to the workspace list, crumbs included. */
@@ -491,7 +511,13 @@ export class ModulePage {
    * nothing is not an empty state. Every module shows the same one.
    */
   private paintEmpty(): void {
-    this.slot().innerHTML = emptyState("inbox", escapeHtml(t("datacenter.statEmpty")));
+    const meta = this.meta;
+    const title = meta
+      ? t("datacenter.emptyModule", { name: t(meta.labelKey) })
+      : t("datacenter.statEmpty");
+    this.slot().innerHTML = meta?.icon === "subagent"
+      ? emptyCenter(subagentGlyph() + emptyTitle(escapeHtml(title)))
+      : emptyState(meta?.icon ?? "inbox", escapeHtml(title));
     this.refreshIcons();
   }
 
@@ -535,24 +561,23 @@ export class ModulePage {
       ? `<div class="dc-grid-note">${escapeHtml(t("datacenter.statMore", { n: String(omitted) }))}</div>`
       : "";
 
-    this.slot().innerHTML = `<div class="dc-list-wrap">${body(rows.slice(start, start + PAGE_SIZE))}${buildPager(this.page, pages)}${note}</div>`;
+    this.slot().innerHTML = `<div class="dc-list-wrap">${body(rows.slice(start, start + PAGE_SIZE))}${pagerHtml(this.page, pages)}${note}</div>`;
 
     this.refreshIcons();
     this.bindUrlActions(this.slot());
-    this.bindPager(this.slot());
+    this.bindPager(this.slot(), rows, () => this.renderBody());
   }
 
-  /** Pager clicks change the page and repaint the table in place. */
-  private bindPager(scope: HTMLElement): void {
+  /** Pager clicks change the page and repaint the list in place. */
+  private bindPager(scope: HTMLElement, rows: Row[], onPage: () => void): void {
     scope.querySelectorAll<HTMLElement>("[data-page]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const target = btn.getAttribute("data-page");
-        const rows = this.filtered();
         const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
         const next = target === "prev" ? this.page - 1 : target === "next" ? this.page + 1 : this.page;
         if (next < 1 || next > pages || next === this.page) return;
         this.page = next;
-        this.renderBody();
+        onPage();
         this.root.querySelector(".dc-page-body")?.scrollTo({ top: 0 });
       });
     });

@@ -7,9 +7,9 @@ TTL cache, CIDR matching and internal-suffix rules all run in `_native`.
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | ~190 lines |
+| Size | 291 lines |
 | Tag | NATIVE DELEGATE |
-| `__all__` | EncreSSRFGuard |
+| `__all__` | EncreSSRFGuard, ssrf_redirect_guard |
 | Source | [ssrf.py](../../harness/encre/ssrf.py) |
 
 ## Exposed / public API
@@ -17,6 +17,7 @@ TTL cache, CIDR matching and internal-suffix rules all run in `_native`.
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `EncreSSRFGuard` | class | `class EncreSSRFGuard` | Validates URLs against SSRF by blocking private and non-routable IPs. | PUBLIC |
+| `ssrf_redirect_guard` | function | `def ssrf_redirect_guard(url: str) -> str` | Return *url* when it passes SSRF validation, else ``""``. | PUBLIC |
 
 ## Classes
 

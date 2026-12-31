@@ -8,7 +8,7 @@ A smart video-editing skill built on Volcano Engine's `las-cli`. It lets the age
 
 The workflow is strictly ordered:
 
-1. **Prerequisite check** — confirm `las-cli` is installed and authenticated.
+1. **Runtime readiness** — the host ensures `las-cli` is installed before the workflow runs.
 2. **Initialization & preparation** — upload the source video and prepare the input reference.
 3. **Price estimation** — the `las-cli price` output is authoritative and must be confirmed by the user before executing.
 4. **Execute & present** — run the task and present the command results directly; do **not** simplify, modify, or summarize them.
@@ -24,4 +24,4 @@ Requires the `las-cli` (Volcengine) CLI installed and authenticated, plus the co
 
 ## Requirements
 
-Bundled with Encre Agent; requires Node.js/npm, `las-cli` and the Volcengine credentials. Activation declares `requires_bins = ["las-cli"]` and installs `@volcengine/las-cli@0.3.8` automatically via `npm install -g` when `las-cli` is missing.
+Bundled with Encre Agent; requires Node.js/npm, `las-cli` and Volcengine credentials. Activation and the runtime CLI readiness gate declare `requires_bins = ["las-cli"]` and install `@volcengine/las-cli@0.3.8` automatically via `npm install -g` when `las-cli` is missing.

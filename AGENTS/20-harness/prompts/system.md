@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.prompts` |
-| Size | 390 lines |
+| Size | 391 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [system.py](../../../harness/encre/prompts/system.py) |

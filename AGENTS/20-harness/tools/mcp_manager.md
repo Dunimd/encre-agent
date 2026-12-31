@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.tools` |
-| Size | 615 lines |
+| Size | 621 lines |
 | Tag | — |
 | `__all__` | MCPManager, MCPServerSpec, bootstrap_mcp_servers, default_mcp_config_path |
 | Source | [mcp_manager.py](../../../harness/encre/tools/mcp_manager.py) |

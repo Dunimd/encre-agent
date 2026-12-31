@@ -45,7 +45,9 @@ from pathlib import Path
 from typing import Any, Dict, List
 from dataclasses import dataclass, field
 
-from loguru import logger
+from encre.pluginapi.system import get_logger, setup_logging
+
+logger = get_logger(__name__)
 
 # SDK imports needed for the rollout proxy types
 from ark_sdk.core.plugin.rollout.proxy import InferenceProxy, Mode
@@ -119,7 +121,7 @@ def load_dataset(dataset_path: str) -> List[Dict]:
             try:
                 data.append(json.loads(line))
             except json.JSONDecodeError as e:
-                logger.warning(f"Failed to parse line: {e}")
+                logger.warning('Failed to parse line: %s', e)
 
     return data
 
@@ -173,7 +175,7 @@ def load_rollout_function(rollout_path: str):
                     rollout_functions.append((attr_name, attr))
 
     if len(rollout_functions) == 1:
-        logger.info(f"Found rollout function '{rollout_functions[0][0]}' via decorator")
+        logger.info("Found rollout function '%s' via decorator", rollout_functions[0][0])
         return rollout_functions[0][1]
     elif len(rollout_functions) > 1:
         function_names = [name for name, _ in rollout_functions]
@@ -244,7 +246,7 @@ def load_grader_function(grader_path: str):
                     grader_functions.append((attr_name, attr))
 
     if len(grader_functions) == 1:
-        logger.info(f"Found grader function '{grader_functions[0][0]}' via decorator")
+        logger.info("Found grader function '%s' via decorator", grader_functions[0][0])
         return grader_functions[0][1]
     elif len(grader_functions) > 1:
         function_names = [name for name, _ in grader_functions]
@@ -307,10 +309,8 @@ class BONEvaluator:
         n_rollouts = self.config.n_rollouts
         max_concurrency = self.config.max_concurrency
 
-        logger.info(
-            f"Starting BON evaluation with {len(dataset)} samples, {n_rollouts} rollouts each"
-        )
-        logger.info(f"Max concurrency: {max_concurrency}")
+        logger.info('Starting BON evaluation with %s samples, %s rollouts each', len(dataset), n_rollouts)
+        logger.info('Max concurrency: %s', max_concurrency)
 
         # Limits how many rollouts run at once
         sem = asyncio.Semaphore(max_concurrency)
@@ -394,9 +394,7 @@ class BONEvaluator:
                     }
 
                 except Exception as e:
-                    logger.warning(
-                        f"Rollout {rollout_idx} failed for sample {sample_idx}: {e}"
-                    )
+                    logger.warning('Rollout %s failed for sample %s: %s', rollout_idx, sample_idx, e)
                     return {
                         "sample_idx": sample_idx,
                         "rollout_idx": rollout_idx,
@@ -413,7 +411,7 @@ class BONEvaluator:
                 all_tasks.append((sample_idx, rollout_idx, task))
 
         # Fan all tasks out with a progress bar
-        logger.info(f"Total tasks to run: {len(all_tasks)}")
+        logger.info('Total tasks to run: %s', len(all_tasks))
         task_coros = [t[2] for t in all_tasks]
 
         # return_exceptions lets a failing task be reported instead of aborting
@@ -437,7 +435,7 @@ class BONEvaluator:
         for result in all_results:
             # Convert a raised task into a recorded failure
             if isinstance(result, Exception):
-                logger.warning(f"Rollout task failed: {result}")
+                logger.warning('Rollout task failed: %s', result)
                 result = {
                     "sample_idx": -1,
                     "rollout_idx": -1,
@@ -447,7 +445,7 @@ class BONEvaluator:
 
             sample_idx = result.get("sample_idx")
             if sample_idx not in sample_results_map:
-                logger.warning(f"Rollout result has invalid sample_idx: {sample_idx}")
+                logger.warning('Rollout result has invalid sample_idx: %s', sample_idx)
                 continue
 
             sample_results_map[sample_idx]["rollouts"].append(result)
@@ -458,9 +456,7 @@ class BONEvaluator:
         results = [sample_results_map[i] for i in range(len(dataset))]
 
         # Summarize the finished run
-        logger.info(
-            f"Completed all {len(all_tasks)} rollouts for {len(dataset)} samples"
-        )
+        logger.info('Completed all %s rollouts for %s samples', len(all_tasks), len(dataset))
 
         # Aggregate the per-sample counts into scores
         bon_count = 0  # Counts samples with >= 1 correct rollout
@@ -507,10 +503,10 @@ class BONEvaluator:
                 indent=2,
             )
 
-        logger.info(f"Evaluation complete. Results saved to: {results_file}")
-        logger.info(f"BON Score: {metrics['bon_score']:.4f}")
-        logger.info(f"AON Score: {metrics['aon_score']:.4f}")
-        logger.info(f"AvgN Score: {metrics['avgn_score']:.4f}")
+        logger.info('Evaluation complete. Results saved to: %s', results_file)
+        logger.info('BON Score: %.4f', metrics['bon_score'])
+        logger.info('AON Score: %.4f', metrics['aon_score'])
+        logger.info('AvgN Score: %.4f', metrics['avgn_score'])
 
         return metrics
 
@@ -521,7 +517,6 @@ def evaluate_command(args):
     """
     try:
         # Route all logging to a file and keep the console clean
-        logger.remove()
         log_level = "DEBUG" if args.verbose else "INFO"
 
         # All artifacts of one run (results + logs) share the output dir:
@@ -532,14 +527,14 @@ def evaluate_command(args):
         log_file = log_dir / f"eval_{timestamp}.log"
 
         # Attach the file-only logger sink
-        logger.add(
-            str(log_file),
+        setup_logging(
             level=log_level,
-            format="{time:YYYY-MM-DD HH:mm:ss} | {level} | {message}",
+            log_file=str(log_file),
             rotation="10 MB",
-            encoding="utf-8",
+            console=False,
+            intercept_stdlib=True,
         )
-        logger.info(f"评估日志已保存到: {log_file.absolute()}")
+        logger.info('评估日志已保存到: %s', log_file.absolute())
         print(f"📝 详细运行日志已保存到: {log_file.absolute()}")
 
         # The model endpoint needs a key to call
@@ -548,16 +543,16 @@ def evaluate_command(args):
             sys.exit(1)
 
         # Read and validate the evaluation dataset
-        logger.info(f"Loading dataset from: {args.dataset}")
+        logger.info('Loading dataset from: %s', args.dataset)
         dataset = load_dataset(args.dataset)
-        logger.info(f"Loaded {len(dataset)} samples")
+        logger.info('Loaded %s samples', len(dataset))
 
         # Resolve the rollout plugin
-        logger.info(f"Loading rollout function from: {args.rollout}")
+        logger.info('Loading rollout function from: %s', args.rollout)
         rollout_func = load_rollout_function(args.rollout)
 
         # Resolve the grader plugin
-        logger.info(f"Loading grader function from: {args.grader}")
+        logger.info('Loading grader function from: %s', args.grader)
         grader_func = load_grader_function(args.grader)
 
         # Assemble the evaluation configuration
@@ -918,9 +913,7 @@ def rft_data_collect_command(args):
 
         fallback_tools_config = _resolve_fallback_tools_config(args)
         if fallback_tools_config:
-            logger.info(
-                f"已加载tools定义: {len(fallback_tools_config.get('tools', []))}个"
-            )
+            logger.info('已加载tools定义: %s个', len(fallback_tools_config.get('tools', [])))
 
         rft_samples = []
         total_correct = 0
@@ -934,9 +927,7 @@ def rft_data_collect_command(args):
                 if rollout.get("correct", False) and rollout.get("reward", 0) == 1.0:
                     trajectory = rollout.get("trajectory", {})
                     if not isinstance(trajectory, dict):
-                        logger.warning(
-                            f"跳过格式异常的trajectory: sample_idx={sample.get('sample_idx')}"
-                        )
+                        logger.warning('跳过格式异常的trajectory: sample_idx=%s', sample.get('sample_idx'))
                         continue
 
                     traj_messages = trajectory.get("messages", [])
@@ -989,5 +980,5 @@ def rft_data_collect_command(args):
         return rft_samples
 
     except Exception as e:
-        logger.exception(f"RFT数据收集失败: {str(e)}")
+        logger.exception('RFT数据收集失败: %s', str(e))
         return None

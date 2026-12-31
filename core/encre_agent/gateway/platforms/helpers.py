@@ -23,10 +23,10 @@
 
 from __future__ import annotations
 
-"""Shared state and formatting plumbing used by the gateway platform adapters.
+__doc__ = """Shared state and formatting plumbing used by the gateway platform adapters.
 
-Every adapter under :mod:`encre.gateway.platforms` inherits from
-:class:`encre.gateway.platforms.base.BasePlatformAdapter`, but several
+Every adapter under :mod:`encre_agent.gateway.platforms` inherits from
+:class:`encre_agent.gateway.platforms.base.BasePlatformAdapter`, but several
 cross-cutting concerns are identical across vendors: duplicate delivery,
 thread participation, vendor formatting limits, and media spooling.  This
 module centralises them so an adapter has one import to reach them and one
@@ -34,13 +34,13 @@ place to fix a bug.
 
 Data flows through these helpers in two directions:
 
-* Inbound: :class:`encre.gateway.run.GatewayRunner` normalises vendor events
-  into :class:`encre.gateway.platforms.base.MessageEvent`; adapters consult
+* Inbound: :class:`encre_agent.gateway.run.GatewayRunner` normalises vendor events
+  into :class:`encre_agent.gateway.platforms.base.MessageEvent`; adapters consult
   :class:`MessageDeduplicator` before that event is dispatched to
-  :meth:`encre.gateway.platforms.base.BasePlatformAdapter.handle_message`, and
+  :meth:`encre_agent.gateway.platforms.base.BasePlatformAdapter.handle_message`, and
   :class:`ThreadParticipationTracker` decides whether a thread message that
   does not mention the bot is even worth processing.
-* Outbound: :class:`encre.gateway.stream_consumer.GatewayStreamConsumer` pushes
+* Outbound: :class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer` pushes
   agent output through an adapter's ``send`` method; the text formatters here
   translate markdown for vendors that cannot render it, and the media helpers
   materialise attachments as local files that the adapter can upload as native
@@ -58,7 +58,6 @@ Public API:
 """
 
 import hashlib
-import logging
 import re
 import threading
 import time
@@ -67,9 +66,10 @@ from pathlib import Path
 
 from encre.capabilities.fs import temp_file
 from encre.capabilities.net import fetch_bytes_sync
+from encre.logging_config import get_logger
 
 # Logger for this module, under the same namespace as sibling platform modules.
-logger = logging.getLogger("encre.gateway.platforms.helpers")
+logger = get_logger("encre_agent.gateway.platforms.helpers")
 
 
 # --- Message deduplication ---
@@ -83,7 +83,7 @@ class MessageDeduplicator:
 
     Adapters call :meth:`is_duplicate` as the first step of inbound processing,
     before the event is handed to
-    :meth:`encre.gateway.platforms.base.BasePlatformAdapter.handle_message`.  A
+    :meth:`encre_agent.gateway.platforms.base.BasePlatformAdapter.handle_message`.  A
     ``True`` return means the message was already seen inside the window and
     must be dropped without dispatch.
 
@@ -370,8 +370,8 @@ def truncate_text(text: str, max_length: int, suffix: str = "...") -> str:
 
     Note:
         Length is measured in Python characters, i.e. Unicode code points.
-        Adapters that need a UTF-16 code-unit budget should use :func:`utf16_len`
-        instead.
+        Adapters that need a UTF-16 code-unit budget should use
+        :func:`encre.utils.text.utf16_len` instead.
     """
     if len(text) <= max_length:
         return text
@@ -425,7 +425,7 @@ def media_cache_dir(kind: str) -> Path:
     Returns:
         The absolute cache directory, created when missing.
     """
-    from encre import get_data_dir
+    from encre_agent.paths import get_data_dir
 
     directory = Path(get_data_dir()) / "cache" / kind
     directory.mkdir(parents=True, exist_ok=True)
@@ -443,7 +443,7 @@ def cache_media_from_bytes(
     from the vendor API, hands them here, and then passes the resulting path to
     the agent.  The reverse direction (agent output to a platform attachment) is
     handled by the ``MEDIA:`` tag processing in
-    :mod:`encre.gateway.platforms.base`.
+    :mod:`encre_agent.gateway.platforms.base`.
 
     Args:
         data: Raw media payload.

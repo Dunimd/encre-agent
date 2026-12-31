@@ -23,11 +23,10 @@
 
 from __future__ import annotations
 
-"""Internal utility helpers for the Encre backend.
+__doc__ = """Internal utility helpers for the Encre backend.
 
 This package bundles small, dependency-light building blocks reused across
-the codebase: id generation (:mod:`encre.utils.idgen`), a tiny pub-sub
-state store (:mod:`encre.utils.store`), token estimation
+the codebase: id generation (:mod:`encre.utils.idgen`), token estimation
 (:mod:`encre.utils.tokens`) and the shared event/dataclass protocol types
 (:mod:`encre.utils.types`).
 """

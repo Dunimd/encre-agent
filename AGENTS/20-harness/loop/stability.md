@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 671 lines |
+| Size | 538 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [stability.py](../../../harness/encre/loop/stability.py) |
@@ -37,17 +37,13 @@
 | `build_steer_injection` | function | `def build_steer_injection(steer_messages: list[str]) -> str` | Build a user message from queued steer instructions. | PUBLIC |
 | `build_standing_orders_reminder` | function | `def build_standing_orders_reminder() -> str` | Build the standing-orders reminder injected on fresh user turns. | PUBLIC |
 | `append_to_last_user_message` | function | `def append_to_last_user_message(messages: list[dict[str, Any]], suffix: str) -> None` | Append *suffix* to the last ``user`` message in *messages* in place. | PUBLIC |
-| `checkpoint_threshold_for` | function | `def checkpoint_threshold_for(register: str) -> int` | Return the pause budget for *register*; ``0`` disables the gate. | PUBLIC |
-| `build_checkpoint_message` | function | `def build_checkpoint_message(steps: int) -> str` | Build the checkpoint user message handed to the model. | PUBLIC |
-| `recent_user_texts` | function | `def recent_user_texts(messages: list[dict[str, Any]], limit: int=4) -> list[str]` | Return the most recent genuine user texts in *messages* (newest last). | PUBLIC |
-| `checkpoint_gate_relaxed` | function | `def checkpoint_gate_relaxed(latest_user_prompt: str, recent_user_prompts: list[str] \| None=None) -> bool` | Return True when the user has explicitly authorised a hands-off run. | PUBLIC |
-| `count_consecutive_tool_steps` | function | `def count_consecutive_tool_steps(messages: list[dict[str, Any]]) -> int` | Count consecutive assistant tool-calling turns since the last user message. | PUBLIC |
 | `drive_signature` | function | `def drive_signature(messages: Any) -> tuple \| None` | Fingerprint the work done since the last user/auto-prompt message (shared by every automatic drive). | PUBLIC |
 | `normalize_drive_signature` | function | `def normalize_drive_signature(sig: tuple) -> tuple` | Collapse a drive signature to its stable, language-agnostic shape. | PUBLIC |
 
 ## Internal-only symbols
 
-Do not import these across components: `_detect_requirement_change`, `_checkpoint_authorization_patterns`
+Do not import these across components: `_detect_requirement_change`
+
 
 ## Module constants
 
@@ -61,7 +57,6 @@ Do not import these across components: `_detect_requirement_change`, `_checkpoin
 | `MAX_STEER_MESSAGES` | `5` |
 | `INTERACTIVE_PRIORITY` | `0` |
 | `BACKGROUND_PRIORITY` | `10` |
-| `CHECKPOINT_TOOL_STEP_THRESHOLD` | `12` |
 
 ## Classes
 
@@ -128,10 +123,5 @@ Visibility: **PUBLIC** · Queue for user mid-conversation instruction injections
 | `build_steer_injection` | `def build_steer_injection(steer_messages: list[str]) -> str` | Build a user message from queued steer instructions. | PUBLIC |
 | `build_standing_orders_reminder` | `def build_standing_orders_reminder() -> str` | Build the standing-orders reminder injected on fresh user turns. | PUBLIC |
 | `append_to_last_user_message` | `def append_to_last_user_message(messages: list[dict[str, Any]], suffix: str) -> None` | Append *suffix* to the last ``user`` message in *messages* in place. | PUBLIC |
-| `checkpoint_threshold_for` | `def checkpoint_threshold_for(register: str) -> int` | Return the pause budget for *register*; ``0`` disables the gate. | PUBLIC |
-| `build_checkpoint_message` | `def build_checkpoint_message(steps: int) -> str` | Build the checkpoint user message handed to the model. | PUBLIC |
-| `recent_user_texts` | `def recent_user_texts(messages: list[dict[str, Any]], limit: int=4) -> list[str]` | Return the most recent genuine user texts in *messages* (newest last). | PUBLIC |
-| `checkpoint_gate_relaxed` | `def checkpoint_gate_relaxed(latest_user_prompt: str, recent_user_prompts: list[str] \| None=None) -> bool` | Return True when the user has explicitly authorised a hands-off run. | PUBLIC |
-| `count_consecutive_tool_steps` | `def count_consecutive_tool_steps(messages: list[dict[str, Any]]) -> int` | Count consecutive assistant tool-calling turns since the last user message. | PUBLIC |
 | `drive_signature` | `def drive_signature(messages: Any) -> tuple \| None` | Fingerprint the work done since the last user/auto-prompt message (shared by every automatic drive). | PUBLIC |
 | `normalize_drive_signature` | `def normalize_drive_signature(sig: tuple) -> tuple` | Collapse a drive signature to its stable, language-agnostic shape. | PUBLIC |

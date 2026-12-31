@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Reusable system-prompt blocks for :class:`EncrePromptBuilder`.
+from __future__ import annotations
+
+__doc__ = """Reusable system-prompt blocks for :class:`EncrePromptBuilder`.
 
 Split out of :mod:`encre.prompts.system` (which re-exports every name here):
 the block dataclass, the per-section builders and the specialty selector.  A
 leaf module -- it only needs the prompt loader and the permission-mode type.
 """
 
-from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
@@ -124,10 +125,7 @@ def _mandatory_constraints_block() -> PromptBlock:
 
     Placed at priority 0.5 — between identity (0) and task_completion (1) — so
     the gates qualify the autonomy-enhancing guidance in the delivery and
-    execution blocks before that guidance is even read.  It carries no
-    pause/continue policy: how long an unattended chain runs is decided by the
-    checkpoint gate in :mod:`encre.loop.stability`, which says so when it
-    applies.
+    execution blocks before that guidance is even read.
     """
     return _block_from_file("mandatory_constraints")
 
@@ -424,9 +422,11 @@ def _slash_commands_block(
             for cmd in modes:
                 lines.append(_render_command_line(cmd))
         if actions:
-            lines.append(_loader.load("actions_header", category="slash_commands"))
-            for cmd in actions:
-                lines.append(_render_command_line(cmd))
+            # Compact listing: names only — descriptions are discoverable via
+            # /help and would otherwise dominate the static prompt prefix.
+            names = " ".join(f"/{c.get('name', '')}" for c in actions if c.get("name"))
+            if names:
+                lines.append(f"Commands: {names}")
     else:
         lines.append(_loader.load("no_commands", category="slash_commands"))
     content = "\n".join(lines)
@@ -449,10 +449,18 @@ def _render_command_line(cmd: dict[str, Any]) -> str:
 
 
 def _session_files_root(session_id: str = "") -> str:
-    """The per-session directory user-created files belong to (general mode)."""
+    """The per-session directory user-created files belong to (general mode).
+
+    Returns an empty string when the active host store has no local
+    filesystem (ephemeral in-memory default), so prompt assembly never aborts
+    a plain model turn over a missing files directory.
+    """
     from encre.capabilities.process import get_session_files_dir
 
-    return str(get_session_files_dir(session_id))
+    try:
+        return str(get_session_files_dir(session_id))
+    except RuntimeError:
+        return ""
 
 
 def _normal_mode_block(session_id: str = "", files_root: str = "") -> PromptBlock:
@@ -508,18 +516,12 @@ def _environment_block(workspace_root: str = "", session_id: str = "") -> Prompt
         lines.append(f"Working directory: {workspace_root}")
         lines.append(f"Is directory a git repo: {'Yes' if is_git else 'No'}")
     else:
-        lines.append("Project workspace: none -- this session is not bound to a project directory.")
+        lines.append("Project workspace: none")
         lines.append(
-            "Output location: the session files directory named in the Session Environment "
-            "section. Anything you create goes there unless the user names another path."
+            f"App launch directory: `{launch_dir}` — NOT a working directory; don't write there. "
+            "Shells inherit it only without explicit `cwd`."
         )
-        lines.append(
-            f"App launch directory: `{launch_dir}` -- this is where the client process was "
-            "started, NOT a working directory. Do not write files, create folders, scaffold or "
-            "run builds there. A shell command inherits it only when you pass no ``cwd``; give "
-            "``cwd`` explicitly whenever a command needs a directory."
-        )
-        lines.append("Is directory a git repo: n/a (no workspace bound)")
+        lines.append("Is directory a git repo: n/a")
 
     block = _block_from_file("environment")
     return block.with_context(

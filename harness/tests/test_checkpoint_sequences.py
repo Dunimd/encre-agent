@@ -18,6 +18,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Characterization tests for checkpoint combo sequences (B2 stability).
 
 Extends the single-call coverage in
@@ -26,7 +28,6 @@ the mutation patterns that occur across a real turn loop (checkpoint ->
 mutate -> checkpoint -> evict -> list).  These pin the LRU eviction and
 snapshot-isolation invariants that rollback correctness depends on.
 """
-from __future__ import annotations
 
 from collections import OrderedDict
 

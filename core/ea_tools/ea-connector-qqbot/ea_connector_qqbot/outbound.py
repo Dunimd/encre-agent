@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 
 
-import logging
 
 
 import time
@@ -67,12 +66,13 @@ from .constants import (
     MSG_TYPE_MEDIA,
 )
 
+from encre.pluginapi.system import get_logger
 from .keyboards import (
     InlineKeyboard,
 )
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _QQOutboundMixin:
@@ -170,7 +170,7 @@ class _QQOutboundMixin:
                 if attempt < 2:
                     delay = exponential_backoff(attempt, base=1.0)
                     logger.warning(
-                        "[%s] send retry %d/3 after %.1fs: %s",
+                        '%s send retry %d/3 after %.1fs: %s',
                         self._log_tag,
                         attempt + 1,
                         delay,
@@ -179,7 +179,7 @@ class _QQOutboundMixin:
                     await asyncio.sleep(delay)
 
         error_msg = str(last_exc) if last_exc else "Unknown error"
-        logger.error("[%s] Send failed: %s", self._log_tag, error_msg)
+        logger.error('%s Send failed: %s', self._log_tag, error_msg)
         retryable = not any(k in error_msg.lower() for k in ("invalid", "forbidden", "not found"))
         return SendResult(success=False, error=error_msg, retryable=retryable)
 
@@ -216,7 +216,7 @@ class _QQOutboundMixin:
         try:
             data = await self._api_request("POST", f"/v2/users/{chat_id}/stream_messages", body)
         except Exception as exc:
-            logger.warning("[%s] Stream start failed (%s); falling back to text send", self._log_tag, exc)
+            logger.warning('%s Stream start failed (%s); falling back to text send', self._log_tag, exc)
             return await self.send(chat_id, content, reply_to=reply_to)
         stream_id = str(data.get("id", "")) or uuid.uuid4().hex
         self._streams[stream_id] = {
@@ -424,7 +424,7 @@ class _QQOutboundMixin:
             # Non-retryable: daily quota hit. Give the caller actionable text
             # so the model can compose a helpful reply.
             logger.warning(
-                "[%s] Daily upload limit exceeded for %s (%s)",
+                '%s Daily upload limit exceeded for %s (%s)',
                 self._log_tag,
                 exc.file_name,
                 exc.file_size_human,
@@ -436,7 +436,7 @@ class _QQOutboundMixin:
             )
         except UploadFileTooLargeError as exc:
             logger.warning(
-                "[%s] File too large: %s (%s, platform limit %s)",
+                '%s File too large: %s (%s, platform limit %s)',
                 self._log_tag,
                 exc.file_name,
                 exc.file_size_human,
@@ -448,7 +448,7 @@ class _QQOutboundMixin:
                 retryable=False,
             )
         except Exception as exc:
-            logger.error("[%s] Media send failed: %s", self._log_tag, exc)
+            logger.error('%s Media send failed: %s', self._log_tag, exc)
             return SendResult(success=False, error=str(exc))
 
     async def send_image(
@@ -483,7 +483,7 @@ class _QQOutboundMixin:
 
         # Fallback to text URL when native upload fails.
         logger.warning(
-            "[%s] Image send failed, falling back to text: %s",
+            '%s Image send failed, falling back to text: %s',
             self._log_tag,
             result.error,
         )
@@ -630,7 +630,7 @@ class _QQOutboundMixin:
             await self._api_request("POST", f"/v2/users/{chat_id}/messages", body)
             self._typing_sent_at[chat_id] = now
         except Exception as exc:
-            logger.debug("[%s] send_typing failed: %s", self._log_tag, exc)
+            logger.debug('%s send_typing failed: %s', self._log_tag, exc)
 
     def format_message(self, content: str) -> str:
         """Format message for QQ.

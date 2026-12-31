@@ -329,7 +329,7 @@ class TelegramRichMessagesMixin:
                     # later sends don't pay a doomed extra roundtrip.
                     self._rich_send_disabled = True
                 logger.debug(
-                    "[%s] sendRichMessage rejected (%s) — falling back to MarkdownV2",
+                    '%s sendRichMessage rejected (%s) — falling back to MarkdownV2',
                     self.name,
                     _redact_telegram_error_text(exc),
                 )
@@ -356,7 +356,7 @@ class TelegramRichMessagesMixin:
                     _retry_after = float(_m.group(1))
             safe_error = _redact_telegram_error_text(exc)
             logger.warning(
-                "[%s] sendRichMessage transient failure (no MarkdownV2 resend): %s",
+                '%s sendRichMessage transient failure (no MarkdownV2 resend): %s',
                 self.name,
                 safe_error,
             )
@@ -431,7 +431,7 @@ class TelegramRichMessagesMixin:
                 if "not modified" in str(exc).lower():
                     return SendResult(success=True, message_id=message_id)
                 logger.debug(
-                    "[%s] rich editMessageText rejected (%s) — falling back to MarkdownV2 edit",
+                    '%s rich editMessageText rejected (%s) — falling back to MarkdownV2 edit',
                     self.name,
                     _redact_telegram_error_text(exc),
                 )
@@ -447,7 +447,7 @@ class TelegramRichMessagesMixin:
             is_connect_timeout = self._looks_like_connect_timeout(exc)
             safe_error = _redact_telegram_error_text(exc)
             logger.warning(
-                "[%s] rich editMessageText transient failure (no MarkdownV2 resend): %s",
+                '%s rich editMessageText transient failure (no MarkdownV2 resend): %s',
                 self.name,
                 safe_error,
             )
@@ -513,13 +513,13 @@ class TelegramRichMessagesMixin:
             if self._is_rich_capability_error(exc):
                 self._rich_draft_disabled = True
                 logger.debug(
-                    "[%s] sendRichMessageDraft unsupported (%s) — using plain-text drafts",
+                    '%s sendRichMessageDraft unsupported (%s) — using plain-text drafts',
                     self.name,
                     _redact_telegram_error_text(exc),
                 )
             else:
                 logger.debug(
-                    "[%s] sendRichMessageDraft transient failure (%s) — plain-text draft this frame",
+                    '%s sendRichMessageDraft transient failure (%s) — plain-text draft this frame',
                     self.name,
                     _redact_telegram_error_text(exc),
                 )

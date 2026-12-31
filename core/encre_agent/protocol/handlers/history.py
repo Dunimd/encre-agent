@@ -23,12 +23,12 @@
 
 from __future__ import annotations
 
-"""History domain handlers: conversation search, rollback, branching, replay.
+__doc__ = """History domain handlers: conversation search, rollback, branching, replay.
 
 Owned client-message domain for everything that reaches backwards into a
 conversation: the desktop search box, the rollback timeline, branch switching,
 and the telemetry replay viewer.  :class:`HistoryHandlers` is mixed into
-:class:`encre.transport.ws.EncreWSHandler` and backs the ``ClientSearch`` /
+:class:`encre_agent.transport.ws.EncreWSHandler` and backs the ``ClientSearch`` /
 ``ClientRollback*`` / ``ClientSwitchBranch`` / ``ClientReplayGetSession``
 entries of that handler's ``_DISPATCH`` table.
 
@@ -39,13 +39,13 @@ differently:
   ``<data_dir>/sessions/<sid>/`` (sometimes encrypted at rest), and the
   rollback tree is a separate git-like store keyed by session id.  Reads are
   done straight from disk rather than through the
-  :class:`encre.server.session_manager.SessionManager` cache, because search
+  :class:`encre_agent.server.session_manager.SessionManager` cache, because search
   needs to scan *every* session including ones the manager has not loaded, and
   because a scan through the cache would pin unrelated sessions in memory.
 - **Telemetry.** ``data/telemetry/<session_id>.jsonl`` is an append-only event
   log written as the run happened, which is what replay reads back.
 
-Routing into :class:`encre.server.session_manager.SessionManager`: mutation
+Routing into :class:`encre_agent.server.session_manager.SessionManager`: mutation
 paths (checkout, branch switch, branch rollback) do go through it -- they
 cancel a running agent, mutate ``info.agent.session``, and persist via
 ``_save_session_async``.  Read-only paths (search, log, replay) touch only the
@@ -60,12 +60,12 @@ Public API:
 import asyncio
 import contextlib
 import json
-import logging
 import os
 import threading
 from collections import OrderedDict
 from typing import Any
 
+from encre.utils.msg_shape import is_synthetic_user_message
 from encre_agent.server.protocol import (
     ClientReplayGetSession,
     ClientRollbackBranch,
@@ -75,8 +75,9 @@ from encre_agent.server.protocol import (
     ClientSwitchBranch,
 )
 from encre_agent.server.session_manager import SessionState
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 
 def _message_text(m: dict[str, Any]) -> str:
@@ -108,19 +109,25 @@ _SEARCH_CACHE_MAX_CHARS = 4_000_000
 
 
 def _turn_file_signature(dpath: str) -> list[tuple[str, tuple[int, int]]]:
-    """List ``turn_*.json`` files plus a cheap change signature per file.
+    """List transcript files plus a cheap change signature per file.
 
-    Args:
-        dpath: Session directory to list.
-
-    Returns:
-        ``(path, (mtime_ns, size))`` pairs in filename order.  Unreadable
-        entries are skipped; an unreadable directory yields an empty list.
+    Real ``turn_*.json`` files are scanned first.  A view-only recovery
+    session (turn files missing, ``view.json`` carrying the branch transcript)
+    falls back to ``view.json`` so global search does not silently drop it.
     """
     import pathlib
 
+    from encre import is_turn_filename
+
     try:
-        entries = [p for p in pathlib.Path(dpath).iterdir() if p.name.startswith("turn_")]
+        base = pathlib.Path(dpath)
+        entries = [
+            p for p in base.iterdir()
+            if p.is_file() and is_turn_filename(p.name)
+        ]
+        if not entries:
+            view_path = base / "view.json"
+            entries = [view_path] if view_path.is_file() else []
     except OSError:
         return []
     out: list[tuple[str, tuple[int, int]]] = []
@@ -161,6 +168,8 @@ def _read_search_texts(files: list[str]) -> list[dict[str, Any]]:
             data = json.loads(raw)
         except (json.JSONDecodeError, ValueError):
             continue
+        if isinstance(data, dict) and isinstance(data.get("messages"), list):
+            data = data["messages"]
         if not isinstance(data, list):
             continue
         for m in data:
@@ -228,7 +237,7 @@ def _build_search_texts(dpath: str) -> list[dict[str, Any]]:
 class HistoryHandlers:
     """Conversation search, rollback log/checkout, branching and replay.
 
-    Mixed into :class:`encre.transport.ws.EncreWSHandler`; carries no state of
+    Mixed into :class:`encre_agent.transport.ws.EncreWSHandler`; carries no state of
     its own and reads ``_manager``, ``_default_config``, ``_info``,
     ``_current_session_id``, ``_renderer_session_messages`` and ``_send`` from
     the composed handler.
@@ -249,7 +258,7 @@ class HistoryHandlers:
 
     Args:
         None.  Inherits ``__init__`` from
-        :class:`~encre.protocol.handlers.base.HandlerBase` through the composed
+        :class:`~encre_agent.protocol.handlers.base.HandlerBase` through the composed
         handler.
     """
 
@@ -374,7 +383,7 @@ class HistoryHandlers:
         Note:
             Read-only and purely disk-based.  The rollback store is a separate
             git-like index over session snapshots, so this never touches the
-            live :class:`~encre.server.session_manager.SessionInfo`.
+            live :class:`~encre_agent.server.session_manager.SessionInfo`.
         """
         sid = msg.session_id or self._current_session_id
         if not sid:
@@ -428,13 +437,10 @@ class HistoryHandlers:
         # this checkout just restored.
         if session.agent_task and not session.agent_task.done():
             self._manager.set_session_state(session.session_id, SessionState.IDLE)
-            session.agent.loop.cancel()
-            session.agent_task.cancel()
-            with contextlib.suppress(Exception):
-                await session.agent.loop.backend.aclose()
+            await self._manager._cancel_session_runtime(
+                session, timeout=0.5, finalize=False,
+            )
             self._manager.release_slot()
-            with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(session.agent_task, timeout=0.5)
             session.agent_task = None
         from encre import EncreRollbackGit
         rb = EncreRollbackGit()
@@ -453,6 +459,7 @@ class HistoryHandlers:
         rb_loop = getattr(rb_loop, "loop", None) if rb_loop is not None else None
         if rb_loop is not None and hasattr(rb_loop, "clear_transient_state"):
             rb_loop.clear_transient_state()
+        session.agent.loop.session.allow_history_shrink()
         await self._manager._save_session_async(session)
         s = session.agent.loop.session
         msgs = [m for m in s.messages if m.get("role") != "system"]
@@ -461,7 +468,7 @@ class HistoryHandlers:
         # can restore it into the input box for re-editing.
         user_input = ""
         for m in reversed(s.messages):
-            if m.get("role") == "user":
+            if m.get("role") == "user" and not is_synthetic_user_message(m):
                 c = m.get("content", "")
                 user_input = c if isinstance(c, str) else ""
                 break
@@ -507,7 +514,7 @@ class HistoryHandlers:
         if not sid:
             await self._send(ws, "error", message="No active session", code="no_session")
             return
-        info = self._manager.get_session(sid)
+        info = self._manager.get_live_session(sid)
         if info is None:
             info = self._manager.load_or_create_session(sid, config=self._default_config)
         self._manager.touch(sid)
@@ -560,7 +567,7 @@ class HistoryHandlers:
         if not sid:
             await self._send(ws, "error", message="No active session", code="no_session")
             return
-        info = self._manager.get_session(sid)
+        info = self._manager.get_live_session(sid)
         if info is None:
             info = self._manager.load_or_create_session(sid, config=self._default_config)
         self._manager.touch(sid)
@@ -570,13 +577,10 @@ class HistoryHandlers:
         agent_survived = False
         if info.agent_task and not info.agent_task.done():
             self._manager.set_session_state(sid, SessionState.IDLE)
-            info.agent.loop.cancel()
-            info.agent_task.cancel()
-            with contextlib.suppress(Exception):
-                await info.agent.loop.backend.aclose()
+            await self._manager._cancel_session_runtime(
+                info, timeout=0.5, finalize=False,
+            )
             self._manager.release_slot()
-            with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(info.agent_task, timeout=0.5)
             # The task MUST be quiesced before the truncation below.  A task
             # that survives the cancel window keeps running in the background
             # and appends to the session AFTER the rollback deleted its turns,
@@ -593,7 +597,7 @@ class HistoryHandlers:
             if not info.agent_task.done():
                 agent_survived = True
                 logger.warning(
-                    "[rollback] agent task still alive %.1fs after cancel for session=%s -- sweeping resurrected copies after truncation",
+                    "agent task still alive %.1fs after cancel for session=%s -- sweeping resurrected copies after truncation",
                     5.0,
                     sid,
                 )
@@ -658,7 +662,7 @@ class HistoryHandlers:
             swept = before - len(sess.messages)
             if swept:
                 logger.warning(
-                    "[rollback] swept %d resurrected copy/copies of the rolled-back turn for session=%s",
+                    "swept %d resurrected copy/copies of the rolled-back turn for session=%s",
                     swept,
                     sid,
                 )
@@ -685,12 +689,13 @@ class HistoryHandlers:
         # the pre-compaction history is still recoverable and the next save
         # would persist it, so such a session must survive.
         if not sess.messages and not sess.has_compact_archive():
-            self._manager.delete_session_from_disk(sid)
+            await self._manager.delete_session(sid)
             await self._send(ws, "session_deleted", session_id=sid)
             return
         try:
+            sess.allow_history_shrink()
             _t = asyncio.ensure_future(self._manager._save_session_async(info))
-            self._tasks.add(_t)
+            self._track_task(_t, self._tasks)
         except Exception:
             pass
         # Second bracket: the state the rollback landed on.  Its file states
@@ -746,7 +751,7 @@ class HistoryHandlers:
                 turn_boundaries=_player.turn_boundaries(),
             )
         except Exception as _replay_exc:
-            logger.warning("[ws] replay failed: %s", _replay_exc, exc_info=True)
+            logger.warning("replay failed: %s", _replay_exc, exc_info=True)
             await self._send(ws, "replay_session",
                 session_id=getattr(msg, "session_id", ""),
                 summary={},

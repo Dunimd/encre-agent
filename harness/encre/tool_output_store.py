@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Tool result budget -- per-result and aggregate per-turn caps.
+__doc__ = """Tool result budget -- per-result and aggregate per-turn caps.
 
 The *policy* lives in Encre Agent Core (``encre-core`` ``tool_ledger``): the
 native layer decides how many characters each tool message of a turn keeps and

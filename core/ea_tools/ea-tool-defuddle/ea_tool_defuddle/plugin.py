@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA defuddle skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA defuddle skill plugin.
 
 This plugin registers the ``defuddle`` skill with the Encre Agent plugin system.
 The skill drives the Defuddle CLI, which extracts the readable main content and
@@ -32,7 +34,6 @@ Activation checks ``requires_bins`` for the ``defuddle`` binary and runs the
 ``bootstrap`` step (``npm install -g defuddle``) when it is missing.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

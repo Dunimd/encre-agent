@@ -1,11 +1,33 @@
-"""Orchestration, sub-agent and delegation SDK facade."""
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """Orchestration, sub-agent and delegation SDK facade."""
 
 from encre.pluginapi._resolver import install_facade
 
 _EXPORTS = {
     'AdaptiveThinking': 'encre.utils.types',
     'AgentEvent': 'encre.utils.types',
-    'AgentRole': 'encre.swarm',
+    'AgentRole': 'encre.team',
     'Artifact': 'encre.utils.types',
     'AssistantBoundary': 'encre.utils.types',
     'AudioResult': 'encre.utils.types',
@@ -20,7 +42,6 @@ _EXPORTS = {
     'BatchListResponse': 'encre.utils.types',
     'BatchObject': 'encre.utils.types',
     'BatchRequest': 'encre.utils.types',
-    'BlackboardEntry': 'encre.swarm',
     'BranchEvent': 'encre.utils.types',
     'BranchMetaData': 'encre.utils.types',
     'BranchRolledBack': 'encre.utils.types',
@@ -44,11 +65,8 @@ _EXPORTS = {
     'EmbeddingResponse': 'encre.utils.types',
     'EmbeddingResult': 'encre.utils.types',
     'EnabledThinking': 'encre.utils.types',
-    'EncreBlackboard': 'encre.swarm',
-    'EncreMailbox': 'encre.dag.executor',
     'EncreNotebookSession': 'encre.notebook.session',
-    'EncreSwarmSession': 'encre.swarm',
-    'EncreTaskPlanner': 'encre.swarm',
+    'EncreTaskPlanner': 'encre.dag.planner',
     'EngineInstallProgress': 'encre.utils.types',
     'EngineInstallRequest': 'encre.utils.types',
     'ExecutionConflict': 'encre.dag.executor',
@@ -67,7 +85,6 @@ _EXPORTS = {
     'ImageGenerationResponse': 'encre.utils.types',
     'ImageResult': 'encre.utils.types',
     'LostExecutionOwnership': 'encre.dag.executor',
-    'MailboxMessage': 'encre.swarm',
     'ModelSwitch': 'encre.utils.types',
     'ModerationCategory': 'encre.utils.types',
     'ModerationResponse': 'encre.utils.types',
@@ -84,30 +101,27 @@ _EXPORTS = {
     'PermissionRequest': 'encre.utils.types',
     'PlanUpdate': 'encre.utils.types',
     'PolicyDecision': 'encre.utils.types',
-    'PromptLoader': 'encre.swarm.planner',
+    'PromptLoader': 'encre.prompts.loader',
     'ProviderFileContent': 'encre.utils.types',
     'QuestionRequest': 'encre.utils.types',
-    'ROLE_ARCHITECT': 'encre.swarm',
-    'ROLE_CODER': 'encre.swarm',
-    'ROLE_DEBUGGER': 'encre.swarm',
-    'ROLE_GENERAL': 'encre.swarm',
-    'ROLE_RESEARCHER': 'encre.swarm',
-    'ROLE_REVIEWER': 'encre.swarm',
-    'ROLE_TESTER': 'encre.swarm',
     'RealtimeSession': 'encre.utils.types',
     'RealtimeSessionConfig': 'encre.utils.types',
+    'ROLE_ARCHITECT': 'encre.team',
+    'ROLE_CODER': 'encre.team',
+    'ROLE_DEBUGGER': 'encre.team',
+    'ROLE_GENERAL': 'encre.team',
+    'ROLE_RESEARCHER': 'encre.team',
+    'ROLE_REVIEWER': 'encre.team',
+    'ROLE_TESTER': 'encre.team',
+    'RoleRegistry': 'encre.team',
     'Reference': 'encre.utils.types',
     'ResponseObject': 'encre.utils.types',
     'RetryObservation': 'encre.utils.types',
     'ReviewData': 'encre.utils.types',
-    'ReviewerGate': 'encre.dag.executor',
-    'RoleRegistry': 'encre.swarm',
     'SkipNodeError': 'encre.dag.executor',
-    'SwarmEvent': 'encre.swarm',
-    'SwarmResult': 'encre.swarm',
     'SystemMessage': 'encre.utils.types',
-    'TaskNode': 'encre.dag.executor',
-    'TaskTree': 'encre.dag.executor',
+    'TaskNode': 'encre.dag.model',
+    'TaskTree': 'encre.dag.model',
     'TextContent': 'encre.utils.types',
     'TextDelta': 'encre.utils.types',
     'ThinkingConfig': 'encre.utils.types',
@@ -154,13 +168,16 @@ _EXPORTS = {
     'decode_bytes': 'encre.notebook.session',
     'delegate': 'encre.delegation',
     'get_execution_kernel': 'encre.dag.executor',
-    'get_logger': 'encre.swarm.planner',
+    'get_logger': 'encre.logging_config',
     'get_parent_cache_context': 'encre.tools.runtime',
     'get_sub_agent_depth': 'encre.tools.runtime',
+    'is_team_leader': 'encre.tools.runtime',
     'list_sub_agents': 'encre.tools.runtime',
     'makedirs': 'encre.sub_agent.worktree',
     'remove_dir': 'encre.sub_agent.worktree',
     'remove_tree': 'encre.sub_agent.worktree',
+    'run_team_task': 'encre.team',
+    'record_team_member_attempt': 'encre.team',
     'spawn_background_sub_agent': 'encre.tools.runtime',
     'submit_delegation': 'encre.tools.runtime',
     'temp_dir': 'encre.sub_agent.worktree',

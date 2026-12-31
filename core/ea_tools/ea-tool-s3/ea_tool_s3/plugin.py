@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA s3 tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA s3 tool plugin.
 
 Registers the bundled s3 tool. This is a system-default tool: it ships
 with the product and is always available, so users can read and write
 objects in Amazon S3 without an extra install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

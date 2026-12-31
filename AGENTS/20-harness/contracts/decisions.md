@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.contracts` |
-| Size | 252 lines |
+| Size | 253 lines |
 | Tag | — |
 | `__all__` | DecisionKind, PermissionAllow, PermissionAsk, PermissionDecision, PermissionDeny, PolicyDecision |
 | Source | [decisions.py](../../../harness/encre/contracts/decisions.py) |

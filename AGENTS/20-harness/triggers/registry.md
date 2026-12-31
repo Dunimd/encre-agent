@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.triggers` |
-| Size | 348 lines |
+| Size | 349 lines |
 | Tag | — |
 | `__all__` | SubscriptionRegistry, get_shared_registry, reset_shared_registry |
 | Source | [registry.py](../../../harness/encre/triggers/registry.py) |

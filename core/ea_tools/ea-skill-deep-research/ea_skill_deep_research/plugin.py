@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA deep-research skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA deep-research skill plugin.
 
 This plugin registers the ``deep-research`` skill with the Encre Agent plugin
 system. The skill coordinates multi-step web research: it decomposes a question
@@ -29,7 +31,6 @@ into search queries, gathers and cross-checks sources, then synthesizes a cited
 report so conclusions are traceable back to their evidence.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

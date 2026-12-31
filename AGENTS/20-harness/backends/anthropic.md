@@ -63,3 +63,9 @@ Visibility: **PUBLIC** · Anthropic Messages protocol backend; model-agnostic, n
 | `list_batches` | `async def list_batches(limit: int=20, after: str \| None=None, extra_params: dict[str, Any] \| None=None)` | List recent Anthropic Messages Batches. | PUBLIC |
 | `cancel_batch` | `async def cancel_batch(batch_id: str)` | Cancel an in-flight Anthropic Messages Batch. | PUBLIC |
 
+## Native compaction
+
+`AnthropicBackend.native_compact()` posts a non-streaming `/messages` request
+with `anthropic-beta: compact-2026-01-12`, edit `compact_20260112` (trigger
+`input_tokens` 50000, `pause_after_compaction: true`) and returns the
+`compaction` content block text; non-200 / missing block -> `None`.

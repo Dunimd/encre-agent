@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway` |
-| Size | 268 lines |
+| Size | 258 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [config.py](../../../core/encre_agent/gateway/config.py) |

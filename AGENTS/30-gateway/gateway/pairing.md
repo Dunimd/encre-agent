@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway` |
-| Size | 364 lines |
+| Size | 360 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [pairing.py](../../../core/encre_agent/gateway/pairing.py) |

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.plugin_api` |
-| Size | 60 lines |
+| Size | 61 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [plugin.py](../../../../harness/encre/builtin_plugins/plugin_api/plugin.py) |

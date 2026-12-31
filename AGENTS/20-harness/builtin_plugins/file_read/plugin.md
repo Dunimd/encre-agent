@@ -5,10 +5,12 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.file_read` |
-| Size | 58 lines |
+| Size | 60 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [plugin.py](../../../../harness/encre/builtin_plugins/file_read/plugin.py) |
+
+Declares `resources={"file_read": ["**"]}`; all file access goes through `encre.pluginapi.fs`.
 
 ## Exposed / public API
 

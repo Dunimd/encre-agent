@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Ordered registry of the backend adapters (P1.2).
+__doc__ = """Ordered registry of the backend adapters (P1.2).
 
 The registry is the swap point of the model layer: the factory no longer
 hard-codes the ``backend_type`` dispatch, it iterates
@@ -86,7 +86,7 @@ class AdapterRegistry:
         replaced = name in self._adapters
         self._adapters[name] = adapter
         if replaced:
-            logger.info("[adapter_registry] replaced adapter %r in place", name)
+            logger.info("replaced adapter %r in place", name)
 
     def unregister(self, name: str) -> bool:
         """Remove the adapter registered under ``name``.
@@ -100,7 +100,7 @@ class AdapterRegistry:
         """
         removed = self._adapters.pop(name, None) is not None
         if removed:
-            logger.info("[adapter_registry] unregistered adapter %r", name)
+            logger.info("unregistered adapter %r", name)
         return removed
 
     def get(self, name: str) -> Any | None:

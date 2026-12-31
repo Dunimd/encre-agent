@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Start one or more servers, wait for them to be ready, run a command, then clean up.
+from __future__ import annotations
+
+__doc__ = """Start one or more servers, wait for them to be ready, run a command, then clean up.
 
 This helper boots the servers a web application needs (for example a backend and
 a dev frontend), polls their ports until they accept connections, runs the
@@ -40,7 +42,6 @@ Usage:
       -- python test.py
 """
 
-from __future__ import annotations
 
 import subprocess
 import socket

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Which sessions are real conversations -- one authority for every surface.
+from __future__ import annotations
+
+__doc__ = """Which sessions are real conversations -- one authority for every surface.
 
 Three surfaces report a session figure and must never disagree about it:
 
@@ -34,7 +36,6 @@ The rule set therefore lives here and nowhere else:
 
 * a session directory must carry a readable ``meta.json`` -- a folder without
   one is not a conversation, and no synthetic row is ever invented for it;
-* temp chats (``metadata.temp_chat``) never count;
 * machine-initiated kinds never count -- routing channels (``automation``,
   ``sub_agent``), Firmiana, and the diurnal-autonomy self-runs;
 * a session with no recorded message is an empty shell (opened and never
@@ -47,7 +48,6 @@ so the same reader serves the global store and each workspace store.
 ``index.json`` is only the fallback for fields the meta bag lacks.
 """
 
-from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Iterator
@@ -117,8 +117,6 @@ def iter_session_records(
         if not isinstance(meta, dict):
             continue
         md = meta.get("metadata") if isinstance(meta.get("metadata"), dict) else {}
-        if md.get("temp_chat"):
-            continue
         idx = index.get(sid) if isinstance(index.get(sid), dict) else {}
         channel = str(md.get("channel") or idx.get("channel") or "normal")
         if channel in EXCLUDED_CHANNELS:
@@ -165,3 +163,95 @@ def count_sessions(
         folder count, so a store of never-used shells reports ``0``.
     """
     return sum(1 for _ in iter_session_records(sessions_dir, skip_ids))
+
+
+def search_sessions(
+    sessions_dir: Path | str,
+    query: str,
+    *,
+    limit: int = 20,
+    per_session_limit: int = 3,
+    skip_ids: Iterable[str] = (),
+) -> list[dict[str, Any]]:
+    """Search conversations in one sessions store by transcript content.
+
+    Every record admitted by :func:`iter_session_records` is searched through
+    the canonical transcript loader (turn files + view + trajectory events),
+    decrypted in memory and scored without any plaintext FTS index.  Results
+    are grouped by conversation and ordered by the best hit score, then
+    recency.
+
+    Args:
+        sessions_dir: A ``sessions`` directory.
+        query: Search terms (whitespace separated, case-insensitive).
+        limit: Maximum number of conversations returned.
+        per_session_limit: Maximum snippets kept per conversation.
+        skip_ids: Session ids to exclude (same meaning as the iterator).
+
+    Returns:
+        A list of ``{id, name, updated, archived, hits: [...]}`` dicts.  Empty
+        when the query is blank or nothing matches; a session whose transcript
+        is missing or unreadable is skipped rather than failing the search.
+    """
+    if not (query or "").strip():
+        return []
+    from encre.session.persistence_helpers import (
+        load_transcript_messages,
+        search_transcript_messages,
+    )
+
+    store = Path(sessions_dir)
+    matches: list[dict[str, Any]] = []
+    for record in iter_session_records(store, skip_ids):
+        try:
+            messages = load_transcript_messages(str(store / record["id"]))
+            hits = search_transcript_messages(messages, query, limit=per_session_limit)
+        except Exception:
+            continue
+        if not hits:
+            continue
+        matches.append({
+            "id": record["id"],
+            "name": record["name"],
+            "updated": record["updated"],
+            "archived": record["archived"],
+            "hits": hits,
+            "best_score": hits[0]["score"],
+        })
+    matches.sort(key=lambda row: (row["best_score"], row["updated"]), reverse=True)
+    for row in matches:
+        row.pop("best_score", None)
+    return matches[: max(0, int(limit))]
+
+
+def session_compaction_lineage(
+    sessions_dir: Path | str,
+    session_id: str,
+) -> list[dict[str, Any]]:
+    """Return compaction lineage for one conversation (empty when none).
+
+    Lineage is derived on demand from the canonical transcript; there is no
+    separate lineage table to go stale.
+
+    Args:
+        sessions_dir: A ``sessions`` directory.
+        session_id: The conversation's session id (its directory name).
+
+    Returns:
+        Rows produced by
+        :func:`encre.session.persistence_helpers.derive_compaction_lineage`.
+        A missing session directory or unreadable transcript yields an empty
+        list.
+    """
+    session_dir = Path(sessions_dir) / str(session_id)
+    if not session_dir.is_dir():
+        return []
+    try:
+        from encre.session.persistence_helpers import (
+            derive_compaction_lineage,
+            load_transcript_messages,
+        )
+
+        return derive_compaction_lineage(load_transcript_messages(str(session_dir)))
+    except Exception:
+        return []

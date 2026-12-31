@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA spotify tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA spotify tool plugin.
 
 Registers the bundled spotify tool. This is a system-default tool: it
 ships with the product and is always available, so users can browse and
 control Spotify without an extra install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

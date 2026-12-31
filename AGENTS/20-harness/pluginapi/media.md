@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 59 lines |
+| Size | 81 lines |
 | Tag | FROZEN PLUGIN API |
 | `__all__` | 49 names (dynamic: `sorted(_EXPORTS)`) |
 | Source | [media.py](../../../harness/encre/pluginapi/media.py) |

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.gateway.relay` |
-| Size | 591 lines |
+| Size | 590 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [adapter.py](../../../../core/encre_agent/gateway/relay/adapter.py) |

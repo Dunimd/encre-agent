@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin registration for the ea-connector-ntfy connector.
+from __future__ import annotations
+
+__doc__ = """Plugin registration for the ea-connector-ntfy connector.
 
 This module defines the ``_NtfyConnectorPlugin`` class, which extends
 ``EncrePlugin`` to declare its manifest metadata and register the ntfy
@@ -33,7 +35,6 @@ loader. It returns a fully configured plugin instance without requiring
 the caller to know about the internal ``_NtfyConnectorPlugin`` class.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import (
     ConnectorKind,

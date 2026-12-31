@@ -30,6 +30,7 @@
  * helpers (escaping, summary panel, settings, workspace) from it.
  */
 import { getState, subscribe, setModelConfigs, setProviders, locateModelInProviders, setAgentConfig } from "./core/state.js";
+import { isCustomProviderBackend } from "./core/types.js";
 import { send } from "./core/ws.js";
 import { reportUiFault } from "./core/ui_boundary.js";
 import { scheduleRender, runScheduledRenderNow } from "./core/render_scheduler.js";
@@ -50,7 +51,7 @@ export function modelProviderDisplayNameImpl(this: any, flatIdx: number): string
   const catalog = getState().modelCatalog;
   const catalogLabel = (id: string): string =>
     catalog?.providers?.find((c) => c.id === id)?.label || id;
-  const name = provider.backend_type === "openai_compatible"
+  const name = isCustomProviderBackend(provider.backend_type)
     ? (provider.name?.trim() || catalogLabel(provider.backend_type))
     : catalogLabel(provider.backend_type);
   return isDemoMode() ? demoProviderName(name) : name;
@@ -104,8 +105,6 @@ export function bindInputModelSelectorImpl(this: any): void {
 
   const isThinkingSelectable = (m: import("./core/types.js").ModelConfigMeta | undefined): boolean => {
     if (!m) return false;
-    // The endpoint itself reported reasoning as unsupported.
-    if (m.capabilities?.reasoning === "unsupported") return false;
     const tc = m.thinking_config;
     return tc ? tc.selectable === true : false;
   };
@@ -277,7 +276,6 @@ export function bindInputModelSelectorImpl(this: any): void {
     );
     const permissionEntry = `
       <button class="mention-dropdown-item" data-action="sub-permission">
-        ${permissionModeIconHtml(currentPermGroup)}
         <span>${t("input.permissionMode")}</span>
         <span style="margin-inline-start:auto;color:var(--text-muted);font-size:12px">${this.esc(permissionModeLabel(currentPermGroup))}</span>
         ${lucideIcon("chevron-right")}

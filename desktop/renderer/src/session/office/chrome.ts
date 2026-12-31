@@ -49,6 +49,7 @@
 import { lucideIcon } from "../../ui/primitives.js";
 import { safeCreateIcons } from "../../core/ui_boundary.js";
 import { bindDropdownImpl, renderDropdownImpl } from "../../ui/dropdown.js";
+import { DEFAULT_COLOR, bindColorPickerImpl, normalizeHex, renderColorPickerImpl } from "../../ui/color-picker.js";
 import { t } from "../../features/i18n.js";
 
 /* ── Shell bridge slice ───────────────────────────────────────────── */
@@ -287,6 +288,7 @@ export interface RibbonSelect extends ControlBase {
   value: () => string;
   options: Array<{ value: string; label: string }>;
   onChange: (value: string) => void;
+  disabled?: () => boolean;
 }
 
 export interface RibbonColor extends ControlBase {
@@ -300,6 +302,7 @@ export interface RibbonColor extends ControlBase {
   /** Swatches; an entry with value "" clears the colour. */
   colors: Array<{ value: string; label: string }>;
   onPick: (value: string) => void;
+  disabled?: () => boolean;
 }
 
 export interface RibbonMenu extends ControlBase {
@@ -310,6 +313,7 @@ export interface RibbonMenu extends ControlBase {
   value: () => string;
   items: Array<{ value: string; label: string }>;
   onPick: (value: string) => void;
+  disabled?: () => boolean;
 }
 
 export interface RibbonRow {
@@ -324,6 +328,11 @@ export interface RibbonColumn {
 
 export interface RibbonGroupSpec {
   caption: string;
+  /** Optional lucide icon for the compact (narrow-ribbon) group face. */
+  icon?: string;
+  /** Optional face label for the compact group when the group has no big
+   *  command (e.g. the Editing group shows its first command "查找"). */
+  compactLabel?: string;
   items: Array<RibbonBig | RibbonColumn>;
 }
 
@@ -345,24 +354,32 @@ let officeDropdownSeq = 0;
 
 /**
  * Ribbon select / menu controls reuse the app's shared dropdown (markup,
- * binding, placement, glass menu) through its `ribbon` trigger variant.
+ * binding, placement, Fluent Acrylic menu) through its `ribbon` trigger variant.
  */
 function buildRibbonDropdown(opts: {
   title?: string;
   width?: number;
-  options: Array<{ value: string; label: string }>;
+  options: Array<{ value: string; label: string; iconHtml?: string }>;
   current: () => string;
   onPick: (value: string) => void;
+  /** Shared dropdown trigger variant; compact ribbon groups use the
+   *  model-selector (`input-selector`) variant instead of the boxed trigger. */
+  variant?: "ribbon" | "input-selector";
+  /** Fixed face (compact group dropdowns show a representative command with
+   *  its icon instead of the last picked action); the menu still lists all
+   *  actions. */
+  faceLabel?: string;
+  faceIconHtml?: string;
 }): { wrap: HTMLElement; syncValue: (value: string) => void } {
   const id = `si-office-dd-${++officeDropdownSeq}`;
   const holder = el("div");
   holder.innerHTML = renderDropdownImpl(
     id,
-    opts.options.map((o) => ({ id: o.value, label: o.label })),
+    opts.options.map((o) => ({ id: o.value, label: o.label, iconHtml: o.iconHtml })),
     opts.current(),
     () => {},
     undefined,
-    "ribbon",
+    opts.variant ?? "ribbon",
   );
   const wrap = holder.firstElementChild as HTMLElement;
   wrap.classList.add("si-office-rdd");
@@ -373,10 +390,26 @@ function buildRibbonDropdown(opts: {
     trigger.setAttribute("aria-label", opts.title);
   }
   safeCreateIcons(trigger);
-  bindDropdownImpl(id, (value) => opts.onPick(value));
-  const dropdown = wrap.querySelector(`#${id}-dropdown`) as HTMLElement | null;
+  const faceSpan = trigger.querySelector(":scope > span") as HTMLElement | null;
   const labelSpan = trigger.querySelector(".settings-dropdown-item-label");
+  const dropdown = wrap.querySelector(`#${id}-dropdown`) as HTMLElement | null;
+  safeCreateIcons(dropdown);
+  const setFaceLabel = (label: string) => {
+    if (!faceSpan) return;
+    const iconHtml = opts.faceIconHtml ?? opts.options[0]?.iconHtml ?? "";
+    faceSpan.innerHTML = `<span class="si-office-face-icon">${iconHtml}</span><span class="si-office-face-label"><span class="settings-dropdown-item-label"></span></span>`;
+    const inner = faceSpan.querySelector(".settings-dropdown-item-label") as HTMLElement | null;
+    if (inner) inner.textContent = label;
+    safeCreateIcons(faceSpan);
+  };
   const syncValue = (value: string) => {
+    if (opts.faceLabel !== undefined) {
+      setFaceLabel(opts.faceLabel);
+      dropdown?.querySelectorAll<HTMLElement>(".settings-dropdown-item").forEach((item) => {
+        item.classList.remove("selected");
+      });
+      return;
+    }
     const cur = opts.options.find((o) => o.value === value) ?? opts.options[0];
     if (!cur) return;
     if (labelSpan && labelSpan.textContent !== cur.label) labelSpan.textContent = cur.label;
@@ -384,7 +417,54 @@ function buildRibbonDropdown(opts: {
       item.classList.toggle("selected", item.dataset.value === cur.value);
     });
   };
+  if (opts.faceLabel !== undefined) syncValue(opts.current());
+  // After an action runs, restore a fixed face (and the picked label for
+  // normal selects/menus is kept by bindDropdownImpl).
+  const onPick = opts.onPick;
+  bindDropdownImpl(id, (value) => {
+    onPick(value);
+    if (opts.faceLabel !== undefined) syncValue(opts.current());
+  }, holder);
   return { wrap, syncValue };
+}
+
+let officeColorSeq = 0;
+
+/**
+ * Office ribbon colour entry: reuses the app's shared colour picker
+ * (`ui/color-picker.ts`) inside a floating popover, so every colour command in
+ * Word / Excel / Slides gets the same HSV plane, hue strip and HEX/RGB inputs.
+ */
+export function openColorPickerPopover(
+  anchor: HTMLElement,
+  opts: {
+    current?: string;
+    allowClear?: boolean;
+    clearLabel?: string;
+    onChange: (value: string) => void;
+  },
+): void {
+  const raw = (opts.current ?? "").trim();
+  const current = normalizeHex(raw.startsWith("#") ? raw : `#${raw}`) || DEFAULT_COLOR;
+  const id = `si-office-cp-${++officeColorSeq}`;
+  openPopover(anchor, () => {
+    const holder = el("div", "si-office-colorpop");
+    holder.innerHTML = renderColorPickerImpl(id, current, () => {}, {});
+    holder.querySelector(".settings-color-picker-panel")?.classList.add("open");
+    if (opts.allowClear) {
+      const clear = el("button", "si-office-colorclear", opts.clearLabel ?? "");
+      clear.type = "button";
+      clear.addEventListener("click", () => {
+        opts.onChange("");
+        closeActivePopover();
+      });
+      holder.appendChild(clear);
+    }
+    queueMicrotask(() => {
+      bindColorPickerImpl(id, (hex: string) => opts.onChange(hex.replace(/^#/, "").toUpperCase()));
+    });
+    return holder;
+  }, "si-office-popover-color");
 }
 
 /**
@@ -393,13 +473,25 @@ function buildRibbonDropdown(opts: {
  */
 export function buildRibbon(pages: RibbonPageSpec[], appRoot: HTMLElement, trailing?: HTMLElement): RibbonController {
   const ribbon = el("div", "si-office-ribbon");
+  /* Keep the caret / text selection in the Office editor when a ribbon
+     button is pressed — otherwise mousedown steals focus, blur ends the
+     edit session and font/format commands lose their target. */
+  ribbon.addEventListener("mousedown", (e) => {
+    const target = e.target as Element | null;
+    if (target?.closest("input, textarea, [contenteditable='true']")) return;
+    e.preventDefault();
+  });
   const tabRow = el("div", "si-office-rtabrow");
   const tabs = el("div", "tab-bar si-office-tabs");
   tabs.setAttribute("role", "tablist");
   const collapseBtn = iconBtn("chevron-up", t("sessionInner.office.ribbonCollapse"), "si-office-tbtn si-office-rcollapse");
   tabRow.appendChild(tabs);
-  if (trailing) tabRow.appendChild(trailing);
-  tabRow.appendChild(collapseBtn);
+  // Undo / redo / save / collapse sit in one right-docked rail so the tab
+  // strip can be centred on the ribbon's real midpoint (not offset by them).
+  const trail = el("div", "si-office-rtrail");
+  if (trailing) trail.appendChild(trailing);
+  trail.appendChild(collapseBtn);
+  tabRow.appendChild(trail);
   ribbon.appendChild(tabRow);
 
   const pagesEl = el("div", "si-office-rpages");
@@ -449,7 +541,13 @@ export function buildRibbon(pages: RibbonPageSpec[], appRoot: HTMLElement, trail
         current: () => src.value(),
         onPick: src.onChange,
       });
-      refreshers.push(() => control.syncValue(src.value()));
+      const trigger = control.wrap.querySelector<HTMLButtonElement>(".settings-dropdown-trigger");
+      refreshers.push(() => {
+        control.syncValue(src.value());
+        const dis = !!src.disabled?.();
+        control.wrap.classList.toggle("is-disabled", dis);
+        if (trigger) trigger.disabled = dis;
+      });
       return control.wrap;
     }
     if (src.type === "color") {
@@ -461,30 +559,20 @@ export function buildRibbon(pages: RibbonPageSpec[], appRoot: HTMLElement, trail
       const bar = b.querySelector(".si-office-rcolor-bar") as HTMLElement;
       refreshers.push(() => {
         const v = src.value?.() ?? "";
-        bar.style.background = v || "var(--text-primary)";
+        bar.style.background = v ? (v.startsWith("#") ? v : `#${v}`) : "var(--text-primary)";
+        const dis = !!src.disabled?.();
+        b.disabled = dis;
+        b.classList.toggle("is-disabled", dis);
       });
       b.addEventListener("click", (e) => {
         e.stopPropagation();
-        openPopover(b, (close) => {
-          const grid = el("div", "si-office-swatchgrid");
-          for (const c of src.colors) {
-            const swatch = el("button", "si-office-swatch");
-            swatch.type = "button";
-            swatch.title = c.label;
-            swatch.setAttribute("aria-label", c.label);
-            if (c.value) {
-              swatch.style.background = `#${c.value}`;
-            } else {
-              swatch.classList.add("is-auto");
-              swatch.textContent = "A";
-            }
-            swatch.addEventListener("click", () => {
-              src.onPick(c.value);
-              close();
-            });
-            grid.appendChild(swatch);
-          }
-          return grid;
+        if (b.disabled) return;
+        const clear = src.colors.find((c) => c.value === "");
+        openColorPickerPopover(b, {
+          current: src.value?.() ?? "",
+          allowClear: !!clear,
+          clearLabel: clear?.label,
+          onChange: (value) => src.onPick(value),
         });
       });
       return b;
@@ -498,7 +586,12 @@ export function buildRibbon(pages: RibbonPageSpec[], appRoot: HTMLElement, trail
     });
     const b = menuControl.wrap.querySelector(".settings-dropdown-trigger") as HTMLButtonElement;
     b.classList.add("si-office-rdd-menu");
-    refreshers.push(() => menuControl.syncValue(src.value()));
+    refreshers.push(() => {
+      menuControl.syncValue(src.value());
+      const dis = !!src.disabled?.();
+      menuControl.wrap.classList.toggle("is-disabled", dis);
+      b.disabled = dis;
+    });
     return menuControl.wrap;
   };
 
@@ -517,6 +610,10 @@ export function buildRibbon(pages: RibbonPageSpec[], appRoot: HTMLElement, trail
 
     const pageEl = el("div", "si-office-rpage");
     pageEl.dataset.page = page.id;
+    // Inner track keeps the group cluster centred inside the page's real
+    // width while still allowing full horizontal scrolling when that width
+    // drops below the cluster's natural width (sidebar resize).
+    const track = el("div", "si-office-rtrack");
     for (const grp of page.groups) {
       const group = el("div", "si-office-rgroup");
       const row = el("div", "si-office-rgroup-row");
@@ -540,13 +637,73 @@ export function buildRibbon(pages: RibbonPageSpec[], appRoot: HTMLElement, trail
       const cap = el("span", "si-office-rgroup-label", grp.caption);
       group.appendChild(row);
       group.appendChild(cap);
-      pageEl.appendChild(group);
+      // Compact group face (narrow ribbon): shows the group's primary real
+      // command (icon + label, e.g. "当页开始" for the Slides group) through
+      // the model-selector (`input-selector`) dropdown variant; its menu
+      // reaches every control of the hidden full row.
+      const actions = Array.from(row.querySelectorAll<HTMLButtonElement>("button"));
+      const primaryBig = row.querySelector<HTMLElement>(".si-office-rbtn");
+      const primaryLabel = primaryBig
+        ? (primaryBig.querySelector(".si-office-rbtn-lb")?.textContent?.trim()
+          || primaryBig.getAttribute("aria-label")
+          || grp.caption)
+        : (grp.compactLabel ?? grp.caption);
+      const primaryIconHtml = primaryBig
+        ? (primaryBig.querySelector(".si-office-rbtn-ic")?.innerHTML ?? "")
+        : (grp.icon
+          ? lucideIcon(grp.icon)
+          : (row.querySelector<HTMLElement>("i[data-lucide], svg")?.outerHTML ?? lucideIcon("square")));
+      const compact = buildRibbonDropdown({
+        title: grp.caption,
+        variant: "input-selector",
+        faceLabel: primaryLabel,
+        faceIconHtml: primaryIconHtml,
+        options: actions.map((btn, i) => ({
+          value: String(i),
+          label: (btn.getAttribute("aria-label") || btn.title || btn.textContent || "").trim() || grp.caption,
+          iconHtml: btn.querySelector<HTMLElement>("i[data-lucide], svg")?.outerHTML,
+        })),
+        current: () => "0",
+        onPick: (value) => actions[Number(value)]?.click(),
+      });
+      compact.wrap.classList.add("si-office-rgroup-compact");
+      group.appendChild(compact.wrap);
+      track.appendChild(group);
     }
+    pageEl.appendChild(track);
     pagesEl.appendChild(pageEl);
     pageEls.push(pageEl);
   });
 
   let current = pages[0]?.id ?? "";
+  let compactRibbon = false;
+
+  /** Natural single-row width of a page's full groups (the hidden rows keep
+   *  their max-content width even while the ribbon is compact). */
+  const naturalPageWidth = (pageEl: HTMLElement): number => {
+    let width = 0;
+    pageEl.querySelectorAll<HTMLElement>(".si-office-rgroup").forEach((group) => {
+      const row = group.querySelector<HTMLElement>(".si-office-rgroup-row");
+      width += (row?.scrollWidth || row?.offsetWidth || 0) + 24;
+    });
+    return width;
+  };
+
+  /** Fit in one row: show all groups when they fit, otherwise switch every
+   *  group to its single compact dropdown face (with a small hysteresis so a
+   *  resize never flickers between the two modes). */
+  const fitRibbon = () => {
+    const pageEl = pageEls[pages.findIndex((p) => p.id === current)];
+    if (!pageEl) return;
+    const avail = pagesEl.clientWidth;
+    if (!avail) return;
+    const need = naturalPageWidth(pageEl);
+    const next = compactRibbon ? need > avail - 6 : need > avail - 2;
+    if (next === compactRibbon) return;
+    compactRibbon = next;
+    ribbon.classList.toggle("is-compact", compactRibbon);
+  };
+
   const select = (id: string) => {
     current = id;
     // Picking a tab while the ribbon is collapsed re-opens it (Office behavior).
@@ -561,6 +718,7 @@ export function buildRibbon(pages: RibbonPageSpec[], appRoot: HTMLElement, trail
       tb.setAttribute("aria-selected", on ? "true" : "false");
     });
     pageEls.forEach((pg, i) => pg.classList.toggle("active", pages[i].id === id));
+    fitRibbon();
     refresh();
   };
 
@@ -575,6 +733,8 @@ export function buildRibbon(pages: RibbonPageSpec[], appRoot: HTMLElement, trail
   };
   collapseBtn.addEventListener("click", toggleCollapse);
 
+  const ribbonResize = new ResizeObserver(() => fitRibbon());
+  ribbonResize.observe(ribbon);
   if (pages.length) select(pages[0].id);
 
   return {

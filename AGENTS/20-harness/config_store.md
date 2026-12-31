@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 744 lines |
+| Size | 784 lines |
 | Tag | — |
 | `__all__` | PANEL_SETTING_KEYS, UI_SETTING_KEYS, adapter_flat_view, config_dir, group_path, is_legacy_config_path, legacy_config_path, legacy_settings_path, load_config, load_group, load_settings_file, migrate_legacy, overlay_view, save_config, save_group, save_overlay, save_settings_file, set_plugin_config, delete_plugin_config |
 | Source | [config_store.py](../../harness/encre/config_store.py) |

@@ -21,20 +21,48 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Local OpenSSH config parsing helpers for the SSH capability."""
-
 from __future__ import annotations
+
+__doc__ = """Local OpenSSH config parsing helpers for the SSH capability."""
+
 
 import glob
 import os
 import re
+import stat as stat_mod
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
+from encre.capabilities.fs import atomic_write
+
+_MAX_SSH_CONFIG_BYTES = 1024 * 1024
+
 
 def _local_ssh_config_path() -> Path:
     return Path.home() / ".ssh" / "config"
+
+
+def expand_ssh_path(value: str) -> str:
+    """Expand ``~`` and normalize separators for a local SSH-related path."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    expanded = os.path.expanduser(text)
+    try:
+        return os.path.normpath(expanded)
+    except (TypeError, ValueError):
+        return expanded
+
+
+def _split_ssh_comment(line: str) -> tuple[str, str]:
+    quote = ""
+    for index, ch in enumerate(line):
+        if ch in ("'", '"'):
+            quote = "" if quote == ch else (ch if not quote else quote)
+        elif ch == "#" and not quote:
+            return line[:index], line[index:]
+    return line, ""
 
 
 def _strip_ssh_comment(line: str) -> str:
@@ -75,6 +103,8 @@ def _parse_ssh_config_file(
         return
     seen.add(key)
     try:
+        if path.stat().st_size > _MAX_SSH_CONFIG_BYTES:
+            return
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return
@@ -90,14 +120,23 @@ def _parse_ssh_config_file(
         value = _unquote_ssh_value(match.group(2))
         if directive == "host":
             patterns = value.split()
-            current = {"patterns": patterns, "options": {}}
+            current = {"patterns": patterns, "options": {}, "source": path}
             blocks.append(current)
+            continue
+        if directive == "match":
+            # Match is conditional and may not be followed by a Host line;
+            # stop collecting options into the preceding Host block.
+            current = None
             continue
         if directive == "include":
             for pattern in value.split():
-                expanded = os.path.expanduser(pattern)
+                expanded = expand_ssh_path(pattern)
+                if not os.path.isabs(expanded):
+                    expanded = os.path.normpath(str(path.parent / expanded))
                 for item in sorted(glob.glob(expanded)):
-                    _parse_ssh_config_file(Path(item), blocks, seen, depth + 1)
+                    item_path = Path(item)
+                    if item_path.is_file():
+                        _parse_ssh_config_file(item_path, blocks, seen, depth + 1)
             continue
         if current is None:
             continue
@@ -157,9 +196,9 @@ def _resolve_local_alias(alias: str, blocks: list[dict[str, Any]] | None = None,
         if parsed_port > 0:
             result["port"] = parsed_port
     if found.get("identityfile"):
-        result["key_file"] = os.path.expanduser(found["identityfile"])
+        result["key_file"] = expand_ssh_path(found["identityfile"])
     if found.get("userknownhostsfile"):
-        result["known_hosts_path"] = os.path.expanduser(found["userknownhostsfile"])
+        result["known_hosts_path"] = expand_ssh_path(found["userknownhostsfile"])
     return result
 
 
@@ -181,3 +220,89 @@ def ssh_config_hosts(path: Path | None = None) -> dict[str, dict[str, Any]]:
         info.setdefault("host", alias)
         result[alias] = info
     return result
+
+
+def _remove_host_alias_from_file(path: Path, alias: str) -> bool:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    changed = False
+    index = 0
+    while index < len(lines):
+        raw = lines[index]
+        stripped = _strip_ssh_comment(raw)
+        match = _SSH_CONFIG_LINE_RE.match(stripped)
+        if match and match.group(1).lower() == "host":
+            patterns = _unquote_ssh_value(match.group(2)).split()
+            if alias in patterns:
+                remaining = [pattern for pattern in patterns if pattern != alias]
+                changed = True
+                if remaining:
+                    content, comment = _split_ssh_comment(raw)
+                    indent = content[: len(content) - len(content.lstrip())]
+                    if raw.endswith("\r\n"):
+                        ending = "\r\n"
+                    elif raw.endswith("\n"):
+                        ending = "\n"
+                    else:
+                        ending = ""
+                    comment_text = comment.rstrip("\r\n").strip()
+                    rewritten = f"{indent}Host {' '.join(remaining)}"
+                    if comment_text:
+                        rewritten = f"{rewritten} {comment_text}"
+                    out.append(f"{rewritten}{ending}")
+                    index += 1
+                    continue
+                index += 1
+                while index < len(lines):
+                    next_raw = lines[index]
+                    next_match = _SSH_CONFIG_LINE_RE.match(_strip_ssh_comment(next_raw))
+                    if next_match and next_match.group(1).lower() in ("host", "match"):
+                        break
+                    index += 1
+                continue
+        out.append(raw)
+        index += 1
+    if not changed:
+        return False
+    try:
+        write_path = path.resolve()
+        mode = stat_mod.S_IMODE(path.stat().st_mode)
+        atomic_write(write_path, "".join(out).encode("utf-8"), mode=mode)
+    except OSError:
+        return False
+    return True
+
+
+def ssh_config_remove_host(alias: str, path: Path | None = None) -> bool:
+    """Remove a literal Host alias from the local OpenSSH config.
+
+    Only exact literal aliases are removed; wildcard and negated patterns are
+    left untouched.  Lines belonging to a block whose Host line becomes empty
+    are removed together with that Host line.  Returns ``True`` when at least
+    one config file was changed.
+    """
+    target = str(alias or "").strip()
+    if not target or target.startswith("!") or any(ch in target for ch in "*?["):
+        return False
+    blocks = _local_ssh_config_blocks(path)
+    sources: list[Path] = []
+    seen: set[str] = set()
+    for block in blocks:
+        if target not in block.get("patterns", []):
+            continue
+        source = block.get("source")
+        if not isinstance(source, Path):
+            continue
+        key = str(source)
+        if key not in seen:
+            seen.add(key)
+            sources.append(source)
+    changed = False
+    for source in sources:
+        if _remove_host_alias_from_file(source, target):
+            changed = True
+    return changed

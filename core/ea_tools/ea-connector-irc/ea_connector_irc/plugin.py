@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin registration for the ea-connector-irc connector.
+from __future__ import annotations
+
+__doc__ = """Plugin registration for the ea-connector-irc connector.
 
 This module defines the ``_IRCConnectorPlugin`` class, which extends
 ``EncrePlugin`` to declare its manifest metadata and register the IRC
@@ -33,7 +35,6 @@ loader. It returns a fully configured plugin instance without requiring
 the caller to know about the internal ``_IRCConnectorPlugin`` class.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import (
     ConnectorKind,
@@ -59,7 +60,7 @@ from .adapter import (
 IRC_UI = {
     "name": "IRC",
     "desc": ("Connect to an IRC server to join channels and auto-respond to messages"),
-    "docs": "",
+    "docs": "https://modern.ircdocs.horse/",
     "qr": False,
     "fields": [
         {

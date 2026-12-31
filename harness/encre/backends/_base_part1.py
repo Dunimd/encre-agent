@@ -25,165 +25,17 @@ from __future__ import annotations
 
 
 from typing import Any
-from encre.utils.types import AudioResult, EmbeddingResponse, FileListResponse, FileObject, ImageGenerationResponse, ModerationResponse
-
-from ._base_common import _USAGE_STANDARD_KEYS as _USAGE_STANDARD_KEYS
-
-
-def format_backend_error(exc: BaseException, prefix: str = "") -> str:
-    """Render a backend/HTTP exception into a human-readable message.
-
-    The default ``str()`` of :class:`httpx.HTTPStatusError` is
-    ``"Client error '400 Bad Request' for url '...'"`` -- the actual response
-    body (which usually contains the provider's diagnostic, e.g.
-    ``{"error": {"message": "Incorrect API key provided", "type": "..."}}``)
-    is dropped.  This helper pulls the body out so the frontend can show the
-    real reason to the user, and falls back gracefully for non-HTTP errors.
-
-    Args:
-        exc: The exception raised by a backend call.
-        prefix: Optional prefix prepended to the message (e.g. ``"Validation
-            failed: "``).  A single space is added if the prefix does not
-            already end with whitespace or punctuation.
-
-    Returns:
-        A single-line string suitable for surfacing to the user.  Long bodies
-        are truncated to keep the UI readable.
-    """
-    body_text = ""
-    # HTTP-style exceptions carry the server response under ``.response``.
-    response = getattr(exc, "response", None)
-    if response is not None:
-        try:
-            raw = response.text
-        except Exception:  # pragma: no cover - defensive
-            raw = ""
-        if raw:
-            # Try to lift the provider's structured error message out of the
-            # JSON body.  Providers put the user-facing text under one of
-            # these keys.
-            try:
-                import json
-                payload = json.loads(raw)
-            except Exception:
-                payload = None
-            if isinstance(payload, dict):
-                # Providers nest the message under an "error" object or key.
-                err = payload.get("error")
-                msg: Any = None
-                if isinstance(err, dict):
-                    msg = err.get("message") or err.get("msg") or err.get("detail")
-                elif isinstance(err, str):
-                    msg = err
-                if msg is None:
-                    msg = (
-                        payload.get("message")
-                        or payload.get("detail")
-                        or payload.get("error_description")
-                    )
-                if isinstance(msg, list):
-                    msg = "; ".join(str(x) for x in msg)
-                if msg is None and isinstance(err, dict):
-                    # Last resort: stringify the whole error object.
-                    msg = str(err)
-                body_text = str(msg) if msg else raw
-            else:
-                body_text = raw
-            # Keep the message bounded so the chat UI does not explode.
-            if len(body_text) > 1500:
-                body_text = body_text[:1500] + "...(truncated)"
-
-    if body_text:
-        status_code = getattr(response, "status_code", None) if response is not None else None
-        url = getattr(request, "url", None) if (request := getattr(exc, "request", None)) is not None else None
-        if status_code and url:
-            rendered = f"HTTP {status_code}: {body_text} (url={url})"
-        elif status_code:
-            rendered = f"HTTP {status_code}: {body_text}"
-        else:
-            rendered = body_text
-    elif response is not None:
-        status_code = getattr(response, "status_code", None)
-        request = getattr(exc, "request", None)
-        url = getattr(request, "url", None) if request is not None else None
-        suffix = f" (url={url})" if url else ""
-        # Fallback to str(exc) when response.text is unavailable (e.g. after
-        # streaming aclose).  Avoid duplicating "HTTP {status}:" if the
-        # exception message already begins with it.
-        exc_str = str(exc) or ""
-        if status_code:
-            prefix_str = f"HTTP {status_code}: "
-            if exc_str:
-                if exc_str.startswith(prefix_str):
-                    rendered = f"{exc_str}{suffix}"
-                else:
-                    rendered = f"{prefix_str}{exc_str}{suffix}"
-            else:
-                rendered = f"{prefix_str}<no response body>{suffix}"
-        else:
-            rendered = exc_str or f"<no response body>{suffix}"
-    else:
-        rendered = str(exc) or type(exc).__name__
-
-    if prefix:
-        return f"{prefix} {rendered}"
-    return rendered
-
-
-def normalize_usage(raw: dict[str, Any] | None) -> dict[str, Any]:
-    """Normalize provider-specific usage fields to the standard key set.
-
-    This is the single canonical usage normalizer for ALL backends.  It maps
-    both naming conventions to the standard ``input_tokens`` /
-    ``output_tokens`` / ``total_tokens`` triplet and unifies prompt-cache hit
-    reporting under ``cache_read_input_tokens`` so the router's cost tracker
-    and telemetry can compute cache hit ratios without provider-specific
-    branches:
-
-    * The OpenAI protocol reports ``prompt_tokens`` / ``completion_tokens``
-      and cache hits under ``prompt_tokens_details.cached_tokens`` (a subset
-      of ``prompt_tokens``).
-    * Some OpenAI-compatible providers report cache hits under
-      ``prompt_cache_hit_tokens``.
-    * The Google protocol reports ``promptTokenCount`` /
-      ``candidatesTokenCount`` and implicit-cache hits under
-      ``cachedContentTokenCount``.
-    * The Anthropic protocol uses ``input_tokens`` / ``output_tokens`` and reports
-      ``cache_read_input_tokens`` / ``cache_creation_input_tokens``
-      separately; ``cache_deleted_input_tokens`` is passed through when
-      present.
-
-    Args:
-        raw: The provider usage payload (or None).
-
-    Returns:
-        A dict with standardized keys; empty when ``raw`` is not a dict.
-    """
-    if not isinstance(raw, dict):
-        return {}
-    out: dict[str, Any] = {key: raw[key] for key in _USAGE_STANDARD_KEYS if key in raw}
-    # OpenAI-style naming -> standard triplet.
-    if "prompt_tokens" in raw:
-        out.setdefault("input_tokens", raw["prompt_tokens"])
-    if "completion_tokens" in raw:
-        out.setdefault("output_tokens", raw["completion_tokens"])
-    if "total_tokens" in raw:
-        out.setdefault("total_tokens", raw["total_tokens"])
-    cached = 0
-    # OpenAI: prompt_tokens_details.cached_tokens
-    details = raw.get("prompt_tokens_details")
-    if isinstance(details, dict):
-        cached += details.get("cached_tokens", 0) or 0
-    # OpenAI-compatible cache-hit field.
-    cached += raw.get("prompt_cache_hit_tokens", 0) or 0
-    # Together AI reports cache hits flat at the top level of ``usage`` on
-    # some non-reasoning models (verified 2026-12-06, together.ai docs).
-    cached += raw.get("cached_tokens", 0) or 0
-    # Google-protocol cache-hit field (subset of promptTokenCount).
-    cached += raw.get("cachedContentTokenCount", 0) or 0
-    if cached > 0:
-        out["cache_read_input_tokens"] = cached + (out.get("cache_read_input_tokens", 0) or 0)
-    return out
+from encre.utils.types import (
+    AudioResult,
+    DecisionResponse,
+    EmbeddingResponse,
+    FileListResponse,
+    FileObject,
+    ImageGenerationResponse,
+    ModerationResponse,
+    RerankResponse,
+    VideoGenerationResponse,
+)
 
 
 class _BaseBackend_Part1:
@@ -241,6 +93,54 @@ class _BaseBackend_Part1:
         """
         return []
 
+    async def probe_context_window(self) -> int:
+        """Resolve the model's real context window, querying provider metadata.
+
+        The default returns :meth:`context_window_size`; protocol backends
+        override it to read the live model metadata endpoint first and fall
+        back to ``context_window_size()`` when the provider exposes no window.
+        """
+        return self.context_window_size()
+
+    @staticmethod
+    def _extract_context_window(meta: Any) -> int:
+        """Extract a positive context-window value from a provider model entry.
+
+        One parser serves every protocol: OpenRouter/OpenAI-compatible/Google
+        and Anthropic metadata all use one of the known field spellings.
+        """
+        if not isinstance(meta, dict):
+            return 0
+        for container in (
+            meta,
+            meta.get("top_provider"),
+            meta.get("meta"),
+            meta.get("architecture"),
+        ):
+            if not isinstance(container, dict):
+                continue
+            for key in (
+                "context_window",
+                "context_length",
+                "max_context_length",
+                "max_model_len",
+                "max_input_tokens",
+                "max_input_token_count",
+                "input_token_limit",
+                "inputTokenLimit",
+                "context_size",
+                "n_ctx",
+                "n_ctx_train",
+            ):
+                raw = container.get(key)
+                try:
+                    value = int(raw) if raw is not None else 0
+                except (TypeError, ValueError):
+                    value = 0
+                if value > 0:
+                    return value
+        return 0
+
     async def aclose(self) -> None:  # noqa: B027
         """Release any resources held by this backend.
 
@@ -288,6 +188,30 @@ class _BaseBackend_Part1:
 
     def supports_responses_api(self) -> bool:
         """Return True if the backend implements the OpenAI Responses API."""
+        return False
+
+    def supports_audio_translation(self) -> bool:
+        """Return True if the backend exposes audio translation (English)."""
+        return False
+
+    def supports_audio_transcription(self) -> bool:
+        """Return True if the backend exposes speech-to-text transcription."""
+        return False
+
+    def supports_text_to_speech(self) -> bool:
+        """Return True if the backend exposes text-to-speech synthesis."""
+        return False
+
+    def supports_video_generation(self) -> bool:
+        """Return True if the backend exposes video generation endpoints."""
+        return False
+
+    def supports_rerank(self) -> bool:
+        """Return True if the backend exposes a rerank endpoint."""
+        return False
+
+    def supports_decisions(self) -> bool:
+        """Return True if the backend exposes a decision-model endpoint."""
         return False
 
     def supports_vision_input(self) -> bool:
@@ -421,6 +345,104 @@ class _BaseBackend_Part1:
         if not self.supports_audio_translation():
             raise NotImplementedError(
                 f"{type(self).__name__} does not support audio translation"
+            )
+        raise NotImplementedError
+
+    async def transcribe_audio(
+        self,
+        _audio_b64: str,
+        _filename: str = "audio.wav",
+        _mime_type: str = "audio/wav",
+        _model: str | None = None,
+        _language: str | None = None,
+        _response_format: str = "json",
+        _temperature: float = 0.0,
+        _prompt: str | None = None,
+        _extra_params: dict[str, Any] | None = None,
+    ) -> AudioResult:
+        """Transcribe speech to text in the audio's source language."""
+        if not self.supports_audio_transcription():
+            raise NotImplementedError(
+                f"{type(self).__name__} does not support audio transcription"
+            )
+        raise NotImplementedError
+
+    async def create_speech(
+        self,
+        _input: str,
+        _model: str | None = None,
+        _voice: str = "alloy",
+        _response_format: str = "mp3",
+        _speed: float = 1.0,
+        _instructions: str | None = None,
+        _extra_params: dict[str, Any] | None = None,
+    ) -> AudioResult:
+        """Synthesise speech from text."""
+        if not self.supports_text_to_speech():
+            raise NotImplementedError(
+                f"{type(self).__name__} does not support text-to-speech"
+            )
+        raise NotImplementedError
+
+    async def generate_video(
+        self,
+        _prompt: str,
+        _model: str | None = None,
+        _image_b64: str | None = None,
+        _image_mime_type: str = "image/png",
+        _size: str | None = None,
+        _seconds: int | None = None,
+        _extra_params: dict[str, Any] | None = None,
+    ) -> VideoGenerationResponse:
+        """Start a video generation job and return its job descriptor."""
+        if not self.supports_video_generation():
+            raise NotImplementedError(
+                f"{type(self).__name__} does not support video generation"
+            )
+        raise NotImplementedError
+
+    async def retrieve_video(
+        self,
+        _video_id: str,
+        _model: str | None = None,
+        _download: bool = True,
+        _extra_params: dict[str, Any] | None = None,
+    ) -> VideoGenerationResponse:
+        """Poll a video job/operation and optionally download finished videos."""
+        if not self.supports_video_generation():
+            raise NotImplementedError(
+                f"{type(self).__name__} does not support video generation"
+            )
+        raise NotImplementedError
+
+    async def rerank(
+        self,
+        _query: str,
+        _documents: list[str],
+        _model: str | None = None,
+        _top_n: int | None = None,
+        _extra_params: dict[str, Any] | None = None,
+    ) -> RerankResponse:
+        """Rerank documents by relevance to a query."""
+        if not self.supports_rerank():
+            raise NotImplementedError(
+                f"{type(self).__name__} does not support reranking"
+            )
+        raise NotImplementedError
+
+    async def create_decision(
+        self,
+        _state: str,
+        _questions: list[dict[str, Any]],
+        _model: str | None = None,
+        _images: list[str] | None = None,
+        _keep_alive: Any = None,
+        _extra_params: dict[str, Any] | None = None,
+    ) -> DecisionResponse:
+        """Evaluate typed questions against state (decision models)."""
+        if not self.supports_decisions():
+            raise NotImplementedError(
+                f"{type(self).__name__} does not support decision models"
             )
         raise NotImplementedError
 

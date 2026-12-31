@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Learns from explicit user corrections to tool errors.
+__doc__ = """Learns from explicit user corrections to tool errors.
 
 :class:`EncreFeedbackLearner` stores :class:`CorrectionRecord` entries
 indexed by tool name.  When the agent is about to retry a failing tool it
@@ -37,6 +37,9 @@ import time
 from dataclasses import dataclass, field
 
 from encre.storage.io import read_text as read_stored_text, write_text as write_stored_text
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -290,3 +293,31 @@ def cut_str(s: str, max_len: int) -> str:
     if len(s) <= max_len:
         return s
     return s[: max_len - 3] + "..."
+
+
+#: Process-wide default learner, so every agent shares one persisted record set.
+_SHARED: EncreFeedbackLearner | None = None
+
+
+def get_shared_feedback_learner() -> EncreFeedbackLearner:
+    """Return the process-wide :class:`EncreFeedbackLearner`, persisted across restarts.
+
+    The learner lives at the canonical logical key
+    ``memory/evolution/feedback_corrections.json`` so user corrections survive
+    a restart and feed both the evolution port and the safety-policy reflow.
+
+    Returns:
+        The shared learner, created on first use (records loaded by the agent
+        loop's ``load()`` call, kept by its ``save()`` at run teardown).
+    """
+    global _SHARED
+    if _SHARED is None:
+        path: str | None = None
+        try:
+            from encre.storage.keys import storage_key
+
+            path = storage_key("memory", "evolution", "feedback_corrections.json")
+        except Exception:
+            logger.debug("default storage key unavailable", exc_info=True)
+        _SHARED = EncreFeedbackLearner(path)
+    return _SHARED

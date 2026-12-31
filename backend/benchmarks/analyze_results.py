@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Command-line entry point that turns benchmark run data into analysis.
+__doc__ = """Command-line entry point that turns benchmark run data into analysis.
 
 This script is a thin wrapper over
 :func:`encre.improve.eval.benchmark_suite.analyze_benchmark_results`; every
@@ -410,7 +410,7 @@ def main() -> None:
         FileNotFoundError: If the ``--input`` file does not exist.
         json.JSONDecodeError: If the input file is not valid JSON.
     """
-    parser = argparse.ArgumentParser(description="Analyze benchmark results for flagship-agent gaps.")
+    parser = argparse.ArgumentParser(description="Analyze benchmark results for core-agent gaps.")
     parser.add_argument("--input", default="", help="Path to benchmark results JSON (gap analysis; required unless --regressions).")
     parser.add_argument("--output", default="", help="Optional path to write analysis JSON.")
     parser.add_argument("--regressions", action="store_true", help="Run z-score regression detection over the runs.jsonl history.")

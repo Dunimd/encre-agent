@@ -23,20 +23,22 @@
 
 from __future__ import annotations
 
-"""Adapter-side dialer for the remote-adapter WebSocket bridge.
+from encre.utils.task_tracking import track_task
+
+__doc__ = """Adapter-side dialer for the remote-adapter WebSocket bridge.
 
 This module implements :class:`GatewayClient`, the SDK a remote or plugin
 platform adapter uses to talk to
-:class:`encre.gateway.ws_bridge.server.WsBridgeServer`.  It is a thin
+:class:`encre_agent.gateway.ws_bridge.server.WsBridgeServer`.  It is a thin
 transport layer: it serialises
-:class:`~encre.gateway.ws_bridge.protocol.GatewayMessage` objects over one
+:class:`~encre_agent.gateway.ws_bridge.protocol.GatewayMessage` objects over one
 WebSocket and hides all the connection bookkeeping from callers, so a plugin
 author only needs to call :meth:`GatewayClient.connect` and
 :meth:`GatewayClient.submit` / :meth:`GatewayClient.submit_stream`.
 
 Only remote adapters instantiate this client.  In-process core adapters
-(:mod:`encre.gateway.platforms`) are driven directly by
-:class:`encre.gateway.run.GatewayRunner` and never cross a socket.
+(:mod:`encre_agent.gateway.platforms`) are driven directly by
+:class:`encre_agent.gateway.run.GatewayRunner` and never cross a socket.
 
 Responsibilities handled here:
 
@@ -61,7 +63,6 @@ module-level tunables.
 import asyncio
 import contextlib
 import json
-import logging
 import uuid
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -69,8 +70,9 @@ from typing import Any
 from encre_agent.gateway.ws_bridge.protocol import GatewayMessage, GatewayOp
 from encre import AgentEvent, TextDelta, ToolResult
 from encre import Finish
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.ws_bridge.client")
+logger = get_logger("encre_agent.gateway.ws_bridge.client")
 
 # Initial reconnect delay in seconds; doubles on each consecutive attempt.
 RECONNECT_BASE = 1.0
@@ -84,7 +86,7 @@ class GatewayClient:
     """WebSocket client connecting a remote adapter to a WsBridgeServer.
 
     Thin transport layer: sends and receives
-    :class:`~encre.gateway.ws_bridge.protocol.GatewayMessage` objects, handles
+    :class:`~encre_agent.gateway.ws_bridge.protocol.GatewayMessage` objects, handles
     reconnection with exponential backoff and heartbeats, and routes server
     replies back to the in-flight request that is waiting for them.
 
@@ -260,8 +262,8 @@ class GatewayClient:
                     self._emit("connected")
                     _t1 = asyncio.ensure_future(self._heartbeat_loop())
                     _t2 = asyncio.ensure_future(self._read_loop())
-                    self._background_tasks.add(_t1)
-                    self._background_tasks.add(_t2)
+                    track_task(_t1, self._background_tasks)
+                    track_task(_t2, self._background_tasks)
                     return
                 else:
                     raise ConnectionError("Unexpected handshake response")
@@ -269,6 +271,10 @@ class GatewayClient:
             except asyncio.CancelledError:
                 break
             except Exception as e:
+                if self._ws is not None:
+                    with contextlib.suppress(Exception):
+                        await self._ws.close()
+                    self._ws = None
                 if self._running:
                     attempt += 1
                     delay = min(RECONNECT_BASE * (2 ** (attempt - 1)), RECONNECT_MAX)
@@ -499,7 +505,7 @@ class GatewayClient:
         try:
             await self._ws.send(json.dumps(msg.to_dict()))
         except Exception as e:
-            logger.warning("[ws-client] %s send error: %s", self._name, e)
+            logger.warning("%s send error: %s", self._name, e)
 
     async def _heartbeat_loop(self) -> None:
         """Periodically emit application-level heartbeat pings.
@@ -570,7 +576,7 @@ class GatewayClient:
                 else:
                     await self._msg_queue.put(msg)
         except Exception:
-            pass
+            logger.debug("send loop ended", exc_info=True)
         finally:
             self._connected = False
             self._emit("disconnected")

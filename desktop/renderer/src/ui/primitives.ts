@@ -321,3 +321,31 @@ export function dropHintHtml(opts: DropHintOptions): string {
     `</div>`
   );
 }
+
+/**
+ * Bind every `.model-form-eye-btn` inside `root` to its `data-eye-target`
+ * password input. The canonical reveal toggle shared by settings dialogs and
+ * the plugin-auth form; callers that need extra behaviour on reveal (e.g. the
+ * WeChat token secure mode) pass `onReveal`.
+ */
+export function bindModelFormEyeToggles(
+  root: HTMLElement,
+  onReveal?: (input: HTMLInputElement) => void,
+): void {
+  root.querySelectorAll<HTMLButtonElement>(".model-form-eye-btn").forEach((btn) => {
+    const targetId = btn.getAttribute("data-eye-target");
+    if (!targetId) return;
+    const input = root.querySelector<HTMLInputElement>(`#${CSS.escape(targetId)}`);
+    if (!input) return;
+    let visible = false;
+    btn.addEventListener("click", () => {
+      visible = !visible;
+      input.type = visible ? "text" : "password";
+      // Lucide replaces the <i> with an SVG, so recreate it on each toggle.
+      btn.innerHTML = `<i data-lucide="${visible ? "eye-off" : "eye"}"></i>`;
+      const lucide = (window as any).lucide;
+      if (lucide) lucide.createIcons({ root: btn });
+      if (visible) onReveal?.(input);
+    });
+  });
+}

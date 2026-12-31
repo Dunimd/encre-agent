@@ -1,12 +1,38 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
 import asyncio
 
-from encre.swarm.dialogue import (
+from encre.delegation.dialogue import (
     ORCHESTRATOR_TOOL_NAMES,
     PEER_TOOL_NAMES,
+    SHARED_COLLAB_TOOL_NAMES,
+    TEAM_LEADER_TOOL_NAMES,
     PeerDialogueDirectory,
     build_orchestrator_tools,
     build_peer_tools,
+    build_team_leader_tools,
     content_guard,
+    ensure_orchestrator_tools,
     render_notice_block,
 )
 
@@ -305,3 +331,163 @@ def test_orchestrator_moderation_registered_only_on_root_runner():
     # Even an explicit call cannot escalate a child runner into moderation power.
     child_runner._ensure_orchestrator_tools()
     assert not (set(ORCHESTRATOR_TOOL_NAMES) & set(child_registry.list_tools()))
+
+
+# ── Jurisdiction split & team closure (2026-12-29 contract) ─────────
+
+
+def make_team(domain, team_id, leader_id, leader_name, member_ids):
+    """Register one team: a leader plus plain members."""
+    leader = domain.register_agent(
+        agent_id=leader_id,
+        display_name=leader_name,
+        team_id=team_id,
+        is_team_leader=True,
+    )
+    members = [
+        domain.register_agent(agent_id=mid, display_name=mid, team_id=team_id)
+        for mid in member_ids
+    ]
+    return leader, members
+
+
+def test_tool_name_sets_stay_disjoint():
+    assert not (PEER_TOOL_NAMES & ORCHESTRATOR_TOOL_NAMES)
+    assert not (PEER_TOOL_NAMES & TEAM_LEADER_TOOL_NAMES)
+    assert not (ORCHESTRATOR_TOOL_NAMES & TEAM_LEADER_TOOL_NAMES)
+    for role_set in (PEER_TOOL_NAMES, ORCHESTRATOR_TOOL_NAMES, TEAM_LEADER_TOOL_NAMES):
+        assert not (role_set & SHARED_COLLAB_TOOL_NAMES)
+    d = make_domain()
+    assert SHARED_COLLAB_TOOL_NAMES <= {t.name for t in build_orchestrator_tools(d)}
+
+
+def test_orchestrator_cannot_govern_team_members():
+    d = make_domain()
+    make_team(d, "t1", "lead-1", "LeadOne", ["m1"])
+    register(d, "solo-1", "Solo")
+    orch = build_orchestrator_tools(d)
+    # A member is governed by its leader: refused to the orchestrator.
+    result = run(pick(orch, "terminate_sub_agent").execute(target="m1"))
+    assert "Team Leader" in result
+    # A pair inside the team is likewise leader jurisdiction.
+    result = run(pick(orch, "forbid_peer_communication").execute(agent_a="lead-1", agent_b="m1"))
+    assert "Team Leader" in result
+    # A team-internal group is leader jurisdiction too.
+    run(pick(build_peer_tools(d.resolve("m1"), d), "create_group").execute(name="tg", members=["LeadOne"]))
+    result = run(pick(orch, "dissolve_group").execute(group="tg"))
+    assert "Team Leader" in result
+    # The orchestrator still governs the leader and non-team agents.
+    result = run(pick(orch, "terminate_sub_agent").execute(target="LeadOne"))
+    assert "Terminated" in result
+    result = run(pick(orch, "terminate_sub_agent").execute(target="Solo"))
+    assert "Terminated" in result
+
+
+def test_leader_governs_only_own_team():
+    d = make_domain()
+    make_team(d, "t1", "lead-1", "LeadOne", ["m1"])
+    make_team(d, "t2", "lead-2", "LeadTwo", ["m2"])
+    tools = build_team_leader_tools(d.resolve("lead-1"), d)
+    result = run(pick(tools, "terminate_team_member").execute(target="m1"))
+    assert "Terminated" in result
+    result = run(pick(tools, "terminate_team_member").execute(target="m2"))
+    assert "Unknown recipient" in result
+    result = run(pick(tools, "terminate_team_member").execute(target="LeadTwo"))
+    assert "Unknown recipient" in result
+
+
+def test_team_closure_is_structural():
+    d = make_domain()
+    make_team(d, "t1", "lead-1", "LeadOne", ["m1"])
+    make_team(d, "t2", "lead-2", "LeadTwo", ["m2"])
+    register(d, "solo-1", "Solo")
+    # member -> outside the team: no route, existence never leaked
+    assert d.send_direct("m1", "Solo", "question", "x")["status"] == "unknown_recipient"
+    assert d.send_direct("m1", "m2", "question", "x")["status"] == "unknown_recipient"
+    # outside -> member: no route either direction of the boundary
+    assert d.send_direct("solo-1", "m1", "question", "x")["status"] == "unknown_recipient"
+    assert d.send_direct("m2", "m1", "question", "x")["status"] == "unknown_recipient"
+    # inside the team everything flows
+    assert d.send_direct("m1", "LeadOne", "question", "x")["status"] == "delivered"
+    assert d.send_direct("lead-1", "m1", "question", "x")["status"] == "delivered"
+    # the leader has no route outside the team either
+    assert d.send_direct("lead-1", "Solo", "question", "x")["status"] == "unknown_recipient"
+    # list_peers applies the same closure
+    listing = run(pick(build_peer_tools(d.resolve("m1"), d), "list_peers").execute())
+    assert "Solo" not in listing
+    assert "m2" not in listing
+    assert "LeadOne" in listing
+
+
+def test_orchestrator_leader_channel_is_two_way():
+    from encre.tools.registry import ToolRegistry
+
+    d = make_domain()
+    ensure_orchestrator_tools(ToolRegistry(), d)
+    make_team(d, "t1", "lead-1", "LeadOne", ["m1"])
+    # Downward: orchestrator -> leader.
+    send = pick(build_orchestrator_tools(d), "message_team_leader")
+    assert "Delivered" in run(send.execute(content="steer: focus the tests"))
+    inject, _ = d.drain_inbox("lead-1")
+    assert inject and inject[0].from_id == "orchestrator"
+    # Upward: leader -> orchestrator, through the ordinary peer tool.
+    up = pick(build_peer_tools(d.resolve("lead-1"), d), "send_peer_message")
+    run(up.execute(to="Orchestrator", kind="finding", content="done"))
+    inject, _ = d.drain_inbox("orchestrator")
+    assert inject and inject[0].from_id == "lead-1"
+    # Members have NO route to the orchestrator.
+    assert d.send_direct("m1", "Orchestrator", "question", "x")["status"] == "unknown_recipient"
+    # Without a live leader the downward channel reports it cleanly.
+    d.terminate_agent("lead-1", caller="orchestrator")
+    d.drain_inbox("orchestrator")
+    assert "No active Team Leader" in run(send.execute(content="anyone there?"))
+
+
+def test_read_team_traffic_returns_full_audit():
+    d = make_domain()
+    make_team(d, "t1", "lead-1", "LeadOne", ["m1"])
+    register(d, "solo-1", "Solo")
+    d.send_direct("lead-1", "m1", "question", "start")
+    d.send_direct("m1", "Solo", "question", "leak attempt")  # closure-blocked
+    d.terminate_agent("lead-1", caller="orchestrator")
+    out = run(pick(build_orchestrator_tools(d), "read_team_traffic").execute())
+    assert "delivered" in out
+    assert "undeliverable" in out
+    assert "terminated" in out
+
+
+def test_group_team_closure_and_leader_dissolve():
+    d = make_domain()
+    make_team(d, "t1", "lead-1", "LeadOne", ["m1"])
+    register(d, "solo-1", "Solo")
+    member_tools = build_peer_tools(d.resolve("m1"), d)
+    result = run(pick(member_tools, "create_group").execute(name="tg", members=["LeadOne"]))
+    assert "Created" in result
+    result = run(pick(member_tools, "create_group").execute(name="bad", members=["Solo"]))
+    assert "Not in your roster" in result
+    # A team group only carries traffic inside the team.
+    assert d.send_group("m1", "tg", "finding", "x")["status"] == "delivered"
+    assert d.send_group("solo-1", "tg", "finding", "x")["status"] == "unknown_recipient"
+    # Leader dissolves its team's group; the orchestrator cannot.
+    lead_tools = build_team_leader_tools(d.resolve("lead-1"), d)
+    assert "dissolved" in run(pick(lead_tools, "dissolve_team_group").execute(group="tg")).lower()
+    run(pick(member_tools, "create_group").execute(name="tg2", members=["LeadOne"]))
+    assert "Team Leader" in run(pick(build_orchestrator_tools(d), "dissolve_group").execute(group="tg2"))
+
+
+def test_prune_ignores_orchestrator_only_domains():
+    directory = PeerDialogueDirectory()
+    d = directory.get_domain(workspace="w", session_id="s", bus=FakeBus())
+    d.register_orchestrator()
+    # The orchestrator's permanent entry does NOT keep a dead domain alive.
+    assert directory.prune() == 1
+    d2 = directory.get_domain(workspace="w", session_id="s", bus=FakeBus())
+    d2.register_orchestrator()
+    entry = d2.register_agent(agent_id="a1", display_name="alpha")
+    entry.alive = False
+    assert directory.prune() == 1
+    # A live sub-agent does keep it.
+    d3 = directory.get_domain(workspace="w", session_id="s", bus=FakeBus())
+    d3.register_orchestrator()
+    d3.register_agent(agent_id="a2", display_name="beta")
+    assert directory.prune() == 0

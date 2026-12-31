@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Check that an optimized Python file keeps the original public interface.
+from __future__ import annotations
+
+__doc__ = """Check that an optimized Python file keeps the original public interface.
 
 This module is a guard used by the ai-code-doctor skill's optimization
 workflow. It compares the AST-derived public interface (module-level
@@ -36,7 +38,6 @@ interface change, while a changed signature, a removed name, or a changed
 class/method kind must.
 """
 
-from __future__ import annotations
 
 import ast
 import json

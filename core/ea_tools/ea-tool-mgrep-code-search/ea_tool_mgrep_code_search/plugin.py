@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA mgrep-code-search tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA mgrep-code-search tool plugin.
 
 Registers the bundled mgrep-code-search tool. This is a system-default
 tool: it ships with the product and is always available, so users can
 search source code with the mgrep tool without an extra install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

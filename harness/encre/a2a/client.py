@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Async A2A JSON-RPC client with SSE streaming, resubscribe, push config and auth."""
-
 from __future__ import annotations
+
+__doc__ = """Async A2A JSON-RPC client with SSE streaming, resubscribe, push config and auth."""
+
 
 import asyncio
 import json

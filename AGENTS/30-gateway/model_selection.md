@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent` |
-| Size | 264 lines |
+| Size | 296 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [model_selection.py](../../core/encre_agent/model_selection.py) |
@@ -19,6 +19,19 @@
 | `apply_target_models` | function | `def apply_target_models(cfg: EncreConfig, target_model_ids: list[str] \| None) -> ModelConfig \| None` | Constrain *cfg* to *target_model_ids* and pin it onto a candidate. | PUBLIC |
 | `model_identity` | function | `def model_identity(model: Any) -> dict[str, str] \| None` | Build the durable identity of a model, independent of list position. | PUBLIC |
 | `resolve_model_index` | function | `def resolve_model_index(cfg: Any, identity: Any) -> int \| None` | Find the model an identity refers to in *cfg*'s current model list. | PUBLIC |
+
+## Pool state semantics
+
+- `models_enabled=False` or an unconfigured legacy record (`models` non-empty
+  only when enabled) disables restriction: `parse_target_model_ids` /
+  `target_models_from_config_dict` return `None` (unrestricted).
+- `models_enabled=True` with no ids (`[]` / `"[]"` / missing) returns `[]`:
+  an explicitly enabled empty pool with zero usable models; callers must
+  refuse runs (`empty_model_pool`) instead of widening to all models.
+- `parse_target_model_ids("[]")` preserves `[]`; `apply_target_models(cfg, [])`
+  records `cfg.target_model_ids = []` without pinning a model.
+- Workspace and gateway adapter pools both read through
+  `target_models_from_config_dict`.
 
 ## Module-level functions
 

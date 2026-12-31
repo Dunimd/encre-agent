@@ -41,7 +41,6 @@ calling skill layer can consume it without parsing logs.
 import argparse
 import asyncio
 import json
-import logging
 import os
 import sys
 import uuid
@@ -63,8 +62,9 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("PodcastTTS")
+from encre.pluginapi.system import get_logger
+
+logger = get_logger("PodcastTTS")
 
 # Resource ID pins the request to the podcast-TTS service variant on the
 # gateway; it must be sent as a header rather than in the JSON body.

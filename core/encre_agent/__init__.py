@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Encre Agent — flagship product layer built on the ``encre`` harness.
+__doc__ = """Encre Agent — core product layer built on the ``encre`` harness.
 
 This package is deliberately a regular package (not a namespace package) and
 imports nothing eagerly at module scope, so importing it never drags in the

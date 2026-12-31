@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.server` |
-| Size | 4273 lines |
+| Size | 4557 lines |
 | Tag | WIRE CONTRACT |
 | `__all__` | — |
 | Source | [protocol.py](../../../core/encre_agent/server/protocol.py) |
@@ -28,6 +28,10 @@
 | `ClientQueueSteer` | class | `class ClientQueueSteer` | Turn a queued prompt into a mid-run steer instruction. | PUBLIC |
 | `ClientRespondPermission` | class | `class ClientRespondPermission` | Answer a permission request the agent raised while running a tool. | PUBLIC |
 | `ClientPluginConfirm` | class | `class ClientPluginConfirm` | User decision on a pending third-party plugin (dynamic authorisation). | PUBLIC |
+| `ClientPluginAuthSave` | class | `class ClientPluginAuthSave` | Save credential fields for a plugin, optionally scoped to `method_id`. | PUBLIC |
+| `ClientPluginAuthLoginStart` | class | `class ClientPluginAuthLoginStart` | Start an interactive plugin login method (`name`, `method_id`, `options`). | PUBLIC |
+| `ClientPluginAuthLoginPoll` | class | `class ClientPluginAuthLoginPoll` | Poll an interactive plugin login session (`name`, `session_id`). | PUBLIC |
+| `ClientPluginAuthLoginCancel` | class | `class ClientPluginAuthLoginCancel` | Cancel an interactive plugin login session (`name`, `session_id`). | PUBLIC |
 | `ClientPluginSystemGetSettings` | class | `class ClientPluginSystemGetSettings` | Request the global plugin-system settings (auto-activation switch). | PUBLIC |
 | `ClientPluginSystemSetAutoActivate` | class | `class ClientPluginSystemSetAutoActivate` | Set the global plugin-system auto-activation switch for all plugins. | PUBLIC |
 | `ClientSetMode` | class | `class ClientSetMode` | Set or clear the persistent slash-command mode (goal/spec). | PUBLIC |
@@ -52,8 +56,11 @@
 | `ClientListAllSessions` | class | `class ClientListAllSessions` | List sessions across ALL channels (normal + workspace), unfiltered. | PUBLIC |
 | `ClientNewSession` | class | `class ClientNewSession` | Create an empty session without running anything in it. | PUBLIC |
 | `ClientGetConfig` | class | `class ClientGetConfig` | Request the effective runtime configuration. | PUBLIC |
+| `ClientDeleteSshHost` | class | `class ClientDeleteSshHost` | Remove a literal local `~/.ssh/config` Host alias. | PUBLIC |
 | `ClientGetGatewayStatus` | class | `class ClientGetGatewayStatus` | Ask for the current connector/gateway status snapshot. | PUBLIC |
 | `ClientGetSessionFilesDir` | class | `class ClientGetSessionFilesDir` | Ask for ONE session's files directory, nothing else. | PUBLIC |
+| `ClientGetTeam` | class | `class ClientGetTeam` | Ask for one session's persistent Team record. | PUBLIC |
+| `ClientGetAgentTasks` | class | `class ClientGetAgentTasks` | Ask for the cross-session agent task-center snapshot. | PUBLIC |
 | `ClientUpdateProviders` | class | `class ClientUpdateProviders` | Replace the model provider list wholesale. | PUBLIC |
 | `ClientSetActiveModel` | class | `class ClientSetActiveModel` | Switch which model the next run uses, by flattened index. | PUBLIC |
 | `ClientDeleteModel` | class | `class ClientDeleteModel` | Remove a model from the flattened provider table by index. | PUBLIC |
@@ -131,6 +138,7 @@
 | `ClientTerminalResize` | class | `class ClientTerminalResize` | Resize the pty of an open terminal session to match the rendered grid. | PUBLIC |
 | `ClientTerminalKill` | class | `class ClientTerminalKill` | Tear down an open terminal session and its child process. | PUBLIC |
 | `ClientTerminalListShells` | class | `class ClientTerminalListShells` | List the shells available for :class:`ClientTerminalSpawn` to start. | PUBLIC |
+| `ClientBackgroundShellsList` | class | `class ClientBackgroundShellsList` | Query running harness background shells for one session (execution dock). | PUBLIC |
 | `ClientRetry` | class | `class ClientRetry` | Re-run a turn from an earlier message instead of appending a new one. | PUBLIC |
 | `ClientSwitchBranch` | class | `class ClientSwitchBranch` | Switch a session to a different conversation branch. | PUBLIC |
 | `ClientRollbackBranch` | class | `class ClientRollbackBranch` | Cut a branch back to an earlier message. | PUBLIC |
@@ -274,7 +282,6 @@ Visibility: **PUBLIC** · Submit a prompt to the agent; the primary user action.
 | `attachments` | `list[dict[str, Any]] \| None` | `None` |
 | `mode` | `str \| None` | `None` |
 | `mode_prompt` | `str \| None` | `None` |
-| `temp_chat` | `bool` | `False` |
 | `synthetic` | `bool` | `False` |
 
 | Member | Signature | Purpose | Visibility |
@@ -673,6 +680,19 @@ Visibility: **PUBLIC** · Request the effective runtime configuration.
 |---|---|---|---|
 | `from_dict` | `@classmethod def from_dict(d: dict[str, Any]) -> ClientGetConfig` | Build a :class:`ClientGetConfig` from decoded wire JSON. | PUBLIC |
 
+### `ClientDeleteSshHost`
+
+Visibility: **PUBLIC** · Remove a literal local `~/.ssh/config` Host alias.
+
+| Field | Type | Default |
+|---|---|---|
+| `type` | `str` | `'delete_ssh_host'` |
+| `alias` | `str` | `''` |
+
+| Member | Signature | Purpose | Visibility |
+|---|---|---|---|
+| `from_dict` | `@classmethod def from_dict(d: dict[str, Any]) -> ClientDeleteSshHost` | Build a :class:`ClientDeleteSshHost` from decoded wire JSON. | PUBLIC |
+
 ### `ClientGetGatewayStatus`
 
 Visibility: **PUBLIC** · Ask for the current connector/gateway status snapshot.
@@ -697,6 +717,19 @@ Visibility: **PUBLIC** · Ask for ONE session's files directory, nothing else.
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `from_dict` | `@classmethod def from_dict(d: dict[str, Any]) -> ClientGetSessionFilesDir` | Build a :class:`ClientGetSessionFilesDir` from decoded wire JSON. | PUBLIC |
+
+### `ClientGetTeam`
+
+Visibility: **PUBLIC** · Ask for one session's persistent Team record.
+
+| Field | Type | Default |
+|---|---|---|
+| `type` | `str` | `'get_team'` |
+| `session_id` | `str` | `''` |
+
+| Member | Signature | Purpose | Visibility |
+|---|---|---|---|
+| `from_dict` | `@classmethod def from_dict(d: dict[str, Any]) -> ClientGetTeam` | Build a :class:`ClientGetTeam` from decoded wire JSON. | PUBLIC |
 
 ### `ClientUpdateProviders`
 
@@ -1071,13 +1104,16 @@ Visibility: **PUBLIC** · Probe whether a candidate model configuration is usabl
 | `model_index` | `int` | `-1` |
 | `multimodal` | `bool` | `False` |
 | `headers` | `dict[str, str]` | `field(default_factory=dict)` |
+| `probe_connectivity` | `bool` | `True` |
+| `probe_context_window` | `bool` | `True` |
 | `probe_reasoning` | `bool` | `False` |
-| `save_only` | `bool` | `False` |
 | `thinking_config` | `dict[str, Any] \| None` | `field(default_factory=lambda: {'type': 'enabled', 'enabled': True})` |
 | `request_id` | `str` | `''` |
 | `temperature` | `float \| None` | `None` |
 | `top_p` | `float \| None` | `None` |
 | `top_k` | `int \| None` | `None` |
+| `protocol` | `str` | `''` |
+| `capabilities` | `list[str] \| None` | `None` |
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
@@ -1775,6 +1811,19 @@ Visibility: **PUBLIC** · List the shells available for :class:`ClientTerminalSp
 |---|---|---|---|
 | `from_dict` | `@classmethod def from_dict(_d: dict[str, Any]) -> ClientTerminalListShells` | Build a :class:`ClientTerminalListShells` from decoded wire JSON. | PUBLIC |
 
+### `ClientBackgroundShellsList`
+
+Visibility: **PUBLIC** · Query running harness background shells for one session (execution dock).
+
+| Field | Type | Default |
+|---|---|---|
+| `type` | `str` | `'background_shells_list'` |
+| `session_id` | `str` | `''` |
+
+| Member | Signature | Purpose | Visibility |
+|---|---|---|---|
+| `from_dict` | `@classmethod def from_dict(d: dict[str, Any]) -> ClientBackgroundShellsList` | Build a :class:`ClientBackgroundShellsList` from decoded wire JSON. | PUBLIC |
+
 ### `ClientRetry`
 
 Visibility: **PUBLIC** · Re-run a turn from an earlier message instead of appending a new one.
@@ -2043,3 +2092,16 @@ Visibility: **PUBLIC** · Rename an execution record so a history entry is easie
 
 - `ClientMessageType` includes `"plugin_configure"`.
 - `ClientPluginConfigure` dataclass: `type="plugin_configure"`, `name: str`, `kind: str`, `key: str`, `enabled: bool`; `from_dict` uses `bool(d.get("enabled", True))`; registered in the client message map.
+
+## Error and notification frames
+
+- Every `error` frame carries `scope` (`request` default, `turn` for agent turn failures,
+  `internal` for unexpected server faults). `serialize_server_message` injects `scope="request"`
+  when an error frame omits it.
+- `encode_error(message, code, *, scope="request", category="", retryable=False, details=None,
+  request_id="", session_id="", operation="")` builds the canonical error payload. Internal faults
+  send a generic `Internal error (request_id=...)` message; the traceback stays in the server log.
+- `encode_notification(*, level="info", title="", message="", source="", session_id="",
+  request_id="", details=None)` emits the only server frame allowed to enter the desktop
+  notification panel. `level` is one of `info | success | warning | error`. Error frames never
+  auto-notify the user.

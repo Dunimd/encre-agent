@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""AWS Bedrock backend driving the Converse API for chat, images, and embeddings.
+__doc__ = """AWS Bedrock backend driving the Converse API for chat, images, and embeddings.
 
 Bedrock is a managed service exposing foundation models from Anthropic, Meta,
 Mistral, Amazon, AI21, and Cohere behind one unified request shape, so the

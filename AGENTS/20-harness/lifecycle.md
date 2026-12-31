@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 411 lines |
+| Size | 404 lines |
 | Tag | — |
-| `__all__` | PurgeReport, SessionPaths, WorkspacePaths, legacy_rollback_root, purge_orphans, purge_session, purge_workspace, rollback_root, session_paths, workspace_paths |
+| `__all__` | PurgeReport, SessionPaths, WorkspacePaths, purge_orphans, purge_session, purge_workspace, rollback_root, session_paths, workspace_paths |
 | Source | [lifecycle.py](../../harness/encre/lifecycle.py) |
 
 ## Exposed / public API
@@ -15,7 +15,6 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `rollback_root` | function | `def rollback_root() -> Path` | Return the rollback object-store root (single source of truth). | EXPOSED |
-| `legacy_rollback_root` | function | `def legacy_rollback_root() -> Path` | Return the pre-migration rollback root (sweep target only). | EXPOSED |
 | `SessionPaths` | class | `class SessionPaths` | Every on-disk path owned by a single session. | EXPOSED |
 | `WorkspacePaths` | class | `class WorkspacePaths` | Every on-disk path owned by a registered workspace. | EXPOSED |
 | `session_paths` | function | `def session_paths(session_id: str) -> SessionPaths` | Resolve every path owned by *session_id* under the data directory. | EXPOSED |
@@ -33,7 +32,6 @@ Do not import these across components: `_LEGACY_ROLLBACK_ROOT`, `_path_size`, `_
 
 | Name | Value |
 |---|---|
-| `_LEGACY_ROLLBACK_ROOT` | `Path('~/.encre/rollback').expanduser()` |
 
 ## Classes
 
@@ -90,7 +88,6 @@ Visibility: **EXPOSED** · Outcome of a purge operation -- inspectable by caller
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `rollback_root` | `def rollback_root() -> Path` | Return the rollback object-store root (single source of truth). | EXPOSED |
-| `legacy_rollback_root` | `def legacy_rollback_root() -> Path` | Return the pre-migration rollback root (sweep target only). | EXPOSED |
 | `session_paths` | `def session_paths(session_id: str) -> SessionPaths` | Resolve every path owned by *session_id* under the data directory. | EXPOSED |
 | `workspace_paths` | `def workspace_paths(ws_id: str) -> WorkspacePaths` | Resolve every path owned by workspace *ws_id* under the data directory. | EXPOSED |
 | `purge_session` | `def purge_session(session_id: str, sessions_dir: str \| Path \| None=None) -> PurgeReport` | Delete a session and **all** of its associated storage. Idempotent. | EXPOSED |

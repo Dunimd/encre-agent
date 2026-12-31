@@ -19,4 +19,4 @@ None required; the CLI takes the URL, output format, and optional output path on
 
 ## Requirements
 
-Bundled with Encre Agent. The plugin declares `requires_bins = ["defuddle"]` and installs the CLI automatically on activation with `npm install -g defuddle`; verify with `defuddle --version`.
+Bundled with Encre Agent. The plugin declares `requires_bins = ["defuddle"]`; activation and the runtime CLI readiness gate install the CLI with `npm install -g defuddle` when missing.

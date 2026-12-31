@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.computer` |
-| Size | 50 lines |
+| Size | 51 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_browser_selectors.py](../../../harness/encre/computer/_browser_selectors.py) |

@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 
 
-import logging
 
 
 import time
@@ -48,12 +47,13 @@ from .constants import (
     TOKEN_URL,
 )
 
+from encre.pluginapi.system import get_logger
 from .utils import (
     build_user_agent,
 )
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _QQTransportMixin:
@@ -144,7 +144,7 @@ class _QQTransportMixin:
             expires_in = int(data.get("expires_in", 7200))
             self._access_token = token
             self._token_expires_at = time.time() + expires_in
-            logger.info("[%s] Access token refreshed, expires in %ds", self._log_tag, expires_in)
+            logger.info('%s Access token refreshed, expires in %ds', self._log_tag, expires_in)
             return self._access_token
 
     async def _get_gateway_url(self) -> str:
@@ -249,7 +249,7 @@ class _QQTransportMixin:
             # access token was invalidated early; refresh once and retry.
             if (resp.status_code == 401 or err_code == 40011027) and attempt == 0:
                 logger.warning(
-                    "[%s] Access token rejected (HTTP %s, err_code=%s); refreshing",
+                    '%s Access token rejected (HTTP %s, err_code=%s); refreshing',
                     self._log_tag,
                     resp.status_code,
                     err_code,
@@ -340,12 +340,12 @@ class _QQTransportMixin:
         Returns:
             True if reconnected within the timeout, False otherwise.
         """
-        logger.info("[%s] Not connected —waiting for reconnection (up to %.0fs)", self._log_tag, self._RECONNECT_WAIT_SECONDS)
+        logger.info('%s Not connected —waiting for reconnection (up to %.0fs)', self._log_tag, self._RECONNECT_WAIT_SECONDS)
         reconnected = await self.wait_for_reconnection(
             self._RECONNECT_WAIT_SECONDS,
             self._RECONNECT_POLL_INTERVAL,
-            on_reconnected=lambda w: logger.info("[%s] Reconnected after %.1fs", self._log_tag, w),
+            on_reconnected=lambda w: logger.info('%s Reconnected after %.1fs', self._log_tag, w),
         )
         if not reconnected:
-            logger.warning("[%s] Still not connected after %.0fs", self._log_tag, self._RECONNECT_WAIT_SECONDS)
+            logger.warning('%s Still not connected after %.0fs', self._log_tag, self._RECONNECT_WAIT_SECONDS)
         return reconnected

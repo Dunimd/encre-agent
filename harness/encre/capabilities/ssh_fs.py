@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Local filesystem helpers for the SSH capability."""
-
 from __future__ import annotations
+
+__doc__ = """Local filesystem helpers for the SSH capability."""
+
 
 from pathlib import Path
 

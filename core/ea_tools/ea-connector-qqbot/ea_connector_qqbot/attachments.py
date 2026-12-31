@@ -25,7 +25,6 @@ from __future__ import annotations
 
 """_QQAttachmentsMixin extracted from inbound.py."""
 
-import logging
 
 import mimetypes
 
@@ -49,9 +48,10 @@ from encre.pluginapi.gateway import (
 )
 
 from encre.pluginapi.web import EncreSSRFGuard
+from encre.pluginapi.system import get_logger
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _QQAttachmentsMixin:
@@ -215,7 +215,7 @@ class _QQAttachmentsMixin:
                 continue
 
             logger.debug(
-                "[%s] Processing attachment: content_type=%s, url=%s, filename=%s",
+                '%s Processing attachment: content_type=%s, url=%s, filename=%s',
                 self._log_tag,
                 ct,
                 url[:80],
@@ -236,9 +236,9 @@ class _QQAttachmentsMixin:
                 )
                 if transcript:
                     voice_transcripts.append(f"[Voice] {transcript}")
-                    logger.debug("[%s] Voice transcript: %s", self._log_tag, transcript)
+                    logger.debug('%s Voice transcript: %s', self._log_tag, transcript)
                 else:
-                    logger.warning("[%s] Voice STT failed for %s", self._log_tag, url[:60])
+                    logger.warning('%s Voice STT failed for %s', self._log_tag, url[:60])
                     voice_transcripts.append("[Voice] [STT failed]")
             elif ct.startswith("image/"):
                 # Image: download and cache locally.
@@ -249,12 +249,12 @@ class _QQAttachmentsMixin:
                         image_media_types.append(ct or "image/jpeg")
                     elif cached_path:
                         logger.warning(
-                            "[%s] Cached image path does not exist: %s",
+                            '%s Cached image path does not exist: %s',
                             self._log_tag,
                             cached_path,
                         )
                 except Exception as exc:
-                    logger.debug("[%s] Failed to cache image: %s", self._log_tag, exc)
+                    logger.debug('%s Failed to cache image: %s', self._log_tag, exc)
             else:
                 # Other attachments (video, file, etc.): download and record with path.
                 try:
@@ -266,7 +266,7 @@ class _QQAttachmentsMixin:
                         else:
                             other_attachments.append(f"[file: {name} ({cached_path})]")
                 except Exception as exc:
-                    logger.debug("[%s] Failed to cache attachment: %s", self._log_tag, exc)
+                    logger.debug('%s Failed to cache attachment: %s', self._log_tag, exc)
 
         attachment_info = "\n".join(other_attachments) if other_attachments else ""
         return {
@@ -302,7 +302,7 @@ class _QQAttachmentsMixin:
             resp.raise_for_status()
             data = resp.content
         except Exception as exc:
-            logger.debug("[%s] Download failed for %s: %s", self._log_tag, url[:80], exc)
+            logger.debug('%s Download failed for %s: %s', self._log_tag, url[:80], exc)
             return None
 
         if content_type.startswith("image/"):

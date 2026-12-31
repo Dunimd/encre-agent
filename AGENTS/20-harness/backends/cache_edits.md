@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 300 lines |
+| Size | 294 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [cache_edits.py](../../../harness/encre/backends/cache_edits.py) |
@@ -24,7 +24,6 @@
 | `create_cache_edits_block` | function | `def create_cache_edits_block(state: CacheEditsState, tool_use_ids: list[str]) -> CacheEditsBlock \| None` | Build a cache_edits block deleting the given tool_use ids. | PUBLIC |
 | `consume_pending` | function | `def consume_pending(state: CacheEditsState) -> CacheEditsBlock \| None` | Return the pending block, mark it sent, and clear the slot. | PUBLIC |
 | `get_pinned` | function | `def get_pinned(state: CacheEditsState) -> list[PinnedEdits]` | Return the list of pinned edits blocks. | PUBLIC |
-| `pin_edits` | function | `def pin_edits(state: CacheEditsState, user_message_index: int, block: CacheEditsBlock) -> None` | Record a cache_edits block to re-insert at a fixed message position. | PUBLIC |
 | `deduplicate` | function | `def deduplicate(block: CacheEditsBlock, seen: set[str]) -> CacheEditsBlock` | Return a copy of *block* dropping edits whose refs are already in *seen*. | PUBLIC |
 | `reset` | function | `def reset(state: CacheEditsState) -> None` | Reset the state to a blank slate (e.g. on session switch). | PUBLIC |
 | `attach_cache_edits` | function | `def attach_cache_edits(messages: list[dict[str, Any]], state: CacheEditsState) -> list[dict[str, Any]]` | Splice pending / pinned cache_edits blocks into the outgoing messages. | PUBLIC |
@@ -90,7 +89,6 @@ Visibility: **PUBLIC** · Mutable bookkeeping for the cache-editing lifecycle.
 | `create_cache_edits_block` | `def create_cache_edits_block(state: CacheEditsState, tool_use_ids: list[str]) -> CacheEditsBlock \| None` | Build a cache_edits block deleting the given tool_use ids. | PUBLIC |
 | `consume_pending` | `def consume_pending(state: CacheEditsState) -> CacheEditsBlock \| None` | Return the pending block, mark it sent, and clear the slot. | PUBLIC |
 | `get_pinned` | `def get_pinned(state: CacheEditsState) -> list[PinnedEdits]` | Return the list of pinned edits blocks. | PUBLIC |
-| `pin_edits` | `def pin_edits(state: CacheEditsState, user_message_index: int, block: CacheEditsBlock) -> None` | Record a cache_edits block to re-insert at a fixed message position. | PUBLIC |
 | `deduplicate` | `def deduplicate(block: CacheEditsBlock, seen: set[str]) -> CacheEditsBlock` | Return a copy of *block* dropping edits whose refs are already in *seen*. | PUBLIC |
 | `reset` | `def reset(state: CacheEditsState) -> None` | Reset the state to a blank slate (e.g. on session switch). | PUBLIC |
 | `attach_cache_edits` | `def attach_cache_edits(messages: list[dict[str, Any]], state: CacheEditsState) -> list[dict[str, Any]]` | Splice pending / pinned cache_edits blocks into the outgoing messages. | PUBLIC |

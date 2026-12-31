@@ -2,10 +2,12 @@
 
 **Purpose** — Runtime-support mixin for the agent loop.
 
+Streaming tool pre-execution has one lifecycle owner: `_reset_streaming_tool_state(cancel=True)` bumps `_streaming_tool_epoch`, cancels pending `_streaming_tool_tasks`, and clears results/client ids. `_store_streaming_tool_result(..., epoch=...)` rejects results from an abandoned attempt. In-flight tasks start with the captured epoch, so retries, cancels, and turn teardown can never publish stale tool results. `cancel()` also calls the reset so pre-executed commands stop with Stop. `cancel()` and `request_tool_stop()` both call `_signal_running_tool_abort()`: whole-turn `cancel()` signals this loop and every sub-agent loop in `_child_loops`, while per-tool `request_tool_stop()` passes `include_children=False` and signals only this loop so detached background sub-agent shells keep running. `_should_pre_execute_streaming` (plus a defensive check inside `_pre_execute_in_background`) only allows callable tools whose `is_readonly(args)` is true and excludes `question`/`agent`/`manage`; write/shell calls stay in the post-stream execution phase so an abandoned attempt cannot leave unrecorded side effects.
+
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 1161 lines |
+| Size | 1374 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [support.py](../../../harness/encre/loop/support.py) |
@@ -47,15 +49,17 @@ Visibility: **PUBLIC** · Cross-phase runtime-support helpers.
 | `_maybe_record_turn_summary` | `def _maybe_record_turn_summary(prompt: str, prepared: list[dict[str, Any]], tool_outcomes: list[dict[str, Any]]) -> None` | Record a per-turn summary into the working set when appropriate. | INTERNAL |
 | `_build_turn_summary_prompt` | `def _build_turn_summary_prompt() -> str` | Render the accumulated turn summaries as a prompt fragment. | INTERNAL |
 | `_build_stage_prompt` | `def _build_stage_prompt() -> str` | Render the current task-stage prompt fragment. | INTERNAL |
-| `_should_delegate_sub_agent` | `def _should_delegate_sub_agent(prompt: str, prepared: list[dict[str, Any]]) -> tuple[bool, str, str]` | Decide whether to delegate the current task to a sub-agent. | INTERNAL |
+| `_should_delegate_sub_agent` | `def _should_delegate_sub_agent(prompt: str, prepared: list[dict[str, Any]]) -> tuple[bool, str, str]` | Decide whether to delegate the current task to a sub-agent; recommended roles use the unified roster names (`researcher`, `architect`, `coder`, `reviewer`). | INTERNAL |
 | `_maybe_run_advisor_sub_agent` | `async def _maybe_run_advisor_sub_agent(prompt: str, prepared: list[dict[str, Any]]) -> str` | Run an advisor sub-agent and return its condensed guidance. | INTERNAL |
 | `_build_stuck_recovery_prompt` | `def _build_stuck_recovery_prompt() -> str` | Build an instruction prompt injected when the loop is stuck. | INTERNAL |
 | `_record_stuck_event` | `def _record_stuck_event(signature: tuple[str, ...]) -> None` | Record a repeated tool-call signature as a stuck event. | INTERNAL |
-| `aclose` | `async def aclose() -> None` | Release backend resources (httpx clients, model memory, etc.). | PUBLIC |
-| `cancel` | `def cancel() -> None` | Signal the agent loop to stop at the next checkpoint. | PUBLIC |
+| `abort_inflight` | `async def abort_inflight() -> None` | Close every distinct backend HTTP client in this loop's `_child_loops` tree (deduped by identity, cycle-safe) to abort in-flight model requests without tearing down the loops; backends lazily recreate clients so sessions stay reusable. Used by `aclose` and product cancel/rollback/eviction paths. | PUBLIC |
+| `aclose` | `async def aclose() -> None` | Final teardown: cancel the loop tree (child loops, terminal abort events, background sub-agents), emit plugin `session_end`, unbind evolution, cancel summary precompute and release backend resources through `abort_inflight`. Idempotent. | PUBLIC |
+| `cancel` | `def cancel() -> None` | Signal the agent loop to stop at the next checkpoint. Also signals running-terminal abort events for this loop and `_child_loops`, cascades cancel to `_child_loops`, and cancels background sub-agents via `_bg_sub_agents.cancel_all()`. | PUBLIC |
+| `_signal_running_tool_abort` | `def _signal_running_tool_abort(*, include_children: bool=True) -> None` | Set the bash abort event of this loop (and child loops when `include_children`) so detached terminal subprocesses stop with the turn. | INTERNAL |
 | `_cancelled` | `def _cancelled() -> bool` |  | INTERNAL |
 | `_clear_pending_stream` | `def _clear_pending_stream() -> None` | Forget the streamed tail once this turn's assistant output is committed. | INTERNAL |
-| `_finalize_cancelled_turn` | `def _finalize_cancelled_turn() -> int` | Defense layer: close any half-finished tool_use in session state. | INTERNAL |
+| `_finalize_cancelled_turn` | `def _finalize_cancelled_turn() -> int` | Defense layer: close any half-finished tool_use in session state (tombstones, partial-stream flush, retires pending `submit_review` for both flat and OpenAI `function.name` tool-call shapes). | INTERNAL |
 | `_cancel_pending_review` | `def _cancel_pending_review() -> dict[str, Any] \| None` | Mark the unresolved review record ``cancelled``; return its dict. | INTERNAL |
 | `_chat_with_retry_notices` | `async def _chat_with_retry_notices(gen: AsyncGenerator[BackendEvent], timeout: float=120.0) -> AsyncGenerator[Any]` | Drive ``gen`` with the ambient retry-notice sink installed; each converted notice is emitted once via ``_emit_retry`` before yielding.  The sink/budget tokens are reset in ``finally`` with a cross-context ``ValueError`` guard so a cancelled generator closed from another asyncio Context cannot mask the cancellation. | INTERNAL |
 | `_chat_with_timeout` | `async def _chat_with_timeout(gen: AsyncGenerator[BackendEvent], timeout: float=120.0, notices: asyncio.Queue[Any] \| None=None) -> AsyncGenerator[Any]` | Iterate ``gen`` with a per-iteration timeout so a hanging API call | INTERNAL |
@@ -64,7 +68,6 @@ Visibility: **PUBLIC** · Cross-phase runtime-support helpers.
 | `_collect_doc_skills` | `async def _collect_doc_skills(args: dict) -> None` | Collect documentation skills described by ``args``. | INTERNAL |
 | `_render_active_tool_skills` | `def _render_active_tool_skills() -> str` | Render the active tool-skill block for inclusion in the prompt. | INTERNAL |
 | `_render_active_doc_skills` | `def _render_active_doc_skills() -> str` | Render the active documentation-skill block for the prompt. | INTERNAL |
-| `_render_tool_skill_index` | `def _render_tool_skill_index(tool_names: Iterable[str]) -> str` | Render the compact index of usage guides for the turn's active tools. | INTERNAL |
 | `_cache_activated_skill` | `def _cache_activated_skill(skill_name: str, body: str) -> str` | Cache a skill activated through the ``skill`` tool. | INTERNAL |
 | `_pre_execute_in_background` | `async def _pre_execute_in_background(client_id: str, tool_name: str, args_raw: str \| dict[str, Any]) -> None` | Pre-execute a tool in background during streaming tool execution through the Capability Gateway (`CapabilityDescriptor` + `CapabilityGateway.execute`, permission-engine allow decision). | INTERNAL |
 

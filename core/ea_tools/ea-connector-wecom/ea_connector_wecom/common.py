@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import json
 
-import logging
 
 
 import os
@@ -38,9 +37,10 @@ from pathlib import Path
 
 
 from encre.pluginapi.fs import makedirs, write_text
+from encre.pluginapi.system import get_logger
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _atomic_write(p, d):

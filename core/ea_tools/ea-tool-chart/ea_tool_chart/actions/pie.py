@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_chart.actions.pie
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_chart.actions.pie
 
 ``pie`` chart: wedges with in-slice percentages and a full legend.
 
@@ -32,7 +34,6 @@ their percentage moved into the legend line instead of being crammed
 into an unreadable sliver.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

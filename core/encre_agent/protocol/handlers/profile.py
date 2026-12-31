@@ -23,12 +23,12 @@
 
 from __future__ import annotations
 
-"""Profile domain handlers: memory, rules, profile and the knowledge library.
+__doc__ = """Profile domain handlers: memory, rules, profile and the knowledge library.
 
 Owns the client-message domain for the settings-panel data planes: the memory
 graph, global and project rules, the user profile and the knowledge library.
 :class:`ProfileHandlers` is mixed into
-:class:`encre.transport.ws.EncreWSHandler` and backs the ``ClientGetMemory*``
+:class:`encre_agent.transport.ws.EncreWSHandler` and backs the ``ClientGetMemory*``
 / ``Client*GlobalRule*`` / ``ClientListProject*`` / ``ClientGetProfile`` /
 ``ClientLibrary*`` entries of that handler's ``_DISPATCH`` table.
 
@@ -37,7 +37,7 @@ The structure is a snapshot builder plus a thin responder. Every builder
 :meth:`_build_library_tree`,
 :meth:`_build_usage_stats`) is shared between the on-demand response handler
 and the unified full-data snapshot push in
-:class:`encre.protocol.handlers.base.HandlerBase`, which pushes config,
+:class:`encre_agent.protocol.handlers.base.HandlerBase`, which pushes config,
 sessions, workspaces and models on connect. Sharing the builders keeps a
 settings refresh and the connection-time snapshot consistent about the same
 memory entry, and means a builder that gains a field automatically appears in
@@ -55,7 +55,7 @@ Backends these handlers read from:
   for the knowledge-library tree.
 - :class:`encre.telemetry.EncreTelemetry` for usage stats.
 
-Routing into :class:`encre.server.session_manager.SessionManager` is indirect:
+Routing into :class:`encre_agent.server.session_manager.SessionManager` is indirect:
 the builders read config from ``self._default_config`` and workspace state from
 ``self._workspace_path`` / ``self._info``, which the manager-mediated handlers
 set. These handlers do not create or mutate sessions.
@@ -67,7 +67,6 @@ Public API:
 
 import asyncio
 import contextlib
-import logging
 import threading
 from typing import Any
 
@@ -89,14 +88,15 @@ from encre_agent.server.protocol import (
 )
 
 from encre_agent.profile.system import build_profile_system
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 
 class ProfileHandlers:
     """Data planes for the settings panel and their shared snapshot builders.
 
-    Mixed into :class:`encre.transport.ws.EncreWSHandler`; holds no state of
+    Mixed into :class:`encre_agent.transport.ws.EncreWSHandler`; holds no state of
     its own and reads ``_default_config``, ``_workspace_path``, ``_info`` and
     ``_send`` from the composed handler.
 
@@ -116,7 +116,7 @@ class ProfileHandlers:
 
     Args:
         None. Inherits ``__init__`` from
-        :class:`~encre.protocol.handlers.base.HandlerBase` through the composed
+        :class:`~encre_agent.protocol.handlers.base.HandlerBase` through the composed
         handler.
     """
 
@@ -408,17 +408,15 @@ class ProfileHandlers:
             every other immediately.
         """
         from encre import EncreLibraryManager
-        from encre import get_data_dir
 
-        mgr = EncreLibraryManager(str(get_data_dir()))
+        mgr = EncreLibraryManager()
         return mgr.nodes()
 
     def _library_manager(self) -> Any:
-        """Construct a fresh library manager bound to the current data dir."""
+        """Construct a fresh library manager bound to the logical library namespace."""
         from encre import EncreLibraryManager
-        from encre import get_data_dir
 
-        return EncreLibraryManager(str(get_data_dir()))
+        return EncreLibraryManager()
 
     # The telemetry aggregate re-parses every ``data/telemetry/*.jsonl`` on
     # each call, so the result is cached. The key is the newest file mtime
@@ -439,27 +437,22 @@ class ProfileHandlers:
             the telemetry directory does not exist. Reading one mtime per
             file costs orders of magnitude less than re-parsing the files.
         """
-        from encre import get_data_dir
+        from encre.kernel.services import get_store
+        from encre.storage.keys import storage_key
 
-        telemetry_dir = get_data_dir() / "telemetry"
-        if not telemetry_dir.is_dir():
+        store = get_store()
+        entries = store.list(storage_key("telemetry"))
+        if not entries:
             return ()
         newest = 0.0
-        try:
-            for fpath in telemetry_dir.glob("*.jsonl"):
-                try:
-                    newest = max(newest, fpath.stat().st_mtime)
-                except OSError:
-                    continue
-        except OSError:
-            return ()
+        for entry in entries:
+            if entry.is_dir or not entry.name.endswith(".jsonl"):
+                continue
+            newest = max(newest, entry.mtime)
         cumulative = 0.0
-        try:
-            cpath = get_data_dir() / "telemetry" / "cumulative.json"
-            if cpath.is_file():
-                cumulative = cpath.stat().st_mtime
-        except OSError:
-            pass
+        info = store.object_info(storage_key("telemetry", "cumulative.json"))
+        if info is not None and not info.is_dir:
+            cumulative = info.mtime
         return (newest, cumulative)
 
     def _build_usage_stats(self) -> dict[str, Any]:
@@ -472,7 +465,8 @@ class ProfileHandlers:
 
         - the model is still configured -> show its configured display name
           with ``model_status="active"``;
-        - it is unknown entirely -> ``(unknown model)`` with status ``unknown``;
+        - it is unknown entirely -> empty ``model`` with status ``unknown``
+          (the client renders its localized fallback label);
         - it was configured before but is gone now -> keep the raw id so the
           historical record is preserved, marked ``model_status="deleted"``.
 
@@ -515,7 +509,7 @@ class ProfileHandlers:
                 for s in stats["sessions"]:
                     raw = (s.get("model", "") or "").strip()
                     if not raw or raw == "unknown":
-                        s["model"] = "(unknown model)"
+                        s["model"] = ""
                         s["model_status"] = "unknown"
                     elif raw in model_names:
                         s["model"] = model_names[raw]
@@ -525,6 +519,18 @@ class ProfileHandlers:
                         # the historical record survives.
                         s["model"] = raw
                         s["model_status"] = "deleted"
+            if stats.get("daily_usage"):
+                for d in stats["daily_usage"]:
+                    raw = (d.get("model", "") or "").strip()
+                    if not raw or raw == "unknown":
+                        d["model"] = ""
+                        d["model_status"] = "unknown"
+                    elif raw in model_names:
+                        d["model"] = model_names[raw]
+                        d["model_status"] = "active"
+                    else:
+                        d["model"] = raw
+                        d["model_status"] = "deleted"
             if stats.get("model_breakdown"):
                 mb: dict[str, dict[str, Any]] = {}
                 for raw, data in stats["model_breakdown"].items():
@@ -550,9 +556,12 @@ class ProfileHandlers:
                 "total_tokens": 0,
                 "total_input_tokens": 0,
                 "total_output_tokens": 0,
+                "total_cache_hit_tokens": 0,
+                "cache_hit_rate": 0.0,
                 "total_tool_calls": 0,
                 "tool_call_breakdown": {},
                 "model_breakdown": {},
+                "daily_usage": [],
                 "sessions": [],
             }
 
@@ -609,9 +618,6 @@ class ProfileHandlers:
             best-effort, and a decrypt failure degrades to empty content
             rather than an error frame.
         """
-        from encre import get_data_dir
-
-        mem_dir = get_data_dir() / "memory"
         # A ``node:<id>`` path fetches the detail-layer full text of one memory
         # graph node for the settings relationship view, so the file-path
         # resolution below is skipped.
@@ -631,22 +637,40 @@ class ProfileHandlers:
                 content = ""
             await self._send(ws, "memory_detail", path=msg.path, content=content)
             return
-        file_path = mem_dir / msg.path
-        file_path = file_path.resolve()
-        if not str(file_path).startswith(str(mem_dir.resolve())) or not file_path.is_file():
-            await self._send(ws, "memory_detail", path=msg.path, content="", error="File not found or access denied")
-        else:
-            try:
-                raw = file_path.read_text("utf-8")
-                content = raw
-                from encre_agent.crypto import decrypt
+        from encre.storage.io import key_exists, read_text
+        from encre.storage.keys import storage_key
 
-                if not raw.startswith("---"):
-                    with contextlib.suppress(Exception):
-                        content = decrypt(raw)
-            except Exception:
-                content = ""
-            await self._send(ws, "memory_detail", path=msg.path, content=content)
+        try:
+            file_path = storage_key("memory", msg.path)
+        except ValueError:
+            await self._send(
+                ws,
+                "memory_detail",
+                path=msg.path,
+                content="",
+                error="File not found or access denied",
+            )
+            return
+        if not key_exists(file_path):
+            await self._send(
+                ws,
+                "memory_detail",
+                path=msg.path,
+                content="",
+                error="File not found or access denied",
+            )
+            return
+        try:
+            raw = read_text(file_path, default="")
+            content = raw
+            from encre_agent.crypto import decrypt
+
+            if raw and not raw.startswith("---"):
+                with contextlib.suppress(Exception):
+                    content = decrypt(raw)
+        except Exception:
+            content = ""
+        await self._send(ws, "memory_detail", path=msg.path, content=content)
 
     async def _h_list_global_rules(self, ws: Any, msg: ClientListGlobalRules) -> None:
         """Answer with every global rule in the rules directory.
@@ -673,10 +697,7 @@ class ProfileHandlers:
         frame.
         """
         try:
-            from encre import get_data_dir
-
-            mem_dir = str(get_data_dir() / "memory")
-            ps = build_profile_system(mem_dir)
+            ps = build_profile_system("memory")
             ps.load()
             data = ps.get_data()
             return data if isinstance(data, dict) else {}
@@ -776,7 +797,7 @@ class ProfileHandlers:
             node = mgr.add_clip_pending(msg.parent_id, msg.name, msg.url)
             await self._send(ws, "library_tree", nodes=self._build_library_tree())
             _t = asyncio.ensure_future(self._crawl_clip(ws, mgr, node["id"], node["name"], msg.url))
-            self._tasks.add(_t)
+            self._track_task(_t, self._tasks)
         except Exception as e:
             await self._send(ws, "library_error", message=str(e))
 

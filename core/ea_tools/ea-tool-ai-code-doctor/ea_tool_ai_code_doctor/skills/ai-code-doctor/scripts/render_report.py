@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Render the HTML audit report from structured JSON with safe escaping.
+from __future__ import annotations
+
+__doc__ = """Render the HTML audit report from structured JSON with safe escaping.
 
 This module turns the structured report produced by the ai-code-doctor
 analyzer into a self-contained HTML document by substituting
@@ -33,7 +35,6 @@ unknown ones, so a template/report mismatch fails loudly instead of
 silently emitting a half-rendered page.
 """
 
-from __future__ import annotations
 
 import html
 import json

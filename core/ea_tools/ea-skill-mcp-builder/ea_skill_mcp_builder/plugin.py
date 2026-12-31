@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA mcp-builder skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA mcp-builder skill plugin.
 
 This plugin registers the ``mcp-builder`` skill with the Encre Agent plugin
 system. The skill scaffolds and wires Model Context Protocol servers — defining
@@ -33,7 +35,6 @@ Node.js, so the plugin declares ``npm`` as a required binary. Activation
 bootstraps Node.js/npm (which ships ``npm`` and ``npx``) when missing.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.protocol` |
-| Size | 1047 lines |
+| Size | 1085 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [session_router.py](../../../core/encre_agent/protocol/session_router.py) |
@@ -44,6 +44,7 @@ Visibility: **PUBLIC** · Shared FIFO busy-backlog for one submit surface.
 | `pop` | `def pop(session_id: str) -> dict[str, Any] \| None` | Take the head entry of one conversation's backlog. | PUBLIC |
 | `remove_at` | `def remove_at(session_id: str, index: int) -> dict[str, Any] \| None` | Delete one backlog entry by position. | PUBLIC |
 | `move` | `def move(session_id: str, from_index: int, to_index: int) -> bool` | Reorder one backlog entry (drag-and-drop support). | PUBLIC |
+| `_track_task` | `def _track_task(task: asyncio.Task[None]) -> None` | Keep a strong reference and log unhandled task exceptions instead of `set.discard`. | INTERNAL |
 | `schedule_drain` | `def schedule_drain(session_id: str, grace: float=0.0) -> None` | Pop the first backlog entry of *session_id* and run it. | PUBLIC |
 | `run_now` | `def run_now(session_id: str, entry: dict[str, Any]) -> asyncio.Task[None]` | Execute one already-popped entry immediately through the runner. | PUBLIC |
 | `replay` | `def replay() -> None` | Re-run submits that were still queued when the process ended. | PUBLIC |
@@ -69,6 +70,13 @@ Visibility: **PUBLIC** · Multi-session event router backed by the :class:`Sessi
 | `backlog` | `@property def backlog() -> SubmitBacklog` | Return the busy-submit backlog owned by this router. | PUBLIC |
 | `_run_drained_entry` | `async def _run_drained_entry(session_id: str, entry: dict[str, Any]) -> None` | Execute one drained submit without a streaming consumer. | INTERNAL |
 | `replay_queued_submits` | `async def replay_queued_submits() -> None` | Re-run submits that were still queued when the process ended. | PUBLIC |
-| `cancel_session` | `def cancel_session(session_id: str) -> bool` | Cancel a running session by id. | PUBLIC |
+| `cancel_session` | `def cancel_session(session_id: str) -> bool` | Cancel a running session by id through `SessionManager.force_kill_session(finalize=True)` (single thread-safe cancel/finalize chain, no hand-rolled loop/task cancel) and release its concurrency slot. | PUBLIC |
 | `get_session_ids` | `def get_session_ids() -> list[str]` | Return all active session IDs. | PUBLIC |
 | `shutdown` | `async def shutdown() -> None` | Cancel every in-flight stream and clear the tracking set. | PUBLIC |
+
+## Notes
+
+- `target_model_ids=[]` is an explicitly enabled empty pool: `submit_stream`
+  yields `Finish(reason="error", error="empty_model_pool")` and returns before
+  creating or loading a session. `None` remains unrestricted, and backlog
+  entries preserve `[]` instead of collapsing it to `None`.

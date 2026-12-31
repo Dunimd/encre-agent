@@ -50,6 +50,7 @@ import {
   createTextFinder,
   Dialog,
   el,
+  openColorPickerPopover,
   openPopover,
   shellBridge,
   type FindImpl,
@@ -84,7 +85,7 @@ import {
   duplicateSlide,
   listSlideLayouts,
   moveSlide,
-  readSlideShapes,
+  readAllSlideShapes,
   reorderShapeAtParagraph,
   reorderShapeAtIndex,
   resetSlide,
@@ -720,7 +721,6 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
       match.dataset.para = String(p);
       match.setAttribute("contenteditable", "true");
       match.setAttribute("spellcheck", "false");
-      match.title = t("sessionInner.office.pptEditHint");
       bindings.set(bindingKey(slideIdx, p), { el: match });
       match.addEventListener("focus", () => {
         const pos = bindingPosOf(match);
@@ -733,6 +733,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
           painterFormat = null;
           applyFormat({ ...pf });
         }
+        updateSelectionOverlay();
         ribbon.refresh();
       });
       match.addEventListener("keydown", (e) => {
@@ -750,11 +751,21 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
           updateSelectionOverlay();
         }
       });
-      match.addEventListener("blur", () => {
+      match.addEventListener("blur", (e) => {
         const pos = bindingPosOf(match);
         if (!pos) return;
         const next = (match.textContent ?? "").replace(/\u00a0/g, " ");
         applyParaText(pos.slide, pos.para, next, true);
+        const rel = e.relatedTarget as Element | null;
+        const stayingInOfficeUi = !!rel?.closest(
+          ".si-office-ribbon, .si-office-popover, .si-office-colorpop, .si-office-findbar, .si-office-dialog, .dialog-overlay, [role='dialog']",
+        );
+        if (stayingInOfficeUi) return;
+        if (editingText && editingText.slide === pos.slide && editingText.para === pos.para) editingText = null;
+        if (activeText && activeText.slide === pos.slide && activeText.para === pos.para) activeText = null;
+        painterFormat = null;
+        updateSelectionOverlay();
+        ribbon.refresh();
       });
     }
   };
@@ -857,6 +868,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
   };
 
   const updateSelectionOverlay = () => {
+    stage.querySelectorAll(".si-ppt-shape.is-text-editing").forEach((n) => n.classList.remove("is-text-editing"));
     const sel = selectedShape;
     if (!sel || sel.slide !== activeIdx) {
       selBox.classList.add("hidden");
@@ -867,6 +879,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
       selBox.classList.add("hidden");
       return;
     }
+    if (editingText) elc.classList.add("is-text-editing");
     const r = elc.getBoundingClientRect();
     const vr = viewer.getBoundingClientRect();
     selBox.style.left = `${r.left - vr.left}px`;
@@ -909,7 +922,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
       activeText = { slide: activeIdx, para };
     }
     updateSelectionOverlay();
-    if (painterFormat) {
+    if (painterFormat && info.paraCount > 0) {
       const pf = painterFormat;
       painterFormat = null;
       applyFormat({ ...pf });
@@ -922,6 +935,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
       const ae = document.activeElement as HTMLElement | null;
       if (ae?.isContentEditable) ae.blur();
     }
+    stage.querySelectorAll(".si-ppt-shape.is-text-editing").forEach((n) => n.classList.remove("is-text-editing"));
     const had = !!selectedShape || !selBox.classList.contains("hidden");
     unmarkSelectedEl();
     selectedShape = null;
@@ -982,10 +996,11 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
     height: number;
     scale: number;
     moved: boolean;
-    /** Bound text block to focus (at the press point) when a click does not drag. */
-    editLeaf: HTMLElement | null;
   }
   let shapeDrag: ShapeDragState | null = null;
+  /** Last press on a shape text block — a second press within the double-click
+   *  window enters text editing, while a single press only selects/drags. */
+  let lastShapePress: { time: number; x: number; y: number; shape: number; leaf: HTMLElement | null } | null = null;
 
   const commitShapeGeometry = (slideIdx: number, shapeIdx: number, geom: { x: number; y: number; cx: number; cy: number }) => {
     const info = shapeInfo(slideIdx, shapeIdx);
@@ -1031,7 +1046,6 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
     container: HTMLElement,
     info: SlideShapeInfo,
     dir = "",
-    editLeaf: HTMLElement | null = null,
   ) => {
     const box = domBox(container);
     shapeDrag = {
@@ -1048,7 +1062,6 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
       height: box.cy,
       scale: stageScale(),
       moved: false,
-      editLeaf,
     };
     const move = (ev: PointerEvent) => {
       const d = shapeDrag;
@@ -1057,6 +1070,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
       const py = ev.clientY - d.startY;
       if (!d.moved && Math.hypot(px, py) < 3) return;
       d.moved = true;
+      lastShapePress = null;
       const dx = px / d.scale;
       const dy = py / d.scale;
       const MIN = 8;
@@ -1100,11 +1114,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
       const d = shapeDrag;
       shapeDrag = null;
       if (!d) return;
-      if (!d.moved) {
-        /* Press-and-release on a selected text container enters typing at the click point. */
-        if (d.editLeaf) focusTextAt(d.editLeaf, d.startX, d.startY);
-        return;
-      }
+      if (!d.moved) return;
       const boxNow = domBox(d.container);
       commitShapeGeometry(d.slide, d.shape, {
         x: Math.round(boxNow.x * 9525),
@@ -1134,18 +1144,68 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
       if (selectedShape || editingText) clearShapeSelection();
       return;
     }
-    const wasSelected = selectedShape?.slide === activeIdx && selectedShape.shape === info.index;
     const textLeaf = target.closest(".si-ppt-text") as HTMLElement | null;
     const ae = document.activeElement as HTMLElement | null;
     /* Already typing in this text block: keep native caret / text-selection behavior. */
     if (textLeaf && ae === textLeaf && ae.isContentEditable) return;
+    /* Only a double-click enters text editing; single click / drag always
+       selects and moves the container. The press is tracked manually because
+       `pointerdown` calls preventDefault (which suppresses native dblclick). */
+    const now = performance.now();
+    const isDouble = !!textLeaf && !!lastShapePress
+      && lastShapePress.leaf === textLeaf
+      && lastShapePress.shape === info.index
+      && now - lastShapePress.time <= 420
+      && Math.hypot(e.clientX - lastShapePress.x, e.clientY - lastShapePress.y) <= 5;
+    lastShapePress = { time: now, x: e.clientX, y: e.clientY, shape: info.index, leaf: textLeaf };
     e.preventDefault();
     if (ae?.isContentEditable) ae.blur();
     selectShape(info.index);
-    /* Drag always moves the container (text boxes included); a press without
-       movement on an already-selected text container enters text editing. */
-    beginShapeDrag("move", e, container, info, "", wasSelected && textLeaf ? textLeaf : null);
+    if (isDouble && textLeaf) {
+      lastShapePress = null;
+      focusTextAt(textLeaf, e.clientX, e.clientY);
+      return;
+    }
+    beginShapeDrag("move", e, container, info);
   };
+
+  const applyPainterToLeaf = (leaf: HTMLElement): boolean => {
+    if (!painterFormat || !editable) return false;
+    const pos = bindingPosOf(leaf);
+    if (!pos) return false;
+    const pf = painterFormat;
+    painterFormat = null;
+    activeText = pos;
+    editingText = pos;
+    applyFormat({ ...pf });
+    updateSelectionOverlay();
+    ribbon.refresh();
+    return true;
+  };
+
+  const onStagePointerUp = (e: PointerEvent) => {
+    if (!painterFormat) return;
+    const target = e.target as Element | null;
+    const leaf = target?.closest?.(".si-ppt-text") as HTMLElement | null;
+    if (!leaf || !stage.contains(leaf)) return;
+    applyPainterToLeaf(leaf);
+  };
+  stage.addEventListener("pointerup", onStagePointerUp);
+  onDestroy(() => stage.removeEventListener("pointerup", onStagePointerUp));
+  const onSelectionChange = () => {
+    if (!painterFormat || !editable) return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+    const nodeEl = (n: Node | null): Element | null =>
+      n ? (n.nodeType === 1 ? (n as Element) : n.parentElement) : null;
+    const focusLeaf = nodeEl(sel.focusNode)?.closest(".si-ppt-text") as HTMLElement | null;
+    if (!focusLeaf || !stage.contains(focusLeaf)) return;
+    const anchorLeaf = nodeEl(sel.anchorNode)?.closest(".si-ppt-text") as HTMLElement | null;
+    if (!anchorLeaf) return;
+    applyPainterToLeaf(focusLeaf);
+  };
+  document.addEventListener("selectionchange", onSelectionChange);
+  onDestroy(() => document.removeEventListener("selectionchange", onSelectionChange));
 
   const onHandlePointerDown = (e: PointerEvent) => {
     if (!editable || !selectedShape || selectedShape.slide !== activeIdx) return;
@@ -1297,8 +1357,77 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
   const closeGrid = () => grid.classList.add("hidden");
   const toggleGrid = () => grid.classList.toggle("hidden");
 
+  /* ── Section grouping in the thumbnail rail (collapsed = UI only) ── */
+  const collapsedSections = new Set<number>();
+  const applySectionCollapse = () => {
+    const secs = deckInfo.sections || [];
+    rail.querySelectorAll<HTMLElement>(".si-office-ppt-section-head").forEach((head) => {
+      const start = Number(head.dataset.start);
+      const secIdx = secs.findIndex((s) => s.start === start);
+      if (secIdx < 0) return;
+      const end = secs[secIdx + 1]?.start ?? total;
+      const collapsed = collapsedSections.has(start);
+      head.closest(".si-office-ppt-section")?.classList.toggle("collapsed", collapsed);
+      const chev = head.querySelector<HTMLElement>(".si-office-ppt-section-chev");
+      if (chev) chev.innerHTML = lucideIcon(collapsed ? "chevron-right" : "chevron-down");
+      const count = head.querySelector<HTMLElement>(".si-office-ppt-section-count");
+      if (count) count.textContent = String(Math.max(0, end - start));
+      for (let i = start; i < end; i++) {
+        const thumb = thumbs[i];
+        if (!thumb) continue;
+        thumb.classList.toggle("is-section-hidden", collapsed);
+        thumb.style.display = collapsed ? "none" : "";
+      }
+    });
+  };
+
   /* ── Deck rendering (initial + silent in-place rebuilds) ───────── */
+  const makeSlideNodes = (html: string, idx: number) => {
+    const thumb = el("div", "si-office-ppt-thumb");
+    thumb.dataset.idx = String(idx);
+    thumb.innerHTML = `<div class="si-office-ppt-thumb-inner">${html}</div><span class="si-office-ppt-thumb-num">${idx + 1}</span>`;
+    thumb.addEventListener("click", () => {
+      selectSlide(Number(thumb.dataset.idx));
+    });
+    attachSlideDrag(thumb);
+
+    const stageSlide = el("div", "si-office-ppt-stage-slide");
+    const inner = el("div", "si-office-ppt-stage-inner");
+    inner.innerHTML = html;
+    stageSlide.appendChild(inner);
+
+    const item = el("div", "si-office-grid-item");
+    item.dataset.idx = String(idx);
+    item.innerHTML = `<div class="si-office-grid-slide"><div class="si-office-grid-inner">${html}</div></div><span class="si-office-grid-num">${idx + 1}</span>`;
+    item.addEventListener("click", () => {
+      selectSlide(Number(item.dataset.idx));
+      closeGrid();
+    });
+    attachSlideDrag(item);
+    return { thumb, stageSlide, inner, item };
+  };
+
+  const makeSectionHeader = (sec: { name: string; start: number; end: number }) => {
+    const wrap = el("div", "si-office-ppt-section");
+    wrap.dataset.start = String(sec.start);
+    const head = el("button", "si-office-ppt-section-head");
+    head.type = "button";
+    head.dataset.start = String(sec.start);
+    head.innerHTML =
+      `<span class="si-office-ppt-section-chev">${lucideIcon("chevron-down")}</span>` +
+      `<span class="si-office-ppt-section-name">${escapeForHtml(sec.name)}</span>` +
+      `<span class="si-office-ppt-section-count">${Math.max(0, sec.end - sec.start)}</span>`;
+    head.addEventListener("click", () => {
+      if (collapsedSections.has(sec.start)) collapsedSections.delete(sec.start);
+      else collapsedSections.add(sec.start);
+      applySectionCollapse();
+    });
+    wrap.appendChild(head);
+    return wrap;
+  };
+
   const buildDeck = (slideHtml: string[], paras: SlideParagraph[][], shapes: SlideShapeInfo[][], selectIdx: number, keepDirty = false) => {
+    collapsedSections.clear();
     rail.innerHTML = "";
     stage.innerHTML = "";
     grid.innerHTML = "";
@@ -1335,34 +1464,22 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
     slideHtmlCache = slideHtml.slice();
     total = slideHtml.length;
 
+    const sectionByStart = new Map<number, { name: string; start: number; end: number }>();
+    const deckSections = deckInfo.sections || [];
+    deckSections.forEach((s, i) => {
+      sectionByStart.set(s.start, { name: s.name, start: s.start, end: deckSections[i + 1]?.start ?? slideHtml.length });
+    });
+
     slideHtml.forEach((html, idx) => {
-      const thumb = el("div", "si-office-ppt-thumb");
-      thumb.dataset.idx = String(idx);
-      thumb.innerHTML = `<div class="si-office-ppt-thumb-inner">${html}</div><span class="si-office-ppt-thumb-num">${idx + 1}</span>`;
-      thumb.addEventListener("click", () => {
-        selectSlide(Number(thumb.dataset.idx));
-      });
-      attachSlideDrag(thumb);
-      rail.appendChild(thumb);
-      thumbs.push(thumb);
-
-      const stageSlide = el("div", "si-office-ppt-stage-slide");
-      const inner = el("div", "si-office-ppt-stage-inner");
-      inner.innerHTML = html;
-      stageSlide.appendChild(inner);
-      stage.appendChild(stageSlide);
-      stageSlides.push(stageSlide);
-      inners.push(inner);
-
-      const item = el("div", "si-office-grid-item");
-      item.dataset.idx = String(idx);
-      item.innerHTML = `<div class="si-office-grid-slide"><div class="si-office-grid-inner">${html}</div></div><span class="si-office-grid-num">${idx + 1}</span>`;
-      item.addEventListener("click", () => {
-        selectSlide(Number(item.dataset.idx));
-        closeGrid();
-      });
-      attachSlideDrag(item);
-      grid.appendChild(item);
+      const sec = sectionByStart.get(idx);
+      if (sec) rail.appendChild(makeSectionHeader(sec));
+      const nodes = makeSlideNodes(html, idx);
+      rail.appendChild(nodes.thumb);
+      thumbs.push(nodes.thumb);
+      stage.appendChild(nodes.stageSlide);
+      stageSlides.push(nodes.stageSlide);
+      inners.push(nodes.inner);
+      grid.appendChild(nodes.item);
     });
 
     dirty = keepDirty;
@@ -1370,9 +1487,107 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
     env.setHistory(() => undoStack.length > 0, () => redoStack.length > 0);
     env.quick.refresh();
     selectSlide(Math.min(Math.max(selectIdx, 0), total - 1));
+    applySectionCollapse();
     setPagerCounter();
     syncSlideMarks();
     requestAnimationFrame(() => fitStage());
+  };
+
+  /** Blank slide markup matching pptx-to-html's own shell for this deck size. */
+  const blankSlideHtml = () => {
+    const w = baseW;
+    const h = baseH;
+    return `<div class="slide-container" style="position: relative; width: ${w}px; height: ${h}px; overflow: hidden; background-color: rgb(0, 0, 0);"><div class="slide" style="position: absolute; left: 0px; top: 0px; width: ${w}px; height: ${h}px; transform: scale(1); transform-origin: top left; background-color: rgb(255, 255, 255);"></div></div>`;
+  };
+
+  /** Insert one already-built slide at `insertAt` without re-rendering or
+   *  re-parsing the rest of the deck (new-slide creation must be instant). */
+  const insertSlideViewAt = (insertAt: number, html: string) => {
+    const remap = (i: number) => (i >= insertAt ? i + 1 : i);
+
+    const oldBindings = new Map(bindings);
+    bindings.clear();
+    for (const [key, value] of oldBindings) {
+      const sep = key.indexOf(":");
+      const slide = Number(key.slice(0, sep));
+      bindings.set(`${remap(slide)}${key.slice(sep)}`, value);
+    }
+    const oldBound = Array.from(boundSlides);
+    boundSlides.clear();
+    for (const slide of oldBound) boundSlides.add(remap(slide));
+    const oldPendingEdits = Array.from(pendingEdits.entries());
+    pendingEdits.clear();
+    for (const [slide, map] of oldPendingEdits) pendingEdits.set(remap(slide), map);
+    const oldPendingFormats = Array.from(pendingFormats.entries());
+    pendingFormats.clear();
+    for (const [slide, map] of oldPendingFormats) pendingFormats.set(remap(slide), map);
+    const oldFormats = new Map(liveFormats);
+    liveFormats.clear();
+    for (const [key, value] of oldFormats) {
+      const sep = key.indexOf(":");
+      const slide = Number(key.slice(0, sep));
+      liveFormats.set(`${remap(slide)}${key.slice(sep)}`, value);
+    }
+    const oldShapeMaps = new Map(shapeMaps);
+    shapeMaps.clear();
+    for (const [slide, map] of oldShapeMaps) shapeMaps.set(remap(slide), map);
+    for (const commit of undoStack) commit.slide = remap(commit.slide);
+    for (const commit of redoStack) commit.slide = remap(commit.slide);
+    if (activeText) activeText = { ...activeText, slide: remap(activeText.slide) };
+    if (editingText) editingText = { ...editingText, slide: remap(editingText.slide) };
+    if (selectedShape) selectedShape = { ...selectedShape, slide: remap(selectedShape.slide) };
+    if (showRange) showRange = showRange.map(remap);
+
+    const nodes = makeSlideNodes(html, insertAt);
+    const nextThumb = thumbs[insertAt] ?? null;
+    rail.querySelectorAll(".si-office-ppt-section").forEach((n) => n.remove());
+    rail.insertBefore(nodes.thumb, nextThumb);
+    stage.insertBefore(nodes.stageSlide, stageSlides[insertAt] ?? null);
+    const gridItems = Array.from(grid.children) as HTMLElement[];
+    grid.insertBefore(nodes.item, gridItems[insertAt] ?? null);
+
+    slideHtmlCache.splice(insertAt, 0, html);
+    paragraphLists.splice(insertAt, 0, []);
+    shapeLists.splice(insertAt, 0, []);
+    savedTexts.splice(insertAt, 0, []);
+    liveTexts.splice(insertAt, 0, []);
+    thumbs.splice(insertAt, 0, nodes.thumb);
+    stageSlides.splice(insertAt, 0, nodes.stageSlide);
+    inners.splice(insertAt, 0, nodes.inner);
+    total = slideHtmlCache.length;
+
+    thumbs.forEach((node, i) => {
+      node.dataset.idx = String(i);
+      const num = node.querySelector(".si-office-ppt-thumb-num");
+      if (num) num.textContent = String(i + 1);
+    });
+    const gridNow = Array.from(grid.children) as HTMLElement[];
+    gridNow.forEach((node, i) => {
+      node.dataset.idx = String(i);
+      const num = node.querySelector(".si-office-grid-num");
+      if (num) num.textContent = String(i + 1);
+    });
+
+    collapsedSections.clear();
+    const secs = deckInfo.sections || [];
+    secs.forEach((s, i) => {
+      const wrap = makeSectionHeader({ name: s.name, start: s.start, end: secs[i + 1]?.start ?? total });
+      rail.insertBefore(wrap, thumbs[s.start] ?? null);
+    });
+
+    hits = [];
+    hitIdx = -1;
+    clearHighlights();
+    stageFinder = null;
+    stageFinderSlide = -1;
+    dirty = true;
+    env.setDirty(true);
+    env.setHistory(() => undoStack.length > 0, () => redoStack.length > 0);
+    env.quick.refresh();
+    selectSlide(insertAt);
+    applySectionCollapse();
+    syncSlideMarks();
+    setPagerCounter();
   };
 
   const renderSlideHtml = async (bytes: Uint8Array): Promise<string[]> => {
@@ -1402,19 +1617,12 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
   };
 
   const readAllShapes = async (bytes: Uint8Array, count: number): Promise<SlideShapeInfo[][]> => {
-    const out: SlideShapeInfo[][] = [];
-    for (let i = 0; i < count; i++) {
-      if (env.ext !== "pptx") {
-        out.push([]);
-        continue;
-      }
-      try {
-        out.push(await readSlideShapes(bytes, i));
-      } catch {
-        out.push([]);
-      }
+    if (env.ext !== "pptx") return Array.from({ length: count }, () => []);
+    try {
+      return await readAllSlideShapes(bytes, count);
+    } catch {
+      return Array.from({ length: count }, () => []);
     }
-    return out;
   };
 
   /* ── Text edit collection + save ───────────────────────────────── */
@@ -1504,7 +1712,25 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
 
   /* ── Ribbon commands ───────────────────────────────────────────── */
   const addSlide = async () => {
-    await runStructural((base) => addBlankSlide(base, activeIdx), () => activeIdx + 1);
+    if (!editable || !env.filePath) return;
+    const anchor = activeIdx;
+    try {
+      await byteQueue;
+      const base = await flushStaged(env.bytes);
+      const next = await addBlankSlide(base, anchor);
+      env.bytes = next;
+      env.buffer = toArrayBuffer(next);
+      deckInfo = await readDeckInfo(next);
+      deckLocked = deckInfo.locked;
+      savedTexts = liveTexts.map((list) => [...list]);
+      pendingEdits.clear();
+      pendingFormats.clear();
+      undoStack.length = 0;
+      redoStack.length = 0;
+      insertSlideViewAt(Math.min(anchor + 1, total), blankSlideHtml());
+    } catch (err) {
+      env.toast(`${t("sessionInner.office.saveFailed")} · ${err instanceof Error ? err.message : String(err)}`, "error");
+    }
   };
 
   const duplicateCurrent = () => runStructural((base) => duplicateSlide(base, activeIdx), () => activeIdx + 1);
@@ -1647,8 +1873,6 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
   /* ── Home tab: clipboard / font / paragraph / shapes / editing ─── */
   const FONT_FAMILIES = ["Calibri", "Arial", "Times New Roman", "Segoe UI", "Georgia", "Verdana", "Microsoft YaHei", "SimSun", "KaiTi"];
   const FONT_SIZES = [10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 54, 60, 72, 96];
-  const TEXT_COLORS = ["000000", "404040", "7F7F7F", "FFFFFF", "C00000", "FF0000", "ED7D31", "FFC000", "92D050", "00B050", "00B0F0", "0070C0", "2F5496", "7030A0"];
-  const HIGHLIGHT_COLORS = ["FFFF00", "00FF00", "00B0F0", "FF00FF", "FF0000", "00FFFF", "ED7D31", "FFC000", "92D050", "B4C6E7"];
   const SHAPES: Array<{ icon: string; title: string; prst: string }> = [
     { icon: "square", title: t("sessionInner.office.insertRect"), prst: "rect" },
     { icon: "square-round-corner", title: t("sessionInner.office.insertRoundRect"), prst: "roundRect" },
@@ -1664,10 +1888,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
     return target ? liveFormats.get(bindingKey(target.slide, target.para)) ?? {} : {};
   };
   const requireActiveText = (): { slide: number; para: number } | null => {
-    if (!activeText || !activeBinding()) {
-      env.toast(t("sessionInner.office.selectTextFirst"), "info");
-      return null;
-    }
+    if (!activeText || !activeBinding()) return null;
     return activeText;
   };
 
@@ -1693,10 +1914,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
   const applyFormat = (patch: ParagraphFormat) => {
     if (!editable) return;
     const targets = formattingTargets();
-    if (!targets.length) {
-      env.toast(t("sessionInner.office.selectTextFirst"), "info");
-      return;
-    }
+    if (!targets.length) return;
     for (const pos of targets) {
       const key = bindingKey(pos.slide, pos.para);
       if (patch.clear) {
@@ -1724,10 +1942,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
   };
 
   const stepFont = (dir: 1 | -1) => {
-    if (!formattingTargets().length) {
-      env.toast(t("sessionInner.office.selectTextFirst"), "info");
-      return;
-    }
+    if (!formattingTargets().length) return;
     const cur = formatOf().sz ?? 1800;
     const sizes = FONT_SIZES.map((n) => n * 100);
     const next = dir > 0 ? sizes.find((s) => s > cur) ?? cur : [...sizes].reverse().find((s) => s < cur) ?? cur;
@@ -2155,10 +2370,15 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
   };
 
   const formatPainterCopy = () => {
+    if (painterFormat) {
+      painterFormat = null;
+      ribbon.refresh();
+      return;
+    }
     const pos = requireActiveText();
     if (!pos) return;
     painterFormat = { ...(liveFormats.get(bindingKey(pos.slide, pos.para)) ?? {}) };
-    env.toast(t("sessionInner.office.formatPainterReady"), "info");
+    ribbon.refresh();
   };
 
   const applyDeckLayout = (layout: SlideLayoutInfo) =>
@@ -2187,25 +2407,135 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
     await runStructural((base) => resetSlide(base, activeIdx), () => activeIdx);
   };
 
-  const openSections = async () => {
+  const sectionNameAt = (index: number): string => {
+    const secs = deckInfo.sections || [];
+    if (!secs.length) return "";
+    let found = "";
+    for (const s of secs) {
+      if (s.start <= index) found = s.name;
+      else break;
+    }
+    return found;
+  };
+
+  const nextSectionStart = (secs: Array<{ start: number }>, from: number, count: number): number => {
+    let start = from;
+    while (start < count && secs.some((s) => s.start === start)) start++;
+    return start;
+  };
+
+  const applyDeckSections = (sections: Array<{ name: string; start: number }>) =>
+    runMeta((base) => setDeckSections(base, sections), { rerender: true });
+
+  const addSectionAtCurrent = async () => {
+    if (!editable || !total) return;
+    const secs = (deckInfo.sections || []).map((s) => ({ ...s }));
+    const start = nextSectionStart(secs, activeIdx, total);
+    if (start >= total) return;
+    const defaultName = (n: number) => t("sessionInner.office.sectionDefaultName").replace("{n}", String(n));
+    if (!secs.length && start > 0) secs.push({ name: defaultName(1), start: 0 });
+    secs.push({ name: defaultName(secs.length + 1), start });
+    secs.sort((a, b) => a.start - b.start);
+    if (await applyDeckSections(secs)) env.toast(t("sessionInner.office.sectionsUpdated"), "success");
+  };
+
+  const renameCurrentSection = async () => {
     if (!editable) return;
-    const action = await Dialog.promptIn(env.root, t("sessionInner.office.sections"), t("sessionInner.office.sectionPrompt"), "", {
+    const current = sectionNameAt(activeIdx);
+    if (!current) return;
+    const nextName = await Dialog.promptIn(env.root, t("sessionInner.office.sectionRename"), t("sessionInner.office.sectionNamePrompt"), current, {
       primary: t("sessionInner.office.ok"),
     });
-    if (!action) return;
-    const sections = [...deckInfo.sections];
-    if (action.startsWith("/") || action === "-") {
-      const idx = sections.findIndex((s) => s.start === activeIdx);
-      if (idx >= 0) sections.splice(idx, 1);
-      else sections.push({ name: `Section ${sections.length + 1}`, start: activeIdx });
-      await runMeta((base) => setDeckSections(base, sections));
-    } else {
-      const existing = sections.find((s) => s.start === activeIdx);
-      if (existing) existing.name = action;
-      else sections.push({ name: action, start: activeIdx });
-      await runMeta((base) => setDeckSections(base, sections));
+    const name = (nextName || "").trim();
+    if (!name || name === current) return;
+    let currentStart = 0;
+    for (const s of deckInfo.sections || []) if (s.start <= activeIdx) currentStart = s.start;
+    const updated = (deckInfo.sections || []).map((s) => (s.start === currentStart ? { ...s, name } : { ...s }));
+    if (await applyDeckSections(updated)) env.toast(t("sessionInner.office.sectionsUpdated"), "success");
+  };
+
+  const deleteCurrentSection = async () => {
+    if (!editable) return;
+    const secs = (deckInfo.sections || []).map((s) => ({ ...s }));
+    if (!secs.length) return;
+    let curIdx = -1;
+    for (let i = 0; i < secs.length; i++) if (secs[i].start <= activeIdx) curIdx = i;
+    if (curIdx < 0) return;
+    if (secs.length <= 1) {
+      if (await applyDeckSections([])) env.toast(t("sessionInner.office.sectionsUpdated"), "success");
+      return;
     }
-    env.toast(t("sessionInner.office.sectionsUpdated"), "success");
+    secs.splice(curIdx, 1);
+    if (curIdx === 0) secs[0].start = 0;
+    if (await applyDeckSections(secs)) env.toast(t("sessionInner.office.sectionsUpdated"), "success");
+  };
+
+  const deleteAllSections = async () => {
+    if (!editable || !(deckInfo.sections || []).length) return;
+    if (await applyDeckSections([])) env.toast(t("sessionInner.office.sectionsUpdated"), "success");
+  };
+
+  const collapseAllSections = () => {
+    for (const s of deckInfo.sections || []) collapsedSections.add(s.start);
+    applySectionCollapse();
+  };
+
+  const expandAllSections = () => {
+    collapsedSections.clear();
+    applySectionCollapse();
+  };
+
+  const sectionMenuItem = (
+    icon: string,
+    label: string,
+    shortcut: string,
+    disabled: boolean,
+    onClick: () => void,
+  ): HTMLButtonElement => {
+    const b = el("button", "si-office-menu-item si-office-section-item");
+    b.type = "button";
+    b.disabled = disabled;
+    b.innerHTML =
+      `<span class="si-office-menu-ico">${lucideIcon(icon)}</span>` +
+      `<span class="si-office-menu-label">${escapeForHtml(label)}</span>` +
+      (shortcut ? `<span class="si-office-menu-shortcut">${escapeForHtml(shortcut)}</span>` : "");
+    b.addEventListener("click", onClick);
+    return b;
+  };
+
+  const openSections = (e: MouseEvent) => {
+    popover(e, (close) => {
+      const menu = el("div", "si-office-menu si-office-section-menu");
+      const secs = deckInfo.sections || [];
+      const hasCurrent = !!sectionNameAt(activeIdx);
+      const canAdd = !!total && nextSectionStart(secs, activeIdx, total) < total;
+      const anyCollapsed = secs.some((s) => collapsedSections.has(s.start));
+      menu.appendChild(sectionMenuItem("folder-plus", t("sessionInner.office.sectionAdd"), "H", !canAdd || !editable, () => {
+        close();
+        void addSectionAtCurrent();
+      }));
+      menu.appendChild(sectionMenuItem("pencil", t("sessionInner.office.sectionRename"), "R", !hasCurrent || !editable, () => {
+        close();
+        void renameCurrentSection();
+      }));
+      menu.appendChild(sectionMenuItem("folder-minus", t("sessionInner.office.sectionDelete"), "D", !hasCurrent || !editable, () => {
+        close();
+        void deleteCurrentSection();
+      }));
+      menu.appendChild(sectionMenuItem("folder-x", t("sessionInner.office.sectionDeleteAll"), "A", !secs.length || !editable, () => {
+        close();
+        void deleteAllSections();
+      }));
+      menu.appendChild(sectionMenuItem("chevrons-down-up", t("sessionInner.office.sectionCollapseAll"), "C", !secs.length || anyCollapsed, () => {
+        close();
+        collapseAllSections();
+      }));
+      menu.appendChild(sectionMenuItem("chevrons-up-down", t("sessionInner.office.sectionExpandAll"), "E", !secs.length || !anyCollapsed, () => {
+        close();
+        expandAllSections();
+      }));
+      return menu;
+    });
   };
 
   const openSlideSize = (e: MouseEvent) => {
@@ -2259,29 +2589,20 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
   };
 
   const openBackgroundPicker = (e: MouseEvent) => {
-    const colors = ["FFFFFF", "F7F8FA", "F3F4F6", "FDF2E9", "EEF4FB", "EAF3EC", "F9F1F6", "1F2937", "2B1B1B", "13293D"];
-    popover(e, (close) => {
-      const wrap = el("div", "si-office-swatchgrid");
-      const none = el("button", "si-office-swatch is-auto", "∅");
-      none.type = "button";
-      none.title = t("sessionInner.office.noFill");
-      none.addEventListener("click", () => {
-        void runMeta((base) => setSlideBackground(base, [activeIdx], null), { rerender: true });
-        close();
-      });
-      wrap.appendChild(none);
-      for (const color of colors) {
-        const sw = el("button", "si-office-swatch");
-        sw.type = "button";
-        sw.title = `#${color}`;
-        sw.style.background = `#${color}`;
-        sw.addEventListener("click", () => {
-          void runMeta((base) => setSlideBackground(base, [activeIdx], color), { rerender: true });
-          close();
-        });
-        wrap.appendChild(sw);
-      }
-      return wrap;
+    if (!editable) return;
+    const anchor = (e.currentTarget as HTMLElement) || env.root;
+    let timer: number | null = null;
+    openColorPickerPopover(anchor, {
+      current: slideMeta(activeIdx)?.background || "",
+      allowClear: true,
+      clearLabel: t("sessionInner.office.noFill"),
+      onChange: (hex) => {
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = null;
+          void runMeta((base) => setSlideBackground(base, [activeIdx], hex || null), { rerender: true });
+        }, 180);
+      },
     });
   };
 
@@ -2856,10 +3177,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
 
   const deleteComment = () => {
     const comments = slideMeta(activeIdx)?.comments ?? [];
-    if (!comments.length) {
-      env.toast(t("sessionInner.office.noComments"), "info");
-      return;
-    }
+    if (!comments.length) return;
     const last = comments[comments.length - 1];
     void runMeta((base) => deleteSlideComment(base, activeIdx, last.id)).then(() => env.toast(t("sessionInner.office.commentDeleted"), "success"));
   };
@@ -2867,10 +3185,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
   const jumpComment = (dir: 1 | -1) => {
     const all: Array<{ slide: number; id: number; text: string; author: string }> = [];
     deckInfo.slides.forEach((m, s) => (m.comments || []).forEach((c) => all.push({ slide: s, ...c })));
-    if (!all.length) {
-      env.toast(t("sessionInner.office.noComments"), "info");
-      return;
-    }
+    if (!all.length) return;
     commentJump = (commentJump + dir + all.length) % all.length;
     const target = all[commentJump];
     selectSlide(target.slide);
@@ -3135,10 +3450,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
             void runStructural((base) => reorderShapeAtIndex(base, activeIdx, shape, op), () => activeIdx);
             return;
           }
-          if (!pos) {
-            env.toast(t("sessionInner.office.selectTextFirst"), "info");
-            return;
-          }
+          if (!pos) return;
           void runStructural((base) => reorderShapeAtParagraph(base, pos.slide, pos.para, op), () => activeIdx);
         });
         list.appendChild(b);
@@ -3287,6 +3599,13 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
   document.addEventListener("keydown", onKey);
   onDestroy(() => document.removeEventListener("keydown", onKey));
 
+  const hasTextTarget = (): boolean => editable && formattingTargets().length > 0;
+  const hasActiveText = (): boolean => editable && !!activeText && !!activeBinding();
+  const hasShapeOrText = (): boolean =>
+    editable && ((!!selectedShape && selectedShape.slide === activeIdx) || hasActiveText());
+  const hasSlideComments = (): boolean => (slideMeta(activeIdx)?.comments?.length ?? 0) > 0;
+  const hasAnyComments = (): boolean => deckInfo.slides.some((m) => (m.comments || []).length > 0);
+
   const S = (icon: string, title: string, onClick: (e: MouseEvent) => void, extra?: Partial<RibbonSmall>): RibbonSmall => ({
     type: "small",
     icon,
@@ -3306,13 +3625,21 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
     ...extra,
   });
   const R = (...items: RibbonRow["items"]): RibbonRow => ({ type: "row", items });
-  const SEL = (title: string, width: number, value: () => string, options: { label: string; value: string }[], onChange: (v: string) => void): RibbonSelect => ({
+  const SEL = (
+    title: string,
+    width: number,
+    value: () => string,
+    options: { label: string; value: string }[],
+    onChange: (v: string) => void,
+    disabled?: () => boolean,
+  ): RibbonSelect => ({
     type: "select",
     title,
     width,
     value,
     options,
     onChange,
+    disabled: disabled ?? (() => !editable),
   });
 
   const curTr = () => transitionOf(activeIdx) || { effect: "none" as const, speed: "med" as const, advanceClick: true, advanceAfterMs: 0, sound: "" };
@@ -3338,15 +3665,16 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
       groups: [
         {
           caption: t("sessionInner.office.clipboard"),
+          icon: "clipboard-paste",
           items: [
-            B("clipboard-paste", t("sessionInner.office.paste"), () => void clipboardOp("paste")),
+            B("clipboard-paste", t("sessionInner.office.paste"), () => void clipboardOp("paste"), { disabled: () => !hasActiveText() }),
             {
               type: "column",
               items: [
                 R(
-                  S("paintbrush", t("sessionInner.office.formatPainter"), formatPainterCopy, { active: () => !!painterFormat }),
-                  S("scissors", t("sessionInner.office.cut"), () => void clipboardOp("cut")),
-                  S("copy", t("sessionInner.office.copy"), () => void clipboardOp("copy")),
+                  S("paintbrush", t("sessionInner.office.formatPainter"), formatPainterCopy, { active: () => !!painterFormat, disabled: () => !hasActiveText() }),
+                  S("scissors", t("sessionInner.office.cut"), () => void clipboardOp("cut"), { disabled: () => !hasActiveText() }),
+                  S("copy", t("sessionInner.office.copy"), () => void clipboardOp("copy"), { disabled: () => !hasActiveText() }),
                 ),
               ],
             },
@@ -3354,8 +3682,9 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
         },
         {
           caption: t("sessionInner.office.slidesGroup"),
+          icon: "play",
           items: [
-            B("play", t("sessionInner.office.playFromCurrent"), presentFromCurrent),
+            B("play", t("sessionInner.office.playFromCurrent"), presentFromCurrent, { disabled: () => total <= 0 }),
             B("plus", t("sessionInner.office.addSlide"), () => void addSlide()),
             {
               type: "column",
@@ -3363,13 +3692,13 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
                 R(
                   S("layout-template", t("sessionInner.office.layout"), (e) => openLayoutPicker(e)),
                   S("rotate-ccw", t("sessionInner.office.resetSlide"), () => resetCurrentSlide()),
-                  S("layers", t("sessionInner.office.sectionsShort"), () => void openSections()),
+                  S("layers", t("sessionInner.office.sectionsShort"), (e) => openSections(e), { disabled: () => !editable && !(deckInfo.sections || []).length }),
                 ),
                 R(
                   S("copy", t("sessionInner.office.duplicateSlide"), () => void duplicateCurrent()),
-                  S("trash-2", t("sessionInner.office.deleteSlide"), () => void deleteCurrent()),
-                  S("chevron-up", t("sessionInner.office.moveSlideUp"), () => void moveCurrent(-1)),
-                  S("chevron-down", t("sessionInner.office.moveSlideDown"), () => void moveCurrent(1)),
+                  S("trash-2", t("sessionInner.office.deleteSlide"), () => void deleteCurrent(), { disabled: () => !editable || total <= 1 }),
+                  S("chevron-up", t("sessionInner.office.moveSlideUp"), () => void moveCurrent(-1), { disabled: () => !editable || activeIdx <= 0 }),
+                  S("chevron-down", t("sessionInner.office.moveSlideDown"), () => void moveCurrent(1), { disabled: () => !editable || activeIdx >= total - 1 }),
                 ),
               ],
             },
@@ -3377,6 +3706,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
         },
         {
           caption: t("sessionInner.office.font"),
+          icon: "type",
           items: [
             {
               type: "column",
@@ -3389,6 +3719,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
                     value: () => formatOf().typeface || "Calibri",
                     options: FONT_FAMILIES.map((f) => ({ label: f, value: f })),
                     onChange: (v) => applyFormat({ typeface: v }),
+                    disabled: () => !hasTextTarget(),
                   },
                   {
                     type: "select",
@@ -3397,27 +3728,29 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
                     value: () => String(Math.round((formatOf().sz || 1800) / 100)),
                     options: FONT_SIZES.map((n) => ({ label: String(n), value: String(n) })),
                     onChange: (v) => applyFormat({ sz: Number(v) * 100 }),
+                    disabled: () => !hasTextTarget(),
                   },
-                  S("plus", t("sessionInner.office.growFont"), () => stepFont(1)),
-                  S("minus", t("sessionInner.office.shrinkFont"), () => stepFont(-1)),
-                  S("eraser", t("sessionInner.office.clearFormat"), () => applyFormat({ clear: true })),
+                  S("plus", t("sessionInner.office.growFont"), () => stepFont(1), { disabled: () => !hasTextTarget() }),
+                  S("minus", t("sessionInner.office.shrinkFont"), () => stepFont(-1), { disabled: () => !hasTextTarget() }),
+                  S("eraser", t("sessionInner.office.clearFormat"), () => applyFormat({ clear: true }), { disabled: () => !hasTextTarget() }),
                 ),
                 R(
-                  S("bold", t("sessionInner.office.bold"), () => applyFormat({ bold: !formatOf().bold }), { active: () => !!formatOf().bold }),
-                  S("italic", t("sessionInner.office.italic"), () => applyFormat({ italic: !formatOf().italic }), { active: () => !!formatOf().italic }),
-                  S("underline", t("sessionInner.office.underline"), () => applyFormat({ underline: !formatOf().underline }), { active: () => !!formatOf().underline }),
-                  S("strikethrough", t("sessionInner.office.strike"), () => applyFormat({ strike: !formatOf().strike }), { active: () => !!formatOf().strike }),
-                  S("superscript", t("sessionInner.office.superscript"), () => applyFormat({ baseline: formatOf().baseline ? null : 30000 }), { active: () => formatOf().baseline === 30000 }),
-                  S("subscript", t("sessionInner.office.subscript"), () => applyFormat({ baseline: formatOf().baseline ? null : -25000 }), { active: () => formatOf().baseline === -25000 }),
+                  S("bold", t("sessionInner.office.bold"), () => applyFormat({ bold: !formatOf().bold }), { active: () => !!formatOf().bold, disabled: () => !hasTextTarget() }),
+                  S("italic", t("sessionInner.office.italic"), () => applyFormat({ italic: !formatOf().italic }), { active: () => !!formatOf().italic, disabled: () => !hasTextTarget() }),
+                  S("underline", t("sessionInner.office.underline"), () => applyFormat({ underline: !formatOf().underline }), { active: () => !!formatOf().underline, disabled: () => !hasTextTarget() }),
+                  S("strikethrough", t("sessionInner.office.strike"), () => applyFormat({ strike: !formatOf().strike }), { active: () => !!formatOf().strike, disabled: () => !hasTextTarget() }),
+                  S("superscript", t("sessionInner.office.superscript"), () => applyFormat({ baseline: formatOf().baseline ? null : 30000 }), { active: () => formatOf().baseline === 30000, disabled: () => !hasTextTarget() }),
+                  S("subscript", t("sessionInner.office.subscript"), () => applyFormat({ baseline: formatOf().baseline ? null : -25000 }), { active: () => formatOf().baseline === -25000, disabled: () => !hasTextTarget() }),
                   {
                     type: "color",
                     icon: "baseline",
                     compact: true,
                     label: t("sessionInner.office.fontColor"),
                     title: t("sessionInner.office.fontColor"),
-                    value: () => formatOf().color || "#1f2328",
-                    colors: TEXT_COLORS.map((c) => ({ value: c, label: `#${c}` })),
+                    value: () => formatOf().color || "",
+                    colors: [],
                     onPick: (c) => applyFormat({ color: c }),
+                    disabled: () => !hasTextTarget(),
                   },
                   {
                     type: "color",
@@ -3426,8 +3759,9 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
                     label: t("sessionInner.office.highlight"),
                     title: t("sessionInner.office.highlight"),
                     value: () => formatOf().highlight || "",
-                    colors: [{ value: "", label: t("sessionInner.office.noHighlight") }, ...HIGHLIGHT_COLORS.map((c) => ({ value: c, label: `#${c}` }))],
+                    colors: [{ value: "", label: t("sessionInner.office.noHighlight") }],
                     onPick: (c) => applyFormat({ highlight: c || null }),
+                    disabled: () => !hasTextTarget(),
                   },
                 ),
               ],
@@ -3436,17 +3770,18 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
         },
         {
           caption: t("sessionInner.office.paragraph"),
+          icon: "align-left",
           items: [
             {
               type: "column",
               items: [
                 R(
-                  S("align-left", t("sessionInner.office.alignLeft"), () => applyFormat({ align: "l" }), { active: () => (formatOf().align || "l") === "l" }),
-                  S("align-center", t("sessionInner.office.alignCenter"), () => applyFormat({ align: "ctr" }), { active: () => formatOf().align === "ctr" }),
-                  S("align-right", t("sessionInner.office.alignRight"), () => applyFormat({ align: "r" }), { active: () => formatOf().align === "r" }),
-                  S("align-justify", t("sessionInner.office.alignJustify"), () => applyFormat({ align: "just" }), { active: () => formatOf().align === "just" }),
-                  S("list", t("sessionInner.office.bullets"), () => applyFormat({ list: formatOf().list === "bullet" ? null : "bullet" }), { active: () => formatOf().list === "bullet" }),
-                  S("list-ordered", t("sessionInner.office.numbering"), () => applyFormat({ list: formatOf().list === "number" ? null : "number" }), { active: () => formatOf().list === "number" }),
+                  S("align-left", t("sessionInner.office.alignLeft"), () => applyFormat({ align: "l" }), { active: () => (formatOf().align || "l") === "l", disabled: () => !hasTextTarget() }),
+                  S("align-center", t("sessionInner.office.alignCenter"), () => applyFormat({ align: "ctr" }), { active: () => formatOf().align === "ctr", disabled: () => !hasTextTarget() }),
+                  S("align-right", t("sessionInner.office.alignRight"), () => applyFormat({ align: "r" }), { active: () => formatOf().align === "r", disabled: () => !hasTextTarget() }),
+                  S("align-justify", t("sessionInner.office.alignJustify"), () => applyFormat({ align: "just" }), { active: () => formatOf().align === "just", disabled: () => !hasTextTarget() }),
+                  S("list", t("sessionInner.office.bullets"), () => applyFormat({ list: formatOf().list === "bullet" ? null : "bullet" }), { active: () => formatOf().list === "bullet", disabled: () => !hasTextTarget() }),
+                  S("list-ordered", t("sessionInner.office.numbering"), () => applyFormat({ list: formatOf().list === "number" ? null : "number" }), { active: () => formatOf().list === "number", disabled: () => !hasTextTarget() }),
                   {
                     type: "menu",
                     icon: "move-vertical",
@@ -3462,9 +3797,10 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
                       { label: "2.0", value: "200000" },
                     ],
                     onPick: (v) => applyFormat({ lineSpacing: Number(v) }),
+                    disabled: () => !hasTextTarget(),
                   },
-                  S("indent-decrease", t("sessionInner.office.decreaseIndent"), () => applyFormat({ indent: Math.max(0, (formatOf().indent ?? 0) - Math.round(deckInfo.cx * 0.05)) })),
-                  S("indent-increase", t("sessionInner.office.increaseIndent"), () => applyFormat({ indent: (formatOf().indent ?? 0) + Math.round(deckInfo.cx * 0.05) })),
+                  S("indent-decrease", t("sessionInner.office.decreaseIndent"), () => applyFormat({ indent: Math.max(0, (formatOf().indent ?? 0) - Math.round(deckInfo.cx * 0.05)) }), { disabled: () => !hasTextTarget() }),
+                  S("indent-increase", t("sessionInner.office.increaseIndent"), () => applyFormat({ indent: (formatOf().indent ?? 0) + Math.round(deckInfo.cx * 0.05) }), { disabled: () => !hasTextTarget() }),
                 ),
               ],
             },
@@ -3472,11 +3808,12 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
         },
         {
           caption: t("sessionInner.office.drawing"),
+          icon: "shapes",
           items: [
             { type: "column", items: [R(
               S("shapes", t("sessionInner.office.insertShape"), (e) => insertShapePicker(e)),
               S("image", t("sessionInner.office.insertPicture"), () => void insertPictureFile()),
-              S("bring-to-front", t("sessionInner.office.arrange"), (e) => openArrangeMenu(e)),
+              S("bring-to-front", t("sessionInner.office.arrange"), (e) => openArrangeMenu(e), { disabled: () => !hasShapeOrText() }),
               S("type", t("sessionInner.office.insertTextBox"), () => insertTextBox()),
               S("check-check", t("sessionInner.office.summarizeSmartArt"), () => insertSmartGraphic("smartart")),
             )] },
@@ -3484,12 +3821,14 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
         },
         {
           caption: t("sessionInner.office.editing"),
+          icon: "search",
+          compactLabel: t("sessionInner.office.find"),
           items: [
             { type: "column", items: [R(
               S("search", t("sessionInner.office.find"), () => env.findbar.open(), { disabled: () => false, active: () => env.findbar.isOpen() }),
-              S("replace", t("sessionInner.office.replace"), () => void replaceAll(), { disabled: () => false }),
-              S("text-select", t("sessionInner.office.selectText"), () => selectAllText()),
-              S("languages", t("sessionInner.office.translate"), () => translateSelection()),
+              S("replace", t("sessionInner.office.replace"), () => void replaceAll()),
+              S("text-select", t("sessionInner.office.selectText"), () => selectAllText(), { disabled: () => total <= 0 }),
+              S("languages", t("sessionInner.office.translate"), () => translateSelection(), { disabled: () => !hasActiveText() }),
             )] },
           ],
         },
@@ -3529,7 +3868,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
           items: [
             B("panel-top", t("sessionInner.office.headerFooter"), () => insertHeaderFooter()),
             B("message-square-plus", t("sessionInner.office.addComment"), () => addComment()),
-            B("link", t("sessionInner.office.hyperlink"), () => insertHyperlink()),
+            B("link", t("sessionInner.office.hyperlink"), () => insertHyperlink(), { disabled: () => !hasActiveText() }),
           ],
         },
         { caption: t("sessionInner.office.template"), items: [B("layout-template", t("sessionInner.office.template"), (e) => openThemeGallery(e))] },
@@ -3670,14 +4009,14 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
         {
           caption: t("sessionInner.office.tabSlideShow"),
           items: [
-            B("play", t("sessionInner.office.fromStart"), startShow),
-            B("monitor-play", t("sessionInner.office.playFromCurrent"), presentFromCurrent, { disabled: () => false }),
-            B("presentation", t("sessionInner.office.presenterView"), togglePresenterSetting, { active: () => showSettings.presenter }),
-            B("gallery-vertical", t("sessionInner.office.customShow"), () => void openCustomShow()),
+            B("play", t("sessionInner.office.fromStart"), startShow, { disabled: () => total <= 0 }),
+            B("play", t("sessionInner.office.playFromCurrent"), presentFromCurrent, { disabled: () => total <= 0 }),
+            B("presentation", t("sessionInner.office.presenterView"), togglePresenterSetting, { active: () => showSettings.presenter, disabled: () => total <= 0 }),
+            B("gallery-vertical", t("sessionInner.office.customShow"), () => void openCustomShow(), { disabled: () => total <= 0 }),
             B("settings", t("sessionInner.office.showSettings"), (e) => openShowSettings(e)),
             B("eye-off", t("sessionInner.office.hideSlide"), () => toggleHiddenSlide(), { active: () => !!slideMeta(activeIdx)?.hidden }),
-            B("notebook-pen", t("sessionInner.office.speakerNotes"), () => openNotesPane()),
-            B("timer", t("sessionInner.office.rehearse"), () => startRehearsal()),
+            B("notebook-pen", t("sessionInner.office.speakerNotes"), () => openNotesPane(), { disabled: () => total <= 0 }),
+            B("timer", t("sessionInner.office.rehearse"), () => startRehearsal(), { disabled: () => total <= 0 }),
             B("hourglass", t("sessionInner.office.countdown"), () => startCountdown()),
           ],
         },
@@ -3695,11 +4034,11 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
             B("check-check", t("sessionInner.office.spellCheck"), (e) => proofRead(e)),
             B("file-diff", t("sessionInner.office.compare"), () => compareDeck()),
             B("message-square-plus", t("sessionInner.office.addComment"), () => addComment()),
-            B("message-square-x", t("sessionInner.office.deleteComment"), () => deleteComment()),
-            B("chevron-up", t("sessionInner.office.prevComment"), () => jumpComment(-1), { disabled: () => false }),
-            B("chevron-down", t("sessionInner.office.nextComment"), () => jumpComment(1), { disabled: () => false }),
+            B("message-square-x", t("sessionInner.office.deleteComment"), () => deleteComment(), { disabled: () => !editable || !hasSlideComments() }),
+            B("chevron-up", t("sessionInner.office.prevComment"), () => jumpComment(-1), { disabled: () => !hasAnyComments() }),
+            B("chevron-down", t("sessionInner.office.nextComment"), () => jumpComment(1), { disabled: () => !hasAnyComments() }),
             B("pen-line", t("sessionInner.office.ink"), () => openDrawMode(), { disabled: () => false, active: () => drawMode }),
-            B("languages", t("sessionInner.office.translate"), () => translateSelection()),
+            B("languages", t("sessionInner.office.translate"), () => translateSelection(), { disabled: () => !hasActiveText() }),
             B("languages", t("sessionInner.office.t2s"), () => convertChinese(true)),
             B("languages", t("sessionInner.office.s2t"), () => convertChinese(false)),
             B("lock", t("sessionInner.office.encrypt"), () => toggleDeckLock(), { active: () => deckLocked }),
@@ -3756,7 +4095,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
           items: [
             B("terminal", t("sessionInner.office.runMacro"), (e) => openMacroMenu(e), { disabled: () => false }),
             B("blocks", t("sessionInner.office.batchTools"), (e) => openMacroMenu(e), { disabled: () => false }),
-            B("layers", t("sessionInner.office.sectionsShort"), () => void openSections(), { disabled: () => false }),
+            B("layers", t("sessionInner.office.sectionsShort"), (e) => openSections(e), { disabled: () => !editable && !(deckInfo.sections || []).length }),
           ],
         },
       ],
@@ -3765,7 +4104,7 @@ export async function mountPptx(env: OfficeAppEnv): Promise<OfficeAppHandle> {
 
   const ribbon = env.installRibbon(pages);
   /* Office / WPS status bar: Slide Show button right beside the zoom group. */
-  statusShow = env.status.addAction("monitor-play", t("sessionInner.office.present"), togglePresent);
+  statusShow = env.status.addAction("play", t("sessionInner.office.playFromCurrent"), togglePresent);
 
   const pagerPrev = env.pager.querySelector(`button[aria-label="${t("sessionInner.office.prevSlide")}"]`);
   const pagerNext = env.pager.querySelector(`button[aria-label="${t("sessionInner.office.nextSlide")}"]`);

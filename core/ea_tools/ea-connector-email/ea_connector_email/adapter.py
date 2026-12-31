@@ -56,7 +56,6 @@ that exposes this adapter to the gateway.
 import asyncio
 import email as email_lib
 import imaplib
-import logging
 import mimetypes
 import os
 import re
@@ -71,6 +70,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.fs import read_bytes
+from encre.pluginapi.system import get_logger
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -83,7 +83,7 @@ from encre.pluginapi.gateway import (
     env_int,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 # These patterns identify automated mailing systems (newsletters, notifications,
 # bounces). Silently ignoring them prevents the adapter from responding to
 # non-human senders that would never read or acknowledge a reply.
@@ -369,7 +369,7 @@ def _build_email_message(
         try:
             data = read_bytes(Path(file_path))
         except Exception as e:
-            logger.warning("[Email] Failed to attach %s: %s", file_path, e)
+            logger.warning("Failed to attach %s: %s", file_path, e)
             continue
         guessed, _encoding = mimetypes.guess_type(filename or file_path)
         if guessed and "/" in guessed:
@@ -402,7 +402,7 @@ def _send_imap_id(imap: "imaplib.IMAP4") -> None:
             f'("name" "encre-agent" "version" "{_encre_version}" "vendor" "Dunimd" "support-email" "dunimd@outlook.com")',
         )
     except Exception as e:  # noqa: BLE001 — best-effort, never fatal
-        logger.debug("[Email] IMAP ID command not accepted: %s", e)
+        logger.debug("IMAP ID command not accepted: %s", e)
 
 
 def _is_automated_sender(address: str, headers: dict) -> bool:
@@ -945,7 +945,7 @@ class EmailAdapter(BasePlatformAdapter):
         # Map chat_id (sender email) -> last subject + message-id for threading
         self._thread_context: Dict[str, Dict[str, str]] = {}
 
-        logger.info("[Email] Adapter initialized for %s", self._address)
+        logger.info("Adapter initialized for %s", self._address)
 
     def _trim_seen_uids(self) -> None:
         """Keep only the most recent UIDs to prevent unbounded memory growth."""
@@ -955,7 +955,7 @@ class EmailAdapter(BasePlatformAdapter):
             sorted_uids = sorted(self._seen_uids, key=lambda u: int(u))
             keep = self._seen_uids_max // 2
             self._seen_uids = set(sorted_uids[-keep:])
-            logger.debug("[Email] Trimmed seen UIDs to %d entries", len(self._seen_uids))
+            logger.debug("Trimmed seen UIDs to %d entries", len(self._seen_uids))
         except (ValueError, TypeError):
             self._seen_uids = set(list(self._seen_uids)[-self._seen_uids_max // 2 :])
 
@@ -988,7 +988,7 @@ class EmailAdapter(BasePlatformAdapter):
                 raw_validity = data[0]
                 validity = raw_validity.decode() if isinstance(raw_validity, (bytes, bytearray)) else str(raw_validity)
         except Exception as e:
-            logger.debug("[Email] UIDVALIDITY not reported: %s", e)
+            logger.debug("UIDVALIDITY not reported: %s", e)
         highest_uid = 0
         if collect_highest:
             status, data = imap.uid("search", None, "ALL")
@@ -1007,7 +1007,7 @@ class EmailAdapter(BasePlatformAdapter):
         try:
             imap.uid("store", uid, "+FLAGS", "(\\Seen)")
         except Exception as e:
-            logger.debug("[Email] Failed to mark UID %s seen: %s", uid, e)
+            logger.debug("Failed to mark UID %s seen: %s", uid, e)
 
     def _test_imap_connection(self) -> tuple[bool, str]:
         """Synchronously verify IMAP login and record the existing-UID watermark.
@@ -1030,7 +1030,7 @@ class EmailAdapter(BasePlatformAdapter):
                 except Exception:
                     pass
             if self._uid_validity is not None and validity is not None and validity != self._uid_validity:
-                logger.warning("[Email] INBOX UIDVALIDITY changed; resetting UID watermark")
+                logger.warning("INBOX UIDVALIDITY changed; resetting UID watermark")
                 self._seen_uids.clear()
                 self._uid_watermark = 0
             self._uid_validity = validity
@@ -1081,25 +1081,25 @@ class EmailAdapter(BasePlatformAdapter):
             message = (
                 "Not configured — missing " + ", ".join(missing) + ". Set it via the connector settings or EMAIL_* environment variables."
             )
-            logger.error("[Email] %s", message)
+            logger.error("%s", message)
             self._set_fatal_error("email_missing_configuration", message, retryable=False)
             return False
 
         ok, detail = await asyncio.to_thread(self._test_imap_connection)
         if not ok:
-            logger.error("[Email] IMAP connection failed: %s", detail)
+            logger.error("IMAP connection failed: %s", detail)
             return False
-        logger.info("[Email] IMAP connection test passed. %s.", detail)
+        logger.info("IMAP connection test passed. %s.", detail)
 
         ok, detail = await asyncio.to_thread(self._test_smtp_connection)
         if not ok:
-            logger.error("[Email] SMTP connection failed: %s", detail)
+            logger.error("SMTP connection failed: %s", detail)
             return False
-        logger.info("[Email] SMTP connection test passed.")
+        logger.info("SMTP connection test passed.")
 
         self._mark_connected()
         self._poll_task = self._spawn_task(self._poll_loop(), name="email-poll-loop")
-        logger.info("[Email] Connected as %s", self._address)
+        logger.info("Connected as %s", self._address)
         return True
 
     async def disconnect(self) -> None:
@@ -1128,7 +1128,7 @@ class EmailAdapter(BasePlatformAdapter):
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                logger.error("[Email] Poll error: %s", e)
+                logger.error("Poll error: %s", e)
             if not self._running:
                 break
             try:
@@ -1175,7 +1175,7 @@ class EmailAdapter(BasePlatformAdapter):
         # Skip automated/noreply senders before any processing
         msg_headers = dict(msg.items())
         if _is_automated_sender(sender_addr, msg_headers):
-            logger.debug("[Email] Skipping automated sender: %s", sender_addr)
+            logger.debug("Skipping automated sender: %s", sender_addr)
             return None
 
         # Verify the From: domain is authenticated (SPF/DKIM/DMARC)
@@ -1220,7 +1220,7 @@ class EmailAdapter(BasePlatformAdapter):
                 _send_imap_id(imap)
                 validity, _highest = self._select_inbox(imap, collect_highest=False)
                 if validity is not None and self._uid_validity is not None and validity != self._uid_validity:
-                    logger.warning("[Email] INBOX UIDVALIDITY changed; resetting UID watermark")
+                    logger.warning("INBOX UIDVALIDITY changed; resetting UID watermark")
                     self._seen_uids.clear()
                     self._uid_watermark = 0
                 if validity is not None:
@@ -1236,7 +1236,7 @@ class EmailAdapter(BasePlatformAdapter):
                     try:
                         uid_num = int(uid)
                     except (TypeError, ValueError):
-                        logger.warning("[Email] Non-numeric IMAP UID %r, skipping", uid)
+                        logger.warning("Non-numeric IMAP UID %r, skipping", uid)
                         continue
                     # Skip the backlog that existed at connect time so startup
                     # never floods the agent with historical unread mail.
@@ -1259,17 +1259,17 @@ class EmailAdapter(BasePlatformAdapter):
                         raw_email = msg_data[0][1]
                     except (IndexError, TypeError):
                         logger.warning(
-                            "[Email] Unexpected IMAP response structure for UID %s, skipping",
+                            "Unexpected IMAP response structure for UID %s, skipping",
                             uid,
                         )
                         continue
                     if not isinstance(raw_email, (bytes, bytearray)):
-                        logger.warning("[Email] Non-bytes IMAP payload for UID %s, skipping", uid)
+                        logger.warning("Non-bytes IMAP payload for UID %s, skipping", uid)
                         continue
                     try:
                         parsed = self._parse_fetched_message(bytes(uid), bytes(raw_email))
                     except Exception as e:
-                        logger.warning("[Email] Failed to parse UID %s: %s", uid, e)
+                        logger.warning("Failed to parse UID %s: %s", uid, e)
                         parsed = None
                     self._seen_uids.add(uid)
                     self._trim_seen_uids()
@@ -1282,7 +1282,7 @@ class EmailAdapter(BasePlatformAdapter):
                 except Exception:
                     pass
         except Exception as e:
-            logger.error("[Email] IMAP fetch error: %s", e)
+            logger.error("IMAP fetch error: %s", e)
         return results
 
     @staticmethod
@@ -1339,7 +1339,7 @@ class EmailAdapter(BasePlatformAdapter):
 
         # Never reply to automated senders
         if _is_automated_sender(sender_addr, {}):
-            logger.debug("[Email] Dropping automated sender at dispatch: %s", sender_addr)
+            logger.debug("Dropping automated sender at dispatch: %s", sender_addr)
             return
 
         # Skip senders not in EMAIL_ALLOWED_USERS — prevents the adapter
@@ -1353,14 +1353,14 @@ class EmailAdapter(BasePlatformAdapter):
                 os.getenv("GATEWAY_ALLOW_ALL_USERS", "").strip().lower() not in {"true", "1", "yes"}
             ):
                 logger.debug(
-                    "[Email] Dropping sender at dispatch — EMAIL_ALLOWED_USERS is unset and open access is not opted in: %s",
+                    "Dropping sender at dispatch — EMAIL_ALLOWED_USERS is unset and open access is not opted in: %s",
                     sender_addr,
                 )
                 return
         else:
             allowed = {addr.strip().lower() for addr in allowed_raw.split(",") if addr.strip()}
             if sender_addr.lower() not in allowed:
-                logger.debug("[Email] Dropping non-allowlisted sender at dispatch: %s", sender_addr)
+                logger.debug("Dropping non-allowlisted sender at dispatch: %s", sender_addr)
                 return
 
         # Reject spoofed senders. The allowlist (and the gateway's own authz)
@@ -1380,7 +1380,7 @@ class EmailAdapter(BasePlatformAdapter):
             and not msg_data.get("sender_authenticated", False)
         ):
             logger.warning(
-                "[Email] Dropping sender with unauthenticated From: %s (%s). "
+                "Dropping sender with unauthenticated From: %s (%s). "
                 "If your mail server does not stamp Authentication-Results, set "
                 "platforms.email.require_authenticated_sender: false (or "
                 "EMAIL_TRUST_FROM_HEADER=true) to accept the risk.",
@@ -1441,7 +1441,7 @@ class EmailAdapter(BasePlatformAdapter):
             reply_to_message_id=msg_data["in_reply_to"] or None,
         )
 
-        logger.info("[Email] New message from %s: %s", sender_addr, subject)
+        logger.info("New message from %s: %s", sender_addr, subject)
         await self.handle_message(event)
 
     async def _deliver(
@@ -1467,7 +1467,7 @@ class EmailAdapter(BasePlatformAdapter):
             message_id = await asyncio.to_thread(self._send_now, to_addr, body, reply_to_msg_id, attachments)
             return SendResult(success=True, message_id=message_id)
         except Exception as e:
-            logger.error("[Email] Send failed to %s: %s", to_addr, e)
+            logger.error("Send failed to %s: %s", to_addr, e)
             kind = classify_send_error(exc=e)
             return SendResult(
                 success=False,
@@ -1516,7 +1516,7 @@ class EmailAdapter(BasePlatformAdapter):
             attachments=attachments,
         )
         _smtp_deliver(self._smtp_host, self._smtp_port, self._address, self._password, msg)
-        logger.info("[Email] Sent message to %s (subject: %s)", to_addr, subject)
+        logger.info("Sent message to %s (subject: %s)", to_addr, subject)
         return msg_id
 
     async def send(

@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import json
 
-import logging
 
 
 import os
@@ -48,8 +47,9 @@ from encre.pluginapi.gateway import (
 
 
 from encre.pluginapi.system import write_json as _write_secure_json
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 WEIXIN_COPY_LINE_WIDTH = 120
 

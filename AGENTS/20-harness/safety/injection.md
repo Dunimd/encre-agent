@@ -7,7 +7,7 @@ exfiltration patterns, and fence flagged output as data.
 | Field | Value |
 |---|---|
 | Package | `harness.encre.safety` |
-| Size | 214 lines |
+| Size | 215 lines |
 | Tag | — |
 | `__all__` | DATA_BEGIN_MARKER, DATA_END_MARKER, InjectionSignal, scan_untrusted_text, screen_tool_output |
 | Source | [injection.py](../../../harness/encre/safety/injection.py) |

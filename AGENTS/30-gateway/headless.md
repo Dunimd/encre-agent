@@ -20,7 +20,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_Request`, `_load_config`
+Do not import these across components: `_Request`
 
 ## Module constants
 
@@ -80,3 +80,7 @@ Visibility: **PUBLIC** · One agent runtime speaking the JSONL protocol on a pai
 |---|---|---|---|
 | `build_arg_parser` | `def build_arg_parser() -> argparse.ArgumentParser` | Build the CLI parser for the headless entry point. | PUBLIC |
 | `main` | `def main(argv: list[str] \| None=None) -> int` | Run the headless JSONL transport. | PUBLIC |
+
+## Notes
+
+`main()` installs the product durable storage (`encre_agent.file_store.install_storage()`) before constructing the session.

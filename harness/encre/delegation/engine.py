@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""The single delegation engine.
+__doc__ = """The single delegation engine.
 
 Every unit of work handed to another agent -- an isolated in-process child
 loop or an external agent CLI -- goes through :class:`DelegationEngine`.  It
@@ -37,13 +37,15 @@ The mechanisms themselves are not reimplemented here:
 * ``EXTERNAL_CLI`` -> :class:`~encre.delegation.bundle.SubAgentBundle`
   (argv-only spawn, minimal environment, process-tree kill).
 
-Orchestration layers (``encre.swarm``, ``encre.dag``) sit on top of this
+Orchestration layers (``encre.team``, ``encre.dag``) sit on top of this
 engine; they never spawn an agent themselves.
 """
 
 import asyncio
+import threading
 import time
 from typing import Any
+import weakref
 
 from encre.contracts.delegation import (
     DelegationHandle,
@@ -75,6 +77,16 @@ _TERMINAL_STATUSES = frozenset(
         DelegationStatus.CANCELLED,
     }
 )
+
+# Orphan recovery scans every durable execution record (decrypt + JSON) and
+# cancels queued delegation records.  Session resume constructs one
+# DelegationEngine per newly loaded session, so repeating that sweep on every
+# open made even a tiny session pay a full execution-store scan and several
+# locked, fsynced rewrites.  The recovery is process-wide per kernel: once a
+# kernel's orphaned delegations have been cleaned up, later engines share the
+# result.  A new kernel (tests, restarted server) still performs its own pass.
+_RECOVERED_KERNELS: "weakref.WeakSet[Any]" = weakref.WeakSet()
+_RECOVERED_KERNELS_LOCK = threading.Lock()
 
 
 def _delegation_status(record: Any) -> DelegationStatus:
@@ -117,6 +129,18 @@ class DelegationEngine:
         self._kernel = execution_kernel or get_execution_kernel()
         self._local: dict[str, DelegationHandle] = {}
         self._heartbeats: dict[str, asyncio.Task[None]] = {}
+        self._recover_orphaned_delegations()
+
+    def _recover_orphaned_delegations(self) -> None:
+        """Cancel queued delegations orphaned by a dead owner, once per kernel."""
+        try:
+            with _RECOVERED_KERNELS_LOCK:
+                if self._kernel in _RECOVERED_KERNELS:
+                    return
+                _RECOVERED_KERNELS.add(self._kernel)
+        except TypeError:
+            # Non-weakrefable test double: fall back to one pass per engine.
+            logger.debug("kernel is not weakrefable; recovery dedupe disabled")
         for record in self._kernel.recover_orphaned():
             if not record.kind.startswith("delegation:"):
                 continue
@@ -173,14 +197,14 @@ class DelegationEngine:
             except Exception as exc:
                 handle.status = DelegationStatus.FAILED
                 handle.error = f"{type(exc).__name__}: {exc}"
-                logger.warning("[delegation] claim failed: %s", exc)
+                logger.warning("claim failed: %s", exc)
                 return handle
             self._local[handle.id] = handle
             self._heartbeats[handle.id] = asyncio.create_task(
                 self._heartbeat_claim(handle.id, claim)
             )
             handle.task = asyncio.create_task(self._execute(handle, claim))
-            handle.task.add_done_callback(lambda _task: self._forget(handle.id))
+            handle.task.add_done_callback(lambda done, hid=handle.id: self._finish_task(hid, done))
         return handle
 
     async def wait(self, handle: DelegationHandle) -> DelegationResult:
@@ -350,7 +374,7 @@ class DelegationEngine:
             self._kernel.settle(claim, status, result=result, error=error)
         except LostExecutionOwnership:
             logger.warning(
-                "[delegation] stale fence ignored: %s",
+                "stale fence ignored: %s",
                 claim.execution_id,
             )
 
@@ -368,12 +392,25 @@ class DelegationEngine:
         except asyncio.CancelledError:
             raise
         except LostExecutionOwnership:
-            logger.warning("[delegation] execution fence lost: %s", handle_id)
+            logger.warning("execution fence lost: %s", handle_id)
         except Exception:
             logger.warning(
-                "[delegation] execution heartbeat failed: %s",
+                "execution heartbeat failed: %s",
                 handle_id,
                 exc_info=True,
+            )
+
+    def _finish_task(self, handle_id: str, done: asyncio.Task[Any]) -> None:
+        """Forget a completed handle task and log any unhandled failure."""
+        self._forget(handle_id)
+        if done.cancelled():
+            return
+        exc = done.exception()
+        if exc is not None:
+            logger.error(
+                "execution task failed: %s",
+                handle_id,
+                exc_info=(type(exc), exc, exc.__traceback__),
             )
 
     def _forget(self, handle_id: str) -> None:
@@ -389,8 +426,8 @@ class DelegationEngine:
         """Close the delegation loop into the evolution control plane.
 
         A finished delegation leaves fresh memory candidates in the buffer;
-        queueing a reflect duty makes the Firmiana governor consolidate them on
-        its next tick and voice the outcome on the ``firmiana-main`` surface.
+        queueing a reflect duty makes the background driver consolidate them on
+        its next tick and voice the outcome on the agent surface.
         The control queue is deduped and bounded, so a delegation storm
         cannot flood it; failures here must never break the delegation.
         """
@@ -409,7 +446,7 @@ class DelegationEngine:
             )
         except Exception:
             logger.debug(
-                "[delegation] evolution reflect request failed", exc_info=True
+                "evolution reflect request failed", exc_info=True
             )
 
     async def _run_agent(self, request: DelegationRequest) -> DelegationResult:

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Shared dependency-constraint helpers for the plugin registry.
+from __future__ import annotations
+
+__doc__ = """Shared dependency-constraint helpers for the plugin registry.
 
 A pure leaf (stdlib only) used by BOTH the discovery and activation
 collaborators, so it lives apart from either to keep the dependency
@@ -31,7 +33,6 @@ dependency-spec parsing (``_parse_dependency``), constraint evaluation
 (``_engine_satisfied``).
 """
 
-from __future__ import annotations
 
 from typing import Any
 

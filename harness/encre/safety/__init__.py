@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Safety subsystem for Encre.
+from __future__ import annotations
+
+__doc__ = """Safety subsystem for Encre.
 
 Groups the three formerly top-level ``safety*`` modules into one package:
 
@@ -47,6 +49,11 @@ from encre.safety.engine import (
     DangerLevel,
     EncreSafetyEngine,
     analyze_bash_command,
+    analyze_shell_command,
+    contains_secret,
+    host_allowed,
+    mask_secrets,
+    redact_text,
 )
 from encre.safety.policy import (
     EncreSafetyPolicyReflow,
@@ -64,4 +71,9 @@ __all__ = [
     "PolicyEntry",
     "UserDecisionRecord",
     "analyze_bash_command",
+    "analyze_shell_command",
+    "contains_secret",
+    "host_allowed",
+    "mask_secrets",
+    "redact_text",
 ]

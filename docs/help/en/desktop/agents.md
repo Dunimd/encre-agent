@@ -24,12 +24,15 @@ After saving, the main agent may call on suitable agents when handling related t
 
 ## Built-in agent roles
 
-Encre Agent ships with predefined roles that cooperate automatically:
+Ordinary sub-agents and the persistent Team share one built-in role set (`RoleRegistry`). Each role ships its own prompt, tool policy and approval mode:
 
-- **General**: coder, researcher, critic
-- **Workspace**: architect, planner
-- **Spec**: spec-writer
-- **Automation**: monitor, executor, scheduler
+- **architect** (technical design, read-only)
+- **coder** (implementation)
+- **reviewer** (code review, read-only)
+- **tester** (testing and verification)
+- **researcher** (codebase and external research, read-only)
+- **debugger** (failure diagnosis and fixes)
+- **general** (general tasks; default when no role is named)
 
 ## Agent config in session info
 

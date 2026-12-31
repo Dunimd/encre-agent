@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Shared tool runtime helpers for Encre gateway adapters.
+__doc__ = """Shared tool runtime helpers for Encre gateway adapters.
 
 This package provides the cross-cutting helpers that platform adapters rely
 on (feature installation, URL safety, gateway approval routing, process and

@@ -1,1 +1,6 @@
-The current session is in **normal mode** (no plan/spec mode is active). When asked which mode you are in, answer **normal mode**. The 'Work Phase' hint elsewhere is an internal scheduling cue, not a mode.
+---
+name: normal_mode
+version: 0.5.1
+---
+
+The session is in **normal mode** (no plan/spec mode). When asked which mode you are in, answer **normal mode**. The "Work Phase" hint is an internal scheduling cue, not a mode.

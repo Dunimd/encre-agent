@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA grep Plugin (system-default), targeting the v0.5+ plugin system.
+from __future__ import annotations
+
+__doc__ = """EA grep Plugin (system-default), targeting the v0.5+ plugin system.
 
 Declarative-first: the manifest carries every v0.5+ surface the host
 mirrors at activation time (engine compatibility range, core activation
@@ -29,7 +31,6 @@ tier, lucide icon, engine-side danger levels), while ``get_tools`` /
 ``get_skills`` keep the code side of the dual track.
 """
 
-from __future__ import annotations
 
 from pathlib import Path
 

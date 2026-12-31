@@ -26,7 +26,6 @@ from __future__ import annotations
 """DingTalk adapter composed from transport, inbound and outbound mixins."""
 
 import asyncio
-import logging
 import os
 import re
 from typing import Any, Dict, List, Optional, Set
@@ -49,6 +48,7 @@ from .common import (
 from .connection import _DingTalkConnectionMixin
 from .inbound import _DingTalkInboundMixin, _IncomingHandler
 from .outbound import _DingTalkOutboundMixin
+from encre.pluginapi.system import get_logger
 from .setup import (
     _apply_yaml_config,
     _build_adapter,
@@ -59,7 +59,7 @@ from .setup import (
     interactive_setup,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 __all__ = [
     "DingTalkAdapter",

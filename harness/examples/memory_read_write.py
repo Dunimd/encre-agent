@@ -18,6 +18,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from __future__ import annotations
+
 """The memory directory: entrypoint + store-backed memory files.
 
 Encre's memory (``memdir``) is a directory of markdown files with a clear

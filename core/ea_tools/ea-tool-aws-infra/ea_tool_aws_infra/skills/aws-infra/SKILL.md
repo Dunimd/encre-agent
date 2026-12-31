@@ -28,9 +28,8 @@ Answer operational questions about an AWS account by driving the local AWS CLI: 
 
 ## Prerequisites
 
-- `aws` CLI on `PATH`. The `ea-tool-aws-infra` plugin declares `aws` as a required binary and installs it automatically on activation (`winget install --id Amazon.AWSCLI` on Windows, `brew install awscli` on macOS, `apt-get`/`dnf`/`pacman` on Linux). Verify with `aws --version`; if it is still missing, report the missing CLI and the manual install command — never fabricate CLI output.
 - Credentials resolvable from the environment, `AWS_PROFILE`, SSO cache, or `~/.aws/config`. Useful env vars: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_PROFILE`.
-- Confirm the effective identity and region before answering anything: `aws sts get-caller-identity` plus `aws configure list`. State both in the reply when results are region-scoped.
+- Confirm the effective identity and region before answering anything: `aws sts get-caller-identity` plus `aws configure list`. State both in the reply when results are region-scoped. Never fabricate CLI output.
 
 ## Workflow
 

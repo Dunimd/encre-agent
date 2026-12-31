@@ -20,9 +20,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Tests for the app-wide device permission authority."""
 
-from __future__ import annotations
 
 import asyncio
 from typing import Any

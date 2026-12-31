@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.terminal` |
-| Size | 890 lines |
+| Size | 714 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [tool.py](../../../../harness/encre/builtin_plugins/terminal/tool.py) |
@@ -16,54 +16,52 @@ _None._
 
 ## Internal-only symbols
 
-Do not import these across components: `_DEFAULT_MAX_CHARS`, `_BINARY_PROBE`, `_BINARY_THRESHOLD`, `_NO_FALLBACK`, `_shell_available`, `_resolve_terminal`, `_decode`, `_trunc`, `_envelope`, `_NETWORK_CLIENT_RE`, `_NETWORK_URL_HOST_RE`, `_HOST_LIKE_RE`, `_SCHEME_RE`, `_clean_host`, `_extract_network_hosts`, `_host_allowed`, `_network_policy_violation`, `_record_network_block`, `_record_git_block`, `_default_shell_cwd`, `_bash_execute`, `_bash_output_execute`, `_bash_kill_execute`, `_bash_list_execute`, `_PROTECTED_PIDS`, `_process_kill_sync`, `_process_kill_execute`, `_process_list_execute`
+Do not import these across components: `_DEFAULT_MAX_CHARS`, `_terminal_probe_summary`, `_network_policy_violation`, `_record_network_block`, `_record_git_block`, `_default_shell_cwd`, `_mask_snapshot`, `_AVAILABLE_TERMINALS`, `_DEFAULT_TERMINAL`, `_bash_execute`, `_bash_output_execute`, `_bash_kill_execute`, `_bash_list_execute`, `_process_kill_execute`, `_process_list_execute`
 
 ## Module constants
 
 | Name | Value |
 |---|---|
 | `_DEFAULT_MAX_CHARS` | `30000` |
-| `_BINARY_PROBE` | `1024` |
-| `_BINARY_THRESHOLD` | `0.3` |
-| `_SHELL_FALLBACKS` | `{'powershell': ('powershell', 'pwsh', 'cmd'), 'pwsh': ('pwsh', 'powershell', 'c…` |
-| `_NO_FALLBACK` | `frozenset({'python', 'node', 'irb', 'julia', 'lua', 'php', 'R'})` |
-| `_NETWORK_CLIENT_RE` | `re.compile('(?i)\\b(curl\|wget\|ping\|nc\|ncat\|netcat\|telnet\|ssh\|scp\|sftp\|ftp)\\b\\…` |
-| `_NETWORK_URL_HOST_RE` | `re.compile('(?i)\\bhttps?://([A-Za-z0-9._-]+)')` |
-| `_HOST_LIKE_RE` | `re.compile('^[A-Za-z0-9._-]+$')` |
-| `_SCHEME_RE` | `re.compile('(?i)^[a-z][a-z0-9+.\\-]*://')` |
-| `terminal_tool` | `build_tool(name='bash', description="Execute a shell command in a terminal. Pre…` |
-| `bash_output_tool` | `build_tool(name='bash_output', description='Read new output from a backgrounded…` |
-| `bash_kill_tool` | `build_tool(name='bash_kill', description='Stop a backgrounded shell started via…` |
-| `bash_list_tool` | `build_tool(name='bash_list', description='List all backgrounded shells (running…` |
-| `_PROTECTED_PIDS` | `frozenset({0, 1, 4})` |
-| `process_list_tool` | `build_tool(name='process_list', description="List running system processes with…` |
-| `process_kill_tool` | `build_tool(name='process_kill', description="Terminate a system process by pid,…` |
+| `_AVAILABLE_TERMINALS` | probed at import time by `_terminal_probe_summary()` |
+| `_DEFAULT_TERMINAL` | probed at import time by `_terminal_probe_summary()` |
+| `terminal_tool` | `build_tool(name='bash', ...)` |
+| `bash_output_tool` | `build_tool(name='bash_output', ...)` |
+| `bash_kill_tool` | `build_tool(name='bash_kill', ...)` |
+| `bash_list_tool` | `build_tool(name='bash_list', ...)` |
+| `process_list_tool` | `build_tool(name='process_list', ...)` |
+| `process_kill_tool` | `build_tool(name='process_kill', ...)` |
 
 ## Module-level functions
 
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `_shell_available` | `@functools.cache def _shell_available(name: str) -> bool` | Return True if *name* resolves to an executable on PATH. | INTERNAL |
-| `_resolve_terminal` | `def _resolve_terminal(terminal: str) -> str` | Map ``auto`` and unavailable shells onto a concrete, usable shell. | INTERNAL |
-| `_decode` | `def _decode(value: Any) -> tuple[str, dict]` |  | INTERNAL |
-| `_trunc` | `def _trunc(text: str, limit: int) -> tuple[str, bool, int]` |  | INTERNAL |
-| `_envelope` | `def _envelope(cmd: str, stdout: str, stderr: str, exit_code: int, cwd: str \| None, elapsed_ms: int, sm: dict, em: dict, max_chars: int, interrupted: bool=False, timed_out: bool=False, isolation: str \| None=None) -> str` |  | INTERNAL |
-| `_clean_host` | `def _clean_host(token: str) -> str` | Extract a bare hostname from a URL / userinfo / port bearing token. | INTERNAL |
-| `_extract_network_hosts` | `def _extract_network_hosts(command: str) -> list[str]` | Best-effort extraction of target domains from a network command. | INTERNAL |
-| `_host_allowed` | `def _host_allowed(host: str, allowlist: list[str]) -> bool` | Match *host* against the allowlist (exact or fnmatch wildcard). | INTERNAL |
-| `_network_policy_violation` | `def _network_policy_violation(command: str) -> str` | Return a rejection message when *command* violates the network policy. | INTERNAL |
-| `_record_network_block` | `def _record_network_block(reason: str) -> None` | Write the interception into the telemetry permission channel. | INTERNAL |
-| `_record_git_block` | `def _record_git_block(reason: str) -> None` | Write a Git-policy interception into the telemetry permission channel. | INTERNAL |
-| `_default_shell_cwd` | `def _default_shell_cwd(session_id: str) -> str` | Directory a shell runs in when the caller passed no ``cwd``. | INTERNAL |
-| `_bash_execute` | `async def _bash_execute(**kwargs: Any) -> str` |  | INTERNAL |
-| `_bash_output_execute` | `async def _bash_output_execute(**kwargs: Any) -> str` | Read new output from a backgrounded shell started via bash. | INTERNAL |
-| `_bash_kill_execute` | `async def _bash_kill_execute(**kwargs: Any) -> str` | Stop a backgrounded shell started via bash. | INTERNAL |
-| `_bash_list_execute` | `async def _bash_list_execute(**_kwargs: Any) -> str` | List all backgrounded shells tracked in this session. | INTERNAL |
-| `_process_kill_sync` | `def _process_kill_sync(pid: int, force: bool) -> dict[str, Any]` | Terminate a process tree via psutil; returns a result dict. | INTERNAL |
-| `_process_kill_execute` | `async def _process_kill_execute(**kwargs: Any) -> str` | Kill a system process (and its children) by pid. | INTERNAL |
-| `_process_list_execute` | `async def _process_list_execute(**kwargs: Any) -> str` | List system processes, sorted by memory usage by default. | INTERNAL |
+| `_terminal_probe_summary` | `def _terminal_probe_summary() -> tuple[str, str]` | Return the host-probed terminal names and current default shell for tool descriptions/errors. | INTERNAL |
+| `_network_policy_violation` | `def _network_policy_violation(command: str, terminal: str='auto') -> str` | Return a rejection message when *command* violates the network policy via `get_network_policy` and the shared safety parser. | INTERNAL |
+| `_record_network_block` | `def _record_network_block(reason: str) -> None` | Record a network-policy denial through `record_permission_decision`. | INTERNAL |
+| `_record_git_block` | `def _record_git_block(reason: str) -> None` | Record a Git-policy denial through `record_permission_decision`. | INTERNAL |
+| `_default_shell_cwd` | `def _default_shell_cwd(session_id: str) -> str` | Workspace directory when `fs.is_dir` confirms it, else the session files directory. | INTERNAL |
+| `_bash_execute` | `async def _bash_execute(**kwargs: Any) -> str` | Resolve shell, enforce network/Git/plugin grants and CLI readiness (`ensure_cli_ready_for_plugin` after `resolve_cli_grants`; not-ready returns `cli_<stage>_required` + `readiness`, ready recomputes grants/env), then run through `BackgroundShellManager`/`TerminalSessionManager`/`run_oneshot`. | INTERNAL |
+| `_mask_snapshot` | `def _mask_snapshot(value: Any) -> Any` | Redact credentials recursively from background-shell snapshots. | INTERNAL |
+| `_bash_output_execute` | `async def _bash_output_execute(**kwargs: Any) -> str` | Read new output from a background shell. | INTERNAL |
+| `_bash_kill_execute` | `async def _bash_kill_execute(**kwargs: Any) -> str` | Stop a background shell by shell id. | INTERNAL |
+| `_bash_list_execute` | `async def _bash_list_execute(**_kwargs: Any) -> str` | List background shells tracked in this session. | INTERNAL |
+| `_process_kill_execute` | `async def _process_kill_execute(**kwargs: Any) -> str` | Terminate a process tree through SDK `terminate_process_tree`. | INTERNAL |
+| `_process_list_execute` | `async def _process_list_execute(**kwargs: Any) -> str` | List host processes through SDK `list_processes`. | INTERNAL |
+
+## SDK-only notes
+
+- No direct `os`, `psutil`, `shutil`, `loop`, or telemetry access: shell discovery uses `encre.pluginapi.process.discover_shells`/`default_shell_name`, shell resolution uses `resolve_shell` (unavailable selectors return an error listing the probed set, never a hardcoded fallback), process listing/termination uses `list_processes`/`terminate_process_tree`, directory checks use `encre.pluginapi.fs.is_dir`, and network/telemetry use `encre.pluginapi.runtime.get_network_policy`/`record_permission_decision`.
+- Tool description and `terminal` schema enumerate the probed terminals at import time; no fixed shell-name list is embedded in the plugin.
+- Background shell state/output is masked with `encre.pluginapi.system.mask_secrets` before returning to the model.
 
 <!-- sandbox-cli-grants -->
 ## Plugin CLI sandbox routing
 
 - `_bash_execute` resolves `resolve_cli_grants(command)` after the git policy check and before the background branch. A denied decision returns `{success: False, error: reason, command, plugin, summary: "blocked by plugin permissions"}` without spawning; an allowed decision passes `decision.grants` and trusted manifest `decision.env` (e.g. `GH_PROMPT_DISABLED=1`) to `BackgroundShellManager.spawn`, `TerminalSessionManager.execute`, and the degraded `run_oneshot` fallback.
+
+## Sandbox escalation arguments (P0, 2026-12-31)
+
+- The `bash` schema declares optional `sandbox_permissions` (`"require_escalated"` only) and `justification`; the description tells the model to retry once with them after a confined command is denied.
+- `_bash_execute` forwards `kwargs["sandbox_posture"]` (written only by the permission gate after user approval, never read from model args) as `posture=` to `BackgroundShellManager.spawn` and `TerminalSessionManager.execute`, so an approved escalation runs that single call with `danger-full-access`; the config default remains untouched.
+

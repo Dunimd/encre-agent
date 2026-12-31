@@ -2,14 +2,14 @@
 
 | Field | Value |
 |---|---|
-| Size | 7007 lines |
+| Size | 7591 lines |
 | Source | [main.ts](../../../desktop/main.ts) |
 
 ## Exports
 
 _No exported top-level declarations._
 
-## EXPOSED — IPC channels (122)
+## EXPOSED — IPC channels (139)
 
 | Channel |
 |---|
@@ -17,6 +17,7 @@ _No exported top-level declarations._
 | `agent-control` |
 | `agent-control-request-respond` |
 | `agent-takeover` |
+| `attachments:stage` |
 | `appearance:get-sync` |
 | `appearance-interface-size` |
 | `local-account:get-sync` |
@@ -81,14 +82,27 @@ _No exported top-level declarations._
 | `getLogs` |
 | `getServerPort` |
 | `getServiceStatus` |
+| `gitAddRemote` |
 | `gitBehind` |
+| `gitBranches` |
+| `gitClone` |
 | `gitCommit` |
 | `gitCreatePr` |
+| `gitCreateTag` |
 | `gitDiff` |
-| `gitDiffEx` |
+| `gitDiscard` |
+| `gitFetch` |
+| `gitInit` |
 | `gitPull` |
 | `gitPush` |
+| `gitRemotes` |
+| `gitStage` |
+| `gitStash` |
 | `gitStatus` |
+| `gitSwitchBranch` |
+| `gitTags` |
+| `gitUndoCommit` |
+| `gitUnstage` |
 | `gitWorktreeAdd` |
 | `gitWorktreeList` |
 | `gitWorktreeRemove` |
@@ -127,13 +141,13 @@ _No exported top-level declarations._
 | `tray-locale` |
 | `tray-mode` |
 | `tray-popup-action` |
-| `tray-sessions-both` |
-| `tray-sessions-update` |
+| `tray-sessions` |
 | `tray-theme` |
 | `window-close` |
 | `window-is-maximized` |
 | `window-maximize` |
 | `window-minimize` |
+| `window-set-compact-mode` |
 | `writeFile` |
 | `writeFileBase64` |
 
@@ -149,7 +163,7 @@ the loop checks it (and sender destruction) per entry and closes the dir.
 
 ## INTERNAL — non-exported functions
 
-`browserIdentity`, `getBrowserEncryptionKey`, `encryptCookies`, `decryptCookies`, `saveBrowserCookies`, `loadBrowserCookies`, `saveBrowserLocalStorage`, `saveBrowserBookmarks`, `loadBrowserBookmarks`, `loadBrowserDownloads`, `saveBrowserDownloads`, `broadcastDownload`, `downloadFileExists`, `saveBrowserHistory`, `loadBrowserHistory`, `saveBrowserPasswords`, `loadBrowserPasswords`, `saveBrowserCredential`, `loadBrowserLocalStorage`, `ensureBrowserSession`, `preCleanBrowserPartition`, `setupBrowserSession`, `fetchFaviconDataUrl`, `setDownloadState`, `removeFrom`, `findFirefoxProfileDirs`, `findChromiumProfileDirs`, `chromiumProfileLabel`, `readChromePasswordsViaPythonAsync`, `readSqliteViaPythonAsync`, `collect`, `getNodePty`, `getDataDir`, `readPidFile`, `isProcessRunning`, `killServiceByPid`, `killProcessOnPort`, `killAllEncreProcesses`, `startPythonServer`, `restartService`, `resolveStartupLocale`, `persistTrayLocale`, `updateTrayStatus`, `resolveTrayTheme`, `persistResolvedTheme`, `resolveStartupTheme`, `discoverSkins`, `persistTraySkin`, `resolveStartupSkin`, `sendTrayDataToPopup`, `closeTrayPopup`, `cursorOnTrayIcon`, `ensureTrayPopup`, `destroyTrayPopup`, `anchorAndShowTrayPopup`, `toggleTrayPopup`, `getTrayLabels`, `escapeHtml`, `truncate`, `resolveAppIconPath`, `loadAppIcon`, `parkMainWindow`, `raiseMainWindow`, `createTray`, `createWindow`, `readAutoStartFile`, `writeAutoStartFile`, `isOsAutoStartEnabled`, `applyOsAutoStart`, `requestQuitWithTaskCheck`, `execP`, `docsRepoRoot`, `timezoneLegalRegion`, `osHomeCountry`, `systemLegalRegion`, `getDocRegionFilePath`, `readDocRegion`, `writeDocRegion`, `startCdpRelay`, `createCdpRelay`, `stopCdpRelay`, `broadcastAgentControl`, `settleAgentControlRequest`, `handleAgentControlRequest`, `applyBrowserGuestEmulation`, `healthCheck`, `refreshRunningTasksForShutdown`, `startShutdownTaskPolling`, `zombieAppContainerSids`, `stripZombieAppContainerAces`, `readGpuState`, `writeGpuState`, `configureGpuFallback`, `disarmGpuBootGuard`, `cleanupOnQuit`, `toDirEntry`, `streamDirectoryEntries`
+`browserIdentity`, `getBrowserEncryptionKey`, `encryptCookies`, `decryptCookies`, `saveBrowserCookies`, `loadBrowserCookies`, `saveBrowserLocalStorage`, `saveBrowserBookmarks`, `loadBrowserBookmarks`, `loadBrowserDownloads`, `saveBrowserDownloads`, `broadcastDownload`, `downloadFileExists`, `saveBrowserHistory`, `loadBrowserHistory`, `saveBrowserPasswords`, `loadBrowserPasswords`, `saveBrowserCredential`, `loadBrowserLocalStorage`, `ensureBrowserSession`, `preCleanBrowserPartition`, `setupBrowserSession`, `fetchFaviconDataUrl`, `setDownloadState`, `removeFrom`, `findFirefoxProfileDirs`, `findChromiumProfileDirs`, `chromiumProfileLabel`, `readChromePasswordsViaPythonAsync`, `readSqliteViaPythonAsync`, `collect`, `getNodePty`, `getDataDir`, `readPidFile`, `isProcessRunning`, `killServiceByPid`, `killProcessOnPort`, `killAllEncreProcesses`, `startPythonServer`, `restartService`, `resolveStartupLocale`, `persistTrayLocale`, `updateTrayStatus`, `resolveTrayTheme`, `persistResolvedTheme`, `resolveStartupTheme`, `discoverSkins`, `persistTraySkin`, `resolveStartupSkin`, `sendTrayDataToPopup`, `closeTrayPopup`, `cursorOnTrayIcon`, `ensureTrayPopup`, `destroyTrayPopup`, `anchorAndShowTrayPopup`, `toggleTrayPopup`, `getTrayLabels`, `escapeHtml`, `truncate`, `resolveAppIconPath`, `loadAppIcon`, `parkMainWindow`, `raiseMainWindow`, `createTray`, `createWindow`, `readAutoStartFile`, `writeAutoStartFile`, `isOsAutoStartEnabled`, `applyOsAutoStart`, `requestQuitWithTaskCheck`, `execP`, `docsRepoRoot`, `timezoneLegalRegion`, `osHomeCountry`, `systemLegalRegion`, `cachedSystemLegalRegion`, `getDocRegionFilePath`, `readDocRegion`, `writeDocRegion`, `startCdpRelay`, `createCdpRelay`, `stopCdpRelay`, `broadcastAgentControl`, `settleAgentControlRequest`, `handleAgentControlRequest`, `applyBrowserGuestEmulation`, `healthCheck`, `refreshRunningTasksForShutdown`, `startShutdownTaskPolling`, `zombieAppContainerSids`, `stripZombieAppContainerAces`, `readGpuState`, `writeGpuState`, `configureGpuFallback`, `disarmGpuBootGuard`, `cleanupOnQuit`, `toDirEntry`, `streamDirectoryEntries`, `uniqueDestPath`, `isPathInside`, `readFileInfo`
 
 ## Transport, TLS and DevTools ownership
 
@@ -332,3 +346,27 @@ blocked the loop up to 3s while the welcome window was visible -- the
 probabilistic "welcome screen frozen" case. restartService and the boot IIFE
 await it; cleanupOnQuit fires it with `void` (the spawned taskkill survives
 parent exit).
+
+
+## Native window backing material (Fluent)
+
+`BrowserWindow` options are built via `nativeBackdropWindowOptions(kind, role)` in
+`main.ts`. Main, ESD AND tray windows all set `"none"` (`MAIN_BACKDROP = "none"`,
+`TRAY_BACKDROP = "none"`) with opaque `backgroundColor` (`#0c0c0c` dark / `#ffffff`
+light): native `backgroundMaterial` or `#00000000` breaks page CSS `backdrop-filter`
+blur (electron#30077 / #39959) and DWM Acrylic adds a ~0.45s show-time swing.
+Tray and main share ONE rendering & UI system: `tray-popup.html` loads
+`themes/tokens.css` + `styles/000-foundation.css` + `_components.css` (canonical
+radius/glass/seg tokens, `.seg` component and `[data-glass]` rule; `#tp-tip` tooltip
+carries `data-glass="chrome"`), maps `--tp-*` to canonical tokens, and uses the same
+`.ws-tree-session-item` metrics and state colours as the main sidebar. `appearance:get-sync` returns `windowMaterial` and
+`trayWindowMaterial`, and `tray-theme` keeps native-material window backgrounds
+transparent when the app light/dark theme changes.
+
+- Tray popup first-frame contract: `appearance:get-sync` also returns resolved `theme` and `trayMode`; `tray-popup.html` seeds `data-theme`, `data-skin`, `data-window-material` and the initial mode/session lists synchronously in `<head>` via `tray:get-initial-data` (same `buildTrayPayload()` as `sendTrayDataToPopup`). `anchorAndShowTrayPopup` positions the hidden window and pushes `tray-data` before showing, then reveals only after the renderer's double-rAF `tray-popup-frame-ready` ack (160ms safety timeout; `backgroundThrottling: false` on the popup; no `invalidate()` after `show()`). With native window materials enabled, initial `nativeTheme.themeSource` uses `resolveStartupTheme()` and renderer `initTheme()` sends `trayThemeUpdate` immediately at boot so DWM/vibrancy never paint light and flip dark ~1s later.
+
+Tray popup `body` keeps a 96%-opaque light / 95%-opaque dark veil over native Acrylic (`data-window-material`): measured screen captures showed DWM Acrylic swings background brightness 220→231 over ~0.45s on every `hide()`→`show()`, which the veil reduces below 0.5/255 so the popup background is stable on its first visible frame.
+
+## Diagnostics and crash reporting
+
+`getDiagnostics` returns `versions`, `dataDir`, `logFile`, `recentLogs`, `crashFile`, `crashCount`, `crashes` (last 5 bounded records), and `checks`. The canonical product health checks (`python`, `data_dir`, `logs`, `native`, `config_store`, `plugins`) come from the backend's read-only `GET /doctor` endpoint via `localFetch`; desktop only appends its local `crash_log` check and records a `backend` check when `/doctor` cannot be reached. `recordCrashReport` appends structured records to `<dataDir>/crashes.jsonl` from `app` `render-process-gone`/`child-process-gone` events and `process` `uncaughtExceptionMonitor`; reporting is best-effort and never throws. The developer settings panel exposes this report through the `dev-run-diagnostics` action.

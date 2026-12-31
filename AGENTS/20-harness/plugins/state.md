@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 153 lines |
+| Size | 197 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [state.py](../../../harness/encre/plugins/state.py) |

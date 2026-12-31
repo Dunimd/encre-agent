@@ -41,7 +41,7 @@ Visibility: **PUBLIC** · Base backend for OpenAI-protocol SSE streaming.
 
 | Field | Type | Default |
 |---|---|---|
-| `_include_stream_usage` | `bool` | `False` |
+| `_include_stream_usage` | `bool` | `True` |
 | `protocol_default` | `str` | `'openai-chat'` |
 
 | Member | Signature | Purpose | Visibility |
@@ -52,7 +52,7 @@ Visibility: **PUBLIC** · Base backend for OpenAI-protocol SSE streaming.
 | `list_models` | `async def list_models() -> list[str]` | Fetch available models from the provider's GET /models endpoint. | PUBLIC |
 | `supports_tool_calling` | `def supports_tool_calling() -> bool` | All OpenAI-protocol backends support tool calling by default. | PUBLIC |
 | `context_window_size` | `def context_window_size() -> int` | Return the default context window size (128K tokens). | PUBLIC |
-| `chat` | `async def chat(messages: list[dict[str, Any]], tools: list[dict[str, Any]] \| None=None, tool_choice: str='auto', temperature: float=0.0, max_tokens: int=4096, stream: bool=True, enable_caching: bool=False, cache_edits_state: Any=None) -> AsyncGenerator[BackendEvent]` | Send a chat completion request and stream back events. | PUBLIC |
+| `chat` | `async def chat(messages: list[dict[str, Any]], tools: list[dict[str, Any]] \| None=None, tool_choice: str='auto', temperature: float=0.0, max_tokens: int=4096, stream: bool=True, enable_caching: bool=False, cache_edits_state: Any=None) -> AsyncGenerator[BackendEvent]` | Send a chat completion request and stream back events; Chat requests include `stream_options.include_usage` by default and fall back once without it when a strict endpoint rejects the field. | PUBLIC |
 
 ## Module-level functions
 

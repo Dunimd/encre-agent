@@ -29,7 +29,6 @@ from __future__ import annotations
 import base64
 
 
-import logging
 
 import mimetypes
 
@@ -55,12 +54,13 @@ from encre.pluginapi.gateway import (
     cache_image_from_bytes,
 )
 
+from encre.pluginapi.system import get_logger
 from .common import (
     DEDUP_MAX_SIZE,
     ABSOLUTE_MAX_BYTES,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _WeComInboundMixin:
@@ -86,7 +86,7 @@ class _WeComInboundMixin:
         req_id = self._payload_req_id(payload)
         msg_id = str(body.get("msgid") or req_id or uuid.uuid4().hex)
         if self._dedup.is_duplicate(msg_id):
-            logger.debug("[%s] Duplicate message %s ignored", self.name, msg_id)
+            logger.debug('%s Duplicate message %s ignored', self.name, msg_id)
             return
         self._remember_reply_req_id(msg_id, req_id)
 
@@ -94,16 +94,16 @@ class _WeComInboundMixin:
         sender_id = str(sender.get("userid") or "").strip()
         chat_id = str(body.get("chatid") or sender_id).strip()
         if not chat_id:
-            logger.debug("[%s] Missing chat id, skipping message", self.name)
+            logger.debug("Missing chat id, skipping message", self.name)
             return
 
         is_group = str(body.get("chattype") or "").lower() == "group"
         if is_group:
             if not self._is_group_allowed(chat_id, sender_id):
-                logger.debug("[%s] Group %s / sender %s blocked by policy", self.name, chat_id, sender_id)
+                logger.debug('%s Group %s / sender %s blocked by policy', self.name, chat_id, sender_id)
                 return
         elif not self._is_dm_intake_allowed(sender_id):
-            logger.debug("[%s] DM sender %s blocked by policy", self.name, sender_id)
+            logger.debug('%s DM sender %s blocked by policy', self.name, sender_id)
             return
 
         # Record the inbound req_id only after the policy checks, so proactive
@@ -131,7 +131,7 @@ class _WeComInboundMixin:
             text = reply_text
 
         if not text and not media_urls:
-            logger.debug("[%s] Empty WeCom message skipped", self.name)
+            logger.debug("Empty WeCom message skipped", self.name)
             return
 
         source = self.build_source(
@@ -312,7 +312,7 @@ class _WeComInboundMixin:
             try:
                 raw = self._decode_base64(media["base64"])
             except Exception as exc:
-                logger.debug("[%s] Failed to decode %s base64 media: %s", self.name, kind, exc)
+                logger.debug('%s Failed to decode %s base64 media: %s', self.name, kind, exc)
                 return None
 
             if kind == "image":
@@ -320,7 +320,7 @@ class _WeComInboundMixin:
                 try:
                     return cache_image_from_bytes(raw, ext), self._mime_for_ext(ext, fallback="image/jpeg")
                 except ValueError as exc:
-                    logger.warning("[%s] Rejected non-image bytes: %s", self.name, exc)
+                    logger.warning('%s Rejected non-image bytes: %s', self.name, exc)
                     return None
 
             filename = str(media.get("filename") or media.get("name") or "wecom_file")
@@ -333,7 +333,7 @@ class _WeComInboundMixin:
         try:
             raw, headers = await self._download_remote_bytes(url, max_bytes=ABSOLUTE_MAX_BYTES)
         except Exception as exc:
-            logger.debug("[%s] Failed to download %s from %s: %s", self.name, kind, url, exc)
+            logger.debug('%s Failed to download %s from %s: %s', self.name, kind, url, exc)
             return None
 
         aes_key = str(media.get("aeskey") or "").strip()
@@ -341,7 +341,7 @@ class _WeComInboundMixin:
             try:
                 raw = self._decrypt_file_bytes(raw, aes_key)
             except Exception as exc:
-                logger.debug("[%s] Failed to decrypt %s from %s: %s", self.name, kind, url, exc)
+                logger.debug('%s Failed to decrypt %s from %s: %s', self.name, kind, url, exc)
                 return None
 
         content_type = str(headers.get("content-type") or "").split(";", 1)[0].strip() or "application/octet-stream"
@@ -350,7 +350,7 @@ class _WeComInboundMixin:
             try:
                 return cache_image_from_bytes(raw, ext), content_type or self._mime_for_ext(ext, fallback="image/jpeg")
             except ValueError as exc:
-                logger.warning("[%s] Rejected non-image bytes from %s: %s", self.name, url, exc)
+                logger.warning('%s Rejected non-image bytes from %s: %s', self.name, url, exc)
                 return None
 
         filename = self._guess_filename(url, headers.get("content-disposition"), content_type)

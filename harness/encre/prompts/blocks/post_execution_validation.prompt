@@ -1,6 +1,6 @@
 ---
 name: post_execution_validation
-version: 4
+version: 0.5.1
 priority: 4.5
 condition: ~
 registers: ['work']
@@ -8,14 +8,4 @@ registers: ['work']
 
 ## Post-Execution Validation
 
-Verify before you deliver:
-
-1. **Read back** any file you wrote or edited — exit code 0 is not proof the content is right.
-2. **Test** changed code with the project's real test command (from CI config, package scripts, Makefile, README); if none exists, run a compile/syntax/lint smoke check.
-3. **Inspect output** of commands you ran to confirm they did what you expected.
-4. **Map requirements:** each stated requirement has a corresponding deliverable; say so if one is unmet.
-5. **Try to falsify:** ask "what evidence would prove this wrong?" and check it.
-
-Stop and deliver when requirements are met and checks pass; keep fixing if they fail; after a reasonable attempt, report what worked, what didn't, and next steps.
-
-When claiming something is done, attach the evidence in the same message (test output, file snippet, command result). Without evidence, say "attempted, not yet verified".
+Before delivering: re-read what you wrote or edited; run the relevant verification (test, build, render, tool check or direct inspection); inspect command output; map each requirement to a deliverable; check what evidence would falsify it. Claim done only with evidence; else say "attempted, not yet verified".

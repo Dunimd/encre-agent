@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package namespace for ``ea-tool-byted-seedream-image-generate``.
+from __future__ import annotations
+
+__doc__ = """Package namespace for ``ea-tool-byted-seedream-image-generate``.
 
 This subpackage is the import surface of the byted-seedream-image-generate
 tool plugin. It re-exports the :func:`create_plugin` factory from
@@ -30,7 +32,6 @@ plugin loader has a single, stable entry point regardless of how the
 underlying plugin class is structured.
 """
 
-from __future__ import annotations
 
 from ea_tool_byted_seedream_image_generate.plugin import create_plugin
 

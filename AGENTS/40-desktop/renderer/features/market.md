@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 2371 lines |
+| Size | 2434 lines |
 | Source | [market.ts](../../../../desktop/renderer/src/features/market.ts) |
 
 ## Exports
@@ -12,6 +12,8 @@
 | `MarketMode` | type | `export type MarketMode = "remote" \| "installed";` | PUBLIC |
 | `MarketOptions` | interface | `export interface MarketOptions {` | PUBLIC |
 | `Market` | class | `export class Market {` | PUBLIC |
+
+`Market.close(immediate = false)` flips `isOpen` immediately; `immediate: true` hides `#market-view` synchronously (and force-hides a market that was still fading out from a previous close) when another view takes the content slot.
 
 ## INTERNAL — non-exported functions
 
@@ -38,6 +40,18 @@ to the shared add-plugin editor in `features/plugin_add.ts` (see
 [plugin_add.md](plugin_add.md)) with `panelKey: "plugins"` when embedded, and
 re-renders the list on close.
 
+`docsOf(item)` resolves a plugin's official docs URL from the manifest
+`docs` field or, for connector packages, the matching gateway adapter's
+`ui.docs`; QR-scan connectors (`ui.qr`) resolve to empty and show no docs link.
+Only the configuration/auth surfaces use it (plugin-auth card and install
+auth card); the plugin detail header and breadcrumb show no docs link.
+
+Market-opened connector/CLI auth cards mount inside `this.body` (`host`), so
+repainting a different plugin detail replaces the overlay together with the
+page; their `ephemeral` scope registration still handles panel/view switch
+cleanup through the shared scope system, with no bespoke close calls in market
+navigation methods.
+
 The skill reader is registered with the scope host: embedded in settings →
 Plugins it is a `panel` surface keyed to `"plugins"` with `mode: "self"`
 (shelved via `.panel-editor-off` on panel hops, restored on return), and
@@ -46,11 +60,13 @@ removing the node.
 
 The discover hero (`renderHero`) is a full-bleed themed band: flush with the
 top bar and both edges, no frame, fading into the list at the bottom. Its
-single backdrop picture (`market-hero-backdrop`) is a shared SVG mosaic of
-generic rounded tiles — outline (`is-line`) and filled (`is-fill`) only, with
-no concrete plugin icons or glyph row. The same composition is used by all
-four plugin-kind shelves (Skills, Connectors, Tools, Core) and repaints
-automatically for ink / song / indigo / zhu in light and dark modes.
+single backdrop picture (`market-hero-backdrop`, built by
+[`renderMarketHeroBackdrop()`](market-hero-art.md)) is a shared static inline
+SVG: a rotated checkerboard of generic hollow (`is-line`) and solid
+(`is-fill`) cells drawn as a 5×5 dot matrix, with no concrete plugin icons or
+glyph row. The same composition is used by all four plugin-kind shelves
+(Skills, Connectors, Tools, Core) and repaints automatically for ink / song /
+indigo / zhu in light and dark modes via `currentColor` + CSS opacity.
 
 ## Author and co-creators
 
@@ -80,17 +96,26 @@ exposes `requires_bins` and `bin_status` (see `AGENTS/20-harness/plugins/bootstr
 `MarketItem.requiresBins` / `MarketItem.binStatus` feed `cliOffer(a, name)` rows into the
 same section ahead of callable tool functions. CLI rows are shared by every CLI-backed
 package: the package's own `pluginIconHtml` icon replaces the terminal glyph, the title is
-the executable name with no description line, and the far-right slot shows the probed
-version followed by the state dot (green `--success` when resolved, red `--error` when
-missing). This row style applies only to CLI rows; callable tool rows keep `toolOffer` /
-`settingRow`. The obsolete `market.cliAutoInstall` / `market.cliManualInstall` locale keys
-are removed.
+the executable name with no description line, and the far-right slot holds only the state
+dot (green `--success` when resolved, red `--error` when missing). The probed version is
+not printed inline: it rides the dot's `data-tooltip` (CLI name + version, or
+`pluginAuth.cliMissing` when missing). This row style applies only to CLI rows; callable
+tool rows keep `toolOffer` / `settingRow`. The obsolete `market.cliAutoInstall` /
+`market.cliManualInstall` locale keys are removed.
 
 ## Unified contribution sections (sync)
 
 `Market.providesSections(item, embedded, centralSkillDesc)` is the single renderer for
 both the store detail page and the settings-embedded plugin page, replacing the two
-parallel section lists that used to live in `renderDetail()`. It renders every surface
+parallel section lists that used to live in `renderDetail()`. On the embedded page it
+prepends `authSection(a)` when the installed snapshot declares `auth` (with its masked
+`auth_status`): one capability row showing only the icon + title, a hover-only status dot
+(`market-auth-dot`, green when `authenticated`; its `data-tooltip` carries
+`Signed in · account` / `configured` / `signedOut` / error / delegated), and the shared
+corner `arrow-up-right` `.btn-icon` (`data-action="plugin-auth"`, tooltip `Login` or
+`Manage`) — no description line and no text button. Delegated auth renders the dot only.
+Clicking the arrow calls `openPluginAuthCard()` from `features/plugin_auth.ts`, which
+opens the shared connector-auth card in single-page mode. It renders every surface
 the package declares, in one order: skills (`skillOffer` ↗ SKILL.md reader; store adds
 `skillFileOffers`), tools + CLI executables (`cliOffer` / `toolOffer` / non-toggling
 `settingRow`), connectors (unified `provides.connectors` descriptors, split by subtype:
@@ -118,3 +143,4 @@ MCP servers), `surfaceAgents/Rules/Hooks/Backends/Context/Ui/Memory`,
 ## Third-party CLI permission rows (live switches)
 
 Packages with `requiresBins` run under the Rust OS sandbox with the effective plugin grants: every permission/resource row in `providesSections` is an interactive switch (no read-only grey state, no `externalPermTip`). `MarketItem.options` / `Market.items()` seeds `configureState` from the state snapshot (`enabled !== false`) without overriding optimistic local edits. `skills:register` stays hidden from the visible permission list (internal registration token for the Skills section). Resource switches are persisted through `plugin_configure`; `resource/process_spawn` off refuses CLI launches, and other resource switches narrow the sandbox grants.
+

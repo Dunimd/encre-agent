@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Encre hook system: event & result types.
+__doc__ = """Encre hook system: event & result types.
 
 This module defines the *vocabulary* of the hook system:
 
@@ -41,7 +41,7 @@ This module defines the *vocabulary* of the hook system:
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 HookEventType = Literal[
     "pre_tool_exec",
@@ -69,6 +69,17 @@ HookEventType = Literal[
     "on_file_change",
     "on_user_message_persisted",
 ]
+
+#: Runtime tuple of every hook event name, derived from the Literal above so
+#: the type and the dispatch list can never drift apart.
+ALL_HOOK_EVENTS: tuple[str, ...] = tuple(get_args(HookEventType))
+
+#: Events dispatched internally but not offered for user-authored hook
+#: files (the settings UI dropdown and file loader share USER_HOOK_EVENTS).
+INTERNAL_HOOK_EVENTS: frozenset[str] = frozenset({"on_user_message_persisted"})
+USER_HOOK_EVENTS: tuple[str, ...] = tuple(
+    e for e in ALL_HOOK_EVENTS if e not in INTERNAL_HOOK_EVENTS
+)
 
 HookResult = dict[str, Any]
 HookHandler = Callable[[str, dict[str, Any], dict[str, Any] | None], Awaitable[HookResult]]

@@ -23,7 +23,9 @@
 
 from __future__ import annotations
 
-"""Connection lifecycle and transport shared by every domain handler.
+from encre.utils.task_tracking import track_task
+
+__doc__ = """Connection lifecycle and transport shared by every domain handler.
 
 This module is the shared base for the protocol handler mixins composed into the
 per-connection WebSocket handler. It owns per-connection state (encryption flag,
@@ -38,7 +40,7 @@ then on the frontend never pulls slices on its own, so a mode switch cannot
 leave one panel showing stale data while another is fresh.
 
 It sits one level below the composed connection handler, which is assembled from
-the domain handler mixins in :mod:`encre.protocol.handlers`; those mixins import
+the domain handler mixins in :mod:`encre_agent.protocol.handlers`; those mixins import
 the shared state and helpers defined here rather than carrying their own copies.
 
 Public API:
@@ -52,10 +54,8 @@ Public API:
 import asyncio
 import contextlib
 import json
-import logging
-import os
 import time
-import traceback
+import uuid
 from dataclasses import replace
 from typing import Any
 
@@ -80,8 +80,9 @@ from encre.session_modes import get_session_mode_defs
 from encre_agent.slash_commands import unified_command_defs
 from encre import EncreSpecEngine
 from encre import set_search_engine_url
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 # Frames above this serialised size are encoded off the event loop (see
 # ``BaseWSHandler._send``). ~128 KB of JSON is roughly a millisecond of dumps on
@@ -90,8 +91,10 @@ _LARGE_FRAME_CHARS = 131_072
 
 #: Frames that may still reach the client for the Firmiana surface session.
 #: Firmiana is direct-send, but proactive gated reports and in-run permission
-#: prompts must remain visible; every other run/state frame is suppressed.
-_FIRMIANA_DIRECT_SEND_ALLOWED = frozenset({"firmiana_message", "permission_request"})
+#: prompts must remain visible, and an explicit ``resume`` must replay the
+#: persisted transcript via ``session_ready``; every other run/state frame is
+#: suppressed.
+_FIRMIANA_DIRECT_SEND_ALLOWED = frozenset({"firmiana_message", "permission_request", "session_ready"})
 
 
 def _json_size_hint(value: Any, budget: int) -> int:
@@ -136,6 +139,40 @@ def _payload_is_large(kwargs: dict[str, Any], limit: int = _LARGE_FRAME_CHARS) -
         if remaining <= 0:
             return True
     return False
+
+
+async def _enqueue_outbox(state: ConnectionState, payload: str, already_encrypted: bool) -> bool:
+    """Queue one frame without hanging a dead connection on a full outbox.
+
+    A full queue applies backpressure while the writer is alive.  If the writer
+    exits and marks the connection closed, waiting producers wake immediately
+    instead of blocking forever on ``Queue.put`` with nobody draining it.
+
+    Returns:
+        ``False`` when the connection closed before/while queueing.
+    """
+    if state.closed:
+        return False
+    item = (payload, already_encrypted)
+    try:
+        state.outbox.put_nowait(item)
+        return True
+    except asyncio.QueueFull:
+        pass
+    put_task = asyncio.create_task(state.outbox.put(item))
+    closed_task = asyncio.create_task(state.closed_event.wait())
+    try:
+        done, pending = await asyncio.wait(
+            {put_task, closed_task}, return_when=asyncio.FIRST_COMPLETED
+        )
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        return put_task in done and not put_task.cancelled() and not state.closed
+    finally:
+        for task in (put_task, closed_task):
+            if not task.done():
+                task.cancel()
 
 # Register the product-layer provider adapters once, before any handler may
 # call ``create_backend``.  Idempotent, so importing this module twice is safe.
@@ -182,10 +219,7 @@ class _BroadcastWs:
                 continue
             writer = state.writer_task
             if writer is not None and not writer.done():
-                try:
-                    state.outbox.put_nowait((payload, True))
-                except asyncio.QueueFull:
-                    await state.outbox.put((payload, True))
+                await _enqueue_outbox(state, payload, True)
             else:
                 try:
                     await state.ws.send(payload)
@@ -213,7 +247,20 @@ def _apply_session_files_dir(config_data: dict[str, Any], session_id: str) -> No
 
         config_data["session_files_dir"] = str(get_session_files_dir(session_id))
     except Exception as exc:
-        logger.debug("[config] session_files_dir skipped: %s", exc)
+        logger.debug("session_files_dir skipped: %s", exc)
+
+
+def _resolve_model_window_value(backend_type: str, model_id: str, base_url: str = "") -> int:
+    """Resolve a missing window from the backend default for one model config."""
+    if not backend_type or not model_id:
+        return 0
+    try:
+        be = create_backend(backend_type, model=model_id, base_url=base_url)
+        if be:
+            return int(be.context_window_size() or 0)
+    except Exception:
+        pass
+    return 0
 
 
 def _inject_context_windows(models: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -232,15 +279,11 @@ def _inject_context_windows(models: list[dict[str, Any]]) -> list[dict[str, Any]
     for m in models:
         if m.get("context_window", 0) > 0:
             continue
-        bt = m.get("backend_type", "")
-        mid = m.get("model_id", "")
-        if bt and mid:
-            try:
-                be = create_backend(bt, model=mid, base_url=m.get("base_url", ""))
-                if be:
-                    m["context_window"] = be.context_window_size()
-            except Exception:
-                pass
+        m["context_window"] = _resolve_model_window_value(
+            m.get("backend_type", ""),
+            m.get("model_id", ""),
+            m.get("base_url", ""),
+        )
     return models
 
 
@@ -266,15 +309,11 @@ def _resolve_model_context_windows(models: list[Any]) -> list[Any]:
             continue
         if getattr(m, "context_window", 0) > 0:
             continue
-        bt = getattr(m, "backend_type", "")
-        mid = getattr(m, "model_id", "")
-        if bt and mid:
-            try:
-                be = create_backend(bt, model=mid, base_url=getattr(m, "base_url", ""))
-                if be:
-                    m.context_window = be.context_window_size()
-            except Exception:
-                pass
+        m.context_window = _resolve_model_window_value(
+            getattr(m, "backend_type", ""),
+            getattr(m, "model_id", ""),
+            getattr(m, "base_url", ""),
+        )
     return models
 
 
@@ -320,7 +359,7 @@ class HandlerBase:
 
     Thread/async safety: all state is touched from the connection's own event
     loop. Per-connection attributes live on a
-    :class:`~encre.protocol.handlers.connection.ConnectionState` addressed
+    :class:`~encre_agent.protocol.handlers.connection.ConnectionState` addressed
     through :attr:`_connections_state`, so concurrent clients cannot overwrite
     each other's session binding, workspace or write lock. Broadcasts spawn tasks
     tracked against their *target* connection so a client disconnecting cancels
@@ -385,6 +424,15 @@ class HandlerBase:
         # of session-change callbacks, and each one rebuilt the whole 5k-row
         # snapshot.
         self._sessions_broadcast_timer: Any = None
+        # Main event loop captured once, so a session-change callback fired
+        # from an executor thread (e.g. _delete_session_from_disk inside
+        # asyncio.to_thread) can schedule its coalesced broadcast thread-safely
+        # instead of calling asyncio.ensure_future from a non-loop thread.
+        self._sessions_broadcast_loop: Any = None
+        try:
+            self._sessions_broadcast_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            pass
         # Server-owned background work (gateway delivery, scheduler ticks) that
         # belongs to no single connection. Tracked separately so it is not
         # cancelled when an unrelated client disconnects, but still held by a
@@ -447,9 +495,12 @@ class HandlerBase:
             The scheduled task.
         """
         _t = asyncio.ensure_future(coro)
-        self._background_tasks.add(_t)
-        _t.add_done_callback(self._background_tasks.discard)
+        self._track_task(_t, self._background_tasks)
         return _t
+
+    def _track_task(self, task: asyncio.Task[Any], bucket: set[asyncio.Task[Any]]) -> None:
+        """Track *task* in *bucket* via the shared task tracker."""
+        track_task(task, bucket, logger=logger)
 
     # ---- Per-connection attribute proxies --------------------------------
     #
@@ -556,13 +607,13 @@ class HandlerBase:
         # _h_run would treat as a real transition and re-apply).
         run_mode = entry.get("mode")
         if run_mode:
-            _session = self._manager.get_session(session_id)
+            _session = self._manager.get_live_session(session_id)
             _persisted = ""
             if _session is not None:
                 _persisted = str(getattr(getattr(_session.agent, "session", None), "metadata", {}).get("slash_command_mode", "") or "")
             if run_mode != _persisted:
                 logger.info(
-                    "[queue] drained entry mode '%s' stale (session now '%s') -- draining under the current mode session=%s",
+                    "drained entry mode '%s' stale (session now '%s') -- draining under the current mode session=%s",
                     run_mode,
                     _persisted,
                     session_id[:8] if session_id else "?",
@@ -582,13 +633,12 @@ class HandlerBase:
             attachments=entry.get("attachments"),
             mode=run_mode,
             mode_prompt=entry.get("mode_prompt") if run_mode else None,
-            temp_chat=bool(entry.get("temp_chat", False)),
             synthetic=bool(entry.get("synthetic", False)),
         )
         try:
             await self._h_run(_BroadcastWs(self), run_msg)
         except Exception as e:
-            logger.error("[queue] drained desktop entry failed for %s: %s", session_id, e)
+            logger.error("drained desktop entry failed for %s: %s", session_id, e)
 
     def _queue_backlog_for(self, session_id: str) -> SubmitBacklog | None:
         """Return the backlog that owns *session_id*'s queue.
@@ -706,7 +756,7 @@ class HandlerBase:
                 await self._send(ws, "data_shard", topic=topic, seq=seq, items=chunk)
             await self._send(ws, "data_end", topic=topic)
         except Exception:
-            logger.debug("[topic] shard push %s failed", topic, exc_info=True)
+            logger.debug("shard push %s failed", topic, exc_info=True)
 
     async def _send(self, ws, msg_type: str, **kwargs) -> None:
         """Serialise a server message and hand it to the connection's writer.
@@ -727,8 +777,10 @@ class HandlerBase:
             **kwargs: Fields of the message payload.
 
         Firmiana is direct-send: frames belonging to ``FIRMIANA_SESSION_ID`` are
-        dropped at this boundary, except the gated ``firmiana_message`` surface
-        frame.  Model output and run state therefore never leak to the client.
+        dropped at this boundary, except proactive ``firmiana_message`` reports,
+        in-run ``permission_request`` prompts, and the explicit resume replay
+        (``session_ready``).  Model output and run state therefore never leak to
+        the client.
 
         Returns:
             None.
@@ -740,6 +792,20 @@ class HandlerBase:
         """
         if kwargs.get("session_id") == FIRMIANA_SESSION_ID and msg_type not in _FIRMIANA_DIRECT_SEND_ALLOWED:
             return
+        if msg_type == "error":
+            # Every error frame is logged exactly once at the send boundary, so
+            # user-input rejections are WARNING (never ERROR) and unexpected
+            # internal faults are ERROR with their correlation id.  Handlers do
+            # not need to repeat the same log line before calling _send.
+            _scope = kwargs.get("scope", "request")
+            if _scope != "internal":
+                logger.warning(
+                    "error frame sent scope=%s code=%s session_id=%s message=%s",
+                    _scope,
+                    kwargs.get("code", ""),
+                    kwargs.get("session_id", ""),
+                    kwargs.get("message", ""),
+                )
         state = self._connection_for(ws)
         if state.closed:
             return
@@ -754,8 +820,8 @@ class HandlerBase:
                 payload = await asyncio.to_thread(serialize_server_message, msg_type, **kwargs)
             else:
                 payload = serialize_server_message(msg_type, **kwargs)
-        except Exception as exc:
-            logger.error("[_send] Failed to encode %s: %s\n%s", msg_type, exc, traceback.format_exc())
+        except Exception:
+            logger.exception("_send failed to encode %s", msg_type)
             return
 
         writer = state.writer_task
@@ -765,12 +831,73 @@ class HandlerBase:
             await self._send_direct(state, payload, msg_type)
             return
 
-        try:
-            state.outbox.put_nowait((payload, False))
-        except asyncio.QueueFull:
-            # Bounded backpressure: a wedged socket pauses the producer instead
-            # of letting the outbox grow without bound.
-            await state.outbox.put((payload, False))
+        await _enqueue_outbox(state, payload, False)
+
+    async def _send_error(
+        self,
+        ws: Any,
+        code: str,
+        message: str,
+        *,
+        scope: str = "request",
+        category: str = "",
+        retryable: bool = False,
+        details: dict[str, Any] | None = None,
+        session_id: str = "",
+        request_id: str = "",
+        operation: str = "",
+    ) -> None:
+        """Send one operation-scoped error frame (never a user notification).
+
+        ``scope`` tells the client where the failure belongs: ``request`` for
+        an operation the user triggered (validation, missing resource, busy),
+        ``turn`` for an agent turn failure that belongs on the assistant
+        message, and ``internal`` for an unexpected server fault whose message
+        is generic and whose details only live in the server log.
+        """
+        kwargs: dict[str, Any] = {"code": code, "message": message, "scope": scope}
+        if category:
+            kwargs["category"] = category
+        if retryable:
+            kwargs["retryable"] = True
+        if details:
+            kwargs["details"] = details
+        if session_id:
+            kwargs["session_id"] = session_id
+        if request_id:
+            kwargs["request_id"] = request_id
+        if operation:
+            kwargs["operation"] = operation
+        await self._send(ws, "error", **kwargs)
+
+    async def _send_internal_error(
+        self,
+        ws: Any,
+        exc: BaseException,
+        *,
+        operation: str = "handler",
+        session_id: str = "",
+        request_id: str = "",
+        code: str = "handler_error",
+    ) -> str:
+        """Log an unexpected handler fault and report a generic error frame.
+
+        The exception text and traceback stay in the server log; the client
+        receives only ``Internal error (request_id=...)`` so the desktop never
+        shows a raw stack trace or treats a server fault as a notification.
+        """
+        rid = request_id or uuid.uuid4().hex[:12]
+        logger.exception("%s failed (request_id=%s)", operation, rid)
+        await self._send_error(
+            ws,
+            code,
+            f"Internal error (request_id={rid})",
+            scope="internal",
+            request_id=rid,
+            session_id=session_id,
+            operation=operation,
+        )
+        return rid
 
     async def _writer_loop(self, state: ConnectionState) -> None:
         """Drain one connection's outbox in order: encrypt, then write.
@@ -784,26 +911,35 @@ class HandlerBase:
             state: The connection whose outbox this task owns.
         """
         ws = state.ws
-        while True:
-            item = await state.outbox.get()
-            if item is None or state.closed:
-                return
-            payload, already_encrypted = item
-            try:
-                frame = payload if already_encrypted else encrypt(payload)
-            except Exception as exc:
-                logger.error("[_writer] Failed to encrypt frame: %s", exc)
-                continue
-            try:
-                await ws.send(frame)
-            except Exception as exc:
-                logger.warning("[_writer] Failed to send frame: %s", exc)
-                state.closed = True
-                # The peer is gone; stopping the run is cheaper than leaving a
-                # task streaming into a closed socket. Scoped to this connection
-                # so a dead client cannot cancel another's run.
-                self._cancel_current_task(state)
-                return
+        try:
+            while True:
+                item = await state.outbox.get()
+                if item is None or state.closed:
+                    return
+                payload, already_encrypted = item
+                try:
+                    frame = payload if already_encrypted else encrypt(payload)
+                except Exception:
+                    logger.exception("_writer failed to encrypt frame")
+                    continue
+                try:
+                    await ws.send(frame)
+                except Exception as exc:
+                    logger.warning("_writer failed to send frame: %s", exc)
+                    state.mark_closed()
+                    # The peer is gone; stopping the run is cheaper than leaving a
+                    # task streaming into a closed socket. Scoped to this connection
+                    # so a dead client cannot cancel another's run.
+                    self._cancel_current_task(state)
+                    return
+        finally:
+            # Release queued frames (and wake any backpressured producers via
+            # the queue's putter notifications) once the writer is gone.
+            while True:
+                try:
+                    state.outbox.get_nowait()
+                except asyncio.QueueEmpty:
+                    break
 
     async def _send_direct(self, state: ConnectionState, payload: str, msg_type: str) -> None:
         """Write one already-serialised frame without the writer pipeline.
@@ -821,8 +957,8 @@ class HandlerBase:
         try:
             await state.ws.send(encrypt(payload))
         except Exception as exc:
-            logger.warning("[_send] Failed to send %s: %s", msg_type, exc)
-            state.closed = True
+            logger.warning("_send failed to send %s: %s", msg_type, exc)
+            state.mark_closed()
             self._cancel_current_task(state)
         finally:
             state.send_lock.release()
@@ -859,12 +995,12 @@ class HandlerBase:
                 try:
                     payload.update(build_kwargs(state))
                 except Exception as exc:
-                    logger.warning("[fanout] %s payload build failed for %s: %s", msg_type, state.ws_id, exc)
+                    logger.warning("fanout %s payload build failed for %s: %s", msg_type, state.ws_id, exc)
                     continue
             try:
                 _t = asyncio.ensure_future(self._send(state.ws, msg_type, **payload))
             except Exception as exc:
-                logger.warning("[fanout] %s schedule failed: %s", msg_type, exc)
+                logger.warning("fanout %s schedule failed: %s", msg_type, exc)
                 if on_error is not None:
                     with contextlib.suppress(Exception):
                         on_error(state.ws)
@@ -873,8 +1009,7 @@ class HandlerBase:
                 continue
             # Track against the *target* connection so the task is cancelled when
             # that client disconnects, not when some other one does.
-            state.tasks.add(_t)
-            _t.add_done_callback(state.tasks.discard)
+            self._track_task(_t, state.tasks)
 
     def _drop_connection(self, ws: Any) -> None:
         """Unregister a dead socket from the connection registry.
@@ -901,7 +1036,7 @@ class HandlerBase:
                 session id string, or ``None`` for the anonymous bucket.
 
         Returns:
-            The :class:`encre.spec.EncreSpecEngine` for that session.
+            The :class:`encre.modes.spec.EncreSpecEngine` for that session.
         """
         sid = getattr(session_or_sid, "session_id", None) or session_or_sid or ""
         engine = self._spec_engines.get(sid)
@@ -929,10 +1064,10 @@ class HandlerBase:
         """
         sid = session_id or self._current_session_id
         if sid:
-            # ``get_session`` is the only accessor that yields a SessionInfo;
-            # ``list_sessions`` returns renderer dicts without a ``.session_id``
-            # attribute, so it cannot be used here.
-            info = self._manager.get_session(sid)
+            # ``get_live_session`` is the only accessor that yields a
+            # SessionInfo; ``list_sessions`` returns renderer dicts without a
+            # ``.session_id`` attribute, so it cannot be used here.
+            info = self._manager.get_live_session(sid)
             agent = getattr(info, "agent", None) if info is not None else None
             loop = getattr(agent, "loop", None) if agent is not None else None
             if loop is not None and getattr(loop, "spec_engine", None) is not None:
@@ -948,7 +1083,7 @@ class HandlerBase:
         sid = session_id or self._current_session_id
         if not sid:
             return None
-        info = self._manager.get_session(sid)
+        info = self._manager.get_live_session(sid)
         if info is None:
             return None
         agent = getattr(info, "agent", None)
@@ -987,7 +1122,7 @@ class HandlerBase:
                 meta["slash_command_mode_paused"] = False
                 meta["slash_command_drive"] = None
             logger.info(
-                "[mode] discarded unsent '%s' on an empty session=%s",
+                "discarded unsent '%s' on an empty session=%s",
                 mode,
                 getattr(session, "session_id", "")[:8],
             )
@@ -1278,7 +1413,7 @@ class HandlerBase:
                 _drive_cfg = _pm.drive
             else:
                 _drive_cfg = None
-        logger.info("[set_mode] mode applied: '%s' session=%s goal_mode_active=%s->%s", mode, session.session_id[:8], was_goal, now_goal)
+        logger.info("mode applied: '%s' session=%s goal_mode_active=%s->%s", mode, session.session_id[:8], was_goal, now_goal)
         # The persisted record is the single truth for the MSM run state: read
         # it (never infer from memory) and re-sync memory from it before
         # broadcasting, so the icon can never disagree with the record.
@@ -1309,7 +1444,7 @@ class HandlerBase:
         try:
             await self._manager._save_session_async(session)
         except Exception:
-            logger.debug("[set_mode] failed to persist mode change", exc_info=True)
+            logger.debug("failed to persist mode change", exc_info=True)
         return mode
 
     async def _dismiss_pending_review(self, ws, session, prev_mode: str) -> None:
@@ -1350,7 +1485,7 @@ class HandlerBase:
             if prev_mode == "spec":
                 await self._send(ws, "spec_update", spec=None, session_id=session.session_id)
         except Exception:
-            logger.debug("[set_mode] failed to dismiss pending review", exc_info=True)
+            logger.debug("failed to dismiss pending review", exc_info=True)
 
     def _restore_persisted_mode(self, session) -> None:
         """Re-apply a session's persisted slash-command mode after a reload.
@@ -1424,7 +1559,7 @@ class HandlerBase:
         else:
             session.agent.loop.clear_command()
         cmd = session.agent.config.active_command
-        logger.info("[set_command] command applied: '%s' session=%s", name or "(cleared)", session.session_id[:8])
+        logger.info("command applied: '%s' session=%s", name or "(cleared)", session.session_id[:8])
         await self._send(ws, "command_changed", command=cmd, session_id=session.session_id)
 
     def _restore_persisted_command(self, session) -> None:
@@ -1462,10 +1597,10 @@ class HandlerBase:
         Model-facing compaction blocks (summary, active archive, archive hint,
         workspace context) are stripped: the compressed context itself must never
         be shown to the user. The compact summary position is replaced with a
-        lightweight ``compact_marker`` entry that the frontend renders as an
-        inline "history compacted" divider.
+        lightweight ``compact_notice`` entry that the frontend renders as an
+        inline "context compacted" strip inside its own turn.
 
-        The projection lives in :func:`encre.protocol.render.
+        The projection lives in :func:`encre_agent.protocol.render.
         renderer_session_messages` so the WebSocket handlers and the headless
         JSONL transport share one definition.
 
@@ -1476,6 +1611,60 @@ class HandlerBase:
             The list of renderer-safe message dicts.
         """
         return renderer_session_messages(session)
+
+    def _load_sub_agent_transcript(
+        self, session_id: str
+    ) -> tuple[Any, list[dict[str, Any]]] | None:
+        """Load one persisted sub-agent run once, cached by directory mtime.
+
+        Sub-agent runs live under ``<data>/sub_agents/<sid>/`` as turn files
+        without a ``meta.json``. Both automation history and the breadcrumb
+        transcript viewer read that same store, so the loader lives here and
+        nowhere else.
+
+        Args:
+            session_id: The sub-agent run id (empty string yields ``None``).
+
+        Returns:
+            ``(session, messages)`` with message copies, or ``None`` when the
+            id is empty, the directory is absent, or decoding fails.
+        """
+        if not session_id:
+            return None
+        cache = getattr(self, "_sub_agent_transcript_cache", None)
+        if cache is None:
+            cache = {}
+            self._sub_agent_transcript_cache = cache
+        try:
+            from encre import EncreConfig, EncreSession
+            from encre.kernel.services import get_store
+            from encre.storage.keys import storage_key
+
+            sess_dir = storage_key("sub_agents", session_id)
+            info = get_store().object_info(sess_dir)
+            if info is None or not info.is_dir:
+                return None
+            stamp = int(info.mtime)
+            hit = cache.get(session_id)
+            if hit is not None and hit[0] == stamp:
+                return hit[1]
+            session = EncreSession.load_from_dir(
+                sess_dir, config=EncreConfig()
+            )
+            messages = [dict(m) for m in session.messages]
+            loaded = (session, messages)
+            cache[session_id] = (stamp, loaded)
+            if len(cache) > 256:
+                for stale_key in list(cache)[:-256]:
+                    cache.pop(stale_key, None)
+            return loaded
+        except Exception:
+            logger.warning(
+                "failed to load sub-agent session %s",
+                session_id,
+                exc_info=True,
+            )
+            return None
 
     def _resolve_startup_mode(self) -> str:
         """Resolve startup_session_mode: settings.json takes priority over config default.
@@ -1554,10 +1743,11 @@ class HandlerBase:
             # Load MCP servers from the canonical mcp.json
             try:
                 from encre import default_mcp_config_path
+                from encre.storage.io import key_exists
 
                 mcp_path = default_mcp_config_path()
                 servers = self._load_mcp_servers(mcp_path)
-                if os.path.exists(mcp_path):
+                if key_exists(mcp_path):
                     self._info.agent.config.mcp_servers = servers
             except Exception:
                 pass
@@ -1569,13 +1759,30 @@ class HandlerBase:
             self._restore_persisted_command(self._info)
         return self._info
 
+    def _touch_active_session(self) -> None:
+        """Refresh the idle-cleanup clock for the CURRENT session only.
+
+        Control and read-only requests (automation CRUD/history, etc.) must not
+        call :meth:`_get_or_create_session`: after a deletion clears the bound
+        session, doing so minted a hidden persisted session the client never
+        received ``session_ready`` for.  A later run with no session id then
+        reused that invisible session and every stream frame was dropped by the
+        renderer's scope check.  Touching the resident session when one exists
+        preserves idle-cleanup semantics without ever creating a session.
+        """
+        sid = self._current_session_id
+        if sid:
+            self._manager.touch(sid)
+
     @staticmethod
     def _build_tools_info(info: Any) -> dict[str, Any]:
         """Snapshot of tool catalog for the client UI.
 
-        Exposes the harness builtin core tools, the full active payload the model
-        sees (registration IS activation: every registered tool), and a category
-        breakdown so the UI can render a discovery panel.
+        Exposes the harness builtin core tools, every callable registered tool
+        (registration is callability: the model's default tool payload lists
+        only the builtin base tools, and other registered tools are explored
+        through ``manage(action="discover")``), and a category breakdown so
+        the UI can render a discovery panel.
 
         Args:
             info: The session whose agent supplies the tool state.
@@ -1592,10 +1799,10 @@ class HandlerBase:
             tools_map = info.agent.tool_registry.list_tools()
             return {
                 "base": sorted(BASE_TOOLS),
-                # Kept for UI compatibility: registration-as-activation means
+                # Kept for UI compatibility: registration-as-callability means
                 # there is no per-session unlock state, so this is always empty.
                 "unlocked": [],
-                "active": discovery.get_active_tool_names(),
+                "active": sorted(tools_map),
                 "by_category": discovery.list_by_category(),
                 "total_available": len(tools_map),
             }
@@ -1661,7 +1868,7 @@ class HandlerBase:
         except Exception:
             # Plugin settings are additive; their store must not suppress the
             # rest of the boot-critical config snapshot.
-            logger.warning("[config] failed to load plugin settings for snapshot", exc_info=True)
+            logger.warning("failed to load plugin settings for snapshot", exc_info=True)
         cd["ui_settings"] = panel
 
     @staticmethod
@@ -1843,7 +2050,7 @@ class HandlerBase:
         self._manager.touch(info.session_id)
         channel = "workspace" if self._workspace_path else "normal"
 
-        async def _plane(coro_factory, *, level: int = logging.WARNING) -> None:
+        async def _plane(coro_factory, *, level: str = "warning") -> None:
             """Run one plane builder + send, isolated from its siblings.
 
             Args:
@@ -1857,7 +2064,7 @@ class HandlerBase:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.log(level, "[push_all_data] plane skipped: %s", exc)
+                logger.log(level, "push_all_data plane skipped: %s", exc)
 
         async def _push_config() -> None:
             """Build the config snapshot payload (boot-critical plane).
@@ -2061,7 +2268,7 @@ class HandlerBase:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning("[push_all_data] config_data failed: %s", exc)
+            logger.warning("push_all_data config_data failed: %s", exc)
         try:
             normal, workspace = await sessions_task
             # Dual-channel snapshot feeds the tray popup (and the global search
@@ -2072,7 +2279,7 @@ class HandlerBase:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning("[push_all_data] sessions failed: %s", exc)
+            logger.warning("push_all_data sessions failed: %s", exc)
         # Secondary planes start only after the boot-critical frames are on the
         # wire. Building them at the same time as config/sessions would compete
         # for worker threads and the GIL during the exact window the splash waits
@@ -2083,11 +2290,11 @@ class HandlerBase:
         await asyncio.sleep(0.15)
         await asyncio.gather(
             _plane(_push_workspaces),
-            _plane(_push_workspace_config, level=logging.DEBUG),
-            _plane(_push_models, level=logging.DEBUG),
+            _plane(_push_workspace_config, level="debug"),
+            _plane(_push_models, level="debug"),
             _plane(_push_memory_planes),
             *(
-                _plane(lambda n=name, k=kwarg, b=builder: _push_static(n, k, b), level=logging.DEBUG)
+                _plane(lambda n=name, k=kwarg, b=builder: _push_static(n, k, b), level="debug")
                 for name, kwarg, builder in static_planes
             ),
             return_exceptions=True,
@@ -2153,7 +2360,7 @@ class HandlerBase:
             if "models" in patch and "active_model_index" not in patch:
                 patch["active_model_index"] = after.get("active_model_index", 0)
             if not patch:
-                logger.debug("[config_patch] no effective change, nothing to push")
+                logger.debug("no effective change, nothing to push")
                 return None
             # Tag the patch with the session it was built from, mirroring the
             # snapshot's session scoping so the frontend can drop patches that
@@ -2164,7 +2371,7 @@ class HandlerBase:
         except Exception as exc:
             # Fallback: a failed diff must not leave the frontend stale, so
             # degrade to the full snapshot rather than skipping the refresh.
-            logger.warning("[config_patch] diff failed (%s), falling back to full push", exc)
+            logger.warning("diff failed (%s), falling back to full push", exc)
             await self._push_all_data(ws)
             return None
 
@@ -2192,7 +2399,7 @@ class HandlerBase:
             try:
                 await self._send(state.ws, "config_patch", config={"ui_settings": ui_settings})
             except Exception:
-                logger.debug("[config_patch] panel relay to another window failed", exc_info=True)
+                logger.debug("panel relay to another window failed", exc_info=True)
 
     def _cancel_current_task(self, state: ConnectionState) -> None:
         """Cancel the running agent task for the current session (on disconnect).
@@ -2209,19 +2416,16 @@ class HandlerBase:
             None.
         """
         if state.current_session_id:
-            sess = self._manager.get_session(state.current_session_id)
-            if sess and sess.agent_task and not sess.agent_task.done():
-                sess.agent.loop.cancel()
-                sess.agent_task.cancel()
-                # Persist the partially streamed thinking/text and close out
-                # orphan tool_use. The asyncgen ``finally`` that normally does this
-                # is GC-deferred, and a plain cancel here schedules no save -- so
-                # a disconnect while the model was still thinking would lose the
-                # turn entirely.
-                self._manager.schedule_cancel_finalization(sess)
+            sess = self._manager.get_live_session(state.current_session_id)
+            if sess and getattr(sess, "agent_task", None) and not sess.agent_task.done():
+                # Reuse the single force-kill chain: loop/task cancel + durable
+                # execution settlement + cancelled-turn finalization (partial
+                # streamed text and orphan tool_use tombstones). A hand-rolled
+                # cancel here would skip the durable/idle settlement.
+                self._manager.force_kill_session(sess.session_id, timeout=0.0, finalize=True)
 
     def broadcast_gateway_status(self, status: dict) -> None:
-        """Called by :class:`encre.gateway.run.GatewayRunner` when adapter state changes.
+        """Called by :class:`encre_agent.gateway.run.GatewayRunner` when adapter state changes.
 
         Fans the status out to every open connection. Each send is spawned as a
         tracked task rather than awaited, because this is called from the gateway's
@@ -2238,8 +2442,7 @@ class HandlerBase:
         for state in self._connections_state.states():
             try:
                 _t = asyncio.ensure_future(self._send(state.ws, "gateway_status", status=status))
-                state.tasks.add(_t)
-                _t.add_done_callback(state.tasks.discard)
+                self._track_task(_t, state.tasks)
             except Exception:
                 closed.append(state.ws)
         for ws in closed:
@@ -2363,7 +2566,7 @@ class HandlerBase:
                         self._persist_config(info)
                 return
         except Exception as e:
-            logger.warning("[wechat_scan] poll error: %s", e)
+            logger.warning("poll error: %s", e)
         finally:
             task = asyncio.current_task()
             if task:
@@ -2456,9 +2659,9 @@ class HandlerBase:
             ):
                 config_to_save.active_model_index = default_cfg.active_model_index
             config_to_save.save()
-            logger.info("[persist_config] saved to %s", config_store.config_dir())
-        except Exception as exc:
-            logger.error("[persist_config] Failed to persist config: %s\n%s", exc, traceback.format_exc())
+            logger.info("saved to %s", config_store.config_dir())
+        except Exception:
+            logger.exception("persist_config failed")
 
     @staticmethod
     def _load_mcp_servers(path: str) -> list[dict[str, Any]]:
@@ -2481,11 +2684,9 @@ class HandlerBase:
             A list of server dicts compatible with ``EncreConfig.mcp_servers``.
         """
         from encre.search.config import is_internal_mcp_server_name
-        from encre_agent.secure_io import read_json
+        from encre.storage.io import read_json
 
         try:
-            if not os.path.exists(path):
-                return []
             data = read_json(path, default=None)
             if data is None:
                 return []
@@ -2501,7 +2702,7 @@ class HandlerBase:
                 servers = []
                 for name, cfg in raw.items():
                     if is_internal_mcp_server_name(str(name)):
-                        logger.debug("[mcp] ignoring internal MCP server '%s' from mcp.json", name)
+                        logger.debug("ignoring internal MCP server '%s' from mcp.json", name)
                         continue
                     entry: dict[str, Any] = {"name": name, **cfg}
                     if "type" not in entry and "transport" in entry:

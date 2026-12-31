@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Checkpoint / rollback collaborator for :class:`EncreSession`.
+from __future__ import annotations
+
+__doc__ = """Checkpoint / rollback collaborator for :class:`EncreSession`.
 
 A pure leaf: it imports nothing from :mod:`encre.session.runtime`, so the
 dependency arrow stays one-way.  It works with the :class:`SessionCheckpoint`
@@ -35,10 +37,8 @@ snapshot-and-time-travel half of a session.
 working unchanged.
 """
 
-from __future__ import annotations
 
 import copy
-import logging
 import time
 import uuid
 from typing import Any
@@ -48,8 +48,10 @@ from encre.session.persistence import (
     SessionCheckpoint,
     _extract_file_paths_from_messages,
 )
+from encre.utils.msg_shape import is_synthetic_user_message
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.session")
+logger = get_logger("encre.session")
 
 
 class SessionCheckpoints:
@@ -199,6 +201,7 @@ class SessionCheckpoints:
         self.messages = remaining
         # History shrank: any compacted-context overlay is stale.
         self.compacted_view = None
+        self._allow_history_shrink = True
 
         # Purge descendant branches from the tree
         for bid in descendant_ids:
@@ -293,7 +296,7 @@ class SessionCheckpoints:
                 )
             except Exception as exc:
                 logger.warning(
-                    "[rollback_to] commit file-state lookup failed: %s", exc)
+                    "commit file-state lookup failed: %s", exc)
                 commit_states = {}
         for file_path in files_to_restore:
             if file_path in commit_states:
@@ -308,7 +311,7 @@ class SessionCheckpoints:
                     file_path, commit_states[file_path]):
                 restored += 1
         if restored:
-            logger.info("[rollback_to] restored %d file(s) from snapshots", restored)
+            logger.info("restored %d file(s) from snapshots", restored)
         self.rebuild_artifacts_from_messages()
         target_created_at = target_msg.get("created_at", 0) / 1000.0
         self.references = [
@@ -385,19 +388,19 @@ class SessionCheckpoints:
             # message at or before the removed range.
             request_text = ""
             for m in removed_msgs:
-                if m.get("role") == "user":
+                if m.get("role") == "user" and not is_synthetic_user_message(m):
                     request_text = str(m.get("content") or "")
                     break
             if not request_text:
                 for m in reversed(self.messages):
-                    if m.get("role") == "user":
+                    if m.get("role") == "user" and not is_synthetic_user_message(m):
                         request_text = str(m.get("content") or "")
                         break
             get_shared_lesson_store().record_rejection(
                 request_text, "\n\n".join(rejected), source="rollback"
             )
         except Exception:
-            logger.debug("[rollback] answer-rejection capture failed", exc_info=True)
+            logger.debug("answer-rejection capture failed", exc_info=True)
 
 
     def rollback(self, checkpoint_id: str) -> bool:
@@ -408,11 +411,12 @@ class SessionCheckpoints:
         # history is reloaded (the frontend may trigger a render immediately).
         restored = self.restore_file_snapshots()
         if restored:
-            logger.info("[rollback] restored %d file(s) from snapshots", restored)
+            logger.info("restored %d file(s) from snapshots", restored)
         self.messages = copy.deepcopy(cp.messages)
         # Checkpoint restore rewrites history: the compacted-context overlay
         # no longer matches and must be discarded.
         self.compacted_view = None
+        self._allow_history_shrink = True
         self.tool_call_count = cp.tool_call_count
         self.turn_count = cp.turn_count
         self.metadata = copy.deepcopy(cp.metadata)

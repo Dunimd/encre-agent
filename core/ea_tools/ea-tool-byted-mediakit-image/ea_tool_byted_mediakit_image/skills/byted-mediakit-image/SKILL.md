@@ -29,7 +29,7 @@ Five cloud image capabilities exposed by `mediakit-cli image <tool> [flags]`: re
 
 ## Prerequisites
 
-- `ea-tool-byted-mediakit-image` installs `mediakit-cli` automatically on activation (`npm install -g @volcengine/mediakit-cli`); verify with `mediakit-cli --version`. Initialise with an API key (`mediakit-cli init --api-key <key> --credential-store config --yes`) and check with `mediakit-cli config show`.
+- Initialise with an API key (`mediakit-cli init --api-key <key> --credential-store config --yes`) and check with `mediakit-cli config show`.
 - `MEDIAKIT_API_KEY` available; set `MEDIAKIT_SURFACE=skill` on every invocation made by this skill.
 - Inputs must be publicly reachable URLs in `png/jpg/jpeg/webp/tiff/bmp/ico`, ≤ 10 MB per image (cloud constraint).
 - Shared rules (schema discovery, idempotency, error shapes) live in the `byted-mediakit-shared` skill.

@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""The single subscription layer for every Firmiana trigger source.
+from __future__ import annotations
+
+__doc__ = """The single subscription layer for every agent trigger source.
 
 Historically four systems subscribed to the event backbone on their own
 (scheduler, hooks, commitment scan, stream bridge) and five components used

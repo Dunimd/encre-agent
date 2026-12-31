@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.capabilities` |
-| Size | 567 lines |
+| Size | 572 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [document_manager.py](../../../harness/encre/capabilities/document_manager.py) |

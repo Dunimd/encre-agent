@@ -87,7 +87,7 @@ export function demoAgentName(key: string): string {
   return labelFor("Agent", key);
 }
 
-/** Provider display name (user-defined for openai_compatible) → "Provider N". */
+/** Provider display name (user-defined for custom compatible backends) → "Provider N". */
 export function demoProviderName(key: string): string {
   return labelFor("Provider", key);
 }

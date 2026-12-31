@@ -93,6 +93,20 @@ export function serializeTargetModelSelection(ids: string[]): string {
   return JSON.stringify(ids);
 }
 
+/** Resolve the persisted pool switch.  Explicit boolean-like values win;
+ *  legacy records without a switch fall back to "on when models were picked".
+ *  Keeping this shared makes workspace and connector pools read the same way. */
+export function resolveTargetModelSelectionEnabled(raw: unknown, selected: string[]): boolean {
+  if (raw === true || raw === 1) return true;
+  if (raw === false || raw === 0) return false;
+  if (typeof raw === "string") {
+    const v = raw.trim().toLowerCase();
+    if (v === "true" || v === "1" || v === "yes" || v === "on") return true;
+    if (v === "false" || v === "0" || v === "no" || v === "off") return false;
+  }
+  return selected.length > 0;
+}
+
 /** Build the selection card HTML. Insert the result, then call bindTargetModelSelection. */
 export function renderTargetModelSelection(opts: TargetModelSelectionOptions): string {
   const { id } = opts;
@@ -186,8 +200,11 @@ export function bindTargetModelSelection(
   });
 }
 
-/** Read the currently selected model ids from the DOM. */
+/** Read the currently selected model ids from the DOM.  A switched-off pool
+ *  means the pool is explicitly empty, regardless of hidden row state. */
 export function readTargetModelSelection(root: HTMLElement, id: string): string[] {
+  const toggle = root.querySelector<HTMLInputElement>(`#adapter-model-toggle-${id}`);
+  if (toggle && !toggle.checked) return [];
   const container = root.querySelector<HTMLElement>(`#dlg-models-${id}`);
   if (!container) return [];
   return Array.from(container.querySelectorAll<HTMLElement>(".auto-push-gw-item.selected"))

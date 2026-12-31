@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_chart.actions.bar
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_chart.actions.bar
 
 ``bar`` chart: side-by-side bars per x slot, each labelled with its value.
 
@@ -30,7 +32,6 @@ rather than overlapping. Every bar gets a compact value annotation on
 top, so the figure reads without cross-referencing the y axis.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.prompts` |
-| Size | 564 lines |
+| Size | 566 lines |
 | `__all__` | — |
 | Source | [blocks.py](../../../harness/encre/prompts/blocks.py) |
 

@@ -77,7 +77,7 @@ Note: the window channels are registered as `window-minimize` / `window-maximize
 
 Backend/service: `getServerPort`, `getServiceStatus`, `restartService`, `adminFetch`.
 Files: `pickFiles`, `pickAttachments`, `pickFolder`, `pickDirectory`, `getDownloadsPath`, `readFile`,
-`readFileBase64`, `statFile`, `readDirectory`, `listDirectory`, `listDirectoryStream`, `cancelDirectoryStream`, `writeFile`,
+`stageAttachment` (`attachments:stage`), `readFileBase64`, `statFile`, `readDirectory`, `listDirectory`, `listDirectoryStream`, `cancelDirectoryStream`, `writeFile`,
 `writeFileBase64`,
 `createFile`, `createFolder`, `deletePath`, `pasteFiles`, `sessionFilesDir`, `getDrives`.
 Clipboard: `copyFilesToClipboard`, `readFilesFromClipboard`.
@@ -85,7 +85,7 @@ Window/terminal: `windowMinimize|Maximize|Close|IsMaximized`, `onWindowMaximizeC
 `toggleDevTools`, `terminalSpawn|Write|Resize|Kill|ListShells`, `onTerminalData|Exit`.
 Git: `gitStatus|Diff|DiffEx|Commit|Push|Pull|Behind|CreatePr`.
 Tray: `trayLocaleUpdate`, `trayThemeUpdate`, `traySkinUpdate`, `trayModeUpdate`,
-`traySessionsUpdate`, `traySessionsBothUpdate`, `trayPopupAction`, `onTrayData`,
+`traySessionsPublish`, `trayPopupAction`, `onTrayData`,
 `onSwitchSession`, `onSwitchWorkspace`, `onQuitRequest`, `respondQuitConfirm`.
 Browser: `browserLanguageUpdate`, `browserAutosaveUpdate`, `browserOptionsUpdate`,
 `browserClearSessionData`, `browserSaveCredential`, `browserClearData`, plus
@@ -107,11 +107,11 @@ Bundling: `desktop/build.js` (esbuild) produces `desktop/dist/main.js`,
 | `src/` | 5 | `app.ts` (root wiring), `app-keybinds.ts`, `app-model-selector.ts`, `app-summary-panel.ts`, `global.d.ts` |
 | `src/core/` | 26 | `state.ts`, `types.ts`, `ws.ts` (WebSocket), `stream.ts` (event fan-out), `crypto.ts`, `data-load.ts`, `extensions.ts`, `format.ts`, `json.ts`, `market_index.ts`, `motion.ts`, `permission_mode.ts`, `plugin_events.ts`, `plugin_html.ts`, `plugin_info.ts`, `plugin_lifecycle.ts`, `plugin_locations.ts`, `plugin_runtime.ts`, `plugin_surface.ts`, `render_scheduler.ts`, `scope.ts`, `server_signals.ts`, `text.ts`, `transition_gate.ts`, `ui_boundary.ts`, `ui_slots.ts` |
 | `src/chat/` | 19 | `chat.ts`, `chat_markdown.ts`, `chat_render_engine.ts`, `chat_item_render.ts`, `chat_actions.ts`, `chat_tool_display.ts`, `chat_review_cards.ts`, `chat_scroll_indicator.ts`, `diff_render.ts`, `firmiana_profile.ts`, `markdown_preview.ts`, `media-viewer.ts`, `mode-transition.ts`, `plugin_error_card.ts`, `queue-panel.ts`, `session-projection.ts`, `timeline.ts`, `tool_body.ts`, `tool_meta.ts` |
-| `src/ui/` | 37 | Design-system controls: `animate.ts`, `chip.ts`, `color-picker.ts`, `components.ts`, `connector_auth.ts`, `context-menu.ts`, `crumbs.ts`, `date_range.ts`, `dialog.ts`, `drag.ts`, `dropdown.ts`, `ea_ui.ts`, `glass.ts`, `icon-button.ts`, `icons.ts`, `info-widgets.ts`, `input-expand.ts`, `input-fold.ts`, `keybind-scope.ts`, `log_view.ts`, `notifications.ts`, `panel_editor.ts`, `permission_picker.ts`, `permissions.ts`, `plugin_assets.ts`, `plugin_permissions.ts`, `primitives.ts`, `progress.ts`, `scrollbar-reveal.ts`, `selection-action-bar.ts`, `shortcut-display.ts`, `slash-commands.ts`, `splash.ts`, `tab-tooltip.ts`, `tooltip.ts`, `transition-helper.ts`, `viewmanager.ts`, `widgets.ts` |
-| `src/features/` | 22 | `agent-control.ts`, `agents.ts`, `browser.ts`, `computer-control.ts`, `demo_mode.ts`, `ealoader.ts`, `easter-egg.ts`, `easter-egg-i18n.ts`, `easter-egg-space.ts`, `engine_install.ts`, `files.ts`, `i18n.ts`, `market.ts`, `monaco.ts`, `pending-dock.ts`, `plugin_add.ts`, `plugin_contributions.ts`, `plugin_ui.ts`, `search.ts`, `seti_icons.ts`, `subapp.ts`, `tools.ts` |
+| `src/ui/` | 36 | Design-system controls: `animate.ts`, `chip.ts`, `color-picker.ts`, `components.ts`, `connector_auth.ts`, `context-menu.ts`, `crumbs.ts`, `date_range.ts`, `dialog.ts`, `drag.ts`, `dropdown.ts`, `ea_ui.ts`, `icon-button.ts`, `icons.ts`, `info-widgets.ts`, `input-expand.ts`, `input-fold.ts`, `keybind-scope.ts`, `log_view.ts`, `notifications.ts`, `panel_editor.ts`, `permission_picker.ts`, `permissions.ts`, `plugin_assets.ts`, `plugin_permissions.ts`, `primitives.ts`, `progress.ts`, `scrollbar-reveal.ts`, `selection-action-bar.ts`, `shortcut-display.ts`, `slash-commands.ts`, `splash.ts`, `tab-tooltip.ts`, `tooltip.ts`, `transition-helper.ts`, `viewmanager.ts`, `widgets.ts` |
+| `src/features/` | 24 | `agent-control.ts`, `agents.ts`, `browser.ts`, `computer-control.ts`, `demo_mode.ts`, `ealoader.ts`, `easter-egg.ts`, `easter-egg-i18n.ts`, `easter-egg-space.ts`, `engine_install.ts`, `files.ts`, `i18n.ts`, `market-hero-art.ts`, `market.ts`, `monaco.ts`, `pending-dock.ts`, `plugin_add.ts`, `plugin_auth.ts`, `plugin_contributions.ts`, `plugin_ui.ts`, `search.ts`, `seti_icons.ts`, `subapp.ts`, `tools.ts` |
 | `src/features/firmiana/` | 1 | `firmiana.ts` (Firmiana card) |
 | `src/features/datacenter/` | 11 | Data-center panels |
-| `src/settings/` | 20 | `settings.ts`, `account.ts`, `general.ts`, `personalization.ts`, `model-panels.ts`, `model-selection.ts`, `provider-dialog.ts`, `adapter-dialog.ts`, `plugin-panels.ts`, `hooks-panel.ts`, `workspace-panel.ts`, `firmiana.ts`, `library.ts`, `usage.ts`, `assist.ts`, `lifecycle.ts`, `meta-panels.ts`, `events_bind.ts`, `browser-surface.ts`, `pool-dialog.ts` |
+| `src/settings/` | 21 | `settings.ts`, `account.ts`, `general.ts`, `personalization.ts`, `model-panels.ts`, `model-selection.ts`, `provider-dialog.ts`, `adapter-dialog.ts`, `plugin-panels.ts`, `hooks-panel.ts`, `workspace-panel.ts`, `firmiana.ts`, `firmiana-scene.ts`, `library.ts`, `usage.ts`, `assist.ts`, `lifecycle.ts`, `meta-panels.ts`, `events_bind.ts`, `browser-surface.ts`, `pool-dialog.ts` |
 | `src/session/` | 6 | `session.ts`, `session_inner.ts`, `workspace.ts`, `automation.ts`, `automation_panel.ts`, `office_viewer.ts` |
 | `src/session/office/` | 9 | Office editors behind `office_viewer.ts`: `chrome.ts` (shared quick actions / ribbon / find / status), `word.ts`, `excel.ts`, `pptx.ts`, `pptx_slides.ts`, `pptx_text.ts`, `formula.ts`, `docx_writer.ts`, `xlsx_writer.ts` |
 | `src/components/` | 1 | `MemoryGraph.ts` (reusable SVG graph control) |
@@ -141,6 +141,12 @@ to add a new renderer-side event branch.
 - The renderer applies the `child-mode` body class; code detects it with
   `document.body.classList.contains("child-mode")` (`session/session_inner.ts`).
 - ESD hosts license/legal docs, data center, browser tabs, and easter-egg views.
+- Legal-document jurisdiction is resolved only in main. `getDocRegion` returns
+  the persisted explicit user choice or one cached deterministic auto-detection
+  (timezone first, then OS home country/locale, fallback `us`); `getDocumentContent`
+  reads only the requested region. `setDocRegion` persists the choice and broadcasts
+  `doc-region-changed`, which `preload.ts` exposes as `onDocRegionChanged` so every
+  open legal tab and window follows the same jurisdiction.
 
 ## Build / dev commands
 
@@ -176,11 +182,11 @@ force-reinstalls them offline.
 - Colour skins: the four themes live in `renderer/themes/<id>.css`
   (`ink`/`song`/`indigo`/`zhu`) and are imported only through `themes/tokens.css`.
   The content-area paper (`--paper-primary`, used by `--bg-primary`) is a global
-  invariant owned by `tokens.css` — pure white in light mode, `#0e0e0e` in dark
+  invariant owned by `tokens.css` — pure white in light mode, `#0c0c0c` in dark
   mode — and no skin overrides it, so the content background never takes a themed
   tint. Controls, cards, inputs, text, borders, selection, segmented controls,
   chassis, `--accent` plus `--accent-from`/`--accent-to`, status colours, focus
-  rings and `--glass-tint` are skinned in each skin file. `tokens.css` owns the
+  rings are skinned in each skin file. Glass flyouts use a self-contained surface-reflection material (`--fluent-acrylic-bg` 96% white / 97% neutral `#161616` + `--fluent-glass-sheen` + rim light) with `backdrop-filter: none !important` everywhere in app CSS — zero live blur compute on create, scroll or destroy. Menus close immediately on `.hidden` and `animate.ts` finishes non-animated exits in a microtask. Fluent Acrylic glass is restricted to floating overlays (context menus, dropdowns, popovers, panels, tooltips and modal scrims) using pure-white (`rgba(252,252,254,.96)`) or pure-black (`rgba(22,22,22,.97)` lifted slate with `--fluent-glass-sheen`) glass bases so the tint never shifts grey. Content cards (`.settings-card`, `.connector-card`, `.model-card` etc.), segmented tracks and content paper stay on their normal solid surfaces; `--paper-primary` is locked to `#ffffff` / `#0c0c0c`. `tokens.css` owns the
   shared `--accent-fill` blend used by primary accent buttons. `ink` is strictly
   monochrome (every colour R=G=B). Display names are localized as
   `theme.skin_<id>` in every locale bundle, and `SKIN_SWATCHES` in
@@ -188,4 +194,4 @@ force-reinstalls them offline.
   fixed neutral paper) for the four settings cards.
 - Do not edit `desktop/dist/` or `desktop/renderer/bundle.js`; they are generated.
 - New IPC channel: add `ipcMain.handle` in `main.ts`, expose it in `preload.ts`, and add
-  it to the IPC table in this file.
+  it to the IPC table in this file. Glass is the canonical runtime-sampled system in `renderer/src/ui/glass.ts` (`initDynamicGlass()` from `app.ts` `initTheme()`): targets get `data-glass` and a sampled `--g-surface`, and `[data-glass]` in `styles/000-foundation.css` applies only `backdrop-filter: blur(28px) saturate(180%)` + `background-color: var(--g-surface, var(--glass-tint))` (no added border/shadow/sheen overrides). Each skin sets a 56%-alpha `--glass-tint` in `themes/<skin>.css`. Main/ESD windows keep an opaque `backgroundColor` (`MAIN_BACKDROP = "none"`, `#0c0c0c` dark / `#ffffff` light) because transparent/`backgroundMaterial` windows break page `backdrop-filter` (electron#30077 / #39959); native `acrylic`/`vibrancy` is tray-popup-only. Dropdown triggers use a soft `var(--border)` hairline with `box-shadow: none` and accent-mixed hover/open borders.

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.contracts` |
-| Size | 164 lines |
+| Size | 165 lines |
 | Tag | — |
 | `__all__` | ToolSpec |
 | Source | [tools.py](../../../harness/encre/contracts/tools.py) |

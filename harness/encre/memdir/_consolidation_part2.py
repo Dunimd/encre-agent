@@ -26,8 +26,8 @@ from __future__ import annotations
 import re
 import time
 from typing import Any
-from encre.paths import get_data_dir
 from encre.storage.io import read_jsonl, write_json
+from encre.storage.keys import storage_key
 
 from ._consolidation_common import (
     _CONF_BANDS as _CONF_BANDS,
@@ -60,7 +60,7 @@ def evolution_snapshot(
         ``eval_curve.jsonl`` (``EvalRunner.run_curve``).
         ``style`` / ``environment`` -- the session-style statistics and the
         environment profile the observers persist.
-        ``dream`` -- the latest nightly consolidation report.
+        ``consolidation`` -- the latest periodic consolidation report.
         ``arbitration`` -- funnel statistics (pending/budget, or a ledger
         tally when the queue object is not supplied).
         ``graph`` -- corpus shape: visibility counts, confidence histogram,
@@ -108,7 +108,7 @@ def evolution_snapshot(
         snapshot["learning_eval"] = [
             point
             for point in read_jsonl(
-                str(get_data_dir() / "memory" / "evolution" / "eval_curve.jsonl")
+                storage_key("memory", "evolution", "eval_curve.jsonl")
             )
             if isinstance(point, dict)
         ][-100:]
@@ -120,9 +120,9 @@ def evolution_snapshot(
     snapshot["style"] = _read_state("style.json")
     snapshot["environment"] = _read_state("environment.json")
 
-    # The latest dream report (nightly audit copy).
-    dream = _read_state("dream_report.json")
-    snapshot["dream"] = dream
+    # The latest consolidation report (periodic audit copy).
+    consolidation = _read_state("consolidation_report.json")
+    snapshot["consolidation"] = consolidation
 
     # Funnel statistics: prefer the live queue's counters; without one,
     # tally the ledger by hand so the surface still shows the truth.
@@ -135,7 +135,7 @@ def evolution_snapshot(
         tally: dict[str, int] = {}
         try:
             for record in read_jsonl(
-                str(get_data_dir() / "memory" / "evolution" / "arbitration.jsonl")
+                storage_key("memory", "evolution", "arbitration.jsonl")
             ):
                 if isinstance(record, dict):
                     key = str(record.get("status", "pending"))
@@ -214,7 +214,7 @@ def evolution_snapshot(
             }
         except Exception:
             logger.warning(
-                "[memdir.consolidation] graph projection failed",
+                "graph projection failed",
                 exc_info=True,
             )
     snapshot["graph"] = graph
@@ -227,19 +227,19 @@ def evolution_snapshot(
             snapshot["belief_flow"] = _belief_flow(long_term)
         except Exception:
             logger.warning(
-                "[memdir.consolidation] belief flow projection failed",
+                "belief flow projection failed",
                 exc_info=True,
             )
 
     if persist:
         try:
             write_json(
-                str(get_data_dir() / "memory" / "evolution" / "snapshot.json"),
+                storage_key("memory", "evolution", "snapshot.json"),
                 snapshot,
             )
         except Exception:
             logger.warning(
-                "[memdir.consolidation] failed to persist snapshot",
+                "failed to persist snapshot",
                 exc_info=True,
             )
     return snapshot
@@ -287,7 +287,7 @@ def evolution_tree(store: Any = None) -> dict[str, Any]:
         entries = list(store.long_term())
     except Exception:
         logger.warning(
-            "[memdir.consolidation] evolution tree load failed",
+            "evolution tree load failed",
             exc_info=True,
         )
         return out
@@ -355,7 +355,7 @@ def evolution_tree(store: Any = None) -> dict[str, Any]:
         # are index nodes (the memory graph's job), and a memory that was
         # never touched is not evolution.  What qualifies: supersede
         # lineage, in-place revisions, confidence moves -- and every
-        # machine/user-driven source (autonomy runs, dream consolidation,
+        # machine/user-driven source (autonomy runs, consolidation consolidation,
         # explicit user guidance), which is evolution even at version 1.
         origin = str(meta.get("origin", "") or "")
         if str(getattr(entry, "type", "") or "") == "entity":

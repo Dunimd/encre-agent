@@ -95,7 +95,7 @@ class _GoogleChatConnectionMixin:
         try:
             future.result()
         except Exception:
-            logger.exception("[GoogleChat] Background inbound processing failed")
+            logger.exception("Background inbound processing failed")
 
     @staticmethod
     def _loop_accepts_callbacks(loop: Optional[asyncio.AbstractEventLoop]) -> bool:
@@ -112,13 +112,13 @@ class _GoogleChatConnectionMixin:
         """
         loop = self._loop
         if not self._loop_accepts_callbacks(loop):
-            logger.warning("[GoogleChat] Loop not accepting callbacks; nacking event")
+            logger.warning("Loop not accepting callbacks; nacking event")
             coro.close()
             return False
         try:
             future = asyncio.run_coroutine_threadsafe(coro, loop)
         except RuntimeError:
-            logger.warning("[GoogleChat] Loop closed between check and submit; nacking event")
+            logger.warning("Loop closed between check and submit; nacking event")
             coro.close()
             return False
         future.add_done_callback(self._log_background_failure)
@@ -155,7 +155,7 @@ class _GoogleChatConnectionMixin:
         try:
             write_json(self._bot_id_cache_path(), {"bot_user_id": bot_user_id})
         except OSError:
-            logger.debug("[GoogleChat] Could not persist bot_user_id cache", exc_info=True)
+            logger.debug("Could not persist bot_user_id cache", exc_info=True)
 
     async def _resolve_bot_user_id(self) -> Optional[str]:
         """Resolve ``users/{id}`` via Chat API ``members.list`` on a known space."""
@@ -178,7 +178,7 @@ class _GoogleChatConnectionMixin:
                     )
                 except HttpError as exc:
                     logger.debug(
-                        "[GoogleChat] members.list failed on %s: %s",
+                        "members.list failed on %s: %s",
                         space,
                         _redact_sensitive(str(exc)),
                     )
@@ -204,7 +204,7 @@ class _GoogleChatConnectionMixin:
             try:
                 await asyncio.to_thread(subscriber.close)
             except Exception:
-                logger.debug("[GoogleChat] subscriber.close failed", exc_info=True)
+                logger.debug("subscriber.close failed", exc_info=True)
 
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         """Validate config, authenticate, start Pub/Sub pull, resolve bot id."""
@@ -236,7 +236,7 @@ class _GoogleChatConnectionMixin:
             credentials = self._load_sa_credentials()
         except (ValueError, FileNotFoundError) as exc:
             msg = _redact_sensitive(str(exc))
-            logger.error("[GoogleChat] Config validation failed: %s", msg)
+            logger.error("Config validation failed: %s", msg)
             self._set_fatal_error(code="config_invalid", message=msg, retryable=False)
             return False
 
@@ -257,7 +257,7 @@ class _GoogleChatConnectionMixin:
             )
         except Exception as exc:
             msg = _redact_sensitive(str(exc))
-            logger.error("[GoogleChat] Failed to build Chat API client: %s", msg)
+            logger.error("Failed to build Chat API client: %s", msg)
             self._set_fatal_error(code="chat_api_init", message=msg, retryable=False)
             return False
 
@@ -275,24 +275,24 @@ class _GoogleChatConnectionMixin:
             if user_creds is not None:
                 self._user_credentials = user_creds
                 self._user_chat_api = await asyncio.to_thread(lambda: _build_user_chat(user_creds))
-                logger.info("[GoogleChat] Legacy user OAuth loaded; fallback attachment delivery enabled")
+                logger.info("Legacy user OAuth loaded; fallback attachment delivery enabled")
             authorized = await asyncio.to_thread(_list_emails)
             if authorized:
                 logger.info(
-                    "[GoogleChat] %d per-user OAuth tokens on disk: %s",
+                    "%d per-user OAuth tokens on disk: %s",
                     len(authorized),
                     ", ".join(authorized),
                 )
             elif user_creds is None:
                 logger.info(
-                    "[GoogleChat] No user OAuth tokens configured; file "
+                    "No user OAuth tokens configured; file "
                     "attachments will degrade to text-only fallback. "
                     "Each user runs /setup-files once in their own DM "
                     "to enable native attachments."
                 )
         except Exception as exc:
             logger.warning(
-                "[GoogleChat] User OAuth load failed (attachments will degrade to text-only fallback): %s",
+                "User OAuth load failed (attachments will degrade to text-only fallback): %s",
                 _redact_sensitive(str(exc)),
             )
             self._user_credentials = None
@@ -304,7 +304,7 @@ class _GoogleChatConnectionMixin:
             await asyncio.to_thread(self._thread_count_store.load)
         except Exception:
             logger.warning(
-                "[GoogleChat] thread-count store load failed (treating all threads as fresh)",
+                "thread-count store load failed (treating all threads as fresh)",
                 exc_info=True,
             )
 
@@ -332,7 +332,7 @@ class _GoogleChatConnectionMixin:
             except Exception as exc:
                 await self._close_subscriber()
                 msg = _redact_sensitive(str(exc))
-                logger.error("[GoogleChat] subscription.get failed: %s", msg)
+                logger.error("subscription.get failed: %s", msg)
                 self._set_fatal_error(code="subscription_check", message=msg, retryable=True)
                 return False
 
@@ -344,7 +344,7 @@ class _GoogleChatConnectionMixin:
             if self._bot_user_id:
                 self._save_cached_bot_id(self._bot_user_id)
             else:
-                logger.info("[GoogleChat] bot_user_id not yet resolved; will resolve on first addedToSpace or member lookup")
+                logger.info("bot_user_id not yet resolved; will resolve on first addedToSpace or member lookup")
 
         if subscription_path is not None:
             # Run the Pub/Sub pull under a supervisor task that applies
@@ -358,7 +358,7 @@ class _GoogleChatConnectionMixin:
 
         self._mark_connected()
         logger.info(
-            "[GoogleChat] Connected; project=%s, inbound=%s, subscription=%s, bot_user_id=%s, flow_control(msgs=%s, bytes=%s)",
+            "Connected; project=%s, inbound=%s, subscription=%s, bot_user_id=%s, flow_control(msgs=%s, bytes=%s)",
             project_id or "<unset>",
             inbound,
             "<redacted>" if subscription_path else "<none>",
@@ -377,7 +377,7 @@ class _GoogleChatConnectionMixin:
             try:
                 future.cancel()
             except Exception:
-                logger.debug("[GoogleChat] streaming pull future cancel failed", exc_info=True)
+                logger.debug("streaming pull future cancel failed", exc_info=True)
             try:
                 await asyncio.to_thread(future.result, 10.0)
             except Exception:
@@ -387,7 +387,7 @@ class _GoogleChatConnectionMixin:
         await self._close_subscriber()
         self._loop = None
         self._mark_disconnected()
-        logger.info("[GoogleChat] Disconnected")
+        logger.info("Disconnected")
 
     # ------------------------------------------------------------------
     # Pub/Sub supervisor (reconnect loop)
@@ -410,7 +410,7 @@ class _GoogleChatConnectionMixin:
                 )
                 self._streaming_pull_future = future
                 if attempt > 0:
-                    logger.info("[GoogleChat] Pub/Sub stream reconnected after %d failed attempts", attempt)
+                    logger.info("Pub/Sub stream reconnected after %d failed attempts", attempt)
                 started_at = time.monotonic()
                 # Awaits without blocking a worker thread; resolves when the
                 # stream dies or future.cancel() is called.
@@ -450,7 +450,7 @@ class _GoogleChatConnectionMixin:
                 attempt += 1
                 msg = _redact_sensitive(str(exc))
                 logger.warning(
-                    "[GoogleChat] Pub/Sub stream died (attempt %d/%d): %s",
+                    "Pub/Sub stream died (attempt %d/%d): %s",
                     attempt,
                     self._MAX_RECONNECT_ATTEMPTS,
                     msg,

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 283 lines |
+| Size | 303 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_multimodal_common.py](../../../harness/encre/backends/_multimodal_common.py) |
@@ -47,13 +47,18 @@ _None._
 | `_NODE_IMAGES_GENERATION` | `'images_generation'` |
 | `_NODE_IMAGES_EDIT` | `'images_edit'` |
 | `_NODE_IMAGES_VARIATION` | `'images_variation'` |
+| `_NODE_AUDIO_TRANSCRIPTION` | `'audio_transcription'` |
 | `_NODE_AUDIO_TRANSLATION` | `'audio_translation'` |
+| `_NODE_TEXT_TO_SPEECH` | `'text_to_speech'` |
+| `_NODE_VIDEO_GENERATION` | `'video_generation'` |
 | `_NODE_EMBEDDINGS` | `'embeddings'` |
 | `_NODE_MODERATION` | `'moderation'` |
+| `_NODE_RERANK` | `'rerank'` |
 | `_NODE_FILES` | `'files'` |
 | `_NODE_BATCHES` | `'batches'` |
 | `_NODE_FINE_TUNING` | `'fine_tuning'` |
 | `_NODE_REALTIME` | `'realtime'` |
+| `_NODE_DECISIONS` | `'decisions'` |
 | `_NODE_MODELS` | `'models'` |
 | `_NODE_MULTIMODAL_INPUT` | `'multimodal_input'` |
 | `_ALL_NODES` | `(_NODE_CHAT, _NODE_RESPONSES, _NODE_IMAGES_GENERATION, _NODE_IMAGES_EDIT, _NODE…` |

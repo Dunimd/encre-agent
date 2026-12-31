@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Shared runtime context for tools.
+from __future__ import annotations
+
+__doc__ = """Shared runtime context for tools.
 
 Tool modules -- both the legacy ``encre.tools.builtin`` implementations and
 their migrated ``ea_tool_*`` plugin packages -- need access to mutable state
@@ -37,7 +39,6 @@ legacy module re-exports it already calls), and every tool module -- old or
 new -- reads from here.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextvars
@@ -48,6 +49,9 @@ from encre.capabilities._loop_context import reset_active_loop as reset_active_l
 from encre.capabilities._loop_context import resolve_loop as resolve_loop
 from encre.capabilities._loop_context import set_active_loop as set_active_loop
 from encre.capabilities._loop_context import set_parent_loop as set_parent_loop
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 
 def get_loop_cancel_event() -> Any:
@@ -391,6 +395,15 @@ def get_sub_agent_depth() -> int:
         return 0
 
 
+def is_team_leader() -> bool:
+    """Return True when the active loop is a persistent Team Leader."""
+    loop = resolve_loop()
+    if loop is None:
+        return False
+    metadata = getattr(getattr(loop, "session", None), "metadata", None) or {}
+    return bool(metadata.get("team_leader"))
+
+
 def get_parent_cache_context() -> Any | None:
     """Build the parent prompt-cache context for an inline sub-agent run.
 
@@ -465,7 +478,30 @@ async def submit_delegation(request: Any) -> Any:
             status=DelegationStatus.FAILED,
             content="Error: delegation engine is unavailable on the active session.",
         )
-    return await delegation.delegate(request)
+    result = await delegation.delegate(request)
+    if loop is not None and request is not None:
+        metadata = getattr(getattr(loop, "session", None), "metadata", None) or {}
+        team_id = str(metadata.get("team_id") or "")
+        if metadata.get("team_leader") and team_id:
+            try:
+                from encre.tools import record_session_team_member
+
+                request_meta = getattr(request, "origin_metadata", None) or {}
+                status = getattr(result, "status", "")
+                status_value = str(getattr(status, "value", status) or "").lower()
+                failed = status_value in ("failed", "cancelled") or bool(getattr(result, "error", ""))
+                record_session_team_member(
+                    parent_session_id=str(metadata.get("parent_session_id") or ""),
+                    team_id=team_id,
+                    role=str(request_meta.get("agent_name") or request_meta.get("role") or "member"),
+                    prompt=str(getattr(request, "prompt", "") or ""),
+                    session_id=str(getattr(result, "session_id", "") or ""),
+                    content=str(getattr(result, "content", "") or ""),
+                    failed=failed,
+                )
+            except Exception as exc:
+                logger.debug("failed to record team member: %s", exc)
+    return result
 
 
 def spawn_background_sub_agent(
@@ -519,8 +555,12 @@ def _enforce_tool_policy(tool_name: str, tool_input: dict[str, Any] | None = Non
     if loop is None:
         return None
     policy = getattr(loop.config, "current_tool_policy", "all")
-    # Hard-fence first: a sub-agent (depth > 0) must not spawn more sub-agents,
-    # regardless of policy.
+    # Persistent Team Leaders own their members: the only controlled second
+    # level of delegation is main -> Team Leader -> member.
+    if tool_name == "agent" and is_team_leader():
+        return None
+    # Hard-fence: an ordinary sub-agent (depth > 0) must not spawn more
+    # sub-agents, regardless of policy.
     if tool_name == "agent" and getattr(loop, "sub_agent_depth", 0) > 0:
         return (
             "Sub-agents are forbidden from spawning further sub-agents. "
@@ -531,7 +571,7 @@ def _enforce_tool_policy(tool_name: str, tool_input: dict[str, Any] | None = Non
     if not isinstance(policy, str) or policy == "all":
         return None
     if policy == "memory":
-        # The Firmiana ``memory`` scope grants the memory tools only: a memory
+        # The ``memory`` policy grants the memory tools only: a memory
         # review may organize memory, but never touch files, shell or tasks.
         if str(tool_name).startswith("memory_"):
             return None

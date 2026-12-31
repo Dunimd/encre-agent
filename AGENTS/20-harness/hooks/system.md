@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre_agent.hooks` |
-| Size | 597 lines |
+| Size | 599 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [system.py](../../../harness/encre/hooks/system.py) |
@@ -72,3 +72,11 @@ Visibility: **PUBLIC** · Hook system with 20+ event types covering the full age
 | `_handler_priority` | `def _handler_priority(hid: str) -> float` | Resolve the arbitration priority for one handler (lower first). | INTERNAL |
 | `_run_handlers` | `async def _run_handlers(event_type: HookEventType, name: str, context: dict[str, Any]) -> list[HookResult]` |  | INTERNAL |
 | `_dispatch_event` | `def _dispatch_event(event: HookStartedEvent \| HookResponseEvent) -> None` | Publish a hook lifecycle event onto the shared EventStream bus. | INTERNAL |
+
+## Added APIs
+
+- `set_runtime_context_provider(provider)` / `runtime_context()` — session
+  context injected into external hook payloads.
+- `emit_stop(response_text, tool_count, turn_count)` — dispatches Stop hooks
+  (`on_turn_end`) and returns raw handler results; a following `emit_turn_end`
+  for the same turn is skipped to prevent double dispatch.

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA json-canvas skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA json-canvas skill plugin.
 
 This plugin registers the ``json-canvas`` skill with the Encre Agent plugin
 system. The skill reads and writes JSON Canvas files — the node/edge graph
@@ -29,7 +31,6 @@ format used by visual note tools — so the agent can inspect and author
 interconnected canvases from structured data.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

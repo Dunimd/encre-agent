@@ -29,6 +29,7 @@ from collections.abc import AsyncGenerator
 from typing import Any
 from encre import BackendEvent
 from encre import create_backend_error, create_backend_finish, create_backend_text, create_backend_thinking, create_backend_tool_call, create_backend_tool_call_delta
+from encre.backends.base import normalize_usage
 
 from ._bedrock_common import logger as logger
 
@@ -65,11 +66,7 @@ class _BedrockBackend_Part2:
             :class:`BackendToolCall`, :class:`BackendFinish`, or
             :class:`BackendError`.
         """
-        try:
-            await self._ensure_client()
-        except ImportError as e:
-            yield create_backend_error(str(e))
-            return
+        await self._ensure_client()
 
         import asyncio
 
@@ -147,7 +144,7 @@ class _BedrockBackend_Part2:
                 tool_use_buffer: dict[str, Any] | None = None
                 tool_index: int = 0
                 thinking_block: bool = False  # in-progress block is thinking
-                _usage: dict[str, int] | None = None
+                _usage: dict[str, Any] | None = None
                 # ``thinking_block`` records whether the in-progress content
                 # block is reasoning, so its deltas are routed to
                 # create_backend_thinking versus create_backend_text.
@@ -254,10 +251,7 @@ class _BedrockBackend_Part2:
                         elif "metadata" in event:
                             meta_usage = event["metadata"].get("usage", {})
                             if meta_usage:
-                                _usage = {
-                                    "input_tokens": meta_usage.get("inputTokens", 0),
-                                    "output_tokens": meta_usage.get("outputTokens", 0),
-                                }
+                                _usage = normalize_usage(meta_usage)
                 finally:
                     # Close the stream to unblock the pump if the consumer exits early.
                     stream_close = getattr(stream, "close", None)
@@ -294,12 +288,9 @@ class _BedrockBackend_Part2:
 
                 stop_reason = response.get("stopReason", "end_turn")
                 usage_raw = response.get("usage", {})
-                _non_stream_usage: dict[str, int] | None = None
+                _non_stream_usage: dict[str, Any] | None = None
                 if usage_raw:
-                    _non_stream_usage = {
-                        "input_tokens": usage_raw.get("inputTokens", 0),
-                        "output_tokens": usage_raw.get("outputTokens", 0),
-                    }
+                    _non_stream_usage = normalize_usage(usage_raw)
                 if stop_reason == "end_turn":
                     yield create_backend_finish("stop", usage=_non_stream_usage)
                 elif stop_reason == "tool_use":

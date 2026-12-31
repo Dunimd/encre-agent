@@ -46,7 +46,6 @@ Reference: https://developers.facebook.com/docs/whatsapp/cloud-api/
 import asyncio
 import hashlib
 import hmac
-import logging
 import mimetypes
 import os
 from typing import Any, Dict, Optional
@@ -67,8 +66,9 @@ from encre.pluginapi.gateway import (
 from encre_agent.gateway.platforms.connector_common import BasePlatformConnector, apply_yaml_env_fields
 
 from .whatsapp_common import WhatsAppBehaviorMixin
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 DEFAULT_API_VERSION = "v27.0"
 WEBHOOK_PATH = "/webhook"
@@ -198,7 +198,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformConnector, BasePlatform
         """
         if not all((self._phone_number_id, self._access_token, self._verify_token, self._app_secret)):
             logger.warning(
-                "[%s] Missing WhatsApp Cloud API credentials (phone_number_id / access_token / verify_token / app_secret)",
+                "Missing WhatsApp Cloud API credentials (phone_number_id / access_token / verify_token / app_secret)",
                 self.name,
             )
             self._set_fatal_error(
@@ -222,7 +222,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformConnector, BasePlatform
         await self._site.start()
         self._mark_connected()
         logger.info(
-            "[%s] WhatsApp Cloud API webhook listening on %s:%s%s",
+            '%s WhatsApp Cloud API webhook listening on %s:%s%s',
             self.name,
             self._webhook_host,
             self._webhook_port,
@@ -249,7 +249,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformConnector, BasePlatform
             await self._http.aclose()
             self._http = None
         self._mark_disconnected()
-        logger.info("[%s] WhatsApp adapter disconnected", self.name)
+        logger.info("WhatsApp adapter disconnected", self.name)
 
     # ------------------------------------------------------------------ webhook
     async def _handle_verify(self, request: web.Request) -> web.Response:
@@ -260,7 +260,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformConnector, BasePlatform
         challenge = query.get("hub.challenge", "")
         if mode == "subscribe" and self._verify_token and hmac.compare_digest(token, self._verify_token):
             return web.Response(text=challenge)
-        logger.warning("[%s] Webhook verification rejected (mode=%s)", self.name, mode)
+        logger.warning('%s Webhook verification rejected (mode=%s)', self.name, mode)
         return web.Response(status=403, text="Verification failed")
 
     async def _handle_webhook(self, request: web.Request) -> web.Response:
@@ -270,10 +270,10 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformConnector, BasePlatform
         if self._app_secret:
             expected = "sha256=" + hmac.new(self._app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
             if not hmac.compare_digest(signature, expected):
-                logger.warning("[%s] Rejected webhook with invalid signature", self.name)
+                logger.warning("Rejected webhook with invalid signature", self.name)
                 return web.Response(status=403, text="Invalid signature")
         else:
-            logger.warning("[%s] WHATSAPP_APP_SECRET is unset; webhook signature not verified", self.name)
+            logger.warning("WHATSAPP_APP_SECRET is unset; webhook signature not verified", self.name)
 
         try:
             payload = await request.json()
@@ -335,7 +335,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformConnector, BasePlatform
                     media_types.append(cached.media_type)
                     media_kinds.append(cached.kind)
             except Exception as exc:
-                logger.warning("[%s] Failed to download WhatsApp media: %s", self.name, exc)
+                logger.warning('%s Failed to download WhatsApp media: %s', self.name, exc)
 
         if "document" in media_kinds:
             event_type = MessageType.DOCUMENT
@@ -429,7 +429,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformConnector, BasePlatform
         info_resp = await self._http.get(f"{base}/{media_id}", headers=headers)
         if info_resp.status_code >= 400:
             logger.warning(
-                "[%s] Media lookup failed [%s]: %s",
+                '%s Media lookup failed [%s]: %s',
                 self.name,
                 info_resp.status_code,
                 info_resp.text[:200],
@@ -441,7 +441,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformConnector, BasePlatform
             return None
         data_resp = await self._http.get(url, headers=headers)
         if data_resp.status_code >= 400:
-            logger.warning("[%s] Media download failed [%s]", self.name, data_resp.status_code)
+            logger.warning('%s Media download failed [%s]', self.name, data_resp.status_code)
             return None
         return data_resp.content
 
@@ -736,7 +736,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformConnector, BasePlatform
             if result.success:
                 return result
             logger.warning(
-                "[%s] Interactive clarify failed (%s); falling back to text",
+                '%s Interactive clarify failed (%s); falling back to text',
                 self.name,
                 result.error,
             )

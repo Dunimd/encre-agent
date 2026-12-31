@@ -17,7 +17,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Per-plugin persistent state store and private data directory.
+from __future__ import annotations
+
+__doc__ = """Per-plugin persistent state store and private data directory.
 
 Each plugin owns a private directory ``<data>/plugin_data/<safe-name>/`` and
 its state JSON lives at ``<data>/plugin_data/<safe-name>/state.json``.  This
@@ -32,7 +34,6 @@ The store is deliberately tiny and strict:
   worker restarts and is identical to the in-process view.
 """
 
-from __future__ import annotations
 
 import hashlib
 import json
@@ -43,7 +44,8 @@ from typing import Any
 
 from encre.capabilities.fs import atomic_write
 from encre.logging_config import get_logger
-from encre.paths import get_data_dir
+from encre.storage.io import prepare_local_dir
+from encre.storage.keys import storage_key
 
 logger = get_logger("encre.plugins.state")
 
@@ -70,14 +72,25 @@ def safe_name_for(plugin_name: str) -> str:
 
 
 def plugin_data_dir(plugin_name: str, *, ensure: bool = True) -> Path:
-    """Private per-plugin data directory under ``<data>/plugin_data/<safe>``.
+    """Private per-plugin data directory under the host's ``plugin_data/<safe>``.
 
-    Lives outside ``<data>/plugins`` so it can be granted as the plugin's
-    writable root without granting access to installed plugin code or host
-    deployment metadata.  Traversal names (``..`` etc.) cannot escape.
+    Lives outside the plugin install namespace so it can be granted as the
+    plugin's writable root without granting access to installed plugin code or
+    host deployment metadata.  Traversal names (``..`` etc.) cannot escape.
+    The host store owns the physical location; a non-local store raises.
     """
     safe = safe_name_for(plugin_name)
-    path = get_data_dir("plugin_data", safe, ensure=False)
+    key = storage_key("plugin_data", safe)
+    if ensure:
+        path = prepare_local_dir(key)
+    else:
+        from encre.storage.io import local_path
+
+        path = local_path(key)
+    if path is None:
+        raise RuntimeError(
+            f"plugin data directory requires a local host store: {plugin_name!r}"
+        )
     if ensure:
         try:
             path.mkdir(parents=True, exist_ok=True)
@@ -91,12 +104,33 @@ def state_path(plugin: str) -> Path:
     return plugin_data_dir(plugin, ensure=False) / "state.json"
 
 
+def state_storage_key(plugin: str) -> str:
+    """Logical StorePort key for *plugin*'s state document."""
+    return storage_key("plugin_data", safe_name_for(plugin), "state.json")
+
+
 class PluginStateStore:
-    """JSON key/value store scoped to one plugin."""
+    """JSON key/value store scoped to one plugin.
+
+    When the host store exposes a local filesystem, the state lives at the
+    physical ``plugin_data/<safe>/state.json`` path (shared verbatim with a
+    worker process and sandbox write roots).  On a non-local store (in-memory
+    harness or tests) the same logical key is persisted through ``StorePort``
+    instead of failing directory resolution.
+    """
 
     def __init__(self, plugin: str, path: Path | None = None) -> None:
         self.plugin = plugin
-        self.path = Path(path) if path else state_path(plugin)
+        self.path: Path | None
+        self._key: str | None = None
+        if path is not None:
+            self.path = Path(path)
+        else:
+            try:
+                self.path = state_path(plugin)
+            except RuntimeError:
+                self.path = None
+                self._key = state_storage_key(plugin)
         self._lock = threading.RLock()
         self._data: dict[str, Any] | None = None
 
@@ -104,8 +138,13 @@ class PluginStateStore:
         if self._data is not None:
             return self._data
         try:
-            raw = self.path.read_text(encoding="utf-8")
-            data = json.loads(raw)
+            if self.path is not None:
+                raw: str | None = self.path.read_text(encoding="utf-8")
+            else:
+                from encre.storage.io import read_text
+
+                raw = read_text(self._key or "", default=None)
+            data = json.loads(raw) if raw else {}
             self._data = data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             self._data = {}
@@ -115,7 +154,12 @@ class PluginStateStore:
         payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         if len(payload.encode("utf-8")) > _MAX_BYTES:
             raise ValueError(f"plugin state exceeds {_MAX_BYTES} bytes")
-        atomic_write(self.path, payload.encode("utf-8"))
+        if self.path is not None:
+            atomic_write(self.path, payload.encode("utf-8"))
+        else:
+            from encre.storage.io import write_text
+
+            write_text(self._key or "", payload)
         self._data = data
 
     @staticmethod

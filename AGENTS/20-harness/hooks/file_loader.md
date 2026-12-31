@@ -53,3 +53,12 @@ Visibility: **PUBLIC** · A single hook entry as decoded from the YAML config.
 |---|---|---|---|
 | `load_hooks_file` | `def load_hooks_file(hook_system: EncreHookSystem, path: str) -> int` | Load hook entries from a single YAML file and register them. | PUBLIC |
 | `load_project_hooks` | `def load_project_hooks(hook_system: EncreHookSystem, workspace_path: str, *, trusted: bool=False) -> int` | Load project-level hook files only when the workspace is trusted. | PUBLIC |
+
+## Compatibility notes
+
+External command hooks receive the Claude Code JSON payload on
+stdin (`hook_event_name`, `tool_name`, `tool_input`, `tool_response`,
+`session_id`, `cwd`, `permission_mode`, ...); stdout accepts both
+`hookSpecificOutput` (permissionDecision / updatedInput / additionalContext)
+and legacy top-level fields. Runtime fields come from
+`EncreHookSystem.runtime_context()`, bound by the loop wiring.

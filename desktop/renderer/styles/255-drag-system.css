@@ -4,6 +4,7 @@
      • .ea-drag-ghost   — the floating elevated card that tracks the pointer
      • .ea-drop-marker  — the exact insertion slot (capsule line + end caps)
      • .ea-drop-target  — the shared plate for folders / cells / drop zones
+     • .ea-resize-sash  — every resizable divider (accent capsule)
      • .ea-resizing     — live resize feedback (Assist tile resize)
      • .ea-drag-live    — detached cards moved directly by pointer
      • body.ea-dragging — global grabbing cursor + selection lock
@@ -149,6 +150,97 @@ body.ea-dragging * {
 /* Detached plugin cards moved directly with pointer events. */
 .ea-drag-live {
   cursor: grabbing !important;
+}
+
+/* ── Resize sash ───────────────────────────────────────────────────
+   The one drag-bar grammar for every resizable divider: an invisible
+   hit lane (plus a forgiving geometric band in bindResizeSash), no
+   resting border, and a 2px accent capsule with faded ends centred on
+   the pointer's Y (tracked in `--ea-resize-y`). Only the capsule is
+   painted — no full-height hairline — and it never shifts layout. */
+.ea-resize-sash {
+  --ea-resize-y: 50%;
+  position: relative;
+  flex: 0 0 8px;
+  width: 8px;
+  cursor: col-resize;
+  z-index: var(--z-raised);
+  background: transparent;
+  touch-action: none;
+}
+
+.ea-resize-sash::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 50%;
+  top: clamp(64px, var(--ea-resize-y), calc(100% - 64px));
+  width: 2px;
+  height: 128px;
+  border-radius: 999px;
+  transform: translate(-50%, -50%);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    var(--tab-accent) 18%,
+    var(--tab-accent) 82%,
+    transparent 100%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+}
+
+.ea-resize-sash:hover::after,
+.ea-resize-sash.hot::after,
+.ea-resize-sash:active::after,
+.ea-resize-sash.resizing::after {
+  opacity: 1;
+}
+
+html.ea-resize-hot,
+html.ea-resize-hot * {
+  cursor: col-resize !important;
+}
+html.ea-resize-hot--y,
+html.ea-resize-hot--y * {
+  cursor: row-resize !important;
+}
+
+/* Sash pinned to a panel edge (e.g. the session-inner sidebar): stays
+   absolutely positioned over the content and paints on the edge itself. */
+.ea-resize-sash--edge {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  flex: none;
+  width: 8px;
+}
+
+.ea-resize-sash--edge::after {
+  inset-inline-start: 0;
+  transform: translateY(-50%);
+}
+
+/* Row-axis sash (horizontal divider, e.g. the top edge of a floating dock):
+   same invisible lane + 2px accent capsule, rotated to track the pointer's X
+   through `--ea-resize-x`; `bindResizeSash({ axis: "y" })` marks the handle
+   with `data-axis="y"` so behavior and chrome stay paired. */
+.ea-resize-sash[data-axis="y"] {
+  cursor: row-resize;
+}
+.ea-resize-sash[data-axis="y"]::after {
+  inset-inline-start: clamp(64px, var(--ea-resize-x, 50%), calc(100% - 64px));
+  top: 50%;
+  width: 128px;
+  height: 2px;
+  transform: translate(-50%, -50%);
+  background: linear-gradient(
+    to right,
+    transparent 0%,
+    var(--tab-accent) 18%,
+    var(--tab-accent) 82%,
+    transparent 100%
+  );
 }
 
 @media (prefers-reduced-motion: reduce) {

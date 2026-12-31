@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.a2a` |
-| Size | 107 lines |
+| Size | 108 lines |
 | Tag | — |
 | `__all__` | A2A_PROTOCOL_VERSION, TERMINAL_STATES, NON_TERMINAL_STATES, AgentCapabilities, AgentCard, AgentSkill, A2AArtifact, Message, Task, TaskStatus, TextPart, create_agent_card, create_a2a_app, A2AClient, A2AError, A2ARPCError |
 | Source | [__init__.py](../../../harness/encre/a2a/__init__.py) |

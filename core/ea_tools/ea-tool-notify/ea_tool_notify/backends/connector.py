@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Unified connector notification backend.
+from __future__ import annotations
+
+__doc__ = """Unified connector notification backend.
 
 Routes through the product gateway's connected connectors via the public
 ``encre.pluginapi.gateway`` facade, so QQ, Telegram, WeChat, Slack, Discord and
 the rest all share one push path instead of hardcoded vendor webhooks.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

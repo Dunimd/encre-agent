@@ -42,7 +42,9 @@ import {
   bindTargetModelSelection,
   parseTargetModelSelection,
   readTargetModelSelection,
+  readTargetModelSelectionEnabled,
   renderTargetModelSelection,
+  resolveTargetModelSelectionEnabled,
   serializeTargetModelSelection,
 } from "./model-selection.js";
 
@@ -112,6 +114,7 @@ export function showAdapterConfigDialogImpl(this: any, defId: string): void {
         && !!(getState().settings as unknown as Record<string, string>)[k]);
   const uiGate = ((adapterInfo?.ui ?? {}) as {
     name?: string;
+    docs?: string;
     qr?: boolean;
     fields?: { key: string; labelKey: string; type: "text" | "password" | "number" | "textarea"; placeholderKey?: string }[];
   });
@@ -126,6 +129,7 @@ export function showAdapterConfigDialogImpl(this: any, defId: string): void {
   authHandle = openConnectorAuth({
     connectorName,
     connectorIconHtml: platformIconHtml(defId, 34),
+    docsUrl: uiGate.qr ? "" : (uiGate.docs || ""),
     // The permission list belongs to the ENTRY preview only: configured
     // connectors go straight to editing, so no rows are needed there.  The
     // rows come from the IM connector plugin's manifest permissions through
@@ -265,9 +269,47 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
     if (isQr && !qrConnected) return "";
     const models = getState().modelConfigs || [];
     const selected = parseTargetModelSelection(s[`adapter_${defId}_models` as keyof typeof s] as string);
-    return renderTargetModelSelection({ id: defId, models, selected: selected, t: tFn, disabled: s.model_pool_enabled === false });
+    const poolEnabled = resolveTargetModelSelectionEnabled(
+      s[`adapter_${defId}_models_enabled` as keyof typeof s],
+      selected,
+    );
+    return renderTargetModelSelection({
+      id: defId,
+      models,
+      selected,
+      checked: poolEnabled,
+      t: tFn,
+      disabled: s.model_pool_enabled === false,
+    });
   };
   const bindModelSelection = (root: HTMLElement): void => { if (!isQr || qrConnected) bindTargetModelSelection(root, defId); };
+  // Shared commit for the credential/model-pool stage: writes submitted field
+  // values plus the model-pool selection (and the enable switch when present).
+  const saveAdapterStage = (values: Record<string, string>, root?: HTMLElement): void => {
+    const current = { ...getState().settings };
+    const config: Record<string, any> = {};
+    for (const [k, v] of Object.entries(values)) {
+      (current as any)[`adapter_${defId}_${k}`] = v;
+      config[`adapter_${defId}_${k}`] = v;
+    }
+    if (root) {
+      const enableInput = root.querySelector(`#adapter-enable-${defId}`) as HTMLInputElement | null;
+      if (enableInput) {
+        config[`adapter_${defId}_enabled`] = enableInput.checked;
+        (current as any)[`adapter_${defId}_enabled`] = enableInput.checked;
+      }
+      const selectedModels = readTargetModelSelection(root, defId);
+      const modelsJson = serializeTargetModelSelection(selectedModels);
+      const poolEnabled = readTargetModelSelectionEnabled(root, defId);
+      (current as any)[`adapter_${defId}_models`] = modelsJson;
+      config[`adapter_${defId}_models`] = modelsJson;
+      (current as any)[`adapter_${defId}_models_enabled`] = poolEnabled;
+      config[`adapter_${defId}_models_enabled`] = poolEnabled;
+    }
+    setSettings(current as any);
+    send({ type: "configure", config });
+    this.renderGateway();
+  };
 
   if (isQr) {
     if (qrConnected) {
@@ -292,8 +334,9 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
         `, ` style="user-select:none;-webkit-user-select:none"`)}
         ` : "";
       // Read-only credential rows (QR bind already filled them); the model
-      // selection lives on config page 2.  Page 1's primary action advances;
-      // Save (danger Unbind) lives on the final page.
+      // selection lives on config page 2.  Page 1 advances with Next, page 2
+      // commits with Save; Unbind is a separate destructive action on the far
+      // left of page 1, never the primary button at Save/Next's position.
       const credentialsHtml = `
         ${modelFormRow(`${modelFormLabel("")}${appIdLabel}</label>
           <input type="text" class="model-form-input" value="${this.esc(appId)}" readonly style="user-select:none;-webkit-user-select:none" />
@@ -310,11 +353,10 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
       return {
         html: credentialsHtml,
         ...(modelHtml ? { secondPage: { html: modelHtml } } : {}),
-        showSave: true,
-        saveLabel: tFn("settings.wechatUnbind"),
-        saveDanger: true,
+        showSave: !!modelHtml,
         onMount: (root) => { this._bindEyeToggles(root); bindModelSelection(root); },
-        onSave: () => {
+        unbindLabel: tFn("settings.wechatUnbind"),
+        onUnbind: (done: () => void) => {
           const platformName = tFn(`settings.adapterName${defId.charAt(0).toUpperCase() + defId.slice(1)}`);
           Dialog.confirm(tFn("settings.wechatUnbind"), tFn("settings.wechatUnbindConfirm").replace("{name}", platformName)).then((confirmed) => {
             if (!confirmed) return;
@@ -322,8 +364,10 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
             send({ type: "configure", config: unbindKeys });
             setSettings({ ...getState().settings, ...unbindKeys } as any);
             this.renderGateway();
+            done();
           });
         },
+        onSave: (values, root) => saveAdapterStage(values, root),
       };
     }
     // Not connected: QR scan stage, Cancel only (Save appears once bound).
@@ -359,6 +403,7 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
             if (k.startsWith(`adapter_${defId}_`)) clear[k] = "";
           }
           clear[`adapter_${defId}_enabled`] = false;
+          clear[`adapter_${defId}_models_enabled`] = false;
           send({ type: "configure", config: clear });
           setSettings({ ...getState().settings, ...clear } as any);
           this.renderGateway();
@@ -366,28 +411,7 @@ export function adapterConfigStageImpl(this: any, defId: string, getClose?: () =
         });
       },
     } : {}),
-    onSave: (values, root) => {
-      const current = { ...getState().settings };
-      const config: Record<string, any> = {};
-      for (const [k, v] of Object.entries(values)) {
-        (current as any)[`adapter_${defId}_${k}`] = v;
-        config[`adapter_${defId}_${k}`] = v;
-      }
-      if (root) {
-        const enableInput = root.querySelector(`#adapter-enable-${defId}`) as HTMLInputElement | null;
-        if (enableInput) {
-          config[`adapter_${defId}_enabled`] = enableInput.checked;
-          (current as any)[`adapter_${defId}_enabled`] = enableInput.checked;
-        }
-        const selectedModels = readTargetModelSelection(root, defId);
-        const modelsJson = serializeTargetModelSelection(selectedModels);
-        (current as any)[`adapter_${defId}_models`] = modelsJson;
-        config[`adapter_${defId}_models`] = modelsJson;
-      }
-      setSettings(current as any);
-      send({ type: "configure", config });
-      this.renderGateway();
-    },
+    onSave: (values, root) => saveAdapterStage(values, root),
   };
 }
 

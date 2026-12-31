@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Generic webhook platform adapter: an inbound HTTP edge for the agent.
+from __future__ import annotations
+
+__doc__ = """Generic webhook platform adapter: an inbound HTTP edge for the agent.
 
 Every other adapter wraps a vendor SDK; this one is the vendor itself. It runs
 an aiohttp HTTP server, accepts POSTs from any external system that speaks
@@ -108,7 +110,6 @@ Public API:
     * ``_hmac_str_equal`` -- constant-time string compare for headers
 """
 
-from __future__ import annotations
 
 import asyncio
 import base64
@@ -116,7 +117,6 @@ import binascii
 import hashlib
 import hmac
 import json
-import logging
 import re
 import sys
 import time
@@ -139,12 +139,13 @@ from encre.pluginapi.system import get_data_dir
 
 from encre_agent.gateway.platforms.connector_common import BasePlatformConnector
 
+from encre.pluginapi.system import get_logger
 from .webhook_filters import (
     DEFAULT_SCRIPT_TIMEOUT_SECONDS,
     WebhookRouteProcessor,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 #: Default bind host. ``None`` tells aiohttp/asyncio's ``create_server`` to bind
 #: BOTH address families (IPv4 + IPv6), the portable dual-stack choice.
@@ -514,7 +515,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             await self._runner.cleanup()
             self._runner = None
             logger.error(
-                "[webhook] Could not bind %s:%d: %s. Set a different host or port in config.yaml under platforms.webhook.extra.",
+                "Could not bind %s:%d: %s. Set a different host or port in config.yaml under platforms.webhook.extra.",
                 self._host or "all IPv4+IPv6 interfaces",
                 self._port,
                 exc,
@@ -524,7 +525,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
 
         route_names = ", ".join(self._routes.keys()) or "(none configured)"
         logger.info(
-            "[webhook] Listening on %s:%d — routes: %s",
+            "Listening on %s:%d — routes: %s",
             self._host or "* (all interfaces, IPv4+IPv6)",
             self._port,
             route_names,
@@ -545,7 +546,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             await self._runner.cleanup()
             self._runner = None
         self._mark_disconnected()
-        logger.info("[webhook] Disconnected")
+        logger.info("Disconnected")
 
     async def send(
         self,
@@ -585,7 +586,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
         deliver_type = delivery.get("deliver", "log")
 
         if deliver_type == "log":
-            logger.info("[webhook] Response for %s: %s", chat_id, content[:200])
+            logger.info("Response for %s: %s", chat_id, content[:200])
             return SendResult(success=True)
 
         if deliver_type == "github_comment":
@@ -595,7 +596,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
         if self.gateway_runner and self.gateway_runner.get_adapter(deliver_type):
             return await self._deliver_cross_platform(deliver_type, content, delivery)
 
-        logger.warning("[webhook] Unknown or disconnected deliver type: %s", deliver_type)
+        logger.warning("Unknown or disconnected deliver type: %s", deliver_type)
         return SendResult(success=False, error=f"Unknown deliver type: {deliver_type}")
 
     def _prune_delivery_info(self, now: float) -> None:
@@ -780,7 +781,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             if self._dynamic_routes:
                 self._dynamic_routes = {}
                 self._routes = dict(self._static_routes)
-                logger.debug("[webhook] Dynamic subscriptions file removed, cleared dynamic routes")
+                logger.debug("Dynamic subscriptions file removed, cleared dynamic routes")
             return
         try:
             st = subs_path.stat()
@@ -792,7 +793,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             self._dynamic_routes_signature = signature
             data = json.loads(read_text(subs_path))
             if not isinstance(data, dict):
-                logger.warning("[webhook] Dynamic subscriptions must be a JSON object; ignoring")
+                logger.warning("Dynamic subscriptions must be a JSON object; ignoring")
                 return
             # Build the dynamic set first, then merge static on top so a
             # config.yaml route always wins over an agent-created one.
@@ -801,12 +802,12 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
                 if k in self._static_routes:
                     continue
                 if not isinstance(v, dict):
-                    logger.warning("[webhook] Dynamic route '%s' skipped: route config must be an object", k)
+                    logger.warning("Dynamic route '%s' skipped: route config must be an object", k)
                     continue
                 effective_secret = v.get("secret", self._global_secret)
                 if not effective_secret:
                     logger.warning(
-                        "[webhook] Dynamic route '%s' skipped: 'secret' is "
+                        "Dynamic route '%s' skipped: 'secret' is "
                         "missing or empty. Set a valid HMAC secret, or use "
                         "'%s' to explicitly disable auth (testing only).",
                         k,
@@ -815,7 +816,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
                     continue
                 if effective_secret == _INSECURE_NO_AUTH and not _is_loopback_host(self._host):
                     logger.warning(
-                        "[webhook] Dynamic route '%s' skipped: INSECURE_NO_AUTH is only allowed on loopback hosts. Current host: '%s'.",
+                        "Dynamic route '%s' skipped: INSECURE_NO_AUTH is only allowed on loopback hosts. Current host: '%s'.",
                         k,
                         self._host,
                     )
@@ -824,12 +825,12 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             self._dynamic_routes = new_dynamic
             self._routes = {**self._dynamic_routes, **self._static_routes}
             logger.info(
-                "[webhook] Reloaded %d dynamic route(s): %s",
+                "Reloaded %d dynamic route(s): %s",
                 len(self._dynamic_routes),
                 ", ".join(self._dynamic_routes.keys()) or "(none)",
             )
         except Exception as e:
-            logger.error("[webhook] Failed to reload dynamic routes: %s", e)
+            logger.error("Failed to reload dynamic routes: %s", e)
 
     def _resolve_request_profile(self, request: "web.Request") -> Optional[str]:
         """Resolve the optional ``/p/<profile>/`` multiplexing prefix.
@@ -926,7 +927,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             # declared Content-Length lied. Same 413 as the header check.
             return web.json_response({"error": "Payload too large"}, status=413)
         except Exception as e:
-            logger.error("[webhook] Failed to read body: %s", e)
+            logger.error("Failed to read body: %s", e)
             return web.json_response({"error": "Bad request"}, status=400)
         if len(raw_body) > self._max_body_bytes:
             # Second check on the real byte count. The header can be absent
@@ -941,7 +942,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
         secret = route_config.get("secret", self._global_secret)
         if not secret:
             logger.error(
-                "[webhook] Route %s has no HMAC secret; refusing request",
+                "Route %s has no HMAC secret; refusing request",
                 route_name,
             )
             return web.json_response(
@@ -950,7 +951,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             )
         if secret != _INSECURE_NO_AUTH:
             if not self._validate_signature(request, raw_body, secret):
-                logger.warning("[webhook] Invalid signature for route %s", route_name)
+                logger.warning("Invalid signature for route %s", route_name)
                 return web.json_response({"error": "Invalid signature"}, status=401)
 
         # ---- Rate limiting, after auth ----
@@ -1001,7 +1002,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
         allowed_events = route_config.get("events", [])
         if allowed_events and event_type not in allowed_events:
             logger.debug(
-                "[webhook] Ignoring event %s for route %s (allowed: %s)",
+                "Ignoring event %s for route %s (allowed: %s)",
                 event_type,
                 route_name,
                 allowed_events,
@@ -1010,7 +1011,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
 
         if not self._route_processor.route_filters_match(route_config, payload, event_type, request.headers):
             logger.info(
-                "[webhook] filtered event=%s route=%s",
+                "filtered event=%s route=%s",
                 event_type,
                 route_name,
             )
@@ -1033,7 +1034,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             )
             if not keep:
                 logger.info(
-                    "[webhook] script ignored event=%s route=%s",
+                    "script ignored event=%s route=%s",
                     event_type,
                     route_name,
                 )
@@ -1070,7 +1071,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
         # released again on any failure path below so the retry can proceed.
         now = time.time()
         if not self._record_delivery_id(delivery_id, now):
-            logger.info("[webhook] Skipping duplicate delivery %s", delivery_id)
+            logger.info("Skipping duplicate delivery %s", delivery_id)
             return web.json_response(
                 {"status": "duplicate", "delivery_id": delivery_id},
                 status=200,
@@ -1090,7 +1091,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
                 "payload": payload,
             }
             logger.info(
-                "[webhook] direct-deliver event=%s route=%s target=%s msg_len=%d delivery=%s",
+                "direct-deliver event=%s route=%s target=%s msg_len=%d delivery=%s",
                 event_type,
                 route_name,
                 delivery["deliver"],
@@ -1102,7 +1103,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             except Exception:
                 self._forget_delivery_id(delivery_id)
                 logger.exception(
-                    "[webhook] direct-deliver failed route=%s delivery=%s",
+                    "direct-deliver failed route=%s delivery=%s",
                     route_name,
                     delivery_id,
                 )
@@ -1126,7 +1127,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             # duplicate of an event that was never delivered.
             self._forget_delivery_id(delivery_id)
             logger.warning(
-                "[webhook] direct-deliver target rejected route=%s target=%s error=%s",
+                "direct-deliver target rejected route=%s target=%s error=%s",
                 route_name,
                 delivery["deliver"],
                 result.error,
@@ -1138,7 +1139,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
 
         if self._message_handler is None:
             self._forget_delivery_id(delivery_id)
-            logger.error("[webhook] No message handler attached; rejecting delivery %s", delivery_id)
+            logger.error("No message handler attached; rejecting delivery %s", delivery_id)
             return web.json_response(
                 {"status": "error", "error": "Agent handler not ready", "delivery_id": delivery_id},
                 status=503,
@@ -1182,7 +1183,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
         )
 
         logger.info(
-            "[webhook] %s event=%s route=%s prompt_len=%d delivery=%s",
+            "%s event=%s route=%s prompt_len=%d delivery=%s",
             request.method,
             event_type,
             route_name,
@@ -1299,7 +1300,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             v2_timestamp = request.headers.get("X-Webhook-Timestamp", "")
             if not v2_timestamp:
                 logger.warning(
-                    "[webhook] Route '%s' sent X-Webhook-Signature-V2 with "
+                    "Route '%s' sent X-Webhook-Signature-V2 with "
                     "no X-Webhook-Timestamp — rejecting rather than "
                     "falling back to legacy V1",
                     request.match_info.get("route_name", ""),
@@ -1311,7 +1312,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
                 return False
             if abs(int(time.time()) - ts) > 300:
                 logger.warning(
-                    "[webhook] Route '%s' generic HMAC V2 timestamp outside replay window",
+                    "Route '%s' generic HMAC V2 timestamp outside replay window",
                     request.match_info.get("route_name", ""),
                 )
                 return False
@@ -1332,7 +1333,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             if route_name not in self._v1_signature_warned:
                 self._v1_signature_warned.add(route_name)
                 logger.warning(
-                    "[webhook] Route '%s' uses legacy body-only HMAC (no "
+                    "Route '%s' uses legacy body-only HMAC (no "
                     "timestamp), which is vulnerable to replay attacks. Add "
                     "an 'X-Webhook-Timestamp' header and switch to "
                     "'X-Webhook-Signature-V2' (HMAC-SHA256 of "
@@ -1345,7 +1346,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
         # Reject rather than accepting, so a provider that signed the
         # request in an unsupported scheme fails closed instead of
         # silently disabling authentication.
-        logger.debug("[webhook] Secret configured but no signature header found")
+        logger.debug("Secret configured but no signature header found")
         return False
 
     def _validate_svix_signature(
@@ -1398,7 +1399,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
         except (TypeError, ValueError):
             return False
         if abs(int(time.time()) - ts) > tolerance_seconds:
-            logger.warning("[webhook] Svix signature timestamp outside replay window")
+            logger.warning("Svix signature timestamp outside replay window")
             return False
 
         if secret.startswith("whsec_"):
@@ -1406,12 +1407,12 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             try:
                 key = base64.b64decode(encoded_secret, validate=True)
             except (binascii.Error, ValueError):
-                logger.debug("[webhook] Invalid whsec_ Svix signing secret")
+                logger.debug("Invalid whsec_ Svix signing secret")
                 return False
         else:
             # Some providers document Svix-style headers but issue plain
             # shared secrets instead of base64 whsec_ keys.
-            logger.debug("[webhook] Validating Svix-style signature with raw secret")
+            logger.debug("Validating Svix-style signature with raw secret")
             key = secret.encode()
 
         signed_content = msg_id.encode() + b"." + timestamp.encode() + b"." + body
@@ -1552,7 +1553,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
         if deliver_type == "log":
             # Shouldn't reach here — startup validation rejects deliver_only
             # with deliver=log — but guard defensively.
-            logger.info("[webhook] direct-deliver log-only: %s", content[:200])
+            logger.info("direct-deliver log-only: %s", content[:200])
             return SendResult(success=True)
 
         if deliver_type == "github_comment":
@@ -1588,7 +1589,7 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
         pr_number = extra.get("pr_number", "")
 
         if not repo or not pr_number:
-            logger.error("[webhook] github_comment delivery missing repo or pr_number")
+            logger.error("github_comment delivery missing repo or pr_number")
             return SendResult(success=False, error="Missing repo or pr_number")
 
         # Input validation, to prevent CLI argument injection.
@@ -1598,13 +1599,13 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             if pr_int <= 0:
                 raise ValueError("non-positive")
         except (ValueError, TypeError):
-            logger.error("[webhook] invalid pr_number: %r", pr_number)
+            logger.error("invalid pr_number: %r", pr_number)
             return SendResult(success=False, error="Invalid pr_number")
 
         # repo must be a bare "owner/name" slug; anything with a slash in
         # the wrong place or shell metacharacters is rejected.
         if not re.fullmatch(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", repo):
-            logger.error("[webhook] invalid repo format: %r", repo)
+            logger.error("invalid repo format: %r", repo)
             return SendResult(success=False, error="Invalid repo format")
 
         try:
@@ -1625,19 +1626,19 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
             except asyncio.TimeoutError:
                 proc.kill()
                 await proc.wait()
-                logger.error("[webhook] gh pr comment timed out for %s#%s", repo, pr_number)
+                logger.error("gh pr comment timed out for %s#%s", repo, pr_number)
                 return SendResult(success=False, error="gh pr comment timed out")
             stderr = (stderr_bytes or b"").decode("utf-8", errors="replace").strip()
             if proc.returncode == 0:
-                logger.info("[webhook] Posted comment on %s#%s", repo, pr_number)
+                logger.info("Posted comment on %s#%s", repo, pr_number)
                 return SendResult(success=True)
-            logger.error("[webhook] gh pr comment failed: %s", stderr)
+            logger.error("gh pr comment failed: %s", stderr)
             return SendResult(success=False, error=stderr or "gh pr comment failed")
         except FileNotFoundError:
-            logger.error("[webhook] 'gh' CLI not found — install GitHub CLI for github_comment delivery")
+            logger.error("'gh' CLI not found — install GitHub CLI for github_comment delivery")
             return SendResult(success=False, error="gh CLI not installed")
         except Exception as e:
-            logger.error("[webhook] github_comment delivery error: %s", e)
+            logger.error("github_comment delivery error: %s", e)
             return SendResult(success=False, error=str(e))
 
     async def _deliver_cross_platform(self, platform_name: str, content: str, delivery: dict) -> SendResult:
@@ -1705,5 +1706,5 @@ class WebhookAdapter(BasePlatformConnector, BasePlatformAdapter):
         try:
             return await adapter.send(chat_id, content, metadata=metadata)
         except Exception as e:
-            logger.error("[webhook] cross-platform delivery to %s failed: %s", platform_name, e)
+            logger.error("cross-platform delivery to %s failed: %s", platform_name, e)
             return SendResult(success=False, error=str(e))

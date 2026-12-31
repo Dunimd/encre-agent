@@ -416,7 +416,7 @@ class TestSessionManager:
         from encre_agent.server.session_manager import SessionManager
         sm = SessionManager()
         info = sm.create_session(EncreConfig(backend_type="openai", api_key="sk-fake"))
-        retrieved = sm.get_session(info.session_id)
+        retrieved = sm.get_live_session(info.session_id)
         assert retrieved is not None
         assert retrieved.session_id == info.session_id
 
@@ -447,7 +447,7 @@ class TestSessionManager:
         info = sm.create_session(EncreConfig(backend_type="openai", api_key="sk-fake"))
         asyncio.run(sm.remove_session(info.session_id))
         assert sm.active_count == 0
-        assert sm.get_session(info.session_id) is None
+        assert sm.get_live_session(info.session_id) is None
 
 
 # ---- Agent / Loop / Goal types ----

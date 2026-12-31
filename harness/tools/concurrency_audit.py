@@ -20,6 +20,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Concurrency-model audit for the agent harness.
 
 The unified policy:
@@ -42,7 +44,6 @@ Usage::
     python tools/concurrency_audit.py
 """
 
-from __future__ import annotations
 
 import ast
 import sys
@@ -61,8 +62,15 @@ APPROVED_THREADS: dict[str, str] = {
     # Approved transport.py stdio pump (_LineReader, 1 site) moved verbatim into
     # transport.py's private mixin during the 800-line split; no new Thread site.
     "encre/plugins/_transport_part.py": "subprocess stdio pump (_LineReader split from transport.py)",
+    # Bounded native sandbox spawn helper moved out of transport.py: one worker
+    # thread enforces the spawn timeout and kills an abandoned confined child.
+    "encre/plugins/_transport_native.py": "bounded native sandbox spawn with timeout (split from transport.py)",
     # Synchronous HF generate producer paired with TextIteratorStreamer (1 site).
     "encre/backends/provider_local.py": "local HF generate stream producer thread paired with TextIteratorStreamer",
+    # Daemon "ea-auto-activate" worker: streams auto-discovered EA plugins into
+    # the registry after discover_all(wait=False) returns (same infra class as
+    # activation.py's background activation worker).
+    "encre/plugins/_discovery_ea_part.py": "background EA auto-activation worker",
 }
 
 

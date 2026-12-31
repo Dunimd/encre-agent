@@ -22,7 +22,7 @@
 
 from __future__ import annotations
 
-"""Notebook session: execute code cells in a persistent Python kernel.
+__doc__ = """Notebook session: execute code cells in a persistent Python kernel.
 
 :class:`EncreNotebookSession` spawns a hidden Python subprocess that speaks
 a tiny JSON line protocol (see ``_kernel_script``), runs each cell's code
@@ -32,7 +32,6 @@ by id and can be created, edited, executed, inspected and deleted.
 
 import asyncio
 import json
-import logging
 import os
 import sys
 import time
@@ -42,8 +41,9 @@ from typing import Any
 
 from encre.capabilities._encoding import decode_bytes
 from encre.capabilities.process import PIPE, create_popen
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.notebook")
+logger = get_logger("encre.notebook")
 
 
 @dataclass
@@ -204,7 +204,7 @@ class EncreNotebookSession:
                 self._telemetry.record_permission_decision(tool, effect=effect, source=source)
             except Exception:
                 logger.debug("notebook permission audit could not reach telemetry", exc_info=True)
-        logger.info("[notebook] permission decision tool=%s effect=%s source=%s", tool, effect, source)
+        logger.info("permission decision tool=%s effect=%s source=%s", tool, effect, source)
 
     async def execute_cell(self, cell_id: str, timeout: int = 60) -> dict[str, str | float]:
         """Run one cell in the kernel; return its output/error/time."""

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""High-fidelity grep backed by the Encre Agent Core Rust search kernel.
+from __future__ import annotations
+
+__doc__ = """High-fidelity grep backed by the Encre Agent Core Rust search kernel.
 
 There is exactly one search engine: ``native.grep`` (``encre-core/src/search.rs``)
 is invoked in-process, so the tool never spawns an external binary and every
@@ -29,7 +31,6 @@ output mode is formatted from the same structured hits.  The flag surface
 mirrors the ripgrep CLI so the model can rely on familiar semantics.
 """
 
-from __future__ import annotations
 
 import fnmatch
 import os

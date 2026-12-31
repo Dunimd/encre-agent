@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 372 lines |
+| Size | 350 lines |
 | Tag | — |
 | `__all__` | RELOADED_SURFACES, ReloadReport, apply_config_reload, config_fingerprint |
 | Source | [hot_reload.py](../../../harness/encre/loop/hot_reload.py) |
@@ -19,6 +19,9 @@
 | `apply_config_reload` | function | `def apply_config_reload(loop: Any, new_config: Any) -> ReloadReport` | Re-apply *new_config* to the live *loop* in place. | EXPOSED |
 
 ## Internal-only symbols
+
+`_refresh_project_skills` delegates to `encre.agent.sync_workspace_skills(registry, workspace, force=True)`;
+it owns no skill-discovery logic of its own.
 
 Do not import these across components: `_step`, `_swap_config`, `_refresh_mode_profile`, `_refresh_thinking`, `_invalidate_system_prompt`, `_clear_rule_cache`, `_refresh_project_skills`, `_refresh_learned_policies`
 

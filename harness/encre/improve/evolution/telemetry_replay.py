@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Cross-session telemetry replay into the strategy optimizer.
+from __future__ import annotations
+
+__doc__ = """Cross-session telemetry replay into the strategy optimizer.
 
 The optimizer starts every process cold: its per-tool success rates and
 latency averages are rebuilt from zero on each launch, even though the
@@ -31,14 +33,13 @@ No second copy of the data is kept: replay feeds the in-memory optimizer
 only.  Bounds keep startup fast; every failure degrades to skipping.
 """
 
-from __future__ import annotations
 
 import json
-import logging
 from pathlib import Path
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.evolution")
+logger = get_logger("encre.evolution")
 
 __all__ = ["replay_telemetry_into"]
 
@@ -59,31 +60,41 @@ def replay_telemetry_into(
         optimizer: The strategy optimizer to warm.
         max_sessions: How many of the newest session JSONL files to read.
         max_events: Hard cap on replayed tool-call records.
-        telemetry_dir: Override for the telemetry directory (tests).
+        telemetry_dir: Override for the telemetry store prefix (tests).
 
     Returns:
         ``{"sessions": files_read, "events_replayed": records_fed}``.
     """
-    directory = Path(telemetry_dir) if telemetry_dir is not None else _default_dir()
+    from encre.kernel.services import get_store
+    from encre.storage.keys import storage_key
+
+    store = get_store()
+    prefix = (
+        str(telemetry_dir).replace("\\", "/").strip("/")
+        if telemetry_dir is not None
+        else storage_key("telemetry")
+    )
     stats = {"sessions": 0, "events_replayed": 0}
-    if not directory.is_dir():
-        return stats
     try:
         files = sorted(
-            (p for p in directory.glob("*.jsonl") if p.is_file()),
-            key=lambda p: p.stat().st_mtime,
+            (
+                entry
+                for entry in store.list(prefix)
+                if not entry.is_dir and entry.name.endswith(".jsonl")
+            ),
+            key=lambda entry: entry.mtime,
             reverse=True,
         )[: max(0, max_sessions)]
     except OSError:
-        logger.debug("telemetry replay: cannot list %s", directory, exc_info=True)
+        logger.debug("telemetry replay: cannot list %s", prefix, exc_info=True)
         return stats
-    for path in files:
+    for entry in files:
         try:
             from encre.storage.io import read_jsonl_lines
 
-            lines = read_jsonl_lines(path)
+            lines = read_jsonl_lines(entry.key)
         except Exception:
-            logger.debug("telemetry replay: unreadable %s", path, exc_info=True)
+            logger.debug("telemetry replay: unreadable %s", entry.key, exc_info=True)
             continue
         stats["sessions"] += 1
         for line in lines:
@@ -107,13 +118,6 @@ def replay_telemetry_into(
                 continue
             stats["events_replayed"] += 1
     return stats
-
-
-def _default_dir() -> Path:
-    """The recorder's own telemetry directory (single location)."""
-    from encre.config import get_data_dir
-
-    return get_data_dir() / "telemetry"
 
 
 def _decode(line: str) -> dict[str, Any] | None:

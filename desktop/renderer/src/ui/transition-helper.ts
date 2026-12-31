@@ -23,14 +23,11 @@
 /**
  * Motion helper.
  *
- * Every view and panel transition in the app is declared in CSS — see the
- * "Unified Motion" block near the end of styles.css. JavaScript never writes
- * inline `transform`, `opacity` or `transition`; it toggles classes and lets
- * the stylesheet do the animating.
- *
- * That is what keeps switching free of residue. There is no inline state to
- * clean up afterwards, and an interrupted transition simply continues from
- * wherever it had reached instead of wedging the next one.
+ * View and panel transitions are declared in CSS — see the "Unified Motion"
+ * block near the end of styles.css. Width-folding panels sample their real
+ * rendered width per frame in `ui/animate.ts` (`animateWidthPanelState`) so
+ * their content fades stay in lockstep with the CSS width travel instead of
+ * running an independent opacity transition.
  *
  * This module exists for the one thing CSS alone cannot give a caller: the
  * shared duration token, read back so the stylesheet stays the single source

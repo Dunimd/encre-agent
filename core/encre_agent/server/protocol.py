@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from encre_agent.crypto import decrypt, encrypt
-from encre.improve.autonomy.bus import FIRMIANA_SESSION_ID
+from encre_agent.firmiana import FIRMIANA_SESSION_ID
 
 """Typed wire model for the Encre client protocol.
 
@@ -36,11 +36,11 @@ This module is the framing layer of the Python ``encre`` package: it defines the
 shape of every JSON frame exchanged between a client (the Electron + React 19
 desktop renderer, or a headless driver such as
 :mod:`encre.headless`) and the agent runtime reached through
-:class:`encre.transport.ws.EncreWSHandler`.  The handler parses an incoming
+:class:`encre_agent.transport.ws.EncreWSHandler`.  The handler parses an incoming
 WebSocket frame with :func:`parse_client_message` into a ``Client*``
 dataclass, looks the result up in
-:attr:`encre.transport.ws.EncreWSHandler._DISPATCH` to find the owning mixin
-method from :mod:`encre.protocol.handlers`, and serialises the reply with
+:attr:`encre_agent.transport.ws.EncreWSHandler._DISPATCH` to find the owning mixin
+method from :mod:`encre_agent.protocol.handlers`, and serialises the reply with
 :func:`encode_server_message` (or one of the :func:`encode_*` helpers below)
 back through the same connection.
 
@@ -69,7 +69,7 @@ The protocol contract:
   ``str(...) or None``); fields left as raw ``d.get`` calls are trusted
   because they were produced by our own renderers.
 - Server encoders are best-effort broadcast helpers.  The single send path in
-  :meth:`encre.protocol.handlers.base.HandlerBase._send` wraps every encode
+  :meth:`encre_agent.protocol.handlers.base.HandlerBase._send` wraps every encode
   call in a try/except and logs the failure, so one malformed frame cannot
   interrupt the rest of a broadcast fan-out.
 
@@ -189,6 +189,8 @@ def serialize_server_message(msg_type: str, **kwargs: Any) -> str:
     Returns:
         The JSON text of the frame, ready for the writer task to encrypt.
     """
+    if msg_type == "error" and "scope" not in kwargs:
+        kwargs["scope"] = "request"
     return json.dumps({"type": msg_type, **kwargs}, ensure_ascii=False)
 
 
@@ -240,6 +242,9 @@ ClientMessageType = Literal[
     "plugin_auth_get",
     "plugin_auth_save",
     "plugin_auth_clear",
+    "plugin_auth_login_start",
+    "plugin_auth_login_poll",
+    "plugin_auth_login_cancel",
     "search",
     "rollback_log",
     "rollback_checkout",
@@ -268,6 +273,7 @@ ClientMessageType = Literal[
     "terminal_resize",
     "terminal_kill",
     "terminal_list_shells",
+    "background_shells_list",
     "document_edit",
     "retry",
     "switch_branch",
@@ -372,7 +378,7 @@ class ClientSpecApprove:
     describe the change before implementing it.  The handler blocks on this
     frame; receiving approval releases the gate and lets the run move into
     implementation.  Consumed by
-    :class:`~encre.protocol.handlers.permissions.PermissionHandlers`.
+    :class:`~encre_agent.protocol.handlers.permissions.PermissionHandlers`.
     """
 
     type: str = "spec_approve"
@@ -414,7 +420,7 @@ class ClientRun:
     Starts one turn of the agent loop.  The handler creates or reuses the
     target session, runs the turn through the Encre Agent Core agent loop and
     streams the resulting ``text_delta`` / ``tool_call_*`` frames back to this
-    connection.  Consumed by :class:`~encre.protocol.handlers.run.RunHandlers`.
+    connection.  Consumed by :class:`~encre_agent.protocol.handlers.run.RunHandlers`.
 
     Attributes:
         session_id: Target session.  ``None`` means "create a fresh session"
@@ -426,8 +432,6 @@ class ClientRun:
         mode_prompt: Extra prompt body appended to the selected mode for this
             single turn, so a run can carry a one-off instruction without
             touching stored settings.
-        temp_chat: Mark the session as ephemeral; ephemeral sessions are never
-            written to ``data/sessions/``, so a run here leaves no trace on disk.
     """
 
     type: str = "run"
@@ -438,7 +442,6 @@ class ClientRun:
     attachments: list[dict[str, Any]] | None = None
     mode: str | None = None
     mode_prompt: str | None = None
-    temp_chat: bool = False  # True = ephemeral, never written to disk
     synthetic: bool = False  # state-machine continuation, not a user prompt
 
     @classmethod
@@ -453,7 +456,6 @@ class ClientRun:
             attachments=d.get("attachments"),
             mode=d.get("mode"),
             mode_prompt=d.get("mode_prompt"),
-            temp_chat=bool(d.get("temp_chat", False)),
             synthetic=bool(d.get("synthetic", False)),
         )
 
@@ -802,7 +804,7 @@ class ClientDataCenterSession:
 class ClientFirmianaStatus:
     """Request the Firmiana self-evolution status snapshot.
 
-    The desktop Firmiana card's data source: engine liveness, the Firmiana governor's
+    The desktop Firmiana card's data source: engine liveness, the autonomy governor's
     heartbeat, the user's authorization package, the queued control requests and
     the arbitration tasks still pending -- each pending task carries the
     ``task_id`` a :class:`ClientFirmianaVeto` aims at.  Answered once with an
@@ -1265,6 +1267,23 @@ class ClientGetConfig:
 
 
 @dataclass
+class ClientDeleteSshHost:
+    """Remove a literal ``Host`` alias from the local OpenSSH config.
+
+    Only ``~/.ssh/config`` (and files it includes) is edited; Encre-saved
+    host profiles in ``ssh_hosts`` are removed through ``configure``.
+    """
+
+    type: str = "delete_ssh_host"
+    alias: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientDeleteSshHost:
+        """Build a :class:`ClientDeleteSshHost` from a decoded wire frame."""
+        return cls(type="delete_ssh_host", alias=str(d.get("alias") or ""))
+
+
+@dataclass
 class ClientGetGatewayStatus:
     """Ask for the current connector/gateway status snapshot.
 
@@ -1299,6 +1318,38 @@ class ClientGetSessionFilesDir:
     def from_dict(cls, d: dict[str, Any]) -> ClientGetSessionFilesDir:
         """Build a :class:`ClientGetSessionFilesDir` from a decoded wire frame."""
         return cls(type="get_session_files_dir", session_id=d.get("session_id") or "")
+
+
+@dataclass
+class ClientGetTeam:
+    """Ask for one session's persistent Team record.
+
+    The right-hand Sub-agents tab renders the session's Team roster. Team
+    membership is owned by the Team runtime and persisted beside the session's
+    ``files/`` directory; polling this message keeps the roster live while a
+    Team Leader is still running, because member transcripts only arrive with
+    the final tool result.
+    """
+
+    type: str = "get_team"
+    session_id: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientGetTeam:
+        """Build a :class:`ClientGetTeam` from a decoded wire frame."""
+        return cls(type="get_team", session_id=d.get("session_id") or "")
+
+
+@dataclass
+class ClientGetAgentTasks:
+    """Ask for the cross-session agent task-center snapshot."""
+
+    type: str = "get_agent_tasks"
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientGetAgentTasks:
+        """Build a :class:`ClientGetAgentTasks` from a decoded wire frame."""
+        return cls(type="get_agent_tasks")
 
 
 @dataclass
@@ -1795,6 +1846,7 @@ class ClientPluginAuthSave:
     type: str = "plugin_auth_save"
     name: str = ""
     values: dict[str, Any] = field(default_factory=dict)
+    method_id: str = ""
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ClientPluginAuthSave:
@@ -1803,6 +1855,7 @@ class ClientPluginAuthSave:
             type="plugin_auth_save",
             name=str(d.get("name") or ""),
             values=dict(raw) if isinstance(raw, dict) else {},
+            method_id=str(d.get("method_id") or ""),
         )
 
 
@@ -1816,6 +1869,60 @@ class ClientPluginAuthClear:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ClientPluginAuthClear:
         return cls(type="plugin_auth_clear", name=str(d.get("name") or ""))
+
+
+@dataclass
+class ClientPluginAuthLoginStart:
+    """Start one interactive login method for a plugin (device-code flow)."""
+
+    type: str = "plugin_auth_login_start"
+    name: str = ""
+    method_id: str = ""
+    options: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientPluginAuthLoginStart:
+        raw = d.get("options")
+        return cls(
+            type="plugin_auth_login_start",
+            name=str(d.get("name") or ""),
+            method_id=str(d.get("method_id") or ""),
+            options=dict(raw) if isinstance(raw, dict) else {},
+        )
+
+
+@dataclass
+class ClientPluginAuthLoginPoll:
+    """Poll one interactive plugin login session for progress/code/result."""
+
+    type: str = "plugin_auth_login_poll"
+    name: str = ""
+    session_id: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientPluginAuthLoginPoll:
+        return cls(
+            type="plugin_auth_login_poll",
+            name=str(d.get("name") or ""),
+            session_id=str(d.get("session_id") or ""),
+        )
+
+
+@dataclass
+class ClientPluginAuthLoginCancel:
+    """Cancel an active interactive plugin login session."""
+
+    type: str = "plugin_auth_login_cancel"
+    name: str = ""
+    session_id: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientPluginAuthLoginCancel:
+        return cls(
+            type="plugin_auth_login_cancel",
+            name=str(d.get("name") or ""),
+            session_id=str(d.get("session_id") or ""),
+        )
 
 
 @dataclass
@@ -1921,16 +2028,19 @@ class ClientValidateModel:
     both the test-connection button and the save flow.
 
     Attributes:
+        probe_connectivity: When true, run the minimal connectivity chat.
+        probe_context_window: When true, resolve the live context window.
         probe_reasoning: When true, the probe also asks the model to reason so
             the capability of the reasoning toggle is verified, not just
             connectivity.
-        save_only: When true ("Save Only"), the handler refreshes only the
-            context window and, if ``probe_reasoning`` is set, the reasoning
-            levels.  The connectivity chat and every other capability probe
-            are skipped, so saving never waits on unrelated endpoints.
         thinking_config: Reasoning parameters sent with the probe request.  The
             default enables extended thinking so a backend that rejects it is
             caught before the model is added.
+        protocol: Optional OpenAI-protocol wire mode for this model
+            (``openai-chat`` or ``openai-responses``); empty keeps the backend
+            default.
+        capabilities: Capability nodes the user selected for probing.  ``None``
+            keeps the legacy full probe; an empty list probes none.
     """
 
     type: str = "validate_model"
@@ -1945,11 +2055,11 @@ class ClientValidateModel:
     multimodal: bool = False
     # Custom HTTP headers required by gateways, merged into every probe.
     headers: dict[str, str] = field(default_factory=dict)
+    # Incremental validation switches: only dirty probes run.
+    probe_connectivity: bool = True
+    probe_context_window: bool = True
     # Run the live reasoning-level probe when the capability toggle is on.
     probe_reasoning: bool = False
-    # Save Only: probes context window and reasoning levels only.  Connectivity
-    # and the remaining capability probes are skipped.
-    save_only: bool = False
     thinking_config: dict[str, Any] | None = field(default_factory=lambda: {"type": "enabled", "enabled": True})
     # Caller-supplied correlation id mirrored back on model_validated /
     # model_validation_error.  Model ids are NOT unique across providers
@@ -1962,10 +2072,18 @@ class ClientValidateModel:
     temperature: float | None = None
     top_p: float | None = None
     top_k: int | None = None
+    protocol: str = ""
+    capabilities: list[str] | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ClientValidateModel:
         """Build a :class:`ClientValidateModel` from a decoded wire frame."""
+        raw_capabilities = d.get("capabilities")
+        capabilities = (
+            [str(node) for node in raw_capabilities if str(node)]
+            if isinstance(raw_capabilities, list)
+            else None
+        )
         return cls(
             type="validate_model",
             backend_type=d.get("backend_type", ""),
@@ -1977,13 +2095,16 @@ class ClientValidateModel:
             model_index=d.get("model_index", -1),
             multimodal=d.get("multimodal", False),
             headers={str(k): str(v) for k, v in (d.get("headers") or {}).items()} if isinstance(d.get("headers"), dict) else {},
+            probe_connectivity=bool(d.get("probe_connectivity", True)),
+            probe_context_window=bool(d.get("probe_context_window", True)),
             probe_reasoning=bool(d.get("probe_reasoning", False)),
-            save_only=bool(d.get("save_only", False)),
             thinking_config=d.get("thinking_config") if d.get("thinking_config") is not None else {"type": "enabled", "enabled": True},
             request_id=str(d.get("request_id", "") or ""),
             temperature=float(d["temperature"]) if d.get("temperature") is not None else None,
             top_p=float(d["top_p"]) if d.get("top_p") is not None else None,
             top_k=int(d["top_k"]) if d.get("top_k") is not None else None,
+            protocol=str(d.get("protocol", "") or ""),
+            capabilities=capabilities,
         )
 
 
@@ -2945,6 +3066,27 @@ class ClientTerminalListShells:
 
 
 @dataclass
+class ClientBackgroundShellsList:
+    """List background shells spawned by the terminal tool for a session.
+
+    The handler answers with ``background_shells`` containing only shells
+    tracked by the harness ``BackgroundShellManager`` (never sidebar terminal
+    tabs), filtered to ``session_id`` when provided.
+    """
+
+    type: str = "background_shells_list"
+    session_id: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientBackgroundShellsList:
+        """Build a :class:`ClientBackgroundShellsList` from a decoded frame."""
+        return cls(
+            type="background_shells_list",
+            session_id=str(d.get("session_id") or ""),
+        )
+
+
+@dataclass
 class ClientRetry:
     """Run a turn again from an earlier message instead of appending a new one.
 
@@ -3259,8 +3401,11 @@ ClientMessage = (
     | ClientListAllSessions
     | ClientNewSession
     | ClientGetConfig
+    | ClientDeleteSshHost
     | ClientGetGatewayStatus
     | ClientGetSessionFilesDir
+    | ClientGetTeam
+    | ClientGetAgentTasks
     | ClientUpdateProviders
     | ClientSetActiveModel
     | ClientDeleteModel
@@ -3318,6 +3463,7 @@ ClientMessage = (
     | ClientTerminalResize
     | ClientTerminalKill
     | ClientTerminalListShells
+    | ClientBackgroundShellsList
     | ClientRetry
     | ClientSwitchBranch
     | ClientRollbackBranch
@@ -3366,8 +3512,11 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "list_all_sessions": ClientListAllSessions,
     "new_session": ClientNewSession,
     "get_config": ClientGetConfig,
+    "delete_ssh_host": ClientDeleteSshHost,
     "get_gateway_status": ClientGetGatewayStatus,
     "get_session_files_dir": ClientGetSessionFilesDir,
+    "get_team": ClientGetTeam,
+    "get_agent_tasks": ClientGetAgentTasks,
     "wechat_scan": ClientWechatScan,
     "update_providers": ClientUpdateProviders,
     "set_active_model": ClientSetActiveModel,
@@ -3396,6 +3545,9 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "plugin_auth_get": ClientPluginAuthGet,
     "plugin_auth_save": ClientPluginAuthSave,
     "plugin_auth_clear": ClientPluginAuthClear,
+    "plugin_auth_login_start": ClientPluginAuthLoginStart,
+    "plugin_auth_login_poll": ClientPluginAuthLoginPoll,
+    "plugin_auth_login_cancel": ClientPluginAuthLoginCancel,
     "search": ClientSearch,
     "rollback_log": ClientRollbackLog,
     "rollback_checkout": ClientRollbackCheckout,
@@ -3450,6 +3602,7 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "terminal_resize": ClientTerminalResize,
     "terminal_kill": ClientTerminalKill,
     "terminal_list_shells": ClientTerminalListShells,
+    "background_shells_list": ClientBackgroundShellsList,
     "document_edit": ClientDocumentEdit,
     "retry": ClientRetry,
     "switch_branch": ClientSwitchBranch,
@@ -3545,6 +3698,7 @@ ServerMessageType = Literal[
     "finish",
     "pong",
     "error",
+    "notification",
     "session_ready",
     "data_begin",
     "data_shard",
@@ -3604,6 +3758,7 @@ ServerMessageType = Literal[
     "terminal_data",
     "terminal_shells",
     "terminal_spawned",
+    "background_shells",
     "document_edit_result",
     "branch_switched",
     "branch_rolled_back",
@@ -3658,7 +3813,7 @@ def encode_server_message(
     """Encode one server frame, always encrypted.
 
     The single outbound serialiser every ``encode_*`` helper in this module
-    funnels into, and the one :mod:`encre.protocol.handlers.base` uses through
+    funnels into, and the one :mod:`encre_agent.protocol.handlers.base` uses through
     ``_send``.
 
     Encryption is mandatory and has no opt-out: every frame the server sends
@@ -3884,7 +4039,22 @@ def encode_library_error(message: str) -> str:
     return encode_server_message("library_error", message=message)
 
 
-def encode_error(message: str, code: str = "internal") -> str:
+ERROR_SCOPES = ("request", "turn", "internal")
+NOTIFICATION_LEVELS = ("info", "success", "warning", "error")
+
+
+def encode_error(
+    message: str,
+    code: str = "internal",
+    *,
+    scope: str = "request",
+    category: str = "",
+    retryable: bool = False,
+    details: dict[str, Any] | None = None,
+    request_id: str = "",
+    session_id: str = "",
+    operation: str = "",
+) -> str:
     """Surface a handler-level error to the client.
 
     Sent when a frame could not be parsed or a handler raised, so the client
@@ -3893,11 +4063,80 @@ def encode_error(message: str, code: str = "internal") -> str:
     Args:
         message: Human-readable description of the failure.
         code: Machine-readable bucket the client can branch on.
+        scope: ``request`` for operation-scoped failures, ``turn`` for agent
+            turn failures, ``internal`` for unexpected server faults.
+        category: Optional client-facing error category (network, auth, ...).
+        retryable: Whether the client may retry the operation.
+        details: Optional structured details for the client.
+        request_id: Correlation id for internal errors (never a traceback).
+        session_id: Session the error belongs to.
+        operation: Operation name for turn/request failures.
 
     Returns:
         The encoded ``error`` frame.
     """
-    return encode_server_message("error", message=message, code=code)
+    payload: dict[str, Any] = {
+        "message": message,
+        "code": code,
+        "scope": scope if scope in ERROR_SCOPES else "request",
+    }
+    if category:
+        payload["category"] = category
+    if retryable:
+        payload["retryable"] = True
+    if details:
+        payload["details"] = details
+    if request_id:
+        payload["request_id"] = request_id
+    if session_id:
+        payload["session_id"] = session_id
+    if operation:
+        payload["operation"] = operation
+    return encode_server_message("error", **payload)
+
+
+def encode_notification(
+    *,
+    level: str = "info",
+    title: str = "",
+    message: str = "",
+    source: str = "",
+    session_id: str = "",
+    request_id: str = "",
+    details: dict[str, Any] | None = None,
+) -> str:
+    """Push one explicit user notification to the client.
+
+    Notifications are the only server frames that may enter the desktop
+    notification panel.  They are user-facing outcomes (job finished, data
+    exported, integration needs attention), never diagnostics: diagnostic
+    failures are logged server-side and reported as ``error`` frames.
+
+    Args:
+        level: One of ``info``, ``success``, ``warning``, ``error``.
+        title: Short notification headline.
+        message: Human-readable body.
+        source: Origin label shown in the panel (plugin name, gateway, ...).
+        session_id: Optional session the notification refers to.
+        request_id: Optional request correlation id.
+        details: Optional structured payload.
+
+    Returns:
+        The encoded ``notification`` frame.
+    """
+    payload: dict[str, Any] = {
+        "level": level if level in NOTIFICATION_LEVELS else "info",
+        "title": title,
+        "message": message,
+        "source": source,
+    }
+    if session_id:
+        payload["session_id"] = session_id
+    if request_id:
+        payload["request_id"] = request_id
+    if details:
+        payload["details"] = details
+    return encode_server_message("notification", **payload)
 
 
 def encode_session_ready(
@@ -3984,7 +4223,7 @@ def encode_firmiana_message(
 def encode_firmiana_status(status: dict[str, Any], error: str = "") -> str:
     """Answer an ``firmiana_status`` request with the self-evolution snapshot.
 
-    ``status`` carries the engine liveness, the Firmiana governor heartbeat, the
+    ``status`` carries the engine liveness, the autonomy governor heartbeat, the
     authorization package, the queued control requests and the pending arbitration
     tasks (each with the ``task_id`` an ``firmiana_veto`` targets).  ``error`` is
     non-empty when the snapshot failed, in which case ``status`` is ``None``.

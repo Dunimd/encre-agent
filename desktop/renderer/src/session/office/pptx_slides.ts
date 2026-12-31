@@ -39,6 +39,186 @@ const REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships";
 const CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types";
 const REL_TYPE_SLIDE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
 const CT_SLIDE = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
+const P14_NS = "http://schemas.microsoft.com/office/powerpoint/2010/main";
+const SECTION_EXT_URI = "{521415D9-36F7-43E2-AB2F-B90AF26B5E84}";
+
+export interface DeckSection {
+  name: string;
+  /** Zero-based index of the first slide in this section. */
+  start: number;
+}
+
+function sectionGuid(): string {
+  const c = (globalThis as { crypto?: Crypto }).crypto;
+  if (c?.randomUUID) return `{${c.randomUUID().toUpperCase()}}`;
+  const hex = "0123456789ABCDEF";
+  let out = "";
+  for (let i = 0; i < 32; i++) out += hex[Math.floor(Math.random() * 16)];
+  return `{${out.slice(0, 8)}-${out.slice(8, 12)}-${out.slice(12, 16)}-${out.slice(16, 20)}-${out.slice(20)}}`;
+}
+
+function slideIdOrder(presDoc: Document): number[] {
+  return Array.from(sldIdLst(presDoc).getElementsByTagName("p:sldId"))
+    .map((s) => parseInt(s.getAttribute("id") || "0", 10) || 0);
+}
+
+/** Real PowerPoint sections (`p14:sectionLst` in `p:extLst`), mapped back to
+ *  their starting slide index in the current `p:sldIdLst` order. */
+export function readSectionList(presDoc: Document): DeckSection[] {
+  const idToIndex = new Map<number, number>();
+  slideIdOrder(presDoc).forEach((id, i) => idToIndex.set(id, i));
+  const lists = Array.from(presDoc.getElementsByTagNameNS(P14_NS, "sectionLst"));
+  if (!lists.length) {
+    const fallback = Array.from(presDoc.getElementsByTagName("sectionLst"));
+    for (const el of fallback) if (!lists.includes(el)) lists.push(el);
+  }
+  const out: DeckSection[] = [];
+  for (const list of lists) {
+    for (const section of Array.from(list.getElementsByTagNameNS(P14_NS, "section"))) {
+      const name = section.getAttribute("name") || "Section";
+      const ids = Array.from(section.getElementsByTagNameNS(P14_NS, "sldId"));
+      const starts = ids
+        .map((s) => idToIndex.get(parseInt(s.getAttribute("id") || "0", 10) || 0))
+        .filter((v): v is number => typeof v === "number");
+      if (starts.length) out.push({ name, start: Math.min(...starts) });
+    }
+  }
+  out.sort((a, b) => a.start - b.start);
+  const unique: DeckSection[] = [];
+  for (const s of out) {
+    if (unique.length && unique[unique.length - 1].start === s.start) continue;
+    unique.push({ name: s.name || "Section", start: s.start });
+  }
+  return unique;
+}
+
+/** Write real PowerPoint sections into `p:extLst` (each section owns the
+ *  contiguous slide range until the next section start). Passing an empty list
+ *  removes the section extension entirely. */
+export function writeSectionList(presDoc: Document, sections: DeckSection[]): void {
+  const ids = slideIdOrder(presDoc);
+  const root = presDoc.documentElement;
+  let existingExt: Element | null = null;
+  const extLst = Array.from(root.childNodes).find((n) => n.nodeType === 1 && (n as Element).localName === "extLst") as Element | undefined;
+  if (extLst) {
+    for (const ext of Array.from(extLst.children)) {
+      if (ext.localName === "ext" && ext.getAttribute("uri") === SECTION_EXT_URI) {
+        existingExt = ext;
+        break;
+      }
+    }
+  }
+  // Preserve existing section GUIDs by start index when rewriting.
+  const guidByStart = new Map<number, string>();
+  if (existingExt) {
+    const old = readSectionList(presDoc);
+    const oldSections = Array.from(existingExt.getElementsByTagNameNS(P14_NS, "section"));
+    old.forEach((s, i) => {
+      const id = oldSections[i]?.getAttribute("id");
+      if (id) guidByStart.set(s.start, id);
+    });
+  }
+  if (existingExt) existingExt.parentNode?.removeChild(existingExt);
+
+  const normalized: DeckSection[] = [];
+  for (const s of sections) {
+    const start = Math.floor(Number(s.start));
+    if (!Number.isFinite(start) || start < 0 || start >= ids.length) continue;
+    normalized.push({ name: s.name || "Section", start });
+  }
+  normalized.sort((a, b) => a.start - b.start);
+  const deduped: DeckSection[] = [];
+  for (const s of normalized) {
+    if (deduped.length && deduped[deduped.length - 1].start === s.start) continue;
+    deduped.push(s);
+  }
+  if (deduped.length && deduped[0].start > 0) {
+    // Callers normally keep a leading section; if none exists leave the first
+    // slides unsectioned rather than inventing an unexpected section.
+    deduped[0].start = 0;
+  }
+  if (!deduped.length) {
+    // Clean up an empty extLst if it has no remaining children.
+    const listEl = Array.from(root.childNodes).find((n) => n.nodeType === 1 && (n as Element).localName === "extLst") as Element | undefined;
+    if (listEl && !listEl.children.length) root.removeChild(listEl);
+    return;
+  }
+  let extParent = Array.from(root.childNodes).find((n) => n.nodeType === 1 && (n as Element).localName === "extLst") as Element | null;
+  if (!extParent) {
+    extParent = presDoc.createElementNS(P_NS, "p:extLst");
+    root.appendChild(extParent);
+  }
+  const ext = presDoc.createElementNS(P_NS, "p:ext");
+  ext.setAttribute("uri", SECTION_EXT_URI);
+  const sectionLst = presDoc.createElementNS(P14_NS, "p14:sectionLst");
+  deduped.forEach((section, i) => {
+    const end = deduped[i + 1]?.start ?? ids.length;
+    const secEl = presDoc.createElementNS(P14_NS, "p14:section");
+    secEl.setAttribute("name", section.name || "Section");
+    secEl.setAttribute("id", guidByStart.get(section.start) ?? sectionGuid());
+    const sldLst = presDoc.createElementNS(P14_NS, "p14:sldIdLst");
+    for (let j = section.start; j < end; j++) {
+      const sld = presDoc.createElementNS(P14_NS, "p14:sldId");
+      sld.setAttribute("id", String(ids[j]));
+      sldLst.appendChild(sld);
+    }
+    secEl.appendChild(sldLst);
+    sectionLst.appendChild(secEl);
+  });
+  ext.appendChild(sectionLst);
+  extParent.appendChild(ext);
+}
+
+function sectionsAfterInsert(presDoc: Document, insertPos: number): void {
+  const secs = readSectionList(presDoc);
+  if (!secs.length) return;
+  writeSectionList(presDoc, secs.map((s) => ({ ...s, start: s.start >= insertPos ? s.start + 1 : s.start })));
+}
+
+function sectionsAfterDelete(presDoc: Document, index: number, oldCount: number): void {
+  const secs = readSectionList(presDoc);
+  if (!secs.length) return;
+  const newCount = oldCount - 1;
+  const out: DeckSection[] = [];
+  secs.forEach((s, i) => {
+    const start = s.start;
+    const end = secs[i + 1]?.start ?? oldCount;
+    if (index < start) {
+      out.push({ ...s, start: start - 1 });
+    } else if (index >= end) {
+      out.push(s);
+    } else if (end - start > 1) {
+      // Section still has slides; when its first slide was deleted its new
+      // first slide is still at the same index.
+      out.push({ ...s, start: start === index ? index : start });
+    }
+    // else: the section contained only the deleted slide → drop it.
+  });
+  writeSectionList(presDoc, out.filter((s) => s.start >= 0 && s.start < newCount));
+}
+
+function sectionsAfterMove(presDoc: Document, from: number, to: number, count: number): void {
+  const secs = readSectionList(presDoc);
+  if (!secs.length) return;
+  const mapIndex = (i: number): number => {
+    if (i === from) return to;
+    if (from < to) return i > from && i <= to ? i - 1 : i;
+    return i >= to && i < from ? i + 1 : i;
+  };
+  const out: DeckSection[] = [];
+  secs.forEach((s, i) => {
+    const start = s.start;
+    const end = secs[i + 1]?.start ?? count;
+    const mapped: number[] = [];
+    for (let j = start; j < end; j++) {
+      if (j === from) continue;
+      mapped.push(mapIndex(j));
+    }
+    if (mapped.length) out.push({ ...s, start: Math.min(...mapped) });
+  });
+  out.sort((a, b) => a.start - b.start);
+  writeSectionList(presDoc, out);
+}
 
 export function parseXml(text: string): Document {
   const doc = new DOMParser().parseFromString(text, "application/xml");
@@ -197,6 +377,7 @@ export async function addBlankSlide(bytes: Uint8Array, afterIndex: number): Prom
   deck.zip.file(path, slideXml);
   deck.zip.file(`ppt/slides/_rels/slide${ids.part}.xml.rels`, relsXml);
   registerSlidePart(deck, path, ids.rid, ids.id, anchor ? anchor.rid : null);
+  sectionsAfterInsert(deck.presDoc, anchor ? Math.min(afterIndex + 1, slides.length) : slides.length);
   return commitDeck(deck);
 }
 
@@ -231,6 +412,7 @@ export async function deleteSlide(bytes: Uint8Array, index: number): Promise<Uin
       break;
     }
   }
+  sectionsAfterDelete(deck.presDoc, index, slides.length);
   return commitDeck(deck);
 }
 
@@ -259,6 +441,7 @@ export async function duplicateSlide(bytes: Uint8Array, index: number): Promise<
   }
 
   registerSlidePart(deck, nextPath, ids.rid, ids.id, src.rid);
+  sectionsAfterInsert(deck.presDoc, index + 1);
   return commitDeck(deck);
 }
 
@@ -273,6 +456,7 @@ export async function moveSlide(bytes: Uint8Array, from: number, to: number): Pr
   const [moved] = order.splice(from, 1);
   order.splice(to, 0, moved);
   for (const n of order) lst.appendChild(n);
+  sectionsAfterMove(deck.presDoc, from, to, slides.length);
   return commitDeck(deck);
 }
 
@@ -746,14 +930,8 @@ function readXfrmGeometry(shape: Element): { x: number; y: number; cx: number; c
 }
 
 /** Top-level shape list of a slide with geometry and paragraph ranges. */
-export async function readSlideShapes(bytes: Uint8Array, slideIndex: number): Promise<SlideShapeInfo[]> {
-  const deck = await openDeck(bytes);
-  const slides = await readSlides(deck.zip, deck.presDoc, deck.relsDoc);
-  const slide = slides[slideIndex];
-  if (!slide) return [];
-  const file = deck.zip.file(slide.path);
-  if (!file) return [];
-  const doc = parseXml(await file.async("string"));
+function parseSlideShapesXml(xml: string): SlideShapeInfo[] {
+  const doc = parseXml(xml);
   const spTree = Array.from(doc.getElementsByTagName("p:spTree"))[0];
   if (!spTree) return [];
   const shapes = topLevelShapeElements(spTree);
@@ -768,6 +946,39 @@ export async function readSlideShapes(bytes: Uint8Array, slideIndex: number): Pr
     out.push({ index, kind, name, ...geo, paraStart: paraCursor, paraCount });
     paraCursor += paraCount;
   });
+  return out;
+}
+
+export async function readSlideShapes(bytes: Uint8Array, slideIndex: number): Promise<SlideShapeInfo[]> {
+  const deck = await openDeck(bytes);
+  const slides = await readSlides(deck.zip, deck.presDoc, deck.relsDoc);
+  const slide = slides[slideIndex];
+  if (!slide) return [];
+  const file = deck.zip.file(slide.path);
+  if (!file) return [];
+  return parseSlideShapesXml(await file.async("string"));
+}
+
+/** Read shape metadata for every slide with a single package open (the
+ *  per-slide `readSlideShapes` loop re-inflated the whole zip each time). */
+export async function readAllSlideShapes(bytes: Uint8Array, count?: number): Promise<SlideShapeInfo[][]> {
+  const deck = await openDeck(bytes);
+  const slides = await readSlides(deck.zip, deck.presDoc, deck.relsDoc);
+  const n = count ?? slides.length;
+  const out: SlideShapeInfo[][] = [];
+  for (let i = 0; i < n; i++) {
+    const slide = slides[i];
+    const file = slide ? deck.zip.file(slide.path) : null;
+    if (!file) {
+      out.push([]);
+      continue;
+    }
+    try {
+      out.push(parseSlideShapesXml(await file.async("string")));
+    } catch {
+      out.push([]);
+    }
+  }
   return out;
 }
 

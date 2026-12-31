@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA redis-security skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA redis-security skill plugin.
 
 Registers the bundled redis-security skill. This is a system-default
 skill: it ships with the product and is always available, so users can
@@ -29,7 +31,6 @@ harden Redis deployments (ACLs, TLS, protection) without an extra
 install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

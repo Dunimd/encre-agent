@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 257 lines |
+| Size | 196 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [skills.py](../../../harness/encre/loop/skills.py) |
@@ -32,6 +32,5 @@ Visibility: **PUBLIC** · Skill activation, collection, and rendering for EncreL
 | `collect_tool_skill` | `async def collect_tool_skill(tool_name: str) -> None` |  | PUBLIC |
 | `collect_doc_skills` | `async def collect_doc_skills(args: dict) -> None` |  | PUBLIC |
 | `cache_activated_skill` | `def cache_activated_skill(skill_name: str, body: str) -> str` | Store a skill body activated through the ``skill`` tool. | PUBLIC |
-| `render_tool_skill_index` | `def render_tool_skill_index(tool_names: Iterable[str]) -> str` | Compact index of usage guides for the tools active this turn. | PUBLIC |
 | `render_active_tool_skills` | `def render_active_tool_skills() -> str` |  | PUBLIC |
 | `render_active_doc_skills` | `def render_active_doc_skills() -> str` |  | PUBLIC |

@@ -7,7 +7,7 @@ context: inline
 
 # tool-batch_api
 
-`batch_api` wraps the OpenAI-compatible Batch API: submit an uploaded JSONL file as a batch, poll one batch's status, or list all batches. Batches run asynchronously — typically minutes to hours, within a 24-hour completion window — and are billed at a discount, which makes them the right tool for thousands of independent requests.
+`batch_api` wraps the provider Batch API: submit an array of requests (the backend serialises them into OpenAI JSONL, Anthropic Messages Batches or Gemini `batchGenerateContent`), poll one batch's status, list batches, or cancel a running batch.
 
 ## When to Use
 
@@ -28,25 +28,28 @@ context: inline
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `action` | string | yes | `create`, `retrieve`, `list`. |
-| `input_file_id` | string | no | `file_id` of the JSONL input (uploaded with `file_api`, `purpose="batch"`); required for `create`. |
-| `endpoint` | string | no | Target endpoint per request, default `/v1/chat/completions`; also `/v1/embeddings`. Required for `create`. |
-| `completion_window` | string | no | Maximum processing window, default `24h`; most backends support only `24h`. |
-| `batch_id` | string | no | Batch to inspect; required for `retrieve`. |
+| `action` | string | yes | `create`, `retrieve`, `list`, `cancel`. |
+| `requests` | array | no | Requests for `create`; each item is `{custom_id, method, url, body}`. |
+| `endpoint` | string | no | Target endpoint label, default `/v1/chat/completions`. |
+| `completion_window` | string | no | Maximum processing window, default `24h`. |
+| `metadata` | object | no | Optional batch metadata. |
+| `batch_id` | string | no | Batch id for `retrieve` / `cancel`. |
+| `limit` | integer | no | Max batches returned by `list` (default 20). |
 
 ### Parameter Notes
 
-- `input_file_id` is a provider file ID, not a path — upload first with `file_api`.
-- `endpoint` must match the request shape inside the JSONL; mismatches fail per-request, not at submit time.
-- `list` takes no identifying parameter; it returns all batches on the account.
-- There is no cancel action and no delete action.
+- `create` takes `requests` directly; the backend serialises and uploads them in the provider's native format.
+- `batch_id` is an opaque provider id returned by `create` or `list`.
+- `cancel` requests cancellation and returns the batch's latest state.
 
 ## Example
 
 ```json
 {
   "action": "create",
-  "input_file_id": "file-abc123",
+  "requests": [
+    {"custom_id": "q1", "method": "POST", "url": "/v1/chat/completions", "body": {"model": "gpt-5", "messages": [{"role": "user", "content": "hi"}]}}
+  ],
   "endpoint": "/v1/chat/completions",
   "completion_window": "24h"
 }

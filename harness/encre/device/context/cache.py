@@ -23,34 +23,31 @@
 
 from __future__ import annotations
 
-"""Device context cache — persists collected provider data to disk.
+__doc__ = """Device context cache — persists collected provider data to disk.
 
 The cache avoids re-probing hardware at every agent startup.  A TTL
 (default 24h) controls how often the cache is refreshed.
 """
 
-import os
 import time
 from typing import Any
 
-from encre.capabilities.fs import remove
 from encre.logging_config import get_logger
+from encre.storage.io import delete_stored, key_exists, read_json, write_json
 
 logger = get_logger(__name__)
 
 
 class DeviceContextCache:
-    def __init__(self, cache_path: str, ttl: int = 86400) -> None:
-        self._path = cache_path
+    def __init__(self, cache_key: str, ttl: int = 86400) -> None:
+        self._key = cache_key
         self._ttl = ttl
 
     def load(self) -> dict[str, dict[str, Any] | None] | None:
-        if not os.path.isfile(self._path):
+        if not key_exists(self._key):
             return None
         try:
-            from encre.storage.io import read_json
-
-            data = read_json(self._path, default=None)
+            data = read_json(self._key, default=None)
             if not isinstance(data, dict):
                 return None
             ts = data.get("_timestamp", 0)
@@ -62,17 +59,15 @@ class DeviceContextCache:
 
     def save(self, data: dict[str, dict[str, Any] | None]) -> None:
         try:
-            from encre.storage.io import write_json
-
             payload = dict(data)
             payload["_timestamp"] = time.time()
-            write_json(self._path, payload)
+            write_json(self._key, payload)
         except Exception:
             logger.debug("exception suppressed", exc_info=True)
 
     def clear(self) -> None:
         try:
-            if os.path.isfile(self._path):
-                remove(self._path)
+            if key_exists(self._key):
+                delete_stored(self._key)
         except Exception:
             logger.debug("exception suppressed", exc_info=True)

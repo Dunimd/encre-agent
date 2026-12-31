@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Recovery subsystem for Encre.
+from __future__ import annotations
+
+__doc__ = """Recovery subsystem for Encre.
 
 One engine, one budget, one taxonomy:
 

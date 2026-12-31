@@ -15,13 +15,13 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `build_turn_resume_instruction` | function | `def build_turn_resume_instruction(marker: dict[str, Any]) -> str` | Render the mid-turn crash-recovery instruction from a resume checkpoint. | PUBLIC |
-| `build_verify_on_stop_message` | function | `def build_verify_on_stop_message(files: list[str]) -> str` | Synthetic user message asking the model to verify changed files. | PUBLIC |
 | `build_verify_instruction` | function | `def build_verify_instruction(file_path: str, *, has_lsp: bool=False) -> str` | Build an actionable, tool-specific verification instruction. | PUBLIC |
 | `extract_write_paths` | function | `def extract_write_paths(tool_name: str, args: dict[str, Any]) -> list[str]` | Raw file paths a write tool call operates on, in argument order. | PUBLIC |
+| `tool_call_name` | function | `def tool_call_name(tc: Any, default: str = "") -> str` | Canonical tool name from OpenAI `function.name` or flat `name` tool-call shapes. | PUBLIC |
 
 ## Internal-only symbols
 
-Do not import these across components: `_DIFF_BLOCK_RE`, `_REDIRECT_TARGET_RE`, `_COMMAND_SPLIT_RE`, `_WRITE_TOOL_NAMES`, `_WRITE_PATH_ARG_KEYS`, `_PROMPT_CACHE_TTL_SECONDS`, `_TASK_STAGES`, `_STUCK_LOOP_THRESHOLD`, `_SUMMARY_INTERVAL_TURNS`, `_GUARDRAIL_WARN_AFTER`, `_GUARDRAIL_BLOCK_AFTER`, `_GUARDRAIL_HALT_AFTER`, `_IDEMPOTENT_TOOL_NAMES`, `_NO_PROGRESS_AFTER`, `_ERROR_CASCADE_TOOLS`, `_PROGRESS_POLL_INTERVAL`, `_canonical_tool_signature`, `_result_digest`, `_is_idempotent_tool`, `_MAX_VERIFY_ON_STOP_NUDGES`, `_VERIFY_TOOL_NAMES`, `_summarize_verify_result`, `_MAX_TOOL_CONCURRENCY`, `_EVOLUTION_ENABLED`, `_WORKING_SET_ARTIFACT_LIMIT`, `_WORKING_SET_REFERENCE_LIMIT`, `_WORKING_SET_TOOL_LIMIT`, `_PLAN_STATUS_MAP`, `_spillover_dir`, `_apply_result_budget`, `_extract_file_path`, `_VERIFY_TOOL_BY_EXT`, `_extract_diff_text`, `_args_summary`, `_turn_to_message_index`, `_permission_reason`, `_extract_apply_patch_paths`, `_is_write_tool_name`, `_name_says_write`, `_extract_bash_write_paths`, `_extract_write_target_paths`, `_split_writes_by_path_conflict`, `_try_lsp_diagnostics`, `_is_reference_tool`, `_extract_ref_summary`, `_ensure_plan_items`, `_infer_tool_semantics`, `_tool_retry_allowed`
+Do not import these across components: `_DIFF_BLOCK_RE`, `_REDIRECT_TARGET_RE`, `_COMMAND_SPLIT_RE`, `_WRITE_TOOL_NAMES`, `_WRITE_PATH_ARG_KEYS`, `_PROMPT_CACHE_TTL_SECONDS`, `_TASK_STAGES`, `_STUCK_LOOP_THRESHOLD`, `_SUMMARY_INTERVAL_TURNS`, `_GUARDRAIL_WARN_AFTER`, `_GUARDRAIL_BLOCK_AFTER`, `_GUARDRAIL_HALT_AFTER`, `_IDEMPOTENT_TOOL_NAMES`, `_NO_PROGRESS_AFTER`, `_ERROR_CASCADE_TOOLS`, `_PROGRESS_POLL_INTERVAL`, `_canonical_tool_signature`, `_result_digest`, `_is_idempotent_tool`, `_MAX_VERIFY_ON_STOP_NUDGES`, `_VERIFY_TOOL_NAMES`, `_summarize_verify_result`, `_MAX_TOOL_CONCURRENCY`, `_WORKING_SET_ARTIFACT_LIMIT`, `_WORKING_SET_REFERENCE_LIMIT`, `_WORKING_SET_TOOL_LIMIT`, `_PLAN_STATUS_MAP`, `_spillover_dir`, `_apply_result_budget`, `_extract_file_path`, `_VERIFY_TOOL_BY_EXT`, `_extract_diff_text`, `_args_summary`, `_turn_to_message_index`, `_permission_reason`, `_extract_apply_patch_paths`, `_is_write_tool_name`, `_name_says_write`, `_extract_bash_write_paths`, `_extract_write_target_paths`, `_split_writes_by_path_conflict`, `_try_lsp_diagnostics`, `_is_reference_tool`, `_extract_ref_summary`, `_ensure_plan_items`, `_infer_tool_semantics`, `_tool_retry_allowed`
 
 ## Module constants
 
@@ -46,7 +46,6 @@ Do not import these across components: `_DIFF_BLOCK_RE`, `_REDIRECT_TARGET_RE`, 
 | `_MAX_VERIFY_ON_STOP_NUDGES` | `2` |
 | `_VERIFY_TOOL_NAMES` | `frozenset({'test_run', 'lint_format', 'lsp', 'bash', 'powershell'})` |
 | `_MAX_TOOL_CONCURRENCY` | `max(1, int(os.environ.get('ENCRE_MAX_TOOL_USE_CONCURRENCY', '10') or '10'))` |
-| `_EVOLUTION_ENABLED` | `os.environ.get('ENCRE_EVOLUTION', '0') == '1'` |
 | `_WORKING_SET_ARTIFACT_LIMIT` | `8` |
 | `_WORKING_SET_REFERENCE_LIMIT` | `8` |
 | `_WORKING_SET_TOOL_LIMIT` | `12` |
@@ -61,7 +60,6 @@ Do not import these across components: `_DIFF_BLOCK_RE`, `_REDIRECT_TARGET_RE`, 
 | `_result_digest` | `def _result_digest(result: str) -> str` | A coarse digest of a tool result for no-progress detection. | INTERNAL |
 | `build_turn_resume_instruction` | `def build_turn_resume_instruction(marker: dict[str, Any]) -> str` | Render the mid-turn crash-recovery instruction from a resume checkpoint. | PUBLIC |
 | `_is_idempotent_tool` | `def _is_idempotent_tool(name: str) -> bool` |  | INTERNAL |
-| `build_verify_on_stop_message` | `def build_verify_on_stop_message(files: list[str]) -> str` | Synthetic user message asking the model to verify changed files. | PUBLIC |
 | `_summarize_verify_result` | `def _summarize_verify_result(tool: str, result: str, passed: bool) -> str` | Extract a short human summary from a verification tool's JSON result. | INTERNAL |
 | `_spillover_dir` | `def _spillover_dir(session_id: str) -> str \| None` | Resolve the on-disk spillover directory for oversized tool output. | INTERNAL |
 | `_apply_result_budget` | `def _apply_result_budget(result: str, tool: Any, max_chars: int=100000, context_ratio: float=1.0, session_id: str='', tool_name: str='') -> str` |  | INTERNAL |

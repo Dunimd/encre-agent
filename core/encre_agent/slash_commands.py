@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Product-layer slash-command definitions.
+from __future__ import annotations
+
+__doc__ = """Product-layer slash-command definitions.
 
 The harness owns the command model, registry, parsing and agent-execution
 semantics.  The product layer owns commands that operate on sessions, model
@@ -30,7 +32,6 @@ into the harness registry once at import.  Every endpoint (desktop WS, gateway
 adapters, CLI) consumes the same registry, so no layer redeclares metadata.
 """
 
-from __future__ import annotations
 
 from encre import EncreCommandRegistry, SlashCommandDef
 from encre.slash_commands import (

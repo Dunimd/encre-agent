@@ -42,15 +42,15 @@ surface one actionable message instead of a traceback.
 
 import hashlib
 import json
-import logging
 import os
 import time
 from pathlib import Path
 
 from ea_tool_computer_use._binary import manifest
 from encre.pluginapi.fs import copy_file, iter_bytes, makedirs, read_text, remove_tree, rename, write_text
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger("ea_tool_computer_use.binary")
+logger = get_logger(__name__)
 
 #: Sentinel file written into an installed directory; records what was verified.
 _STAMP = ".installed.json"

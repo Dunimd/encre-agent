@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway` |
-| Size | 327 lines |
+| Size | 318 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [whatsapp_identity.py](../../../core/encre_agent/gateway/whatsapp_identity.py) |

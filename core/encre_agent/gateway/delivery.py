@@ -23,11 +23,11 @@
 
 from __future__ import annotations
 
-"""Gateway outbound delivery routing.
+__doc__ = """Gateway outbound delivery routing.
 
 This is the *out-of-band* send path. The live chat loop (adapter receives a
 message -> runner resolves a session -> agent runs ->
-:class:`encre.gateway.stream_consumer.GatewayStreamConsumer` edits a preview
+:class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer` edits a preview
 message in place) handles conversational replies. Anything that is not a reply
 to the message currently being answered -- a cron firing, a heartbeat, a
 ``send_message`` tool call aimed at another chat -- goes through here instead.
@@ -47,7 +47,7 @@ to each, handling:
   ``"... [truncated, full output saved to <path>]"`` note.
 
 This is independent of the live chat stream (which is driven by
-:meth:`encre.gateway.platforms.base.BasePlatformAdapter.handle_message`): cron
+:meth:`encre_agent.gateway.platforms.base.BasePlatformAdapter.handle_message`): cron
 outputs and explicit-target sends flow through here and are deliberately NOT
 mirrored into session history.
 
@@ -57,15 +57,15 @@ Public API:
     * :class:`DeliveryResult` -- the per-target outcome.
 """
 
-import logging
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.delivery")
+logger = get_logger("encre_agent.gateway.delivery")
 
 #: Process-wide gateway runner used by the plugin SDK facade.  ``None`` until
 #: :class:`encre_agent.server.app.EncreServer` wires its runner, and cleared when
@@ -174,7 +174,7 @@ class DeliveryResult:
 class DeliveryRouter:
     """Routes outbound content to one or more platform targets.
 
-    Owned by :class:`encre.gateway.run.GatewayRunner` (which holds the
+    Owned by :class:`encre_agent.gateway.run.GatewayRunner` (which holds the
     live adapter instances). Callers (automation/cron push, the send engine)
     pass a content blob and a list of target strings; the router resolves each
     to a live adapter, applies truncation, and sends.
@@ -232,7 +232,7 @@ class DeliveryRouter:
         instances = getattr(self._am, "_instances", {}) or {}
         adapter = instances.get(platform)
         if adapter is None:
-            logger.warning("[delivery] adapter '%s' not running", platform)
+            logger.debug("adapter '%s' not running", platform)
         return adapter
 
     def _resolve_default_chat_id(self, adapter: Any) -> str | None:
@@ -262,7 +262,7 @@ class DeliveryRouter:
             return target.chat_id
         push = self._resolve_default_chat_id(adapter)
         if push is None:
-            logger.warning("[delivery] target '%s' has no explicit chat_id and adapter has no default push target", target.raw)
+            logger.debug("target '%s' has no explicit chat_id and adapter has no default push target", target.raw)
         return push
 
     # --- Output truncation ---
@@ -304,7 +304,7 @@ class DeliveryRouter:
         if cut < 0:
             cut = 0
         payload = content[:cut] + "\n" + note
-        logger.info("[delivery] truncated %d -> %d chars, full saved to %s", len(content), len(payload), saved)
+        logger.info("truncated %d -> %d chars, full saved to %s", len(content), len(payload), saved)
         return payload, True, saved
 
     def _save_audit(self, content: str) -> str:
@@ -316,8 +316,8 @@ class DeliveryRouter:
             path = self._audit_dir / name
             write_text(path, content)
             return str(path)
-        except Exception as e:
-            logger.warning("[delivery] failed to save audit output: %s", e)
+        except Exception:
+            logger.exception("failed to save audit output")
             return "<save failed>"
 
     # --- Delivery ---
@@ -349,7 +349,7 @@ class DeliveryRouter:
             plat, chat = origin
             targets = [f"{plat}:{chat}" if chat else plat]
         if not targets:
-            logger.warning("[delivery] no targets and no origin -- nothing to deliver")
+            logger.info("no targets and no origin -- nothing to deliver")
             return []
 
         results: list[DeliveryResult] = []
@@ -377,7 +377,7 @@ class DeliveryRouter:
                     )
                 )
             except Exception as e:
-                logger.warning("[delivery] send to '%s' failed: %s", raw, e)
+                logger.warning("send to '%s' failed: %s", raw, e)
                 results.append(DeliveryResult(target=raw, success=False, error=str(e)))
         return results
 
@@ -405,7 +405,7 @@ def list_connectors() -> list[dict[str, Any]]:
             if entry is not None and getattr(entry, "label", None):
                 label = str(entry.label)
         except Exception:
-            pass
+            logger.debug("platform label lookup failed", exc_info=True)
         default_chat = delivery._resolve_default_chat_id(adapter) if delivery is not None else getattr(adapter, "default_push_chat_id", None)
         default_target = f"{name}:{default_chat}" if default_chat else None
         connectors.append(

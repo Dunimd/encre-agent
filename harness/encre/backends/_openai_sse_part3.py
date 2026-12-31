@@ -24,7 +24,6 @@
 from __future__ import annotations
 
 
-import logging
 import time
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -35,6 +34,7 @@ from encre.backends.retry import retry_with_backoff
 from encre.backends.stream_adapter import SSEStreamAdapter, StopStream
 from encre.utils.types import BackendError, BackendEvent, BackendFinish, BackendText, BackendThinking, BackendToolCall, BackendToolCallDelta
 
+from encre.logging_config import get_logger
 from ._openai_sse_part1 import (
     responses_input_items as responses_input_items,
     responses_tool_choice as responses_tool_choice,
@@ -67,13 +67,13 @@ class _OpenAISSEBackend_Part3:
         @retry_with_backoff(config=self.retry_config)
         async def _do_stream() -> AsyncGenerator[BackendEvent]:
             _t_req = time.time()
-            _log = logging.getLogger("encre.backend")
+            _log = get_logger("encre.backend")
             _msg_count = len(data.get("messages", []))
             _sys_len = len(str([m for m in data.get("messages", []) if m.get("role") == "system"]))
-            _log.info("[http] POST %s/chat/completions model=%s msgs=%d sys_chars=%d thinking=%s timeout=%.0fs",
+            _log.info("POST %s/chat/completions model=%s msgs=%d sys_chars=%d thinking=%s timeout=%.0fs",
                        self.api_base_url, data.get("model", "?"), _msg_count, _sys_len,
                        data.get("thinking", {}).get("type", "disabled"), self.http_timeout)
-            _log.info("[http] calling client.stream()...")
+            _log.info("calling client.stream()...")
             try:
                 response = await client.send(
                     client.build_request("POST", f"{self.api_base_url}/chat/completions",
@@ -89,9 +89,9 @@ class _OpenAISSEBackend_Part3:
                     self.connection_monitor.record_failure(
                         self.api_base_url, format_connection_error(exc),
                     )
-                _log.error("[http] client.send() raised %s: %s", type(exc).__name__, exc)
+                _log.error("client.send() raised %s: %s", type(exc).__name__, exc)
                 raise
-            _log.info("[http] client.send() done status=%d elapsed=%.2fs",
+            _log.info("client.send() done status=%d elapsed=%.2fs",
                        response.status_code, time.time() - _t_req)
             try:
                 if response.status_code >= 400:
@@ -253,7 +253,7 @@ class _OpenAISSEBackend_Part3:
                     _map_frame,
                     _on_stream_end,
                     on_first_line=lambda: _log.info(
-                        "[http] first SSE line after %.2fs", time.time() - _t_first
+                        "first SSE line after %.2fs", time.time() - _t_first
                     ),
                 )
                 async for event in adapter.events():
@@ -323,9 +323,9 @@ class _OpenAISSEBackend_Part3:
         """
         @retry_with_backoff(config=self.retry_config)
         async def _do_stream() -> AsyncGenerator[BackendEvent]:
-            _log = logging.getLogger("encre.backend")
+            _log = get_logger("encre.backend")
             _log.info(
-                "[http] POST %s/responses model=%s items=%d timeout=%.0fs",
+                "POST %s/responses model=%s items=%d timeout=%.0fs",
                 self.api_base_url, data.get("model", "?"),
                 len(data.get("input") or []), self.http_timeout,
             )

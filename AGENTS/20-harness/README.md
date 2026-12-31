@@ -1,20 +1,10 @@
 # Harness — Encre Agent Harness (`harness/encre/`)
 
-
-
 Pure Python agent library (distribution `encre-harness`). It knows nothing about IM
 
 platforms or the desktop UI. **All agent behavior lives here.**
 
-
-
-Internal codename: **Firmiana**.
-
-
-
 ## Public entry points
-
-
 
 | Entry | File | Notes |
 
@@ -30,19 +20,13 @@ Internal codename: **Firmiana**.
 
 | `EncreConfig` | `harness/encre/config.py` | Central config model |
 
-| `encre.native_api` | `harness/encre/native_api.py` | Sole Rust bridge (`encre.native` is a compat facade) |
-
-
+| `encre.native_api` | `harness/encre/native_api.py` | Sole Rust bridge |
 
 ## Turn loop (`loop/`)
-
-
 
 `EncreLoop` is assembled from mixins. Phases are registered in
 
 `loop/phase_registry.py` (`PhaseRegistry`) and defined in `loop/phases/`:
-
-
 
 | Phase file | Class | Job |
 
@@ -62,11 +46,7 @@ Internal codename: **Firmiana**.
 
 | `end_of_turn.py` | `EndOfTurnPhase` | Turn tail (persistence, telemetry) |
 
-
-
 Supporting modules:
-
-
 
 | File | Symbols |
 
@@ -98,19 +78,13 @@ Supporting modules:
 
 | `loop/wiring.py`, `loop/support.py` | Constructor/runtime mixins |
 
-
-
-## Self-evolution & Firmiana (`improve/`)
-
-
+## Self-evolution (`improve/`)
 
 Memory and evolution are one system: the memory graph (`memdir/`) is the
 
 substrate, `improve/` is the process that grows it. One process-level
 
 singleton owns every learning component:
-
-
 
 - `evolution.engine.SelfEvolutionEngine` (`get_shared_evolution_engine`) —
 
@@ -122,32 +96,17 @@ singleton owns every learning component:
 
   undo landed verdict, restore/archive nodes), `pending_control_requests`.
 
-- `autonomy.governor.AutonomyGovernor` (`get_shared_autonomy_governor`) — the ONE
-
-  heartbeat of the self-evolution system. It replaced four uncoordinated
-
-  triggers (loop autonomy heartbeat, dream timer thread, Firmiana memory poll,
-
-  core `CommitmentWatcher` scan loop): every tick runs control requests →
-
-  commitment scan → dream window (`NightlyConsolidator.maybe_run`, no
-
-  thread of its own) → autonomy duty. Self-runs go through the delegation
-
-  engine as isolated child loops with `AgentMode.IDLE`; the governor yields
-
-  whenever any live loop has a turn in flight.
-
-- `autonomy.bus.ProactiveReportBus` + `autonomy.gate.ProactiveReportGate` — gated, evidence-typed
-
-  proactive reports on the `firmiana-main` surface (`uncertainty_check` with
-  `task_id`, `memory_followup`). Firmiana's authority ledger
-  (`FirmianaAuthority`; scopes `memory` / `evolution` / `proactive` / `files`
-  / `browser` / `computer` / `system`) gates `firmiana_speak` and
-  `firmiana_create_task` under `proactive`; autonomous plans are
-  deny-by-default per duty (`memory_groom` → `memory`, `commitment` /
-  `self_directed` → `proactive`), and the governor may open a rate-limited
-  `self_directed` window for Firmiana's own initiative when no duty is due.
+- the periodic background driver is the harness-owned
+  `improve.autonomy.governor.AutonomyGovernor` (one heartbeat: control-plane
+  requests, commitment scan, consolidation window, environment observation, autonomy
+  self-runs), created and started by `SelfEvolutionEngine.start()`; skill
+  verification registers onto it from `improve.learning.engine`. The product
+  layer contributes only optional host-hook answers through the generic
+  `encre.contracts.host_hooks` registry (`session.prompt_brief`,
+  `session.tool_policy`, `evolution.self_run_brief`,
+  `evolution.control_surface_session`, `manage.host_actions`). With no host
+  loaded those lookups return defaults and the base runs as a generic
+  framework.
 
   For autonomy-origin sessions (`session.metadata["origin"] == "autonomy"`),
   `encre.loop.tool_execution.non_interactive_ask` (invoked through
@@ -165,11 +124,7 @@ singleton owns every learning component:
 
   anaphoric queries still seed retrieval.
 
-
-
 ## Capability seams (`services/`)
-
-
 
 The loop never constructs its swappable collaborators inline. Every one is
 
@@ -178,8 +133,6 @@ registered in a `ServiceRegistry` under a stable dotted name and the loop
 holds a `ServiceRef` (a live read-through handle), so replacing a provider
 
 takes effect immediately on every consumer without re-wiring.
-
-
 
 | Seam | Built-in provider | Consumers |
 
@@ -195,8 +148,6 @@ takes effect immediately on every consumer without re-wiring.
 
 | `rollback.git` | `rollback.EncreRollbackGit` | write checkpoints |
 
-
-
 Plugins replace a provider with `context.services.register(name, provider)`
 
 (manifest permission `loop:intercept` or `*`); activation records an undo so
@@ -205,11 +156,7 @@ deactivation restores the previous provider. See
 
 [`services/registry.md`](services/registry.md).
 
-
-
 ## Module map
-
-
 
 | Package | Responsibility | Key files / symbols |
 
@@ -221,7 +168,7 @@ deactivation restores the previous provider. See
 
 | `backends/` providers | Harness-owned backends; product keeps only the UI catalog | `harness/encre/backends/provider_{ollama,copilot,local,bedrock}.py`, `core/encre_agent/provider_catalog.py` (`PROFILES`, `PROVIDERS`, `install_providers`) |
 
-| `capabilities/` | Process + LSP capability seams | `process/sandbox.py` (`ConfinedProcess`, `remap_tool_path`, `spawn_confined`), `process/spawn.py` (`create_subprocess_*`, `run_oneshot`, `kill_tree`), `process/shell_manager.py` (`BackgroundShellManager`), `process/terminal_manager.py`, `search/lsp/` (`EncreLSPClient`, `EncreLSPManager`) |
+| `capabilities/` | Process + LSP capability seams | `process/sandbox.py` (`ConfinedProcess`, `remap_tool_path`, `spawn_confined`), `process/spawn.py` (`create_subprocess_*`, `run_oneshot`, `kill_tree`), `process/shell_discovery.py` (probed shell discovery), `process/shell_manager.py` (`BackgroundShellManager`), `process/terminal_manager.py`, `search/lsp/` (`EncreLSPClient`, `EncreLSPManager`) |
 
 | `compact/` | Context compression | `engine.CompactEngine` (decision + microcompact + summary), `pipeline.CompactionPipeline` (strategy chain incl. `cache_edits_stage`) |
 
@@ -248,7 +195,7 @@ deactivation restores the previous provider. See
 
 | `kernel/` | Process-wide service locator | `services.shared_skill_registry`, `shared_plugin_registry`, `ensure_plugins_discovered`, `reset_shared_services`, `set_persona_provider` / `create_persona` (host-injected persona seam), `set_store` / `get_store` (host-injected persistence seam), `set_secret_codec` / `protect_secret` / `unprotect_secret` (per-value secrets), `set_summary_db_provider` / `create_summary_db` (local SQLite sidecar) |
 
-| `memdir/` | Memory graph | `system.EncreMemorySystem`, `layers.MemoryLayerStore` (single store + `search()` index), `recall.RecallEngine`, `judgment.SignificanceJudge`, `semantic.SemanticMemorySearch` (one lexical scorer), `consolidation.NightlyConsolidator`, `curator.MemoryCurator`, `observe`, `arbitration`, `groom` (idle maintenance) |
+| `memdir/` | Memory graph | `system.EncreMemorySystem`, `layers.MemoryLayerStore` (single store + `search()` index), `recall.RecallEngine`, `judgment.SignificanceJudge`, `semantic.SemanticMemorySearch` (one lexical scorer), `consolidation.ConsolidationPass`, `curator.MemoryCurator`, `observe`, `arbitration`, `groom` (idle maintenance) |
 
 | `modes/` | Run modes | `mode_manager.ModeManager`, `mode_profiles.AgentMode`/`ModeProfile`/`get_mode_profile`, `spec.EncreSpecEngine`, `goal.ActiveGoal` |
 
@@ -256,18 +203,15 @@ deactivation restores the previous provider. See
 
 | `pluginapi/` | **Frozen** third-party plugin API | `EncrePlugin`, `PluginManifest`, `PluginSource`; facades: `gateway`, `runtime`, `process`, `web`, `media`, `device`, `system`, `ui`, `orchestration`, `encoding`, `native_glob`, `git_policy`, `ssh` |
 
-
-
 | `plugins/` | Plugin runtime | `registry.PluginRegistry`, `discovery.PluginDiscovery`, `activation.PluginActivation`, `resources.PluginResources`, `transport` (`LocalTransport`/`ProcessTransport`/`RemoteTransport`), `manifest.DeclarativePlugin`, `auth` (declarative login/credentials), `packaging` (`PackageSpec`, `install_package`, `uninstall_package`), `signing` (Ed25519 sidecars), `integrity`, `hot_reload.PluginHotReloader`, `discovery_cache`, `audit`, `guard`, `state.PluginStateStore`, `tool_meta.collect_tool_meta` |
 
 | `prompts/` | Prompt system | `base.EncreBasePrompt`, `system.EncrePromptBuilder`, `coding`/`data`/`general`/`research`, `loader.PromptLoader`, `classifier` |
 
 | `recovery/` | Error recovery | `engine.RecoveryEngine` (model rounds + post-stream + tool calls), `RecoveryAction`/`RecoveryDecision`, `PostStreamAction`/`PostStreamDecision`, `RetryableExecutor`, `RetryBudget`; classification lives in `errors` |
 
-
 | `safety/` | Safety engine | `engine.EncreSafetyEngine`, `analyze_bash_command`, `autosafety.EncreAutoSafetyClassifier`, `policy.EncreSafetyPolicyReflow` |
 
-| `sandbox/` | Container sandbox | `container.EncreContainerSandbox`, `types.SandboxMode`/`NetworkPolicy`/`ResourceConfig`/`SeccompConfig` |
+| `sandbox/` | Runtime audit guard | `guard` (ContextVar-scoped writable-root/network guard); OS confinement lives in `capabilities/process/sandbox.py` |
 
 | `search/` | Search manager | `manager.EncreSearchManager` |
 
@@ -279,7 +223,7 @@ deactivation restores the previous provider. See
 
 | `sub_agent/` | Sub-agent isolation helpers | `cache.CacheContext`, `worktree.WorktreeIsolation` |
 
-| `swarm/` | Multi-agent orchestration | `session.EncreSwarmSession`, `roles.RoleRegistry`, `planner.EncreTaskPlanner`, `mailbox.EncreMailbox`, `blackboard.EncreBlackboard`, `dialogue` |
+| `team/` | Session-owned persistent Team | `runtime.run_team_task`, `roles.RoleRegistry` (planner lives in `dag/planner.py`; peer dialogue lives in `delegation/dialogue*.py`) |
 | `telemetry/` | Usage telemetry | `recorder.EncreTelemetry`, `otlp.OTLPExporter` |
 
 | `thinking/` | Reasoning budget | `config.resolve_thinking_config`, `get_thinking_budget_tokens` |
@@ -293,11 +237,7 @@ deactivation restores the previous provider. See
 | `triggers/` | Event trigger model + registry | `model`, `registry` |
 | `utils/` | Shared helpers | `types` (stream event dataclasses), `tokens`, `text`, `store`, `idgen`, `msg_shape`, `loop_helpers`, `backend_clone`, `verification_ledger` |
 
-
-
 ## Root modules (`harness/encre/*.py`)
-
-
 
 | File | Purpose |
 
@@ -313,34 +253,23 @@ deactivation restores the previous provider. See
 
 | `context_compiler.py` | `ContextCompiler` (cross-turn snapshot + compile), `compile_context()`, `ContextInputs`, `CompiledContext`, budget allocation |
 
-| `contract.py` | Architecture contract read/write (`save_architecture_contract`) |
-
-| `file_store.py` | File-backed `StorePort` for the harness |
-
 | `errors.py` | `AgentError`, `ErrorCode`, `ErrorCategory`, `WithheldError` |
 
 | `goal.py` | `EncreGoalLoop`, `GoalDefinition`, `GoalResult`, `GoalTurn`, `GoalStatus`, `GoalEvent`, `DelegationGoalExecutor` |
 
 | `lifecycle.py` | Session/workspace paths, purge helpers |
 
-| `logging_config.py` | `setup_logging`, `get_logger`, log paths |
+| `logging_config.py` | `setup_logging`, `get_logger`, `log_context`, `canonical_logger_name` |
 
 | `model_gateway.py` | `ModelGateway`, `create_model_port()` |
 
-| `native.py` | Rust bridge |
-
-| `paths.py` | `get_data_dir()` |
-
-
-| `policy_version.py` | Shipped policy artifact versions |
-| `spec.py` | Specification document helpers |
 | `native_api.py` | Python-side `_native` re-export table |
+| `policy_version.py` | Shipped policy artifact versions |
 | `network_policy_proxy.py` | Network policy proxy handler |
 | `time_format.py` | Shared timestamp formatting helpers |
 | `codex_compat.py` | Codex compatibility adapter |
 
 | `proxy_env.py` | `apply_network_proxy` |
-
 
 | `replay.py` | Session replay (`ReplayPlayer`) |
 
@@ -362,11 +291,7 @@ deactivation restores the previous provider. See
 
 | `effects.py` | Effect intent/observation contracts |
 
-
-
 ## Extension points
-
-
 
 - **New LLM backend**: subclass `BaseBackend` (or `OpenAICompatibleBackend`) and register
 
@@ -382,11 +307,7 @@ deactivation restores the previous provider. See
 
   editing `runner.py`.
 
-
-
 ## Harness gotchas
-
-
 
 - `_native.pyd` is compiled output; never hand-edit.
 

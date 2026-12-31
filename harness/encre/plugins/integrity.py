@@ -17,7 +17,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Plugin integrity verification.
+from __future__ import annotations
+
+__doc__ = """Plugin integrity verification.
 
 Two verification sources, in priority order:
 
@@ -25,8 +27,8 @@ Two verification sources, in priority order:
    verified against the trusted public keys (:mod:`encre.plugins.signing`)
    and the current package digest.  A bad signature is fatal.
 2. **Digest baseline** — an unsigned package falls back to a persisted
-   SHA-256 baseline keyed by ``name@version`` (stored in
-   ``<data_root>/integrity.json``, resolved through :mod:`encre.paths`).  The
+   SHA-256 baseline keyed by ``name@version`` (stored at the logical
+   ``cache/integrity.json`` key through the active host store).  The
    first run records the digest; later runs must match it.
 
 No tier is skipped: mandatory and system-default packages are verified with
@@ -34,7 +36,6 @@ exactly the same rules as third-party ones.  Integrity checking can be
 disabled with ``ENCRE_INTEGRITY_CHECK=0``.
 """
 
-from __future__ import annotations
 
 import atexit
 import hashlib
@@ -46,22 +47,21 @@ from typing import Any
 from encre.logging_config import get_logger
 from encre.plugins import signing
 from encre.storage.io import read_json, write_text
+from encre.storage.keys import storage_key
 
 logger = get_logger("encre.plugins.integrity")
 
-def _cache_paths() -> tuple[Path, Path]:
-    """Resolve the baseline and hash-memo files through the data root.
+def _cache_paths() -> tuple[str, str]:
+    """Resolve the baseline and hash-memo logical keys.
 
     The hash memo is keyed by a cheap ``(relpath, mtime_ns, size)``
     fingerprint: any content/size/rename change invalidates the entry, so
     unchanged packages are not re-read and re-hashed on every startup — the
     dominant discovery cost for user-tier plugins.
     """
-    from encre.paths import get_data_dir
-
     return (
-        get_data_dir("cache", "integrity.json", ensure=False),
-        get_data_dir("cache", "integrity_hash_cache.json", ensure=False),
+        storage_key("cache", "integrity.json"),
+        storage_key("cache", "integrity_hash_cache.json"),
     )
 
 
@@ -72,7 +72,7 @@ _HASH_DIRTY = False
 _SHUTTING_DOWN = False
 
 
-def _load_json_cache(path: Path) -> dict[str, Any]:
+def _load_json_cache(path: str) -> dict[str, Any]:
     """Load a JSON cache document through the active store ({} on failure)."""
     try:
         data = read_json(path, default=None)

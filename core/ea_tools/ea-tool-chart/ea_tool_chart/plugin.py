@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_chart.plugin
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_chart.plugin
 
 Plugin manifest and factory for the ``ea-tool-chart`` system-default plugin.
 
@@ -31,7 +33,6 @@ inside each packaged plugin directory. This module registers the
 is always available in every Encre Agent session.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 from ea_tool_chart.tool import chart_tool

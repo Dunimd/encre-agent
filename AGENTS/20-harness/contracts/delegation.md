@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.contracts` |
-| Size | 194 lines |
+| Size | 195 lines |
 | Tag | — |
 | `__all__` | DelegationHandle, DelegationKind, DelegationRequest, DelegationResult, DelegationStatus |
 | Source | [delegation.py](../../../harness/encre/contracts/delegation.py) |
@@ -65,7 +65,7 @@ Visibility: **EXPOSED** · Everything the delegation engine needs to run one uni
 | `event_callback` | `Any` | Raw streaming events. |
 | `kind` | `DelegationKind` | Selects the mechanism. |
 | `mode` | `Any` | Per-request agent mode override (`None` inherits). |
-| `isolated` | `bool` | Run the child in a temporary worktree and sync changes back. |
+| `isolated` | `bool` | Run the child in a temporary worktree bound to the child `config.workspace` (no process-wide chdir) and sync changed files back against a baseline. |
 | `name` / `command` / `timeout_s` / `env_allowlist` / `cwd` / `max_output_chars` | — | `EXTERNAL_CLI` only. |
 
 | Member | Signature | Purpose | Visibility |

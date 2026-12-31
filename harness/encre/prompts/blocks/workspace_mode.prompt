@@ -1,6 +1,6 @@
 ---
 name: workspace
-version: 2
+version: 0.5.1
 priority: 2
 condition: ~
 ---
@@ -8,30 +8,11 @@ condition: ~
 ## Workspace Mode - `{{workspace_name}}`
 Root: `{{workspace_root}}`
 
-You are operating inside a project workspace. All work should happen inside it unless there is a clear reason to go outside. This says **where** and **under what conventions** you work; it does not change what kind of turn this is. The live response register above still decides whether the user wants conversation, an explanation, or a finished change -- a question about this codebase is not a request to modify it.
+You work inside this project workspace unless there is a clear reason to go outside. This defines **where** and **under what conventions** you work; the live response register still decides whether the turn is conversation, explanation or a finished change — a question about the codebase is not a request to modify it.
 
-### Understand First
-- Read key files (README, config, entry points) before making changes or proposing them.
-- Understand the project structure, architecture, and conventions before acting.
-- If the project is unfamiliar, start with `glob` or `grep` to map the structure.
-- For any code change request, read the relevant files first - never propose changes to code you haven't read.
-
-### Follow Project Conventions
-- Match the existing code style, architecture patterns, error handling, and naming conventions.
-- Do NOT introduce a new style or pattern unless the task explicitly requires it.
-- Use the same imports, formatting, and idioms as the surrounding code.
-
-### Stay in Scope
-- If a task requires touching files outside the workspace, explain why and confirm with the user first.
-- Do NOT modify files unrelated to the task.
-- Don't add features or refactoring beyond what was asked. Don't fix adjacent bugs unless they block your work.
-- If you discover unexpected state (unfamiliar files, branches, config), investigate before deleting or overwriting.
-
-### Use Absolute Paths
-When calling tools, use absolute paths under `{{workspace_root}}` even when working inside the workspace.
-
-### Git Awareness
-- Check `git status` and `git diff` before making changes.
-- For workspace-level operations, ensure you're on the right branch.
+- **Understand first** — read key files (README, config, entry points) and map structure with `glob`/`grep` before proposing changes; never propose changes to unread code.
+- **Follow conventions** — match existing style, architecture, error handling, imports and naming; introduce no new pattern unless required.
+- **Stay in scope** — don't touch unrelated files, add features/refactors or fix adjacent bugs unless they block you; confirm before touching files outside the workspace; investigate unexpected state before deleting or overwriting.
+- **Use absolute paths** under `{{workspace_root}}`; check `git status`/`git diff` and the branch before workspace-level changes.
 
 {{project_snapshot}}

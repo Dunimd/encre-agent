@@ -28,7 +28,6 @@ Matrix message rendering: HTML sanitizing, Markdown conversion and mentions.
 
 """
 
-import logging
 import re
 from html import escape as _html_escape
 from html.parser import HTMLParser
@@ -37,7 +36,9 @@ from typing import Any, Dict, Optional, Set
 import markdown
 
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 from .common import _OUTBOUND_MENTION_RE
 

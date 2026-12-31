@@ -54,6 +54,18 @@ interface FileReadResult {
   is_binary: boolean;
 }
 
+/** Result of staging one attachment into the session's tmp dir. */
+interface StagedAttachmentResult {
+  ok: boolean;
+  reason?: string;
+  path?: string;
+  name?: string;
+  content?: string;
+  mime_type?: string;
+  size?: number;
+  is_binary?: boolean;
+}
+
 /** The surface of the Electron preload bridge exposed as `window.electronAPI`. */
 interface ElectronAPI {
   getServerPort(): Promise<number>;
@@ -63,6 +75,7 @@ interface ElectronAPI {
   getDownloadsPath(): Promise<string>;
   getPathForFile(file: File): string;
   readFile(filePath: string): Promise<FileReadResult>;
+  stageAttachment(options: { dir: string; sourcePath?: string; dataBase64?: string; textContent?: string; name?: string }): Promise<StagedAttachmentResult>;
   statFile(filePath: string): Promise<{ size: number; mtime: number; isDirectory: boolean } | null>;
   readFileBase64(filePath: string): Promise<{ data: string; mime_type: string } | null>;
   readDirectory(dirPath: string): Promise<{ path: string; name: string } | null>;
@@ -84,6 +97,7 @@ interface ElectronAPI {
   windowMaximize(): Promise<void>;
   windowClose(): Promise<void>;
   windowIsMaximized(): Promise<boolean>;
+  windowSetCompactMode(enabled: boolean): Promise<boolean>;
   onWindowMaximizeChange(cb: (maximized: boolean) => void): void;
   toggleDevTools(): Promise<void>;
   terminalSpawn(shell?: string, shellArgs?: string[], cwd?: string): Promise<{ id?: number; error?: string }>;
@@ -100,10 +114,23 @@ interface ElectronAPI {
   ): string;
   cancelDirectoryStream(id: string): void;
   getDrives(): Promise<string[]>;
-  gitStatus(repoPath: string): Promise<{ output?: string; error?: string }>;
-  gitDiff(repoPath: string, filePath?: string): Promise<{ output?: string; error?: string }>;
-  gitDiffEx(repoPath: string, filter: string, filePath?: string, oldPath?: string): Promise<{ output?: string; error?: string }>;
-  gitCommit(repoPath: string, message: string): Promise<{ output?: string; error?: string }>;
+  gitStatus(repoPath: string): Promise<{ output?: string; in_repo?: boolean; error?: string }>;
+  gitInit(repoPath: string): Promise<{ output?: string; branch?: string; error?: string }>;
+  gitDiff(repoPath: string, filter: string, filePath?: string, oldPath?: string): Promise<{ output?: string; error?: string }>;
+  gitBranches(repoPath: string): Promise<{ current?: string; base?: string; branches?: Array<{ name: string; current: boolean; upstream?: string }>; error?: string }>;
+  gitSwitchBranch(repoPath: string, name: string, create?: boolean): Promise<{ output?: string; error?: string }>;
+  gitStage(repoPath: string, paths?: string[]): Promise<{ output?: string; error?: string }>;
+  gitUnstage(repoPath: string, paths?: string[]): Promise<{ output?: string; error?: string }>;
+  gitDiscard(repoPath: string, paths?: string[]): Promise<{ output?: string; error?: string }>;
+  gitFetch(repoPath: string): Promise<{ output?: string; error?: string }>;
+  gitUndoCommit(repoPath: string): Promise<{ output?: string; error?: string }>;
+  gitRemotes(repoPath: string): Promise<{ remotes?: Array<{ name: string; url: string }>; error?: string }>;
+  gitAddRemote(repoPath: string, name: string, url: string): Promise<{ output?: string; error?: string }>;
+  gitTags(repoPath: string): Promise<{ tags?: string[]; error?: string }>;
+  gitCreateTag(repoPath: string, name: string, message?: string): Promise<{ output?: string; error?: string }>;
+  gitStash(repoPath: string, action: string, opts?: { message?: string; includeUntracked?: boolean; index?: number }): Promise<{ output?: string; stashes?: Array<{ index: number; ref: string; message: string }>; error?: string }>;
+  gitClone(url: string, dest: string): Promise<{ output?: string; error?: string }>;
+  gitCommit(repoPath: string, message: string, amend?: boolean): Promise<{ output?: string; error?: string }>;
   gitPush(repoPath: string): Promise<{ output?: string; error?: string }>;
   gitCreatePr(repoPath: string): Promise<{ output?: string; error?: string; compare_url?: string }>;
   gitPull(repoPath: string): Promise<{ output?: string; error?: string }>;
@@ -121,17 +148,18 @@ interface ElectronAPI {
   browserClearSessionData(): Promise<{ success: boolean; error?: string }>;
   browserSaveCredential(entry: { origin: string; username: string; password: string; kind: string; url?: string; created_at?: number }): Promise<{ success: boolean; error?: string }>;
   trayThemeUpdate(themePreference: string): void;
+  getInitialTrayData(): Record<string, any>;
+  notifyTrayPopupFrameReady(): void;
   traySkinUpdate(skin: string): void;
   /** Switch the host interface size: "medium" (0.85) or "large" (0.95). */
   appearanceInterfaceSize(size: "medium" | "large"): void;
   trayPopupAction(action: string | null, sessionId: string | null): void;
-  traySessionsUpdate(sessions: any[]): void;
-  traySessionsBothUpdate(payload: { normal: any[]; workspace: any[]; workspaces?: any[] }): void;
+  traySessionsPublish(payload: { normal: any[]; workspace: any[]; workspaces?: any[] }): void;
   trayModeUpdate(mode: string): void;
   onTrayData(callback: (data: {
-    sessions: any[];
     sessionsNormal?: any[];
     sessionsWorkspace?: any[];
+    workspaces?: Array<{ path: string; name: string; icon_data?: string }>;
     activeMode?: string;
     locale: string;
     theme: string;
@@ -172,6 +200,7 @@ interface ElectronAPI {
   getDocumentContent(docId: string, region?: string): Promise<string>;
   getDocRegion(): Promise<string>;
   setDocRegion(region: string): Promise<void>;
+  onDocRegionChanged(callback: (region: string) => void): () => void;
   openChildWindow(view: string, label: string): Promise<void>;
   openInfoHtml(html: string): Promise<string | null>;
   onChildAddTab(callback: (view: string, label: string) => void): () => void;
@@ -186,6 +215,10 @@ interface ElectronAPI {
     dataDir: string;
     logFile: string;
     recentLogs: string[];
+    crashFile: string;
+    crashCount: number;
+    crashes: Array<Record<string, unknown>>;
+    checks: Array<{ id: string; status: "ok" | "warn" | "fail"; detail: string }>;
   }>;
   getLogs(filters: {
     fromDate?: string;
@@ -193,7 +226,7 @@ interface ElectronAPI {
     offset?: number;
     limit?: number;
   }): Promise<{
-    entries: { timestamp: string; level: string; source: string; message: string }[];
+    entries: { timestamp: string; level: string; source: string; message: string; module?: string; extra?: string }[];
     total: number;
     fileExists: boolean;
     rawLines: number;
@@ -234,7 +267,7 @@ interface Window {
    *  locale and skin the main process has on record. `localeKnown` is false when
    *  no session has reported a locale yet, so the value is a default rather than
    *  observed user data. */
-  encreInitialAppearance?: { locale: string; skin: string; localeKnown?: boolean; interfaceSize?: "medium" | "large" };
+  encreInitialAppearance?: { locale: string; skin: string; localeKnown?: boolean; interfaceSize?: "medium" | "large"; windowMaterial?: "mica" | "acrylic" | "vibrancy" | "none"; trayWindowMaterial?: "mica" | "acrylic" | "vibrancy" | "none"; theme?: "dark" | "light" };
   /** Operating-system identity injected by the preload handshake for the
    *  local account surfaces (settings Account panel + encre-menu quick card). */
   encreLocalAccountInfo?: { username: string; hostname: string; platform: string };

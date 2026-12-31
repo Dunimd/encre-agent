@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Built-in file-read plugin."""
-
 from __future__ import annotations
+
+__doc__ = """Built-in file-read plugin."""
+
 
 from encre.builtin_plugins.file_read.tool import file_read_tool
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
@@ -51,6 +52,7 @@ class _FileReadPlugin(EncrePlugin):
         tags=["builtin", "filesystem"],
         provides_tools=["file_read"],
         activation_events=[],
+        resources={"file_read": ["**"]},
         permissions=["tools:register"],
     )
 

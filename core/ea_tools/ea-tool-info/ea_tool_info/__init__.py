@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_info.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_info.
 
 Public entry point for the ``ea-tool-info`` plugin. The package init re-exports
 the ``info_tool`` object and the ``create_plugin`` factory so the harness can
@@ -31,7 +33,6 @@ package. Importing the package is intentionally cheap: it only pulls in the tool
 definition, never any runtime dependency.
 """
 
-from __future__ import annotations
 
 from ea_tool_info.tool import info_tool
 from ea_tool_info.plugin import create_plugin

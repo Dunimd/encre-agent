@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Declarative filtering and script transforms for generic webhook routes.
+from __future__ import annotations
+
+__doc__ = """Declarative filtering and script transforms for generic webhook routes.
 
 This module is the policy engine one layer below
 ``ea_connector_webhook.adapter.WebhookAdapter``. The webhook adapter owns the transport
@@ -58,10 +60,8 @@ Public API:
     * ``WebhookRouteProcessor``
 """
 
-from __future__ import annotations
 
 import json
-import logging
 import os
 import re
 import shutil
@@ -72,8 +72,9 @@ from typing import Any, Optional
 
 from encre.pluginapi.fs import read_text
 from encre.pluginapi.system import get_data_dir
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 #: Default wall-clock budget for one route script, in seconds. Scripts are
 #: external user code, so a hard cap is mandatory: an unterminated script
@@ -214,7 +215,7 @@ def _load_filter_file_values(path_value: Any) -> list[Any]:
     try:
         raw = read_text(path)
     except OSError as exc:
-        logger.warning("[webhook] filter in_file read failed for %s: %s", path, exc)
+        logger.warning("filter in_file read failed for %s: %s", path, exc)
         return []
     try:
         data = json.loads(raw)
@@ -379,7 +380,7 @@ class WebhookRouteProcessor:
             without aborting the handler.
         """
         if not isinstance(spec, dict):
-            logger.warning("[webhook] Ignoring invalid filter spec: %r", spec)
+            logger.warning("Ignoring invalid filter spec: %r", spec)
             return False
 
         if "all" in spec:
@@ -423,10 +424,10 @@ class WebhookRouteProcessor:
             try:
                 return re.search(str(spec.get("regex")), _stringify_filter_value(value)) is not None
             except re.error as exc:
-                logger.warning("[webhook] Invalid webhook filter regex: %s", exc)
+                logger.warning("Invalid webhook filter regex: %s", exc)
                 return False
 
-        logger.warning("[webhook] Filter spec has no supported operator: %r", spec)
+        logger.warning("Filter spec has no supported operator: %r", spec)
         return False
 
     def route_filters_match(
@@ -462,7 +463,7 @@ class WebhookRouteProcessor:
         if isinstance(filters, dict):
             return self.filter_matches(filters, payload, event_type, headers)
         if not isinstance(filters, list):
-            logger.warning("[webhook] filters must be a list or object")
+            logger.warning("filters must be a list or object")
             return False
         return all(self.filter_matches(spec, payload, event_type, headers) for spec in filters)
 
@@ -507,14 +508,14 @@ class WebhookRouteProcessor:
         """
         path, error = _resolve_script_path(script_value)
         if error or path is None:
-            logger.warning("[webhook] script ignored webhook: %s", error)
+            logger.warning("script ignored webhook: %s", error)
             return False, None
 
         suffix = path.suffix.lower()
         if suffix in {".sh", ".bash"}:
             bash = shutil.which("bash") or ("/bin/bash" if os.path.isfile("/bin/bash") else None)
             if bash is None:
-                logger.warning("[webhook] script ignored webhook: bash not found")
+                logger.warning("script ignored webhook: bash not found")
                 return False, None
             argv = [bash, str(path)]
         else:
@@ -532,17 +533,17 @@ class WebhookRouteProcessor:
                 **popen_kwargs,
             )
         except subprocess.TimeoutExpired:
-            logger.warning("[webhook] script timed out: %s", path)
+            logger.warning("script timed out: %s", path)
             return False, None
         except Exception as exc:
-            logger.warning("[webhook] script execution failed: %s", exc)
+            logger.warning("script execution failed: %s", exc)
             return False, None
 
         stdout = (result.stdout or "").strip()
         stderr = (result.stderr or "").strip()
         if result.returncode != 0:
             logger.info(
-                "[webhook] script ignored webhook path=%s code=%s stderr=%s",
+                "script ignored webhook path=%s code=%s stderr=%s",
                 path.name,
                 result.returncode,
                 stderr[:200],
@@ -556,7 +557,7 @@ class WebhookRouteProcessor:
         except json.JSONDecodeError:
             transformed = {**payload, "script_output": stdout}
         if not isinstance(transformed, dict):
-            logger.warning("[webhook] script stdout must be a JSON object or text")
+            logger.warning("script stdout must be a JSON object or text")
             return False, None
         if transformed.get("[SILENT]") is True or transformed.get("__encre_ignore__") is True:
             return False, None

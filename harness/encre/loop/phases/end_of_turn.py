@@ -21,7 +21,11 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""End-of-turn phase: the turn tail of the former monolithic ``_run_impl``.
+from __future__ import annotations
+
+from encre.utils.task_tracking import track_task
+
+__doc__ = """End-of-turn phase: the turn tail of the former monolithic ``_run_impl``.
 
 Extracted verbatim from the recovery phase module.  Contains the budget
 grace call, the turn counter, repetitive tool-call detection + guardrail
@@ -29,7 +33,6 @@ ladder, telemetry, evolution reflection, turn-end hooks, rollback commit
 and terminal cleanup.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -59,6 +62,7 @@ from encre.utils.loop_helpers import (
     _is_idempotent_tool,
     _result_digest,
     _summarize_verify_result,
+    tool_call_name,
 )
 from encre.utils.tokens import estimate_tokens
 from encre.utils.verification_ledger import (
@@ -144,7 +148,7 @@ def _make_memory_verifier(backend: Any):
             return candidates
         if scorer is None:
             logger.warning(
-                "[end_of_turn] memory verifier unavailable; dropping %d candidate(s)",
+                "memory verifier unavailable; dropping %d candidate(s)",
                 len(candidates),
             )
             return []
@@ -163,7 +167,7 @@ def _make_memory_verifier(backend: Any):
                 score = _parse_memory_score(full_text)
             except Exception as _score_exc:
                 logger.warning(
-                    "[end_of_turn] memory score call failed (%s); dropping candidate content=%r",
+                    "memory score call failed (%s); dropping candidate content=%r",
                     type(_score_exc).__name__,
                     str(candidate.content or "")[:80],
                 )
@@ -172,7 +176,7 @@ def _make_memory_verifier(backend: Any):
                 out.append(candidate)
             else:
                 logger.debug(
-                    "[end_of_turn] memory candidate dropped by model score={:.2f} content={!r}",
+                    "memory candidate dropped by model score={:.2f} content={!r}",
                     score,
                     str(candidate.content or "")[:80],
                 )
@@ -206,26 +210,35 @@ async def _cleanup_terminal_sessions() -> None:
 class PhaseEndOfTurnMixin:
     """Turn tail bookkeeping for one agent turn."""
 
-    async def _phase_end_of_turn(self, t: TurnContext) -> None:
+    async def _phase_end_of_turn(self, t: TurnContext, *, final_exit: bool = False) -> None:
         """Turn tail: grace call, guardrail ladder, telemetry, bookkeeping.
 
         Args:
             t: The shared turn context.
+            final_exit: True when converged from a ``TurnExit`` that already
+                ended the run (normal text-only finish); skips scheduling a
+                budget grace message that would have no follow-up model call.
 
         Returns:
             None.  Sets ``t.do_break`` when the guardrail ladder halts the
             session (mirrors the original ``break`` statement).
         """
+        t.end_of_turn_done = True
         # ── Budget grace call ─────────────────────────────────────
         # When the token budget is exhausted, give the model one final
         # call to wrap up.  Mirrors Hermes agent's budget grace call.
-        if t.backend_usage:
+        if t.backend_usage and not t.budget_usage_accounted:
+            t.budget_usage_accounted = True
             self._budget_state.add_usage(
                 t.backend_usage.get("output_tokens", 0)
                 + t.backend_usage.get("input_tokens", 0)
             )
             self.session.metadata[BudgetState.META_KEY] = self._budget_state.checkpoint()
-        if self._budget_state.is_exhausted and self._budget_state.can_grace:
+        if (
+            not final_exit
+            and self._budget_state.is_exhausted
+            and self._budget_state.can_grace
+        ):
             self._budget_state.use_grace()
             if self._state is not None:
                 self._state.transitions.record(
@@ -233,7 +246,7 @@ class PhaseEndOfTurnMixin:
                     turn=self.session.turn_count,
                     detail=f"used={self._budget_state.used_tokens}/{self._budget_state.max_tokens}",
                 )
-            logger.info("[run] budget exhausted, using grace call turn=%d", self.session.turn_count)
+            logger.info("budget exhausted, using grace call turn=%d", self.session.turn_count)
             self.session.add_message("user", build_grace_message(), is_synthetic=True)
             self._budget_state.grace_enabled = False
 
@@ -243,6 +256,10 @@ class PhaseEndOfTurnMixin:
         # follow-ups) stays in one assistant message on both session and UI.
 
         self.session.turn_count += 1
+        # A completed model/tool iteration re-arms the per-turn retry budget
+        # for the next iteration.  Retry iterations skip this phase, so their
+        # spent budget stays charged until they either recover or stop.
+        self.recovery_engine.budget.reset_turn()
         # The turn is over: hand the next (independent) turn its own tool-call
         # id namespace.  Retry paths that skip this phase (END_TURN/EXIT) keep
         # the current token on purpose so a re-issued call reuses its card.
@@ -267,8 +284,9 @@ class PhaseEndOfTurnMixin:
         _turn_sig_names: dict[str, str] = {}
         for tc in t.assistant_tool_calls:
             func = tc.get("function", {})
-            name = func.get("name", "")
-            args_raw = func.get("arguments", "")
+            func = func if isinstance(func, dict) else {}
+            name = tool_call_name(tc)
+            args_raw = func.get("arguments", tc.get("arguments", ""))
             # Normalize whitespace so formatting differences (newlines vs
             # single-line JSON, extra indentation) don't hide a true repeat.
             args_key = ("".join((args_raw or "").split()))[:80]
@@ -349,7 +367,7 @@ class PhaseEndOfTurnMixin:
                     self._guardrail_no_progress_digests[pname] = pdigest
                     if self._guardrail_no_progress_counts.get(_dkey, 0) >= _NO_PROGRESS_AFTER:
                         logger.warning(
-                            "[run] idempotent tool %s returned identical result %dx "
+                            "idempotent tool %s returned identical result %dx "
                             "turn=%d -- no progress, injecting guidance",
                             pname, self._guardrail_no_progress_counts[_dkey],
                             self.session.turn_count,
@@ -380,7 +398,7 @@ class PhaseEndOfTurnMixin:
                 _repeated_sig, _repeated_count = _counts.most_common(1)[0]
                 if _repeated_count >= _thr:
                     logger.warning(
-                        "[run] repetitive tool-loop: %s x%d turn=%d",
+                        "repetitive tool-loop: %s x%d turn=%d",
                         _repeated_sig, _repeated_count, self.session.turn_count,
                     )
                     self._record_stuck_event(_repeated_sig)
@@ -401,12 +419,12 @@ class PhaseEndOfTurnMixin:
                         f"guardrail halt: {_top_sig} x{_top_count}"
                     ):
                         logger.warning(
-                            "[run] guardrail HALT bypassed via tier escalation, turn continues"
+                            "guardrail HALT bypassed via tier escalation, turn continues"
                         )
                     else:
                         self._guardrail_halt = True
                         logger.error(
-                            "[run] guardrail HALT: %s called %dx -- stopping turn %d",
+                            "guardrail HALT: %s called %dx -- stopping turn %d",
                             _top_sig, _top_count, self.session.turn_count,
                         )
                         self._record_stuck_event((_top_sig,))
@@ -425,12 +443,12 @@ class PhaseEndOfTurnMixin:
                                 "this identical call; choose a different tool or action."
                             )
                     logger.warning(
-                        "[run] guardrail BLOCK: %s called %dx turn=%d",
+                        "guardrail BLOCK: %s called %dx turn=%d",
                         _top_sig, _top_count, self.session.turn_count,
                     )
                 elif _top_count >= _GUARDRAIL_WARN_AFTER:
                     logger.warning(
-                        "[run] guardrail WARN: %s called %dx turn=%d",
+                        "guardrail WARN: %s called %dx turn=%d",
                         _top_sig, _top_count, self.session.turn_count,
                     )
                     self._record_stuck_event((_top_sig,))
@@ -444,7 +462,7 @@ class PhaseEndOfTurnMixin:
             event_count=t.turn_events,
             latency_ms=turn_latency,
             token_usage=t.backend_usage,
-            model=self.config.model,
+            model=getattr(self.backend, "model", "") or self.config.model,
             channel=self._state_mgr.get("channel", "normal"),
         )
 
@@ -534,7 +552,7 @@ class PhaseEndOfTurnMixin:
                     )
             except Exception:
                 logger.debug(
-                    "[end_of_turn] turn-end trigger publish failed",
+                    "turn-end trigger publish failed",
                     exc_info=True,
                 )
         # Commit BEFORE the significance judge runs: the judge persists memory
@@ -544,8 +562,10 @@ class PhaseEndOfTurnMixin:
         _commit_turn = self.session.turn_count
         self.rollback.commit(self.session, f"turn_{_commit_turn}")
 
-        # Clean up persistent terminal sessions from this turn.
-        await _cleanup_terminal_sessions()
+        # Persistent terminal sessions stay alive across model/tool rounds
+        # within a run (so `cd` / env state carries over between calls); they
+        # are cleaned once per run in the runner's teardown, not on every
+        # inner turn iteration.
 
         # Record successful turn completion as NEXT_TURN
         if self._state is not None:
@@ -594,7 +614,7 @@ class PhaseEndOfTurnMixin:
             try:
                 style_tracker.observe_user_message(t.prompt)
             except Exception:
-                logger.debug("[end_of_turn] style observation failed", exc_info=True)
+                logger.debug("style observation failed", exc_info=True)
         # ``t.prompt`` is run-scoped and therefore re-seen on every turn of
         # the same run.  Judge it only once per distinct prompt: otherwise a
         # neutral prompt would be mistaken for a "repeated pattern" on the
@@ -683,19 +703,19 @@ class PhaseEndOfTurnMixin:
                         tool_errors=tool_errors,
                     )
             except Exception:
-                logger.debug("[end_of_turn] competence observation failed", exc_info=True)
+                logger.debug("competence observation failed", exc_info=True)
         if not experiences:
             return
         try:
             judge.schedule_judgment(experiences, bus)
         except Exception:
             logger.debug(
-                "[end_of_turn] significance judgment dispatch failed",
+                "significance judgment dispatch failed",
                 exc_info=True,
             )
         # Opportunistic arbitration: a small, bounded slice of the funnel is
         # drained off the critical path so edge-band and contradiction tasks
-        # do not wait for the nightly window.  Without a model the tasks stay
+        # do not wait for the periodic window.  Without a model the tasks stay
         # pending (the executor holds them); fully exception-isolated.
         executor = getattr(self, "arbitration_executor", None)
         if executor is not None:
@@ -703,8 +723,7 @@ class PhaseEndOfTurnMixin:
                 task = asyncio.get_running_loop().create_task(executor.drain_async(3))
                 # Retained so the fire-and-forget drain cannot be GC'd mid-run.
                 self._arbitration_drains = getattr(self, "_arbitration_drains", set())
-                self._arbitration_drains.add(task)
-                task.add_done_callback(self._arbitration_drains.discard)
+                track_task(task, self._arbitration_drains)
             except RuntimeError:
                 logger.debug("arbitration drain task not scheduled (loop closing)")
 
@@ -745,7 +764,7 @@ class PhaseEndOfTurnMixin:
             reflow.apply(session_id=getattr(self.session, "id", "") or "")
         except Exception:
             logger.error(
-                "[end_of_turn] learned safety policies were NOT saved to %s "
+                "learned safety policies were NOT saved to %s "
                 "(they will be lost on restart); retrying next turn",
                 getattr(reflow, "storage_path", "<unknown>"),
                 exc_info=True,

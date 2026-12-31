@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""End-to-end evaluation framework for Encre agent.
+__doc__ = """End-to-end evaluation framework for Encre agent.
 
 Allows defining benchmark tasks, running the agent against them, and
 scoring results against success criteria.  Provides a quantitative
@@ -174,7 +174,7 @@ class EvalRunner:
                     turn_count = getattr(event, "turn_count", 0) or 0
         except Exception as e:
             error = f"{type(e).__name__}: {e}"
-            logger.error("[eval] task=%s failed: %s", task.name, error)
+            logger.error("task=%s failed: %s", task.name, error)
 
         latency = (time.time() - start) * 1000
         output = "".join(output_parts)
@@ -298,7 +298,7 @@ class EvalRunner:
                 result = await self.run(task)
                 results.append(result)
                 logger.info(
-                    "[eval] %s: %s (score=%.2f, latency=%.0fms, tools=%d)",
+                    "%s: %s (score=%.2f, latency=%.0fms, tools=%d)",
                     task.name, "PASS" if result.passed else "FAIL",
                     result.score, result.latency_ms, result.tool_calls,
                 )
@@ -314,7 +314,7 @@ class EvalRunner:
             duration_ms=duration,
         )
         logger.info(
-            "[eval] batch complete: %d/%d passed (%.1f%%), avg score=%.2f, duration=%.0fms",
+            "batch complete: %d/%d passed (%.1f%%), avg score=%.2f, duration=%.0fms",
             summary.passed, summary.total,
             summary.pass_rate * 100, summary.average_score,
             summary.duration_ms,
@@ -346,13 +346,11 @@ class EvalRunner:
         Returns:
             The appended points, oldest first.
         """
-        from encre.paths import get_data_dir
         from encre.storage.io import append_jsonl
+        from encre.storage.keys import storage_key
 
         total_rounds = max(1, int(rounds))
-        path = curve_path or str(
-            get_data_dir() / "memory" / "evolution" / "eval_curve.jsonl"
-        )
+        path = curve_path or storage_key("memory", "evolution", "eval_curve.jsonl")
         points: list[dict] = []
         for index in range(1, total_rounds + 1):
             summary = await self.run_batch(tasks)
@@ -363,7 +361,7 @@ class EvalRunner:
                 try:
                     metrics = dict((status() or {}).get("metrics") or {})
                 except Exception:
-                    logger.debug("[eval] evolution metrics unavailable", exc_info=True)
+                    logger.debug("evolution metrics unavailable", exc_info=True)
             point = {
                 "round": index,
                 "ts": round(time.time(), 3),

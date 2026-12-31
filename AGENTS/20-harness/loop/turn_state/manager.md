@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.loop.turn_state` |
-| Size | 513 lines |
+| Size | 512 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [manager.py](../../../../harness/encre/loop/turn_state/manager.py) |
@@ -25,7 +25,6 @@ Do not import these across components: `_SNAPSHOT_MAX_ITEMS`, `_snapshot`
 | Name | Value |
 |---|---|
 | `META_CHANNEL` | `'channel'` |
-| `META_TEMP_CHAT` | `'temp_chat'` |
 | `META_WORKSPACE` | `'workspace'` |
 | `META_TASK_STAGE` | `'task_stage'` |
 | `META_TASK_STAGE_HISTORY` | `'task_stage_history'` |

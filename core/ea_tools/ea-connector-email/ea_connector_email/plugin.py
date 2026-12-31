@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin registration for the ea-connector-email connector.
+from __future__ import annotations
+
+__doc__ = """Plugin registration for the ea-connector-email connector.
 
 This module defines the ``_EmailConnectorPlugin`` class, which extends
 ``EncrePlugin`` to declare its manifest metadata and register the Email
@@ -33,7 +35,6 @@ loader. It returns a fully configured plugin instance without requiring
 the caller to know about the internal ``_EmailConnectorPlugin`` class.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import (
     ConnectorKind,
@@ -60,7 +61,7 @@ from .adapter import (
 EMAIL_UI = {
     "name": "Email",
     "desc": ("Send and receive emails via SMTP/IMAP, with auto-reply and processing support"),
-    "docs": "",
+    "docs": "https://support.microsoft.com/en-us/office/pop-imap-and-smtp-settings-8361e398-8af4-4e97-b147-6c6c4ac95353",
     "qr": False,
     "fields": [
         {

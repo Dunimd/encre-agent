@@ -21,22 +21,22 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
 
-"""Search and Markdown export mixin for :class:`SessionPersistence`.
+__doc__ = """Search and Markdown export mixin for :class:`SessionPersistence`.
 
 Split out of :mod:`encre.session.persistence` so the persistence mixin stays
 under the file-size ceiling.  ``SessionPersistence`` inherits this mixin, so
 ``EncreSession`` keeps the same methods unchanged.
 """
 
-from __future__ import annotations
 
-import json
 import pathlib
 from typing import Any
 
-from encre.session.persistence_helpers import _read_text, _turn_keys
+from encre.session.persistence_helpers import load_transcript_messages
 from encre.storage.io import get_store
+from encre.utils.msg_shape import is_synthetic_user_message
 
 
 class SessionExportMixin:
@@ -44,39 +44,29 @@ class SessionExportMixin:
 
     @staticmethod
     def search_turns(dirpath: str, query_lower: str) -> list[dict[str, Any]]:
-        """Search all turn files in a session directory for a query string."""
+        """Search the canonical transcript for a query string."""
         results: list[dict[str, Any]] = []
-        for key in _turn_keys(dirpath):
-            raw = _read_text(key)
-            if not raw:
+        for m in load_transcript_messages(dirpath):
+            role = m.get("role", "")
+            if role not in ("user", "assistant"):
                 continue
-            try:
-                msgs = json.loads(raw)
-                if isinstance(msgs, list):
-                    for m in msgs:
-                        role = m.get("role", "")
-                        if role not in ("user", "assistant"):
-                            continue
-                        content = m.get("content", "")
-                        text = ""
-                        if isinstance(content, str):
-                            text = content
-                        elif isinstance(content, list):
-                            text = " ".join(
-                                b.get("text", "") for b in content
-                                if isinstance(b, dict) and b.get("type") == "text"
-                            )
-                        if query_lower in text.lower():
-                            idx = text.lower().index(query_lower)
-                            start = max(0, idx - 40)
-                            end = min(len(text), idx + len(query_lower) + 80)
-                            results.append({
-                                "role": role,
-                                "snippet": text[start:end].strip()[:120],
-                            })
-                            break
-            except json.JSONDecodeError:
-                continue
+            content = m.get("content", "")
+            text = ""
+            if isinstance(content, str):
+                text = content
+            elif isinstance(content, list):
+                text = " ".join(
+                    b.get("text", "") for b in content
+                    if isinstance(b, dict) and b.get("type") == "text"
+                )
+            if query_lower in text.lower():
+                idx = text.lower().index(query_lower)
+                start = max(0, idx - 40)
+                end = min(len(text), idx + len(query_lower) + 80)
+                results.append({
+                    "role": role,
+                    "snippet": text[start:end].strip()[:120],
+                })
         return results
 
     @staticmethod
@@ -106,22 +96,13 @@ class SessionExportMixin:
         if title != d.name:
             lines.append(f"\n<sub>Session ID: `{d.name}`</sub>\n")
 
-        # Flatten every turn file's messages in their original order, then regroup
-        # them into human "rounds": one user message plus everything the assistant
-        # says/does until the user speaks again. The backend's persisted turn files
-        # are work units (one assistant step + its tool results) and usually carry
-        # no user message at all, so they must not be treated as one round each.
-        flat_msgs: list[dict[str, Any]] = []
-        for key in _turn_keys(dirpath):
-            raw = _read_text(key)
-            if not raw:
-                continue
-            try:
-                turn_msgs = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(turn_msgs, list):
-                flat_msgs.extend(turn_msgs)
+        # Flatten the canonical transcript, then regroup messages into human
+        # "rounds": one user message plus everything the assistant says/does
+        # until the user speaks again.  The backend's persisted turn files are
+        # work units and usually carry no user message, so they must not be
+        # treated as one round each.  View-only recovery sessions use the same
+        # loader instead of exporting as an empty document.
+        flat_msgs: list[dict[str, Any]] = load_transcript_messages(dirpath)
 
         def _visible_text(m: dict[str, Any]) -> str:
             """Visible text of one message; empty for blank/placeholder content."""
@@ -152,6 +133,8 @@ class SessionExportMixin:
         for m in flat_msgs:
             role = m.get("role", "")
             if role == "user":
+                if is_synthetic_user_message(m):
+                    continue
                 text = _visible_text(m)
                 if not text:
                     continue

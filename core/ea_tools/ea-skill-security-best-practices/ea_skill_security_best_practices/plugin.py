@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA security-best-practices skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA security-best-practices skill plugin.
 
 Registers the bundled security-best-practices skill. This is a
 system-default skill: it ships with the product and is always available,
@@ -29,7 +31,6 @@ so users can apply secure coding practices without an extra install
 step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

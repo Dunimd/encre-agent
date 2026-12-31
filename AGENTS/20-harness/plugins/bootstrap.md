@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 494 lines |
+| Size | 547 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [bootstrap.py](../../../harness/encre/plugins/bootstrap.py) |

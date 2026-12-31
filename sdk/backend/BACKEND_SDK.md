@@ -356,10 +356,10 @@ All of these are re-exported at `encre.pluginapi` as well.
 
 | Module | Highlights |
 |---|---|
-| `runtime` | loop/workspace/progress/probe helpers, `_resolve_loop` |
+| `runtime` | loop/workspace/progress/probe helpers, `get_network_policy`, `record_permission_decision` |
 | `tools` | `EncreTool`, `build_tool`, `dumps`, `guard_tool_path`, `get_progress_emitter` |
 | `ui` | `card`, `rows`, `ToolUi`, `ui_dict`, `CARD_*`, `BODY_*`, `RESULT_*` |
-| `process` | `BackgroundShellManager`, `TerminalSessionManager`, `run_oneshot`, `create_subprocess_run`, `spawn_confined(argv, cwd=?, env=?, workspace=?, grants=?)`, `spawn_confined_shell(...)` |
+| `process` | `BackgroundShellManager`, `TerminalSessionManager`, `run_oneshot`, `create_subprocess_run`, `spawn_confined(...)`, `spawn_confined_shell(...)`, `discover_shells`, `default_shell_name`, `default_shell_path`, `resolve_shell`, `shell_available`, `shell_executable`, `shell_launch_argv`, `shell_one_shot_argv`, `list_processes`, `terminate_process_tree` |
 | `encoding` | `decode_bytes`, `encode_text`, `get_windows_acp` |
 | `system` | env/config helpers, `get_data_dir`, `get_log_dir`, `env_*`, `windows_hide_flags` |
 | `device` | hardware/network/display/battery info providers |

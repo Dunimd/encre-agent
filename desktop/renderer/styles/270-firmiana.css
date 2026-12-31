@@ -164,54 +164,23 @@ body.firmiana-mode .assistant-text:hover .firmiana-msg-actions {
   height: 172px;
   margin: 0;
   overflow: hidden;
-  /* A faint skin-accent halo stays in the upper-right and dissolves very
-     softly over the content paper (no full-width wash), while the SVG
-     geometry itself remains edge-to-edge. The low-alpha stops keep the tint
-     light and gradual instead of a hard fade. */
+  /* Clean paper background only: no glass backing sheet and no tinted halo,
+     so the dot-matrix texture reads directly on the settings paper. */
   color: var(--accent);
-  background:
-    radial-gradient(ellipse 85% 110% at 90% 0%,
-      color-mix(in srgb, var(--accent-light) 60%, transparent) 0%,
-      color-mix(in srgb, var(--accent-light) 32%, transparent) 32%,
-      color-mix(in srgb, var(--accent-light) 10%, transparent) 62%,
-      transparent 82%),
-    var(--bg-primary);
+  background: var(--bg-primary);
 }
 
-/* Glass backing sheet: uses the project's shared dynamic glass material
-   (glass.ts marks it, `[data-glass]` supplies the blur, saturation and the
-   same skin tint as menus/dialogs). It sits under the SVG artwork so the
-   line work stays crisp while the frame reads as the same material as the rest
-   of the app; the paper fade above still dissolves the bottom edge. */
-.firmiana-scene-glass {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-}
-
-.firmiana-settings-scene > svg {
+/* Inline SVG dot-matrix texture mounted by mountFirmianaScene. */
+.firmiana-scene-texture {
   position: absolute;
   inset: 0;
   z-index: 1;
+  display: block;
   width: 100%;
   height: 100%;
-  --firmiana-scene-line: 0.36;
+  fill: currentColor;
+  pointer-events: none;
 }
-
-html[data-theme="dark"] .firmiana-settings-scene > svg {
-  --firmiana-scene-line: 0.34;
-}
-
-.firmiana-scene-currents { stroke-width: 1; opacity: var(--firmiana-scene-line); }
-.firmiana-scene-arcs { stroke-width: 1; opacity: calc(var(--firmiana-scene-line) * 0.78); }
-
-.firmiana-scene-orbit { stroke-width: 1; opacity: calc(var(--firmiana-scene-line) * 0.95); }
-.firmiana-scene-orbit-dash { stroke-dasharray: 2 7; opacity: 0.8; }
-.firmiana-scene-orbit-core { opacity: 0.85; }
-.firmiana-scene-orbit-arc { stroke-width: 0.9; opacity: 0.45; }
-
-.firmiana-scene-motes { opacity: calc(var(--firmiana-scene-line) * 1.15); }
 
 .firmiana-settings-scene::after {
   content: "";
@@ -219,7 +188,14 @@ html[data-theme="dark"] .firmiana-settings-scene > svg {
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  background: linear-gradient(180deg, transparent 48%, var(--bg-primary) 100%);
+  /* Soft veil only: never a solid paper cover, so fine texture dots still
+     reach and show faintly across the identity row (Firmiana name area). */
+  background: linear-gradient(
+    180deg,
+    transparent 58%,
+    color-mix(in srgb, var(--bg-primary) 12%, transparent) 80%,
+    color-mix(in srgb, var(--bg-primary) 26%, transparent) 100%
+  );
 }
 
 .firmiana-id-card {

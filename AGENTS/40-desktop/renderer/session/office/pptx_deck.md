@@ -10,7 +10,8 @@ Deck-level OOXML feature engine for the PPT editor: transitions, animations, spe
 hidden slides, backgrounds, slide size, themes, sections, final flag, edit lock and
 comments. Deck and per-slide metadata is persisted as JSON in a custom `p:extLst`
 extension (`urn:encre:pptx`), while standard PowerPoint parts are written where applicable
-(`p:transition`, `p:sld show="0"`, `notesSlide`, `theme1.xml`, `p:bg`, `p:sldSz`).
+(`p:transition`, `p:sld show="0"`, `notesSlide`, `theme1.xml`, `p:bg`, `p:sldSz`, and real
+`p14:sectionLst` sections in `ppt/presentation.xml`).
 
 ## Exports
 
@@ -25,7 +26,7 @@ extension (`urn:encre:pptx`), while standard PowerPoint parts are written where 
 | `setSlideNotes` | function | Creates or rewrites the slide's notes slide |
 | `setSlideSize` | function | Updates `p:sldSz` plus deck meta |
 | `applyTheme` / `applyThemePreset` | function | Rewrites `clrScheme` and `fontScheme` |
-| `setDeckSections` | function | Stores section names per slide index |
+| `setDeckSections` | function | Writes real PowerPoint sections (`p14:sectionLst`) into `p:extLst` |
 | `setDeckFinal` | function | Final-show flag (also custom show marker) |
 | `setDeckLock` / `getDeckLockSalt` | function | Password hash protection stored in deck meta |
 | `addSlideComment` / `deleteSlideComment` | function | Per-slide comment list |

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Single tool authorization gate and gateway result normalizer.
+from __future__ import annotations
+
+__doc__ = """Single tool authorization gate and gateway result normalizer.
 
 Main path (``phases/tools_prepare.py`` + ``phases/execute.py``), secondary path
 (``phases/tools_secondary.py``) and streaming pre-execution (``support.py``)
@@ -43,7 +45,6 @@ Only scheduling differs between the paths (parallel fan-out, sequential
 execution, or background pre-execution).
 """
 
-from __future__ import annotations
 
 import inspect
 from dataclasses import dataclass, field
@@ -113,7 +114,7 @@ def non_interactive_ask(loop: Any, permission: PolicyDecision) -> PolicyDecision
     try:
         origin = str((getattr(loop.session, "metadata", None) or {}).get("origin") or "")
     except Exception as exc:
-        logger.debug("[permission] read session origin failed: %s", exc)
+        logger.debug("read session origin failed: %s", exc)
         return decision
     if origin != "autonomy":
         return decision
@@ -188,6 +189,39 @@ def _emit_block(
     p["error"] = message
 
 
+_SANDBOX_ESCALATION_ARG = "sandbox_permissions"
+_SANDBOX_JUSTIFICATION_ARG = "justification"
+_SANDBOX_POSTURE_ARG = "sandbox_posture"
+_ESCALATION_REQUEST = "require_escalated"
+
+
+def _take_sandbox_escalation(p: dict[str, Any]) -> tuple[str | None, str]:
+    """Detect a per-call sandbox escalation request and strip spoofed posture.
+
+    A model may only *request* escalation through ``sandbox_permissions`` +
+    ``justification``; the effective per-call posture key
+    (``sandbox_posture``) is written exclusively by this gate after explicit
+    user approval, so any model-supplied value is discarded here.
+    """
+    args = p.get("args")
+    if not isinstance(args, dict):
+        return None, ""
+    args.pop(_SANDBOX_POSTURE_ARG, None)
+    raw = args.get(_SANDBOX_ESCALATION_ARG)
+    if raw is None or not str(raw).strip():
+        return None, ""
+    return str(raw).strip().lower(), str(args.get(_SANDBOX_JUSTIFICATION_ARG) or "").strip()
+
+
+def _apply_sandbox_escalation(p: dict[str, Any]) -> None:
+    """Grant this single approved call unrestricted OS confinement."""
+    from encre.capabilities.process.sandbox import SandboxPosture
+
+    args = p.get("args")
+    if isinstance(args, dict):
+        args[_SANDBOX_POSTURE_ARG] = SandboxPosture.DANGER_FULL_ACCESS.value
+
+
 async def gate_tool_call(
     loop: Any,
     p: dict[str, Any],
@@ -215,6 +249,22 @@ async def gate_tool_call(
     """
     events: list[Any] = []
 
+    escalation_value: str | None = None
+    escalation_reason = ""
+    if p.get("name") == "bash":
+        escalation_value, escalation_reason = _take_sandbox_escalation(p)
+    elif isinstance(p.get("args"), dict):
+        p["args"].pop(_SANDBOX_POSTURE_ARG, None)
+    if escalation_value is not None and (
+        escalation_value != _ESCALATION_REQUEST or not escalation_reason
+    ):
+        bad_msg = (
+            "Invalid sandbox escalation request: pass sandbox_permissions="
+            '"require_escalated" together with a non-empty justification.'
+        )
+        _emit_block(loop, p, t, events, bad_msg, status="blocked")
+        return GateOutcome(ok=False, skip=True, error=bad_msg, events=events)
+
     if check_retry_guard and not _tool_retry_allowed(p, loop._recent_tool_names):
         retry_msg = "Blocked repeated high-risk tool retry. " + p.get("semantics", {}).get(
             "safe_fallback", "Gather more context before retrying."
@@ -232,7 +282,7 @@ async def gate_tool_call(
                 verdict = await raw_verdict if inspect.isawaitable(raw_verdict) else raw_verdict
             except Exception as exc:
                 logger.warning(
-                    "[permission] plugin verdict failed for %s on pre-decided gate: %s",
+                    "plugin verdict failed for %s on pre-decided gate: %s",
                     p["name"],
                     exc,
                 )
@@ -253,6 +303,21 @@ async def gate_tool_call(
         # Malformed non-PolicyDecision returns raise TypeError outside the
         # transport-failure handler: programming errors are never prompted away.
         permission = normalize_policy_decision(raw_permission)
+
+    # An escalation request never bypasses a policy decision: an engine ALLOW
+    # is raised to an explicit user confirmation for this one call (a policy
+    # DENY below still wins).  A pre-decided (resume) approval already carries
+    # the user's consent, so it is not re-promoted.
+    if (
+        escalation_value is not None
+        and pre_decided is None
+        and permission.decision is DecisionKind.ALLOW
+    ):
+        permission = PermissionAsk(
+            reason=f"sandbox escalation requested: {escalation_reason}",
+            policy_id="safety.sandbox_escalation",
+            rule=permission.rule,
+        )
 
     ni = getattr(loop, "_non_interactive_ask", None)
     if callable(ni):
@@ -286,6 +351,8 @@ async def gate_tool_call(
         deny_reason = (
             permission.reason or _permission_reason(p["name"]) or "Permission denied by policy."
         )
+        if escalation_value is not None:
+            deny_reason = f"{deny_reason} (sandbox escalation cannot override a policy deny.)"
         if not interactive:
             return GateOutcome(
                 ok=False, deferred=True, error=deny_reason, decision=permission
@@ -304,6 +371,8 @@ async def gate_tool_call(
                 decision=permission,
             )
         permission_reason = permission.reason or _permission_reason(p["name"])
+        if escalation_value is not None:
+            permission_reason = f"sandbox escalation requested: {escalation_reason}"
         if pre_decided is not None:
             # A pre-decided gate never opens a prompt; ASK is not an allow.
             _emit_block(loop, p, t, events, permission_reason, status="denied")
@@ -347,6 +416,8 @@ async def gate_tool_call(
                 "engine_policy_id": permission.policy_id,
             },
         )
+        if escalation_value is not None:
+            _apply_sandbox_escalation(p)
     else:
         if plugin_veto:
             veto_decision = PermissionDeny(
@@ -369,6 +440,8 @@ async def gate_tool_call(
             )
         # Preserve the engine's exact PolicyDecision instance (zero rebuild).
         final_decision = permission
+        if escalation_value is not None:
+            _apply_sandbox_escalation(p)
 
     p["policy_decision"] = final_decision
 

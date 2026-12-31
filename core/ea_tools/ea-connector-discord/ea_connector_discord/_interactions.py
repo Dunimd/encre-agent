@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Interactive prompts and component-based approvals for Discord.
 """
 
-from __future__ import annotations
 
 import discord
 from encre.pluginapi.gateway import SendResult
@@ -348,7 +349,7 @@ class DiscordInteractionMixin:
                 view._message = msg  # store for on_timeout expiration editing
             return SendResult(success=True, message_id=str(msg.id))
         except Exception as e:
-            logger.warning("[%s] send_clarify failed: %s", self.name, e)
+            logger.warning('%s send_clarify failed: %s', self.name, e)
             return SendResult(success=False, error=str(e))
 
     async def send_update_prompt(
@@ -449,7 +450,7 @@ class DiscordInteractionMixin:
             return SendResult(success=True, message_id=str(msg.id))
 
         except Exception as e:
-            logger.warning("[%s] send_model_picker failed: %s", self.name, e)
+            logger.warning('%s send_model_picker failed: %s', self.name, e)
             return SendResult(success=False, error=str(e))
 
     async def send_choice_picker(
@@ -497,5 +498,5 @@ class DiscordInteractionMixin:
             return SendResult(success=True, message_id=str(msg.id))
 
         except Exception as e:
-            logger.warning("[%s] send_choice_picker failed: %s", self.name, e)
+            logger.warning('%s send_choice_picker failed: %s', self.name, e)
             return SendResult(success=False, error=str(e))

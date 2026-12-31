@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Google backend -- Generative Language API (Gemini protocol).
 
 This module implements the Gemini wire protocol only.  It carries no model
@@ -51,7 +51,6 @@ requests.
 
 import base64
 import json
-import logging
 from collections.abc import AsyncGenerator
 from typing import Any
 import httpx
@@ -131,7 +130,6 @@ _REEXPORTED_IMPORTS = (
     extract_media_source,
     httpx,
     json,
-    logging,
     normalize_usage,
     retry_with_backoff,
 )

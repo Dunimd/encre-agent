@@ -1,3 +1,23 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
@@ -236,10 +256,11 @@ class ModelConfig:
     # the cycling state must distinguish them instead of treating them as
     # one member.
     provider_key: str = ""
-    # Verified per-endpoint capability map: canonical node name (see
-    # ``encre.backends.multimodal._NODE_*``) -> "supported" / "unsupported".
-    # Results are filled in the background after model validation, never
-    # blocking the user.  Missing / empty means "not probed yet".
+    # Verified per-model capability map: canonical capability node -> verdict
+    # ("supported" / "unsupported"). This is the model's own declaration used
+    # to gate runtime endpoints (including multimodal input), because models
+    # under the same provider can expose different capabilities. Missing /
+    # empty means "not probed yet".
     capabilities: dict[str, str] = field(default_factory=dict)
     thinking_config: ThinkingConfig | None = None
     # User-configured sampling overrides (provider "advanced config").
@@ -349,13 +370,22 @@ class ProviderConfig:
     :attr:`EncreConfig.models` and never persisted separately.
     """
     backend_type: str = ""
-    # User-defined display name.  Only custom providers (openai_compatible)
-    # carry one; built-in providers are identified by their catalog label.
+    # User-defined display name for custom compatible providers (e.g.
+    # openai_compatible, anthropic_compatible, google_compatible); built-in
+    # providers leave it empty and are identified by backend_type.
     # Every provider name -- built-in label or custom name -- lives in a
     # single namespace, so duplicates are rejected at update time.
     name: str = ""
     api_key: str = ""
     base_url: str = ""
+    # Provider-level OpenAI-family wire protocol: every model under this
+    # provider uses the same protocol (stamped onto each runtime ModelConfig).
+    protocol: str = ""
+    # Provider-level capability summary: product capability nodes for which
+    # at least one configured model (or the user's manual declaration) says
+    # "supported".  Runtime gating reads each ModelConfig's own ``capabilities``;
+    # this map drives the provider capability checklist in settings.
+    capabilities: dict[str, str] | None = None
     # Custom HTTP headers applied to every request this provider sends
     # (OpenCode's ``options.headers`` equivalent).  User values override
     # the backend's defaults (Content-Type / Authorization) per-header.
@@ -389,17 +419,25 @@ class ProviderConfig:
             "name": self.name,
             "api_key": encrypted_key,
             "base_url": self.base_url,
+            "protocol": self.protocol,
             "headers": dict(self.headers or {}),
             # Provider master switch (green/white toggle in the model table).
             "enabled": bool(self.enabled),
             "models": [
-                # Headers are provider-owned: strip the runtime-stamped copy
-                # from each model so they are never persisted per model.
-                {k: v for k, v in m.to_dict(encrypt_api_keys=False).items() if k != "headers"}
+                # Provider-owned connection values are stripped from the
+                # per-model copy so headers / protocol are persisted once;
+                # capabilities stay per model because models differ.
+                {
+                    k: v
+                    for k, v in m.to_dict(encrypt_api_keys=False).items()
+                    if k not in ("headers", "protocol")
+                }
                 if isinstance(m, ModelConfig) else m
                 for m in self.models
             ],
         }
+        if self.capabilities is not None:
+            result["capabilities"] = dict(self.capabilities)
         # Sampling overrides are provider-owned too: strip the stamped copy
         # from each model and persist the values once at the provider level.
         if self.temperature is not None:
@@ -419,27 +457,79 @@ class ProviderConfig:
         """
         raw_key = str(d.get("api_key", ""))
         decrypted_key = unprotect_secret(raw_key) if raw_key else raw_key
+        raw_models = d.get("models") or []
+        # Provider-owned protocol.  Legacy configs stored it on each model;
+        # migrate from the first non-empty model value so the provider remains
+        # the single source of truth after load. Capabilities are per model;
+        # legacy flat configs seed the provider summary from their union.
+        legacy_protocol = ""
+        legacy_caps: dict[str, str] = {}
+        for m in raw_models if isinstance(raw_models, list) else []:
+            mraw = m if isinstance(m, dict) else (m.to_dict(encrypt_api_keys=False) if isinstance(m, ModelConfig) else {})
+            if not legacy_protocol:
+                legacy_protocol = str(mraw.get("protocol", "") or "")
+            mcaps = mraw.get("capabilities")
+            if isinstance(mcaps, dict):
+                for k, v in mcaps.items():
+                    key = str(k)
+                    if key != "reasoning" and str(v) == "supported":
+                        legacy_caps[key] = "supported"
+        protocol = str(d.get("protocol", "") or "") or legacy_protocol
+        if "capabilities" in d:
+            raw_caps = d.get("capabilities")
+            capabilities = (
+                {str(k): str(v) for k, v in raw_caps.items() if str(v) == "supported"}
+                if isinstance(raw_caps, dict) else {}
+            )
+        else:
+            capabilities = legacy_caps if legacy_caps else None
         provider = cls(
             backend_type=str(d.get("backend_type", "")),
             name=str(d.get("name", "")),
             api_key=decrypted_key,
             base_url=str(d.get("base_url", "")),
+            protocol=protocol,
             headers={
                 str(k): str(v) for k, v in (d.get("headers") or {}).items()
             } if isinstance(d.get("headers"), dict) else {},
+            capabilities=capabilities,
             temperature=_optional_float(d.get("temperature")),
             top_p=_optional_float(d.get("top_p")),
             top_k=_optional_int(d.get("top_k")),
             enabled=bool(d.get("enabled", True)),
         )
-        raw_models = d.get("models") or []
         if isinstance(raw_models, list):
             for m in raw_models:
+                raw_m = m if isinstance(m, dict) else (
+                    m.to_dict(encrypt_api_keys=False) if isinstance(m, ModelConfig) else {}
+                )
                 mc = m if isinstance(m, ModelConfig) else ModelConfig.from_dict(m)
                 mc.backend_type = provider.backend_type
                 mc.api_key = provider.api_key
                 mc.base_url = provider.base_url
                 mc.headers = dict(provider.headers or {})
+                mc.protocol = provider.protocol
+                # Per-model capabilities stay intact. Older configs persisted
+                # only the provider aggregate (the per-model key was stripped);
+                # those rows inherit the provider map once as a migration.
+                raw_mcaps = raw_m.get("capabilities")
+                if isinstance(raw_mcaps, dict):
+                    mc.capabilities = {str(k): str(v) for k, v in raw_mcaps.items()}
+                else:
+                    mc.capabilities = (
+                        dict(provider.capabilities or {})
+                        if provider.capabilities is not None else {}
+                    )
+                    # Older configs dropped per-model capabilities but kept
+                    # the legacy vision fields; carry that evidence into the
+                    # per-model map so already-declared vision stays active.
+                    if "multimodal_input" not in mc.capabilities:
+                        if mc.multimodal_support == "supported" or (
+                            mc.multimodal and mc.multimodal_support != "unsupported"
+                        ):
+                            mc.capabilities["multimodal_input"] = "supported"
+                        elif mc.multimodal_support == "unsupported":
+                            mc.capabilities["multimodal_input"] = "unsupported"
                 # Sampling overrides are PER MODEL now: a model's own value
                 # always wins; the legacy provider-level copy (old configs)
                 # only fills in when the model has none.
@@ -450,20 +540,33 @@ class ProviderConfig:
                 if mc.top_k is None:
                     mc.top_k = provider.top_k
                 provider.models.append(mc)
+            # A provider capability is valid when any configured model declares
+            # it supported. Merge model evidence into explicit provider data
+            # without erasing manual Save Only declarations.
+            model_supported = {
+                str(node): "supported"
+                for mc in provider.models
+                for node, verdict in (mc.capabilities or {}).items()
+                if str(node) != "reasoning" and str(verdict) == "supported"
+            }
+            if provider.capabilities is not None or model_supported:
+                provider.capabilities = {**(provider.capabilities or {}), **model_supported}
         return provider
 
 
 def provider_pool_key(provider: ProviderConfig) -> str:
     """Return the stable provider half of a qualified pool member key.
 
-    Custom OpenAI-compatible providers are distinguished by their display
-    name because several of them share the same ``backend_type``; built-in
-    providers use their backend id.  This matches the keys persisted by the
-    desktop pool dialog (``"<provider>\\u001f<model_id>"``).
+    Custom compatible providers are distinguished by their user-defined
+    display name because several of them share the same ``backend_type``;
+    built-in providers have no name and use their backend id.  This matches
+    the keys persisted by the desktop pool dialog
+    (``"<provider>\\u001f<model_id>"``).
     """
-    if getattr(provider, "backend_type", "") == "openai_compatible":
-        return str(getattr(provider, "name", "") or provider.backend_type)
-    return str(getattr(provider, "backend_type", "") or getattr(provider, "name", ""))
+    name = str(getattr(provider, "name", "") or "").strip()
+    if name:
+        return name
+    return str(getattr(provider, "backend_type", "") or "")
 
 
 def model_pool_key(model: ModelConfig) -> str:
@@ -503,15 +606,27 @@ def _group_models_into_providers(models: list[ModelConfig]) -> list[ProviderConf
         )
         provider = by_key.get(key)
         if provider is None:
+            first_proto = str(getattr(mc, "protocol", "") or "")
             provider = ProviderConfig(
                 backend_type=mc.backend_type,
                 api_key=mc.api_key,
                 base_url=mc.base_url,
+                protocol=first_proto,
+                capabilities=None,
                 headers=dict(mc.headers or {}),
             )
             by_key[key] = provider
             providers.append(provider)
         provider.models.append(mc)
+        # Legacy flat model lists carry capabilities per model; the provider
+        # summary is the union of supported nodes across all of its models.
+        supported = {
+            str(node): "supported"
+            for m in provider.models
+            for node, verdict in (getattr(m, "capabilities", None) or {}).items()
+            if str(node) != "reasoning" and str(verdict) == "supported"
+        }
+        provider.capabilities = supported if supported else provider.capabilities
     return providers
 
 
@@ -524,7 +639,7 @@ class SubAgentConfig:
     hidden: bool = False
     source: str = "user"
     # ``tool_policy`` constrains the tools a sub-agent may invoke.
-    # ``"readonly"`` (Explore-style): read-only tools only.
+    # ``"readonly"`` (read-only roles such as architect/reviewer/researcher): read-only tools only.
     # ``"no_writes"`` (read-only): no write-class tools, but can
     #    ask questions / run analysis.
     # ``"all"`` (General-purpose): default, full tool access.

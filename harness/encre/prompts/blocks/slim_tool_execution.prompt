@@ -1,6 +1,6 @@
 ---
 name: tool_execution
-version: 2
+version: 0.5.1
 priority: 4
 condition: ~
 registers: ['answer', 'work']

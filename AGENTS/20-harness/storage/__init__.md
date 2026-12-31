@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.storage` |
-| Size | 32 lines |
+| Size | 34 lines |
 | Tag | — |
 | `__all__` | CryptoSecretCodec, FileStore, MemoryStore, install_storage |
 | Source | [__init__.py](../../../harness/encre/storage/__init__.py) |

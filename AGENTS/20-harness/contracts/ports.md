@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.contracts` |
-| Size | 400 lines |
+| Size | 423 lines |
 | Tag | — |
 | `__all__` | DelegationPort, EventPort, EvolutionPort, EvolutionStrategy, MemoryPort, ModelPort, PolicyPort, StorePort, ToolPort |
 | Source | [ports.py](../../../harness/encre/contracts/ports.py) |

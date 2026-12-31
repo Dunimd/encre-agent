@@ -74,7 +74,7 @@ class TelegramDmTopicsMixin:
             )
         except Exception:
             logger.debug(
-                "[%s] delete_telegram_topic_binding failed for chat=%s thread=%s — skipping prune",
+                '%s delete_telegram_topic_binding failed for chat=%s thread=%s — skipping prune',
                 self.name,
                 chat_id,
                 thread_id,
@@ -83,7 +83,7 @@ class TelegramDmTopicsMixin:
             return
         if removed:
             logger.info(
-                "[%s] Pruned stale Telegram DM topic binding chat=%s thread=%s (Bot API: thread not found)",
+                '%s Pruned stale Telegram DM topic binding chat=%s thread=%s (Bot API: thread not found)',
                 self.name,
                 chat_id,
                 thread_id,
@@ -113,7 +113,7 @@ class TelegramDmTopicsMixin:
             topic = await self._bot.create_forum_topic(**kwargs)
             thread_id = topic.message_thread_id
             logger.info(
-                "[%s] Created DM topic '%s' in chat %s -> thread_id=%s",
+                "%s Created DM topic '%s' in chat %s -> thread_id=%s",
                 self.name,
                 name,
                 chat_id,
@@ -127,23 +127,21 @@ class TelegramDmTopicsMixin:
             # incoming messages instead.
             if "topic_name_duplicate" in error_text or "already" in error_text:
                 logger.info(
-                    "[%s] DM topic '%s' already exists in chat %s (will be mapped from incoming messages)",
+                    "%s DM topic '%s' already exists in chat %s (will be mapped from incoming messages)",
                     self.name,
                     name,
                     chat_id,
                 )
             elif "not a forum" in error_text or "forums_disabled" in error_text:
                 logger.warning(
-                    "[%s] Cannot create DM topic '%s' in chat %s: Topics mode is not enabled. "
-                    "The user must open the DM with this bot in Telegram, tap the bot name "
-                    "at the top, and enable 'Topics' in chat settings before topics can be created.",
+                    "%s Cannot create DM topic '%s' in chat %s: Topics mode is not enabled. The user must open the DM with this bot in Telegram, tap the bot name at the top, and enable 'Topics' in chat settings before topics can be created.",
                     self.name,
                     name,
                     chat_id,
                 )
             else:
                 logger.warning(
-                    "[%s] Failed to create DM topic '%s' in chat %s: %s",
+                    "%s Failed to create DM topic '%s' in chat %s: %s",
                     self.name,
                     name,
                     chat_id,
@@ -251,7 +249,7 @@ class TelegramDmTopicsMixin:
             name=name,
         )
         logger.info(
-            "[%s] Renamed DM topic in chat %s thread_id=%s -> '%s'",
+            "%s Renamed DM topic in chat %s thread_id=%s -> '%s'",
             self.name,
             chat_id,
             thread_id,
@@ -278,7 +276,7 @@ class TelegramDmTopicsMixin:
 
             config_path = get_data_dir() / "config.yaml"
             if not config_path.exists():
-                logger.warning("[%s] Config file not found at %s, cannot persist thread_id", self.name, config_path)
+                logger.warning('%s Config file not found at %s, cannot persist thread_id', self.name, config_path)
                 return
 
             import yaml as _yaml
@@ -343,13 +341,13 @@ class TelegramDmTopicsMixin:
                     sort_keys=False,
                 )
                 logger.info(
-                    "[%s] Persisted thread_id=%s for topic '%s' in config.yaml",
+                    "%s Persisted thread_id=%s for topic '%s' in config.yaml",
                     self.name,
                     thread_id,
                     topic_name,
                 )
         except Exception as e:
-            logger.warning("[%s] Failed to persist thread_id to config: %s", self.name, e, exc_info=True)
+            logger.warning('%s Failed to persist thread_id to config: %s', self.name, e, exc_info=True)
 
     async def _setup_dm_topics(self) -> None:
         """Load or create configured DM topics for the specified chats.
@@ -381,7 +379,7 @@ class TelegramDmTopicsMixin:
                 continue
 
             logger.info(
-                "[%s] Setting up %d DM topic(s) for chat %s",
+                '%s Setting up %d DM topic(s) for chat %s',
                 self.name,
                 len(topics),
                 chat_id,
@@ -399,7 +397,7 @@ class TelegramDmTopicsMixin:
                 if existing_thread_id:
                     self._dm_topics[cache_key] = int(existing_thread_id)
                     logger.info(
-                        "[%s] DM topic loaded from config: %s -> thread_id=%s",
+                        '%s DM topic loaded from config: %s -> thread_id=%s',
                         self.name,
                         cache_key,
                         existing_thread_id,
@@ -420,7 +418,7 @@ class TelegramDmTopicsMixin:
                 if thread_id:
                     self._dm_topics[cache_key] = thread_id
                     logger.info(
-                        "[%s] DM topic cached: %s -> thread_id=%s",
+                        '%s DM topic cached: %s -> thread_id=%s',
                         self.name,
                         cache_key,
                         thread_id,
@@ -439,7 +437,7 @@ class TelegramDmTopicsMixin:
                         )
                     except Exception as seed_err:
                         logger.debug(
-                            "[%s] Could not send seed message to topic '%s': %s",
+                            "%s Could not send seed message to topic '%s': %s",
                             self.name,
                             topic_name,
                             seed_err,
@@ -485,13 +483,13 @@ class TelegramDmTopicsMixin:
                         if cache_key not in self._dm_topics:
                             self._dm_topics[cache_key] = int(tid)
                             logger.info(
-                                "[%s] Hot-loaded DM topic from config: %s -> thread_id=%s",
+                                '%s Hot-loaded DM topic from config: %s -> thread_id=%s',
                                 self.name,
                                 cache_key,
                                 tid,
                             )
         except Exception as e:
-            logger.debug("[%s] Failed to reload dm_topics from config: %s", self.name, e)
+            logger.debug('%s Failed to reload dm_topics from config: %s', self.name, e)
 
     def _get_dm_topic_info(self, chat_id: str, thread_id: Optional[str]) -> Optional[Dict[str, Any]]:
         """Look up DM topic config by chat_id and thread_id.
@@ -538,7 +536,7 @@ class TelegramDmTopicsMixin:
         if cache_key not in self._dm_topics:
             self._dm_topics[cache_key] = int(thread_id)
             logger.info(
-                "[%s] Cached DM topic from message: %s -> thread_id=%s",
+                '%s Cached DM topic from message: %s -> thread_id=%s',
                 self.name,
                 cache_key,
                 thread_id,

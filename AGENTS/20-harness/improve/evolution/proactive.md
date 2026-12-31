@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.improve.evolution` |
-| Size | 694 lines |
+| Size | 758 lines |
 | Tag | — |
 | `__all__` | AutonomyPlan, Ewma, ProactiveGovernor, RollingBudget |
 | Source | [proactive.py](../../../../harness/encre/improve/evolution/proactive.py) |
@@ -50,6 +50,8 @@ Do not import these across components: `_AUTONOMY_ENABLED_KEY`, `_AUTONOMY_ENABL
 | `_EWMA_CEILING` | `0.95` |
 | `_EWMA_ALPHA` | `0.3` |
 | `_EWMA_ADMISSION_MIN` | `0.35` |
+| `_EWMA_PRIOR` | `0.5` (neutral prior the score starts from and relaxes back to) |
+| `_EWMA_MEMORY_HALF_LIFE_SECONDS` | `24 * 3600.0` (stale-evidence decay half-life) |
 
 ## Classes
 
@@ -59,9 +61,10 @@ Visibility: **EXPOSED** · Exponentially weighted moving average with clamped bo
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `__init__` | `def __init__(alpha: float=_EWMA_ALPHA, floor: float=_EWMA_FLOOR, ceiling: float=_EWMA_CEILING) -> None` |  | PUBLIC |
-| `update` | `def update(sample: float) -> float` | Fold one observation in [0, 1]; returns the new value. | PUBLIC |
+| `__init__` | `def __init__(alpha: float=_EWMA_ALPHA, floor: float=_EWMA_FLOOR, ceiling: float=_EWMA_CEILING, prior: float=_EWMA_PRIOR) -> None` | Starts from the neutral prior, not raw data. | PUBLIC |
+| `update` | `def update(sample: float) -> float` | Fold one observation in [0, 1] by alpha-blending from the prior; returns the new value. | PUBLIC |
 | `restore` | `def restore(value: float) -> None` | Seed the average from a persisted value (cross-restart memory). | PUBLIC |
+| `relax` | `def relax(toward: float, factor: float) -> float` | Pull the average toward `toward` by `factor` in [0, 1] (evidence decay). | PUBLIC |
 | `admission` | `@property def admission() -> float` | The usefulness score a duty must clear to be admitted. | PUBLIC |
 
 ### `RollingBudget`
@@ -76,6 +79,8 @@ Visibility: **EXPOSED** · Sliding-window count budget (deque of run timestamps,
 | `allows` | `def allows(now: float) -> bool` | True when one more run fits inside the window cap. | PUBLIC |
 | `record` | `def record(now: float) -> None` | Charge one run against the budget. | PUBLIC |
 | `spent` | `def spent(now: float) -> int` | Runs charged inside the current window. | PUBLIC |
+| `stamps` | `def stamps() -> list[float]` | Snapshot of charged run timestamps (for persistence). | PUBLIC |
+| `restore` | `def restore(stamps: Any) -> None` | Restore persisted timestamps (invalid items ignored). | PUBLIC |
 
 ### `AutonomyPlan`
 
@@ -99,10 +104,11 @@ Visibility: **EXPOSED** · Decides *whether* and *what* to self-run; never runs 
 | `__init__` | `def __init__() -> None` |  | PUBLIC |
 | `_state_path` | `@staticmethod def _state_path() -> Any` | Path of the governor's persisted state (ciphertext at rest). | INTERNAL |
 | `_load_state` | `def _load_state() -> None` | Restore the learned usefulness score from the last process. | INTERNAL |
-| `_save_state` | `def _save_state() -> None` | Persist the learned usefulness score (best-effort, never raises). | INTERNAL |
+| `_save_state` | `def _save_state() -> None` | Persist usefulness score + timestamp, `budget_stamps` and `last_self_directed_at` (best-effort, never raises). | INTERNAL |
+| `_relax_usefulness` | `def _relax_usefulness(ts: float) -> None` | Decay stale evidence toward `_EWMA_PRIOR` (1-day half-life) so a low score can recover instead of locking out discretionary duties forever. | INTERNAL |
 | `note_activity` | `def note_activity(now: float \| None=None) -> None` | Record user-side activity (a turn ended); resets the idle clock. | PUBLIC |
 | `user_idle` | `def user_idle(now: float \| None=None) -> bool` | True when the user has been inactive past the idle threshold. | PUBLIC |
-| `plan` | `def plan(entries: list[Any], *, turn_in_flight: bool=False, memory_groom: dict[str, Any] \| None=None, now: float \| None=None) -> AutonomyPlan \| None` | Return the next duty to self-run, or ``None``. A `self_directed` plan stamps and persists `_last_self_directed_at`. | PUBLIC |
+| `plan` | `def plan(entries: list[Any], *, turn_in_flight: bool=False, memory_groom: dict[str, Any] \| None=None, now: float \| None=None) -> AutonomyPlan \| None` | Return the next duty to self-run, or ``None``. Relaxes stale usefulness first; the cooldown only suppresses the *same* duty `key`; records the budget and persists state on admission. | PUBLIC |
 | `_select_duty` | `def _select_duty(cfg: dict[str, Any], entries: list[Any], ts: float, memory_groom: dict[str, Any] \| None=None) -> AutonomyPlan \| None` | Priority: due commitment → qualifying memory review (usefulness-gated) → rate-limited `self_directed` window (only when no owed duty is due, `autonomy_self_directed` is on, usefulness ≥ admission, and the interval since `_last_self_directed_at` elapsed). | INTERNAL |
 | `self_directed_plan` | `def self_directed_plan(cfg: dict[str, Any], *, reason: str='', key: str='self-directed') -> AutonomyPlan` | Build Firmiana's own-initiative plan (`kind="self_directed"`): `self_run_brief()` + the `evolution/self_run_explore` prompt. Doing nothing is an explicit valid outcome. | PUBLIC |
 | `memory_review_plan` | `def memory_review_plan(cfg: dict[str, Any], memory_groom: dict[str, Any] \| None=None, *, reason: str='', key: str='memory-groom') -> AutonomyPlan` | Build one model-driven memory review plan: deficits (including `fade_candidates`) and the top `fade_details` (id/type/score/age/half_life/importance/durable/protected/content) are hints in the `self_run_memory` prompt; the model decides whether/how to act with `memory_*` tools. | PUBLIC |

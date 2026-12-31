@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA iris-development skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA iris-development skill plugin.
 
 This plugin registers the ``iris-development`` skill with the Encre Agent plugin
 system. The skill scaffolds and develops Iris-based projects — generating
@@ -29,7 +31,6 @@ structure, wiring dependencies and running build checks — so the agent can sta
 up a project from a description and keep it compiling.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

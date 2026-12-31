@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway.platforms` |
-| Size | 433 lines |
+| Size | 639 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [connector_common.py](../../../../core/encre_agent/gateway/platforms/connector_common.py) |
@@ -94,4 +94,4 @@ Visibility: **PUBLIC** · Mixin providing shared behavior for ``BasePlatformAdap
 
 ## 2026-12-27 single approval entrypoint
 
-`BasePlatformConnector.send_exec_approval(...)` is now the only cross-connector approval entrypoint (previously six copied methods in telegram/teams/slack/qqbot/matrix/discord adapters). It resolves the shared connection guard and `approval_choices(allow_permanent, smart_denied)` once, wraps transport exceptions through `_exec_approval_failure`, and delegates platform rendering/wire sending to the adapter hook `_send_exec_approval_prompt(...)`. Adapters may override `_exec_approval_connection_error()` and `_exec_approval_failure(exc)` for platform-specific not-connected text/logging/retryable flags; platform payloads (Telegram inline keyboard, Teams adaptive card, Slack Block Kit, QQ `ApprovalRequest`, Matrix reactions, Discord embeds/components) stay in each adapter. Regression: `test_single_exec_approval_entrypoint_across_connectors` and `backend/tests/test_skill_connector_dedup_flagship.py`.
+`BasePlatformConnector.send_exec_approval(...)` is now the only cross-connector approval entrypoint (previously six copied methods in telegram/teams/slack/qqbot/matrix/discord adapters). It resolves the shared connection guard and `approval_choices(allow_permanent, smart_denied)` once, wraps transport exceptions through `_exec_approval_failure`, and delegates platform rendering/wire sending to the adapter hook `_send_exec_approval_prompt(...)`. Adapters may override `_exec_approval_connection_error()` and `_exec_approval_failure(exc)` for platform-specific not-connected text/logging/retryable flags; platform payloads (Telegram inline keyboard, Teams adaptive card, Slack Block Kit, QQ `ApprovalRequest`, Matrix reactions, Discord embeds/components) stay in each adapter. Regression: `test_single_exec_approval_entrypoint_across_connectors` and `backend/tests/test_skill_connector_dedup_core.py`.

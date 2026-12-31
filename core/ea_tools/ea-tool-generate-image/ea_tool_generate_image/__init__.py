@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_generate_image.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_generate_image.
 
 Public entry point for the ``ea-tool-generate-image`` plugin. The package init
 re-exports the image tool objects and the ``create_plugin`` factory so the
@@ -31,7 +33,6 @@ of this package. Importing the package is intentionally cheap: it only pulls in
 the tool definitions, never any provider dependency.
 """
 
-from __future__ import annotations
 
 from ea_tool_generate_image.tool import edit_image_tool, generate_image_tool, image_variation_tool
 from ea_tool_generate_image.plugin import create_plugin

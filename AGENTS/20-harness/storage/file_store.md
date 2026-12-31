@@ -1,13 +1,13 @@
 # `harness/encre/storage/file_store.py`
 
-**Purpose** — No module docstring.
+**Purpose** — Filesystem-backed store and secret codec for the harness storage seam; relative keys are confined to the product-supplied root (including symlink containment) and validated through `storage_key()`.
 
 | Field | Value |
 |---|---|
 | Package | `harness.encre.storage` |
-| Size | 283 lines |
+| Size | 367 lines |
 | Tag | — |
-| `__all__` | CryptoSecretCodec, FileStore, install_storage |
+| `__all__` | CryptoSecretCodec, FileStore, install_storage, storage_is_durable |
 | Source | [file_store.py](../../../harness/encre/storage/file_store.py) |
 
 ## Exposed / public API
@@ -16,7 +16,8 @@
 |---|---|---|---|---|
 | `CryptoSecretCodec` | class | `class CryptoSecretCodec` | Codec for individual secret values such as provider API keys. | PUBLIC |
 | `FileStore` | class | `class FileStore` | Filesystem-backed store implementing ``StorePort``. | PUBLIC |
-| `install_storage` | function | `def install_storage() -> None` | Point the harness at the durable filesystem store and secret codec. | PUBLIC |
+| `install_storage` | function | `def install_storage(root=None) -> None` | Point the harness at the durable filesystem store and secret codec (root supplied by the host). | PUBLIC |
+| `storage_is_durable` | function | `def storage_is_durable() -> bool` | Whether the active store persists beyond the process. | PUBLIC |
 
 ## Internal-only symbols
 
@@ -58,7 +59,8 @@ Visibility: **PUBLIC** · Filesystem-backed store implementing ``StorePort``.
 | `put_object` | `def put_object(key: str, data: bytes, *, content_type: str='') -> None` |  | PUBLIC |
 | `get_object` | `def get_object(key: str) -> bytes \| None` |  | PUBLIC |
 | `object_info` | `def object_info(key: str) -> StoreEntry \| None` |  | PUBLIC |
-| `local_root` | `def local_root(key: str) -> str \| None` |  | PUBLIC |
+| `local_path` | `def local_path(key: str) -> str \| None` |  | PUBLIC |
+| `prepare_dir` | `def prepare_dir(key: str) -> str \| None` |  | PUBLIC |
 
 ## Module-level functions
 
@@ -66,6 +68,6 @@ Visibility: **PUBLIC** · Filesystem-backed store implementing ``StorePort``.
 |---|---|---|---|
 | `install_storage` | `def install_storage() -> None` | Point the harness at the durable filesystem store and secret codec. | PUBLIC |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - FileStore remains the single encrypted/plaintext-tolerant store implementation and continues to use `encre.capabilities.fs` primitives (`atomic_write`, `file_lock`, `open_append`, read/write/remove/exists) rather than raw file I/O.

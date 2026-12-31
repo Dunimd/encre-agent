@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Canonical policy decision contract -- the single permission decision model.
+from __future__ import annotations
+
+__doc__ = """Canonical policy decision contract -- the single permission decision model.
 
 The harness has several safety layers (``safety``, ``autosafety``,
 ``safety_policy``, plugin guards, SSRF checks).  Every layer answers with a
@@ -37,7 +39,6 @@ Anything that is not an explicit ``ALLOW`` must never be treated as allowed:
 unknown or malformed decisions deserialize to ``DENY`` (fail closed).
 """
 
-from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field

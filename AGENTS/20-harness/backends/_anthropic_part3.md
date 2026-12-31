@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 72 lines |
+| Size | 70 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_anthropic_part3.py](../../../harness/encre/backends/_anthropic_part3.py) |
@@ -22,4 +22,4 @@ Do not import these across components: `_parse_anthropic_batch`
 
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `_parse_anthropic_batch` | `def _parse_anthropic_batch(data: dict[str, Any], provider: str)` | Convert an Anthropic Messages Batch payload into our shape. | INTERNAL |
+| `_parse_anthropic_batch` | `def _parse_anthropic_batch(data: dict[str, Any], provider: str)` | Convert an Anthropic Messages Batch payload into our shape, parsing RFC3339 created/expires timestamps. | INTERNAL |

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""GitHub Copilot backend -- Copilot subscription via OpenAI-compatible API.
+__doc__ = """GitHub Copilot backend -- Copilot subscription via OpenAI-compatible API.
 
 GitHub Copilot provides an OpenAI-compatible chat completion API for
 subscribers. Authentication is handled via a GitHub token (OAuth device

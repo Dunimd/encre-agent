@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Tool UI metadata — the authoritative, data-driven description of how each
+from __future__ import annotations
+
+__doc__ = """Tool UI metadata — the authoritative, data-driven description of how each
 tool is presented in the desktop chat UI.
 
 This module replaces the frontend's hard-coded presentation tables (a 60+ branch

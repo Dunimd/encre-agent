@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.a2a` |
-| Size | 200 lines |
+| Size | 201 lines |
 | Tag | — |
 | `__all__` | A2ABearerAuth, A2AClientAuth, DEFAULT_A2A_CLIENT_TOKEN_ENV, DEFAULT_A2A_SERVER_TOKEN_ENV, build_server_auth |
 | Source | [auth.py](../../../harness/encre/a2a/auth.py) |

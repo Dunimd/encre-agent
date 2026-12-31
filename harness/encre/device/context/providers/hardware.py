@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Hardware info provider — CPU, RAM, disk via psutil.
+__doc__ = """Hardware info provider — CPU, RAM, disk via psutil.
 
 Disk reports ALL partitions, not just the current drive.
 """

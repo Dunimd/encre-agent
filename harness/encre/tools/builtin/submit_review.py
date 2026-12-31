@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Submit Review Tool — spec artifact review builtin.
+from __future__ import annotations
+
+__doc__ = """Submit Review Tool — spec artifact review builtin.
 
 The model writes its spec artifacts to disk (paths of its own
 choosing) and then calls this tool to present them for user review.
@@ -29,7 +31,6 @@ The real work (card emission + blocking wait for the decision) happens
 in the loop's tools phase special-case; this executor is only reached
 if the special-case did not run, and simply reports that.
 """
-from __future__ import annotations
 
 from typing import Any
 

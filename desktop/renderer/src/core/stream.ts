@@ -30,7 +30,7 @@
  * resume/open responses to the right session.
  */
 
-import { ServerEvent, WorkspaceEntry, BranchUpdated, BranchSwitched, BranchRolledBack, UsageStatsEvent, SessionState, QueuedSubmitsEvent, QueuedRunStartedEvent, ServerMessageFeedback } from "./types.js";
+import { ServerEvent, WorkspaceEntry, BranchUpdated, BranchSwitched, BranchRolledBack, UsageStatsEvent, SessionState, QueuedSubmitsEvent, QueuedRunStartedEvent, BackgroundShellsEvent, ServerMessageFeedback } from "./types.js";
 import type { PluginPendingEntry, PluginStateEntry } from "./types.js";
 import * as state from "./state.js";
 import { send, getWorkspaceIntent } from "./ws.js";
@@ -249,11 +249,71 @@ const _driveBySession = new Map<string, unknown>();
 /**
  * Session whose pre-tail history is still owed by a tail-first open.
  *
- * Set when a `session_ready` carries `has_earlier_history`, drained when the
- * matching topic completes. Guards the prepend so a stale or duplicated
+ * Set when a `session_ready` carries `has_earlier_history`, cleared once the
+ * final history page arrives. Guards the prepend so a stale or duplicated
  * backfill can never land in the wrong conversation.
  */
 let _pendingBackfillSid = "";
+
+/** One older-history page queued for frame-paced insertion. */
+interface HistoryBackfillPage {
+  sid: string;
+  items: any[];
+  userIndexOffset: number;
+  isLast: boolean;
+}
+
+const _backfillQueue: HistoryBackfillPage[] = [];
+let _backfillDrainScheduled = false;
+let _backfillGeneration = 0;
+
+/** Drops any queued history and invalidates a pending drain frame. */
+function _resetBackfill(sid = ""): void {
+  _backfillGeneration++;
+  _pendingBackfillSid = sid;
+  _backfillQueue.length = 0;
+  _backfillDrainScheduled = false;
+}
+
+/**
+ * Applies one queued history page per animation frame (same incremental
+ * insertion idea as the plugin market grid): the tail is already painted and
+ * each older page is prepended into the live DOM as it arrives, so a long
+ * session never waits for the complete backfill before rendering or blocks
+ * the main thread rebuilding the whole transcript in one task.
+ */
+function _scheduleBackfillDrain(): void {
+  if (_backfillDrainScheduled) return;
+  _backfillDrainScheduled = true;
+  const gen = _backfillGeneration;
+  const run = (): void => {
+    if (gen !== _backfillGeneration) return;
+    _backfillDrainScheduled = false;
+    const page = _backfillQueue.shift();
+    if (!page) return;
+    if (page.sid !== state.getState().sessionId) {
+      _backfillQueue.length = 0;
+      return;
+    }
+    if (chat) chat.deferMarkdown = true;
+    state.prependSessionMessages(page.items, page.sid, {
+      userIndexOffset: page.userIndexOffset,
+    });
+    // Paint the freshly prepended page before queueing the next one; render()
+    // goes straight through renderImpl's incremental prepend fast path (it
+    // does not clear renderedKey like renderForce does).
+    if (chat) {
+      chat.render();
+      if (page.isLast) chat.beginMarkdownUpgrade();
+    }
+    if (_backfillQueue.length > 0) {
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+      else window.setTimeout(run, 0);
+    }
+  };
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+  else window.setTimeout(run, 0);
+}
 
 /**
  * Generic topic assembler for the sharded bulk-data channel
@@ -285,8 +345,9 @@ function handleDataShard(topic: string, seq: number, items: any[] | undefined): 
   }
   if (items && items.length > 0) buf.items.push(...items);
   buf.nextSeq = seq + 1;
-  // Session lists render ONCE at data_end, so the single completed refresh
-  // shows every row instead of a partial first-shard slice.
+  // Pages ride the same topic sequentially; each page's data_end applies it
+  // incrementally. Shards within a page stay buffered so a gap can poison
+  // just that page without rendering torn history.
 }
 
 function handleDataEnd(topic: string): void {
@@ -329,16 +390,21 @@ function handleDataEnd(topic: string): void {
   if (historyMatch) {
     const sid = historyMatch[1];
     if (_pendingBackfillSid === sid && sid === state.getState().sessionId) {
-      _pendingBackfillSid = "";
+      const meta = buf.meta || {};
+      const pageIdx = Number(meta.page ?? 0);
+      const pages = Number(meta.pages ?? 1);
+      const isLast = pageIdx + 1 >= pages;
+      if (isLast) _pendingBackfillSid = "";
       if (buf.items.length > 0) {
-        // Older history arrives after the tail is on screen. Keep the same
-        // deferred treatment for it and upgrade in idle slices; otherwise
-        // prepending a long history re-parsed every block at once.
-        if (chat) chat.deferMarkdown = true;
-        state.prependSessionMessages(buf.items, sid);
-        chat?.requestRender();
-        chat?.beginMarkdownUpgrade();
-        console.log("[stream] history-backfill topic assembled, total:", state.getState().messages.length);
+        _backfillQueue.push({
+          sid,
+          items: buf.items,
+          userIndexOffset: Number(meta.user_index_offset ?? 0),
+          isLast,
+        });
+        _scheduleBackfillDrain();
+      } else if (isLast && chat) {
+        chat.beginMarkdownUpgrade();
       }
     }
   }
@@ -347,11 +413,9 @@ function handleDataEnd(topic: string): void {
  * Session ids with a `resume` request in flight.
  *
  * Populated by `setRequestedSessionId` (every resume path calls it right
- * before sending) and drained when the matching `session_ready` (or an
- * `error`) frame arrives.  The chat view reads it to distinguish "switched
- * to a session with no cached transcript, backend is loading it" from
- * "opened a genuinely empty new chat", so it can show a loading placeholder
- * instead of either the previous session's stale content or a welcome flash.
+ * before sending), cleared after the resolved reply has been painted (or on
+ * failure/reject). This is the only handshake state; `getSessionLoadPhase`
+ * derives the canonical loading/refreshing/ready phase consumed by App.
  */
 const _pendingResumes = new Set<string>();
 /** Wall time of each pending `resume` send, used for open-latency logging. */
@@ -520,16 +584,11 @@ function _ensureAssistantMessage(sessionId?: string): void {
   // loop injects a synthetic prompt that the renderer never draws.  Only the
   // FIRST round follows a user message, so gating on `last.role === "user"`
   // made every later round's output invisible.  Any non-assistant tail (user
-  // bubble, system notice, tool notice) opens a new assistant message.
+  // bubble, compaction notice, system notice) opens a new assistant message
+  // below that record. The compaction notice is still INSIDE the same user
+  // round: buildTimeline skips notices for headers/grouping and the renderer
+  // keeps the strip inside the owning turn.
   if (last && last.role === "assistant") return;
-  // Create the turn's assistant message only when the boundary after the
-  // last user message is still empty.  We deliberately do NOT reuse a
-  // streaming assistant found anywhere earlier in the list: a stale one left
-  // open by a suspended question tool (or a missed finish event) belongs to a
-  // PREVIOUS turn, and appending to it rendered new tool cards up inside the
-  // old turn.  getLastAssistantMessage already stops at the last user
-  // message, so "undefined" here means this turn has no assistant yet.
-  if (state.getLastAssistantMessage()) return;
   state.startAssistantMessage();
 }
 
@@ -538,7 +597,7 @@ function _eventSessionId(event: { session_id?: string }): string {
 }
 
 /** Records the requested session id and its matching request id. */
-export function setRequestedSessionId(sid: string, requestId = ""): void {
+export function setRequestedSessionId(sid: string, requestId = "", markPending = true): void {
   // Every resume/new-session/workspace request funnels through here. Firmiana
   // presentation is a property of the session being *requested*, so leave it
   // synchronously — waiting for session_ready leaves the next transcript
@@ -546,23 +605,80 @@ export function setRequestedSessionId(sid: string, requestId = ""): void {
   if (sid !== FIRMIANA_SESSION_ID) setFirmianaMode(false);
   _requestedSessionId = sid;
   _requestedSessionRequestId = requestId;
-  if (sid) {
-    _pendingResumes.add(sid);
+  // Firmiana is a direct-send surface: an explicit resume replays its
+  // transcript when the backend supports it, but its run/status frames are
+  // intentionally suppressed. Never gate the whole content slot on a resume
+  // answer that may never arrive; openFirmianaOverlay already cleared the
+  // outgoing transcript synchronously.
+  if (markPending && sid && sid !== FIRMIANA_SESSION_ID) {
+    _markResumePending(sid, true);
     _resumeSentAt.set(sid, performance.now());
+    // A new main-session resume supersedes any queued older-history pages.
+    // Sidebar-only transcript loads (markPending=false) must leave the active
+    // conversation's backfill queue untouched.
+    _resetBackfill();
   }
 }
 
 /**
- * True while a `resume` for `sid` has been sent and not yet answered.
- *
- * Args:
- *   sid: The session id to check. An empty id is never pending.
- *
- * Returns:
- *   Whether the backend is still loading that session's transcript.
+ * After the viewed session is deleted, the renderer
+ * sits on the empty new-chat slot with no bound id. Ask the backend for a real
+ * empty session so the next run carries an id this client already knows;
+ * without this a read-only control frame could mint a hidden session first and
+ * the run would stream under an id the renderer rejects. Skipped while another
+ * session request (resume/new_session/open_workspace) is already in flight.
  */
-export function isResumePending(sid: string): boolean {
-  return !!sid && _pendingResumes.has(sid);
+function _requestFreshSessionIfUnbound(): void {
+  if (state.getState().sessionId) return;
+  if (_requestedSessionRequestId) return;
+  const requestId = crypto.randomUUID();
+  setRequestedSessionId("", requestId);
+  send({ type: "new_session", request_id: requestId });
+}
+
+/** Notified whenever the resume-pending set changes (request recorded, reply
+ *  landed, or resume failed). The app re-evaluates `getSessionLoadPhase` and
+ *  updates its single whole-content loading overlay from this. */
+let _sessionLoadChangeCb: (() => void) | null = null;
+
+export function onSessionLoadChange(cb: () => void): void {
+  _sessionLoadChangeCb = cb;
+}
+
+function _markResumePending(sid: string, pending: boolean): void {
+  if (!sid) return;
+  const had = _pendingResumes.has(sid);
+  if (pending) {
+    if (had) return;
+    _pendingResumes.add(sid);
+  } else {
+    if (!had) return;
+    _pendingResumes.delete(sid);
+  }
+  _sessionLoadChangeCb?.();
+}
+
+/**
+ * Visual phase of one session's transcript load.
+ *
+ * - `"ready"`: no resume is in flight; the session's snapshot is renderable.
+ * - `"loading"`: a resume is in flight and no transcript snapshot is cached;
+ *   the whole content area shows the single loader and the chat tape stays
+ *   blank behind it.
+ * - `"refreshing"`: a resume is in flight but the session already has a cached
+ *   snapshot (revisit) or the freshly loaded transcript is waiting to paint.
+ *   Cached revisits render immediately without a loader; a load already showing
+ *   the overlay keeps it until `_markResumePending(false)` after paint.
+ */
+export type SessionLoadPhase = "ready" | "loading" | "refreshing";
+
+/**
+ * The single derived loading query shared by the app overlay and chat render.
+ * `_pendingResumes` is the only handshake state; nothing else duplicates it.
+ */
+export function getSessionLoadPhase(sid: string = state.getState().sessionId): SessionLoadPhase {
+  if (!sid || !_pendingResumes.has(sid)) return "ready";
+  return state.hasCachedSessionMessages(sid) ? "refreshing" : "loading";
 }
 
 /**
@@ -1237,6 +1353,17 @@ export function handleEvent(event: ServerEvent): void {
   // that does not match the currently active session.  session_ready is exempt
   // because it IS the message that sets the current session_id.
   if (event.type !== "session_ready") {
+    // First turn from an unbound new-chat slot: the backend resolves/creates
+    // the session server-side and tags every frame with that id. Adopt it into
+    // the empty slot while the local turn is running so its stream renders
+    // instead of being dropped as background traffic. Never adopt while idle.
+    const adoptSid = ((event as any).session_id as string | undefined) || "";
+    const st0 = state.getState();
+    if (adoptSid && !st0.sessionId && st0.running && _isSessionBoundStreamEvent(event.type)) {
+      console.log("[stream] adopt unbound run session", adoptSid, "on", event.type);
+      state.adoptSessionId(adoptSid);
+      state.setSessionState("running", adoptSid);
+    }
     if (_shouldRejectSessionScopedEvent(event)) {
       return;
     }
@@ -1293,7 +1420,25 @@ export function handleEvent(event: ServerEvent): void {
       const nextSidEarly = event.session_id || "";
       const readyChannel = (event as { channel?: string }).channel || "";
       const pendingSubAgentEarly = (window as any).__pendingSubAgentView;
+      const pendingTeamEarly = (window as any).__pendingTeamMemberView;
+      const isPendingTeamEarly = !!(pendingTeamEarly && pendingTeamEarly.sessionId === nextSidEarly);
       const isPendingSubSwitchEarly = !!(pendingSubAgentEarly && pendingSubAgentEarly.sessionId === nextSidEarly);
+      // Team members are viewed INSIDE the right-hand Sub-agents tab: hand the
+      // transcript to the sidebar callback and never touch the conversation's
+      // session/breadcrumb state. Ordinary sub-agents keep using the
+      // breadcrumb-only path below.
+      if (isPendingTeamEarly) {
+        const eventState = (event as any).state || "idle";
+        (window as any).__pendingTeamMemberView = undefined;
+        _markResumePending(nextSidEarly, false);
+        _requestedSessionId = "";
+        _requestedSessionRequestId = "";
+        pendingTeamEarly.onReady?.(
+          Array.isArray(event.messages) ? event.messages : [],
+          readyChannel === "sub_agent" ? eventState : "idle",
+        );
+        break;
+      }
       // Mandatory breadcrumb invariant: a backend sub-agent transcript frame may
       // ONLY enter as the breadcrumb view opened from its parent tool call. A
       // stray/unmatched sub_agent frame must never replace the main session
@@ -1301,7 +1446,7 @@ export function handleEvent(event: ServerEvent): void {
       // bug). Drop it and, if needed, re-request the current root session.
       if (readyChannel === "sub_agent" && !isPendingSubSwitchEarly) {
         console.warn("[stream] REJECT stray sub_agent session_ready:", nextSidEarly);
-        _pendingResumes.delete(nextSidEarly);
+        _markResumePending(nextSidEarly, false);
         _requestedSessionId = "";
         _requestedSessionRequestId = "";
         const restoreSid = state.getState().sessionId;
@@ -1337,7 +1482,7 @@ export function handleEvent(event: ServerEvent): void {
             subAgentSessionId: pending.sessionId,
             status: "done",
           });
-          _pendingResumes.delete(nextSidEarly);
+          _markResumePending(nextSidEarly, false);
           _requestedSessionId = "";
           _requestedSessionRequestId = "";
           chat?.renderForce?.();
@@ -1361,9 +1506,7 @@ export function handleEvent(event: ServerEvent): void {
       // Firmiana presentation follows the session every path lands on (sidebar,
       // launcher, search, reconnect), so the profile can never be stuck on.
       setFirmianaMode(nextSid === FIRMIANA_SESSION_ID);
-      // The backend answered the resume: the loading placeholder (if any)
-      // can be considered served from here on.
-      _pendingResumes.delete(nextSid);
+      const pendingResume = _pendingResumes.has(nextSid);
       const resumeSentAt = _resumeSentAt.get(nextSid);
       if (resumeSentAt !== undefined) _resumeSentAt.delete(nextSid);
       const switched = previousSid && previousSid !== nextSid;
@@ -1396,12 +1539,6 @@ export function handleEvent(event: ServerEvent): void {
         }
       }
       console.log("[stream] session_ready received, messages:", event.messages?.length ?? 0, "session_id:", event.session_id, "gen:", _sessionGeneration);
-      // In temp-chat mode every session that becomes active is ephemeral:
-      // mark its id immediately so subsequent renames, broadcasts, or
-      // stream events can never surface it in the sidebar.
-      if (state.getState().tempChat && event.session_id) {
-        state.markTempChatSession(event.session_id);
-      }
       // External-channel sessions (telegram, qq, ...) are openable
       // read-only from global search but must never appear in the
       // normal/workspace sidebar. The backend reports the session's channel
@@ -1520,13 +1657,17 @@ export function handleEvent(event: ServerEvent): void {
           String(readyCompact.notice_id || ""),
           String(readyCompact.anchor_id || ""),
           event.session_id,
+          String(readyCompact.anchor_message_id || ""),
+          typeof readyCompact.anchor_segment_index === "number"
+            ? readyCompact.anchor_segment_index
+            : -1,
         );
         state.setSessionState("running", event.session_id);
       }
       if (event.messages && event.messages.length > 0) {
         // Tail-first open: the backend ships only the most recent turns in
         // this frame; the absolute user-message ordinal continues where the
-        // (still incoming) backfill chunk leaves off, keeping the per-user
+        // (still incoming) backfill pages leave off, keeping the per-user
         // storage keys (fr:<sid>:<idx>) aligned with full-list numbering.
         state.loadSessionMessages(event.messages, event.session_id, {
           userIndexOffset: (event as any).earlier_user_count || 0,
@@ -1549,7 +1690,7 @@ export function handleEvent(event: ServerEvent): void {
         // THIS conversation. Any topic buffers from the previous session
         // are dead on arrival -- drop them so they can never leak memory
         // or fire into the wrong conversation later.
-        _pendingBackfillSid = (event as any).has_earlier_history ? (event.session_id || "") : "";
+        _resetBackfill((event as any).has_earlier_history ? (event.session_id || "") : "");
         for (const topic of Array.from(_topicBuffers.keys())) {
           if (topic.startsWith("session:")) _topicBuffers.delete(topic);
         }
@@ -1631,21 +1772,49 @@ export function handleEvent(event: ServerEvent): void {
       if (event.branches && event.active_branch_id) {
         state.setBranches(event.branches, event.active_branch_id, event.session_id);
       }
-      // Render on the next frame instead of synchronously: the state writes
-      // above already queued a render, and parsing a restored transcript
-      // (markdown + highlight.js) in this event handler would freeze the
-      // title bar, sidebar and composer together. Larger sessions first paint
-      // as plain text and are upgraded to markdown during idle time.
-      if (chat) {
-        const restored = event.messages?.length ?? 0;
-        chat.deferMarkdown = restored > 20;
-        // A restored session is a fresh navigation: the outgoing session's
-        // `userScrolledUp` (and any scroll events fired while the DOM was
-        // swapped) must not strand the view mid-history. Force the first
-        // render of the loaded transcript to pin to its last turn.
-        chat.requestPinToBottom();
-        chat.requestRender();
-        if (restored > 20) chat.beginMarkdownUpgrade();
+      // Render the resolved transcript before ending the resume handshake:
+      // the app hides the whole-content loader when the pending marker clears,
+      // so clearing after the DOM write keeps the ring covering the slot until
+      // the transcript/welcome screen is actually painted (no blank gap, no
+      // renderer->app callback bridge).
+      const restored = event.messages?.length ?? 0;
+      const hasSnapshot = state.hasCachedSessionMessages(nextSid);
+      if (pendingResume) {
+        if (!hasSnapshot) {
+          _markResumePending(nextSid, false);
+          chat?.renderForce();
+        } else if (restored <= 20) {
+          if (chat) {
+            chat.deferMarkdown = false;
+            chat.requestPinToBottom();
+            chat.renderForce();
+          }
+          _markResumePending(nextSid, false);
+        } else {
+          if (chat) {
+            chat.deferMarkdown = true;
+            chat.requestPinToBottom();
+            chat.requestRender();
+            chat.beginMarkdownUpgrade();
+          }
+          // requestRender painted by the scheduler runs earlier in this same
+          // animation frame (it was scheduled before this rAF); clearing only
+          // after flush lets App drop the overlay onto an already-populated DOM.
+          requestAnimationFrame(() => _markResumePending(nextSid, false));
+        }
+      } else if (chat) {
+        // Replies that were not sent through a pending resume (reconnect /
+        // server push): paint immediately when the snapshot is already cached.
+        if (restored > 20) {
+          chat.deferMarkdown = true;
+          chat.requestPinToBottom();
+          chat.requestRender();
+          chat.beginMarkdownUpgrade();
+        } else {
+          chat.deferMarkdown = false;
+          chat.requestPinToBottom();
+          chat.renderForce();
+        }
       }
       (window as any).__sessionInner?.requestRender?.();
       _requestedSessionId = "";
@@ -1736,21 +1905,28 @@ export function handleEvent(event: ServerEvent): void {
           status: "pending",
         }, _eventSessionId(event));
       }
-      // Auto-open the sub-agent view when the main agent spawns a sub-agent,
-      // so the user can see the inner process live (matching the spec the
-      // main process produces when it streams). The view is still closable
-      // and re-openable via the agent card. Gated by the
-      // ``sub_agent_auto_open_view`` setting (default ON) —when disabled
-      // the view only opens if the user clicks the agent card manually.
-      //
-      // Multi-call guard: one auto-open per batch of concurrently launched
-      // agent calls.  A batch starts only when no other agent tool call is
-      // still active, so the first call of a batch auto-opens while its
-      // siblings do not overwrite it.  After the whole batch completes and a
-      // new batch starts, the first call of that new batch auto-opens again.
+      // tool_call_delta events arrive before tool_call_start and leave the raw
+      // JSON string under params.arguments. Parse it now so the agent mode
+      // (ordinary sub-agent vs workflow/team) is known BEFORE the first render
+      // and before auto-open is considered. Team/workflow calls then render no
+      // Agent strip and never auto-open a breadcrumb or sidebar.
+      if (tc) {
+        try {
+          const rawArgs = tc.params["arguments"];
+          if (typeof rawArgs === "string" && rawArgs) {
+            tc.params = JSON.parse(rawArgs) as Record<string, unknown>;
+          }
+        } catch {
+          // Keep raw string params if JSON parse fails
+        }
+      }
+      // Auto-open the sub-agent view when the main agent spawns an ordinary
+      // sub-agent, so the user can see the inner process live. Gated by
+      // ``sub_agent_auto_open_view`` (default ON) and one auto-open per batch
+      // of concurrently launched calls; orchestration runs never auto-open.
       if (metaFor(event.name).card === "agent") {
         const tcf = state.findToolCall(event.id, _eventSessionId(event));
-        if (tcf) {
+        if (tcf && !isOrchestrationToolCall(tcf)) {
           const raw = state.getState().settings?.sub_agent_auto_open_view;
           const autoOpen = raw === undefined ? true : state.isEnabled(raw);
           const cur = state.getState().subAgentView;
@@ -1764,13 +1940,7 @@ export function handleEvent(event: ServerEvent): void {
             cur.status !== "running"
           );
           const canOpen = cur == null || curFinishedAuto;
-          if (isOrchestrationToolCall(tcf)) {
-            // Workflow / team runs live in the right-hand sidebar tab, not in
-            // the breadcrumb stack.
-            if (autoOpen && !dismissed && firstOfBatch) {
-              (window as any).__openOrchestrationSidebar?.(tcf.id);
-            }
-          } else if (autoOpen && !dismissed && firstOfBatch && canOpen) {
+          if (autoOpen && !dismissed && firstOfBatch && canOpen) {
             // Mandatory breadcrumb invariant: auto-open goes through the same
             // breadcrumb stack as a manual open, never a bare view overlay.
             const dividerIndex = subAgentTaskDividers(tcf.subAgentMessages ?? [])[0]?.index;
@@ -1839,8 +2009,12 @@ export function handleEvent(event: ServerEvent): void {
       }
       if (tc) {
         const key = event.key;
+        const wasOrchestration = isOrchestrationToolCall(tc);
         tc.params[key] = (tc.params[key] ?? "") + event.value;
         tc.status = "running";
+        // As soon as the streamed params reveal workflow/team mode, rebuild
+        // so the provisional Agent strip added at tool_call_start disappears.
+        if (!wasOrchestration && isOrchestrationToolCall(tc)) chat?.renderForce?.();
         if (OFFICE_TOOL_NAMES.has(tc.name)) {
           window.dispatchEvent(new CustomEvent("office-tool-event", {
             detail: { phase: "delta", id: event.id, tool: tc.name, key: event.key, value: event.value },
@@ -1889,10 +2063,9 @@ export function handleEvent(event: ServerEvent): void {
         }
       }
       // Parsing the accumulated JSON changed tool params, which the summary
-      // line updates in place. Only the question card derives its markup from
-      // params (it cannot be patched incrementally), so only it needs a
-      // structural rebuild.
-      if (tc && metaFor(tc.name).card === "question") chat?.renderForce?.();
+      // line updates in place. Orchestration calls must rebuild to drop any
+      // provisional Agent strip; a question card derives markup from params.
+      if (tc && (metaFor(tc.name).card === "question" || isOrchestrationToolCall(tc))) chat?.renderForce?.();
       else chat?.requestRender();
       if (tc && OFFICE_TOOL_NAMES.has(tc.name)) {
         window.dispatchEvent(new CustomEvent("office-tool-event", {
@@ -2197,6 +2370,7 @@ export function handleEvent(event: ServerEvent): void {
           input_tokens: input,
           output_tokens: output,
           total_tokens: total,
+          cache_hit_rate: state.cacheHitRateFromUsage(u),
         }, sid);
       } else {
         state.finishAssistantMessage(undefined, sid);
@@ -2242,13 +2416,21 @@ export function handleEvent(event: ServerEvent): void {
       break;
     }
 
+    case "background_shells": {
+      // Running background shells spawned by the terminal tool for the
+      // active session. Sidebar terminal tabs are never part of this list.
+      const bs = event as BackgroundShellsEvent;
+      if (bs.session_id && bs.session_id !== state.getState().sessionId) break;
+      state.setBackgroundShells(bs.shells || []);
+      break;
+    }
+
     case "queued_run_started": {
       // A drained queue entry began running server-side: render the user
       // bubble and switch to the running state exactly like a local send.
       _flushFirmianaPendingText();
       const re = event as QueuedRunStartedEvent;
-      if (re.session_id && re.session_id !== state.getState().sessionId) break;
-      // Firmiana painted this prompt's bubble the moment it was sent; adopt it
+      if (re.session_id && re.session_id !== state.getState().sessionId) break;      // Firmiana painted this prompt's bubble the moment it was sent; adopt it
       // (and start the reply right below it) instead of adding a duplicate.
       state.beginQueuedTurn(re.prompt, re.mode || undefined);
       state.setSessionState("running");
@@ -2275,7 +2457,7 @@ export function handleEvent(event: ServerEvent): void {
       const msgs = state.getState().messages;
       for (let i = msgs.length - 1; i >= 0; i--) {
         const m = msgs[i];
-        if (m.role === "user" && !state.isNoticeMode(m.mode) && !m.serverId) {
+        if (m.role === "user" && !m.serverId) {
           m.serverId = umid;
           break;
         }
@@ -2294,8 +2476,15 @@ export function handleEvent(event: ServerEvent): void {
         _flushFirmianaPendingText();
         // A failed resume (e.g. empty model pool) must clear the pending
         // marker, otherwise a later switch to the same session would be
-        // treated as "still loading" forever.
-        if (event.session_id) _pendingResumes.delete(event.session_id);
+        // treated as "still loading" forever. Re-render so the cleared tape
+        // behind the loader becomes the welcome screen instead of staying blank.
+        if (event.session_id) {
+          const wasPending = _pendingResumes.has(event.session_id);
+          _markResumePending(event.session_id, false);
+          if (wasPending && event.session_id === state.getState().sessionId) {
+            chat?.renderForce();
+          }
+        }
         const _migCode = (event as any).code || "";
         if (_migCode === "export_data_error" || _migCode === "import_data_error") {
           const msg = (event as any).message || "";
@@ -2320,25 +2509,23 @@ export function handleEvent(event: ServerEvent): void {
       // dropping them; the authoritative snapshot arrives via the
       // ``queued_submits`` broadcast.  Swallow the busy notice here so it
       // does not flip the viewed session to idle or show an error box.
-      if ((event as any).code === "busy") {
+      const _busyOp = String((event as any).operation || "");
+      if ((event as any).code === "busy" && !_busyOp) {
         break;
       }
-      // Operation-level failures (a button whose handler raised, a frame that
-      // could not be parsed or dispatched) say nothing about the running turn.
-      // Marking the session idle here hides live UI that is still waiting --
-      // e.g. the review card of a turn that is genuinely blocked on the user.
+      // Server-side faults (handler_error / parse_error / unhandled or any
+      // internal-scoped frame) are diagnostics, not user notifications: log
+      // them locally and never touch the running turn's UI state.
       {
         const _opCode = (event as any).code || "";
-        if (_opCode === "handler_error" || _opCode === "parse_error" || _opCode === "unhandled") {
-          state.addNotification({
-            id: crypto.randomUUID(),
-            type: "error",
-            title: t("stream.notificationError"),
-            message: event.message,
-            source: "System",
-            timestamp: Date.now(),
-            read: false,
-          });
+        const _scope = String((event as any).scope || "request");
+        if (
+          _scope === "internal"
+          || _opCode === "handler_error"
+          || _opCode === "parse_error"
+          || _opCode === "unhandled"
+        ) {
+          console.warn("[stream] server error", _opCode, (event as any).request_id || "", event.message);
           break;
         }
       }
@@ -2367,8 +2554,10 @@ export function handleEvent(event: ServerEvent): void {
       // under the WRONG (previous, correct) turn. Only attach turn-scoped
       // errors, and only to the current turn's last assistant message.
       const _errCode = event.code || "";
+      const _errScope = String((event as any).scope || "request");
       const _turnScopedError = (
-        _errCode === "execution_error"
+        _errScope === "turn"
+        || _errCode === "execution_error"
         || _errCode === "run_error"
         || _errCode === "tool_error"
         || _errCode === "context"
@@ -2392,15 +2581,9 @@ export function handleEvent(event: ServerEvent): void {
           (lastMsg as any).errorCategory = (event as any).category || "";
         }
       }
-      state.addNotification({
-        id: crypto.randomUUID(),
-        type: "error",
-        title: t("stream.notificationError"),
-        message: event.message,
-        source: "System",
-        timestamp: Date.now(),
-        read: false,
-      });
+      // Error frames never enter the notification panel: only explicit
+      // ``notification`` frames do.  Request/turn-scoped errors are surfaced
+      // operationally (resync, assistant-message error card, dialog callers).
       // Optimistic rollback / branch / delete / retry requests truncate the
       // UI before the server answers. When the server refuses any of them,
       // re-request the authoritative session state so the frontend stops
@@ -2409,13 +2592,15 @@ export function handleEvent(event: ServerEvent): void {
       if (RESYNC_ERROR_CODES.has(_errCode)) resyncActiveSession();
       break;
 
-    case "qa_notification": {
+    case "notification": {
+      const rawLevel = String((event as any).level || "info");
+      const level = rawLevel === "success" || rawLevel === "warning" || rawLevel === "error" ? rawLevel : "info";
       state.addNotification({
         id: crypto.randomUUID(),
-        type: "info",
-        title: (event as any).title || "QA Notification",
-        message: (event as any).message || "This is a QA test notification.",
-        source: (event as any).source || "QA",
+        type: level,
+        title: (event as any).title || "",
+        message: (event as any).message || "",
+        source: (event as any).source || "System",
         timestamp: Date.now(),
         read: false,
       });
@@ -2522,6 +2707,48 @@ export function handleEvent(event: ServerEvent): void {
       const cfg = event as { type: string; key?: string; value?: unknown };
       window.dispatchEvent(new CustomEvent("encre-plugin-config", {
         detail: { type: cfg.type, key: cfg.key || "", value: cfg.value },
+      }));
+      break;
+    }
+
+    case "plugin_auth_required": {
+      // Model-triggered CLI gate asks the UI to open the plugin login card
+      // automatically; the card component owns the metadata lookup.
+      const required = event as { name?: string; display_name?: string; stage?: string; message?: string };
+      window.dispatchEvent(new CustomEvent("encre-plugin-auth-required", {
+        detail: {
+          name: required.name || "",
+          display_name: required.display_name || "",
+          stage: required.stage || "login",
+          message: required.message || "",
+        },
+      }));
+      break;
+    }
+
+    case "plugin_auth_loaded":
+    case "plugin_auth_saved":
+    case "plugin_auth_cleared":
+    case "plugin_auth_login_state":
+    case "plugin_auth_error": {
+      // Plugin login/credential round-trip. Re-dispatched as one DOM event
+      // so the plugin-auth card module resolves the pending request for this
+      // plugin without the stream layer importing UI code.
+      const auth = event as {
+        type: string;
+        name?: string;
+        status?: unknown;
+        session?: unknown;
+        message?: string;
+      };
+      window.dispatchEvent(new CustomEvent("encre-plugin-auth", {
+        detail: {
+          type: auth.type,
+          name: auth.name || "",
+          status: auth.status,
+          session: auth.session,
+          message: auth.message || "",
+        },
       }));
       break;
     }
@@ -2667,14 +2894,7 @@ export function handleEvent(event: ServerEvent): void {
       }
       _pendingChannelSessions = null;
 
-      state.setSessionsList(event.sessions);
-      const isWorkspaceMode = state.getState().workspaceMode === "workspace";
-      const freshSessions = event.sessions as any[];
-      const trayCache = state.getTraySessions();
-      state.setTraySessions(
-        isWorkspaceMode ? trayCache.normal : freshSessions,
-        isWorkspaceMode ? freshSessions : trayCache.workspace,
-      );
+      state.setSessionsList(event.sessions, event.channel === "workspace" ? "workspace" : "normal");
       if (state.getState().sessionId) {
         const sid = state.getState().sessionId;
         const cur = (event.sessions as any[]).find(
@@ -2701,18 +2921,15 @@ export function handleEvent(event: ServerEvent): void {
       markArrived("sessions");
       const normal = (event as any).normal || [];
       const workspace = (event as any).workspace || [];
-      state.setTraySessions(normal, workspace);
-      // Authoritative full listing: seed the global search session cache so
-      // session search works in every mode (including workspace, where the
-      // sidebar sessionsList is intentionally emptied).
       state.setAllSessions([...normal, ...workspace], "replace");
-      // Also refresh the sidebar for the current mode so status lights
-      // stay in sync when only sessions_all (not sessions_list) is received.
+      // Also refresh the sidebar for the current mode so status lights stay in
+      // sync when only sessions_all (not sessions_list) is received.  The
+      // payload is authoritative for both channels: sync even when this
+      // channel's slice is empty so stale rows (e.g. deleted or empty shells)
+      // cannot survive by refusing to replace a non-empty local list.
       const currentMode = state.getState().workspaceMode === "workspace" ? "workspace" : "normal";
       const modeSessions = currentMode === "workspace" ? workspace : normal;
-      if (modeSessions.length > 0 || state.getState().sessionsList.length === 0) {
-        state.setSessionsList(modeSessions);
-      }
+      state.setSessionsList(modeSessions, currentMode);
       break;
     }
 
@@ -2733,6 +2950,20 @@ export function handleEvent(event: ServerEvent): void {
       state.batch(() => {
         applyConfigSnapshot(event.config as Record<string, unknown>);
       });
+      break;
+    }
+
+    case "team_state": {
+      // Reply to a get_team query. Delivered as a DOM event because the Team
+      // roster is owned by the session-inner panel, not by global app state.
+      window.dispatchEvent(new CustomEvent("encre:team-state", { detail: event }));
+      break;
+    }
+
+    case "agent_tasks": {
+      // Cross-session task-center snapshot. Consumed by the Agents view; kept
+      // as a DOM event so the global app state stays session-scoped.
+      window.dispatchEvent(new CustomEvent("encre:agent-tasks", { detail: event }));
       break;
     }
 
@@ -2959,34 +3190,14 @@ export function handleEvent(event: ServerEvent): void {
         String((event as any).notice_id || ""),
         String((event as any).anchor_id || ""),
         _eventSessionId(event as any),
+        String((event as any).anchor_message_id || ""),
+        typeof (event as any).anchor_segment_index === "number"
+          ? (event as any).anchor_segment_index
+          : -1,
       );
       // Compaction is a real running task: expose the normal running state
       // (stop button / busy indicator) while the summary is being produced.
       state.setSessionState("running", _eventSessionId(event as any));
-      break;
-
-    case "model_switch":
-      // The active model changed -- manual selection or automatic model-pool
-      // cycling.  The backend has already persisted the notice on the
-      // session (recorded like a tool call), so appending it here makes the
-      // line appear immediately and a later full-history reload replaces it
-      // in place at the same anchor.
-      if (!_hasSessionId(event as any)) break;
-      state.appendNoticeMessage(
-        "model_switch",
-        {
-          id: String((event as any).notice_id || "") || `ms-${Date.now()}`,
-          timestamp: Date.now(),
-          from_model: (event as any).from_model || "",
-          to_model: (event as any).to_model || "",
-          reason: (event as any).reason || "",
-          source: (event as any).source || "manual",
-          // Server id of the message the switch happened after —the line is
-          // inserted THERE, never below a still-streaming reply.
-          anchor_id: (event as any).anchor_id || "",
-        },
-        _eventSessionId(event as any),
-      );
       break;
 
     case "compact_failed":
@@ -3002,23 +3213,6 @@ export function handleEvent(event: ServerEvent): void {
       // Compaction finished: drop the "compressing" indicator (including an
       // optimistic one whose local id differs from the backend notice id).
       state.clearCompactStartingEvents("", _eventSessionId(event as any));
-      // Mirror the model-switch path: insert the persisted-style notice
-      // message inline immediately so the horizontal compact line appears
-      // without waiting for a full transcript reload.
-      state.appendNoticeMessage("compact_notice", {
-        id: String((event as any).notice_id || `compact-${Date.now()}`),
-        anchor_id: String((event as any).anchor_id || ""),
-        old_count: (event as any).old_count,
-        new_count: (event as any).new_count,
-        old_tokens: (event as any).old_tokens,
-        new_tokens: (event as any).new_tokens,
-      }, _eventSessionId(event as any));
-      state.addCompactEvent({
-        old_count: (event as any).old_count,
-        new_count: (event as any).new_count,
-        old_tokens: (event as any).old_tokens,
-        new_tokens: (event as any).new_tokens,
-      }, _eventSessionId(event as any));
       // Guard: an empty payload means "no session attached", not "the
       // conversation is empty" -- reloading with [] would wipe the
       // transcript on screen.
@@ -3030,6 +3224,30 @@ export function handleEvent(event: ServerEvent): void {
           state.loadSessionMessages((event as any).messages, _eventSessionId(event as any));
         }
       }
+      // Insert the persisted-style notice AFTER any transcript snapshot swap
+      // above: a system-triggered compact carries a snapshot, and appending
+      // first let a snapshot without the notice replace the live line away.
+      // The persisted snapshot keeps ids identical, so appendCompactNotice
+      // deduplicates instead of duplicating the notice.
+      state.appendCompactNotice({
+        id: String((event as any).notice_id || `compact-${Date.now()}`),
+        anchor_id: String((event as any).anchor_id || ""),
+        anchor_message_id: String((event as any).anchor_message_id || ""),
+        anchor_segment_index:
+          typeof (event as any).anchor_segment_index === "number"
+            ? (event as any).anchor_segment_index
+            : -1,
+        old_count: (event as any).old_count,
+        new_count: (event as any).new_count,
+        old_tokens: (event as any).old_tokens,
+        new_tokens: (event as any).new_tokens,
+      }, _eventSessionId(event as any));
+      state.addCompactEvent({
+        old_count: (event as any).old_count,
+        new_count: (event as any).new_count,
+        old_tokens: (event as any).old_tokens,
+        new_tokens: (event as any).new_tokens,
+      }, _eventSessionId(event as any));
       // The backend persists summary-panel data (plan/artifacts/references)
       // independently of the compacted message list, so restore it here to
       // prevent the panel from losing entries after compaction.
@@ -3064,7 +3282,7 @@ export function handleEvent(event: ServerEvent): void {
           if (ev.ok) state.setSessionState("running", sid);
         }
         if (ev.kind === "rewrite") break;
-        // `/compact` renders its own inline divider from the compact event;
+        // `/compact` renders its own inline strip row from the compact event;
         // on failure or "nothing to compact" dismiss the optimistic starting
         // line and surface the error text so the indicator never sticks.
         if (ev.command === "compact") {
@@ -3269,7 +3487,13 @@ export function handleEvent(event: ServerEvent): void {
       // ``<command>name</command>`` —strip it from the restored text and
       // re-render it as a chip instead of raw markup.
       const rbCmdMatch = userInput ? userInput.match(/^<command>(\w[\w-]*)<\/command>$/s) : null;
-      if (userInput && (userInput.includes("<terminal>") || userInput.includes("<attach ") || userInput.includes("<mode>") || rbCmdMatch)) userInput = "";
+      const trimmedInput = (userInput || "").trim();
+      if (userInput && (
+        (/^<terminal>[\s\S]*<\/terminal>$/.test(trimmedInput)
+          || /^<mode>[\s\S]*<\/mode>$/.test(trimmedInput)
+          || /^<attach\b[^>]*\/>$/.test(trimmedInput)
+          || rbCmdMatch)
+      )) userInput = "";
       const input = document.getElementById("prompt-input") as HTMLElement | null;
       if (input && userInput !== undefined) { input.textContent = userInput; input.focus(); }
       if (rbCmdMatch) {
@@ -3322,7 +3546,7 @@ export function handleEvent(event: ServerEvent): void {
       // re-fetch the session list (it may resurrect the session from
       // other data sources like the EventRouter).  Rely on the local
       // state filter to keep the UI consistent.
-      state.removeSessionById(event.session_id);
+      state.markSessionDeleted(event.session_id);
       // The deleted session may also be listed in the archive view.
       state.removeArchivedSessionById(event.session_id);
       // If the deleted session is currently open, clear chat immediately.
@@ -3345,6 +3569,9 @@ export function handleEvent(event: ServerEvent): void {
       // session shown in the automation history timeline, which uses its own
       // independent this.history array (not global sessionsList).
       send({ type: "automation_get_history" });
+      // If the deletion emptied the viewed slot (local delete flows clear the
+      // id before this ack arrives), bind a fresh backend session immediately.
+      _requestFreshSessionIfUnbound();
       break;
 
     case "session_exported":
@@ -3830,11 +4057,9 @@ function _syncSubAgentView(toolCallId: string): void {
  *  backend's `sess.last_message_at` semantics), NOT wall-clock `Date.now()`. */
 function _syncSessionEntry(sessionId: string, st: ReturnType<typeof state.getState>, light = false): void {
   if (!sessionId) return;
-  if (st.tempChat) return;
-  // A session that was ever a temp chat must never be (re-)added to the
-  // sidebar, even after tempChat was switched off while its delete was
-  // still in flight or its stream events were still arriving.
-  if (state.isTempChatSession(sessionId)) return;
+  // A deleted session must never be resurrected by late streaming events
+  // from its final run or by an optimistic append.
+  if (state.isSessionDeleted(sessionId)) return;
   // External-channel sessions (telegram, qq, ...) must never be
   // synced into the normal/workspace sidebar -- not even the "update found
   // entry" path, since a leaked entry should be dropped, not refreshed.
@@ -3851,7 +4076,11 @@ function _syncSessionEntry(sessionId: string, st: ReturnType<typeof state.getSta
   // mid-stream animation freeze.
   if (light && _lastSync.startsWith(`${sessionId}:${snapMsgs.length}:`)) return;
   _lastSync = key;
-  const firstUser = snapMsgs.find(m => m.role === "user");
+  // Only real user turns make a session history; assistant/notice/tool-only
+  // snapshots (synthetic prompts, standalone runs) must not create sidebar rows.
+  const userMessages = state.realUserMessages(snapMsgs);
+  const userCount = userMessages.length;
+  const firstUser = userMessages[0];
   const preview = firstUser?.content?.slice(0, 100) || "";
   const isRunning = snapshot.running ?? false;
   // Keep the precise state so a session parked on a permission prompt stays
@@ -3867,7 +4096,7 @@ function _syncSessionEntry(sessionId: string, st: ReturnType<typeof state.getSta
   const firstMsgMs = snapMsgs.length > 0 ? snapMsgs[0].timestamp : 0;
   const derivedLastActive = lastMsgMs > 0 ? Math.floor(lastMsgMs / 1000) : nowSec;
   const derivedCreatedAt = firstMsgMs > 0 ? Math.floor(firstMsgMs / 1000) : nowSec;
-  const found = st.sessionsList.some(e => e.session_id === sessionId);
+  const found = st.sessionsList.find(e => e.session_id === sessionId);
   if (found) {
     state.setSessionsList(
       st.sessionsList.map(e =>
@@ -3877,30 +4106,29 @@ function _syncSessionEntry(sessionId: string, st: ReturnType<typeof state.getSta
               // Refresh last_active so the sidebar re-orders when this session
               // receives a new message. We clamp to never go backwards.
               last_active: Math.max(e.last_active ?? 0, derivedLastActive),
-              message_count: snapMsgs.length,
-preview,
-               state: entryState,
+              message_count: userCount > 0 ? userCount : (e.message_count || 0),
+              preview: preview || e.preview || "",
+              state: entryState,
              }
           : e
-      )
+      ),
+      ((found.channel as string) === "workspace" ? "workspace" : "normal"),
     );
-    // Keep the tray popup's status lights in sync with the sidebar.
-    state.syncTraySessionState(sessionId, entryState);
     return;
   }
-  const tray = state.getTraySessions();
-  const inWorkspaceTray = tray.workspace.some(e => e.session_id === sessionId);
-  const inNormalTray = tray.normal.some(e => e.session_id === sessionId);
-  const trueChannel = inWorkspaceTray ? "workspace" : inNormalTray ? "normal" : "";
+  if (userCount === 0) return;
+  const allKnown = st.allSessions || [];
+  const known = allKnown.find(e => e.session_id === sessionId);
+  const trueChannel: "" | "workspace" | "normal" =
+    known?.channel === "workspace" ? "workspace" : known?.channel === "normal" ? "normal" : "";
   const currentChannel = st.workspaceMode === "workspace" ? "workspace" : "normal";
   if (trueChannel && trueChannel !== currentChannel) return;
-  const channel = trueChannel || currentChannel;
-  const known = [...tray.workspace, ...tray.normal].find(e => e.session_id === sessionId);
+  const channel: "normal" | "workspace" = trueChannel || currentChannel;
   const knownMeta = (known?.metadata || {}) as Record<string, unknown>;
   const knownWs = (knownMeta.workspace || knownMeta.workspace_path) as string | undefined;
   state.setSessionsList([...st.sessionsList, {
     session_id: sessionId,
-    message_count: snapMsgs.length,
+    message_count: userCount,
     preview,
     created_at: derivedCreatedAt,
     last_active: derivedLastActive,
@@ -3910,9 +4138,7 @@ preview,
       workspace: knownWs || (channel === "workspace" ? st.activeWorkspace : undefined),
       workspace_path: knownWs || (channel === "workspace" ? st.activeWorkspace : undefined),
     },
-  }]);
-  // Keep the tray popup's status lights in sync with the sidebar.
-  state.syncTraySessionState(sessionId, entryState);
+  }], channel);
 }
 
 /** Triggers a markdown file download in the browser. */

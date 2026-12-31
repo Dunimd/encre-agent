@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA data-files skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA data-files skill plugin.
 
 This plugin registers the ``data-files`` skill with the Encre Agent plugin
 system. The skill reads, transforms and persists tabular data files (CSV,
@@ -29,7 +31,6 @@ Excel, JSON), letting the agent load records, reshape columns and write the
 results back to a chosen format for downstream use.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

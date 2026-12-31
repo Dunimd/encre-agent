@@ -73,12 +73,13 @@ Public API:
     :func:`parse_interaction_event`.
 """
 
-import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 # button_data prefixes + patterns
 
@@ -712,7 +713,7 @@ class ApprovalSender:
         keyboard = build_approval_keyboard(req.session_key)
 
         logger.info(
-            "[%s] Sending approval request to %s:%s (session=%.20s—",
+            '%s Sending approval request to %s:%s (session=%.20s—',
             self._log_tag,
             chat_type,
             chat_id,
@@ -728,13 +729,13 @@ class ApprovalSender:
             else:
                 # Guild channels don't support inline keyboards.
                 logger.warning(
-                    "[%s] Approval: unsupported chat_type %r",
+                    '%s Approval: unsupported chat_type %r',
                     self._log_tag,
                     chat_type,
                 )
                 return False
             logger.info(
-                "[%s] Approval message sent to %s:%s",
+                '%s Approval message sent to %s:%s',
                 self._log_tag,
                 chat_type,
                 chat_id,
@@ -742,7 +743,7 @@ class ApprovalSender:
             return True
         except Exception as exc:
             logger.error(
-                "[%s] Failed to send approval message to %s:%s: %s",
+                '%s Failed to send approval message to %s:%s: %s',
                 self._log_tag,
                 chat_type,
                 chat_id,

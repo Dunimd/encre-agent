@@ -134,6 +134,13 @@ def test_firmiana_run_frames_are_suppressed_but_proactive_messages_pass():
         await stub._send(ws, "finish", session_id=FIRMIANA_SESSION_ID, reason="stop")
         await stub._send(
             ws,
+            "session_ready",
+            session_id=FIRMIANA_SESSION_ID,
+            messages=[],
+            request_id="req-firmiana",
+        )
+        await stub._send(
+            ws,
             "firmiana_message",
             session_id=FIRMIANA_SESSION_ID,
             text="visible proactive note",
@@ -142,13 +149,15 @@ def test_firmiana_run_frames_are_suppressed_but_proactive_messages_pass():
         await stub._send(ws, "text_delta", session_id="ordinary", text="visible answer")
 
         deadline = asyncio.get_running_loop().time() + 3.0
-        while len(ws.frames) < 2 and asyncio.get_running_loop().time() < deadline:
+        while len(ws.frames) < 3 and asyncio.get_running_loop().time() < deadline:
             await asyncio.sleep(0.01)
 
         decoded = [json.loads(decrypt(frame)) for frame in ws.frames]
-        assert [item["type"] for item in decoded] == ["firmiana_message", "text_delta"]
-        assert decoded[0]["text"] == "visible proactive note"
-        assert decoded[1]["session_id"] == "ordinary"
+        assert [item["type"] for item in decoded] == ["session_ready", "firmiana_message", "text_delta"]
+        assert decoded[0]["session_id"] == FIRMIANA_SESSION_ID
+        assert decoded[0]["request_id"] == "req-firmiana"
+        assert decoded[1]["text"] == "visible proactive note"
+        assert decoded[2]["session_id"] == "ordinary"
 
         stub.state.closed = True
         stub.state.writer_task.cancel()

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Canonical retry observation published on the unified event stream.
+from __future__ import annotations
+
+__doc__ = """Canonical retry observation published on the unified event stream.
 
 One failed request can produce retries at several layers: the transport
 backoff inside a backend call, the loop's transient-error recovery, or a
@@ -39,7 +41,6 @@ Keeping the record here means neither the telemetry recorder nor the wire
 types own a second, drifting retry shape.
 """
 
-from __future__ import annotations
 
 """Retry observation re-exported from :mod:`encre.utils.types`.
 

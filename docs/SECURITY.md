@@ -166,12 +166,21 @@ appended as `[universal]` rules, so they match under every shell.
 
 ### Layer 3: Sandboxed Execution
 
-Two complementary mechanisms:
+One OS-native confinement path, driven by a single Rust `SandboxPolicy`
+(`native/crates/encre-core/src/sandbox.rs`) and selected per session by
+`EncreConfig.sandbox_posture`:
 
-- **Docker container sandbox** ([`encre/sandbox/container.py`](../backend/encre/sandbox/container.py)) — runs shell tools inside a container with seccomp-style syscall filtering and configurable memory/CPU limits. Enable with `EncreConfig(sandbox_enabled=True)`.
-- **Linux Landlock** ([`native/crates/encre-core/src/landlock.rs`](../native/crates/encre-core/src/landlock.rs)) — kernel-level filesystem and network restrictions on Linux. No Docker required. Used by `shell.rs` when available.
+- **Linux** — Landlock + user/net/ipc namespaces + seccomp (`landlock.rs`, `sandbox.rs`).
+- **macOS** — `sandbox_init(3)` Seatbelt profile (`sandbox.rs`).
+- **Windows** — AppContainer ACL + Job Object (`sandbox.rs`).
 
-Both are layered: even if one is bypassed, the other still applies.
+Postures are `read-only` (workspace readable, no workspace writes),
+`workspace-write` (default: workspace writable, temp writable) and
+`danger-full-access` (no confinement). A platform that honestly reports
+missing filesystem/network confinement for a posture degrades to
+`enforcement: partial` in the spawn result instead of silently claiming
+isolation. There is no Python container sandbox: shell, terminal and
+background shells all spawn through `encre.capabilities.process.sandbox`.
 
 ### Layer 4: SSRF Protection
 
@@ -188,7 +197,7 @@ Both are layered: even if one is bypassed, the other still applies.
 
 ### Layer 6: Multi-Agent Isolation
 
-When multiple Agents run in a Swarm, each gets its own session, memory namespace, and tool-policy context (`current_tool_policy` in `EncreConfig`). Cross-agent writes go through the `EncreBlackboard` API, which is logged.
+When multiple Agents run in a Team, each gets its own session, memory namespace, and tool-policy context (`current_tool_policy` in `EncreConfig`). Team member runs are recorded on the session's Team JSON record under `<data>/teams/`.
 
 ### Layer 7: Hook System for Custom Policy
 
@@ -268,7 +277,7 @@ Before you point Encre Agent at anything that isn't your own laptop, run through
 - [ ] Isolate each Agent's `workspace` directory on its own filesystem mount (or container).
 - [ ] Front the WebSocket server (`encre.channels.websocket.WebSocketServer`) with TLS and an authentication layer — Encre Agent does not implement auth by default.
 - [ ] Bind admin HTTP APIs (`encre.channels.http_api`) to `127.0.0.1` unless you have a reverse proxy with auth in front.
-- [ ] For Swarm setups, ensure the `EncreMailbox` and `EncreBlackboard` storage is on encrypted, access-controlled storage.
+- [ ] For Team setups, ensure the `<data>/teams/` store is on encrypted, access-controlled storage.
 
 ---
 
@@ -283,7 +292,7 @@ Encre Agent is designed for **single-user, locally-trusted execution**, optional
 - **SSRF via `web_fetch` / `web_search`** — attacker tricks the Agent into hitting an internal endpoint. Mitigated by the SSRF guard.
 - **Credential leakage to logs** — Mitigated by the logging redaction in `logging_config.py` and the recommendation to log at `INFO`.
 - **Sandbox escape from the Docker container** — Mitigated by seccomp + Landlock + non-root user.
-- **Cross-agent data leakage in Swarm** — Mitigated by per-agent session/memory namespaces.
+- **Cross-agent data leakage in Team** — Mitigated by per-agent session/memory namespaces.
 
 ### Out of scope (we do **not** defend against)
 
@@ -348,7 +357,7 @@ We document these so you can make informed decisions about where to deploy Encre
 2. **Prompt injection is an unsolved problem.** `EncreAutoSafetyClassifier` mitigates but cannot eliminate it. Treat retrieved content as untrusted; validate tool inputs at the boundary.
 3. **Tool outputs leave the local machine.** When you use a cloud LLM, tool results are sent to the provider. Choose providers whose data-handling policy you have read, or run a local model via the `ollama` / `local` backends.
 4. **The Encre Agent Desktop uses Chromium** (via Electron). It inherits Chromium's CVE cadence. Run `npm audit` regularly.
-5. **Landlock is Linux-only.** On macOS and Windows, the Docker sandbox is the primary isolation mechanism.
+5. **Confinement depth is per platform.** Each platform is confined by its own OS primitive (`landlock.rs` on Linux, Seatbelt on macOS, AppContainer on Windows); when a posture cannot be fully enforced the spawn reports `enforcement: partial` rather than pretending full isolation.
 
 ---
 

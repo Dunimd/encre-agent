@@ -56,13 +56,13 @@
   --transition-slow: var(--duration-slow) var(--easing-standard);
   --transition-emphasized: var(--duration-slow) var(--easing-emphasized);
 
-  /* Control transitions enumerate exactly the properties a control animates
-     (colour / shadow / opacity / press scale), so a hover or press can never
-     accidentally animate a layout property. Use these instead of
+  /* Control transitions enumerate exactly the surface properties a control
+     animates (background / border / shadow / opacity / press scale). `color` is
+     deliberately excluded: text colour must never crossfade or lag behind its
+     hover wash (it flickered between ink steps on every pointer pass). Use these instead of
      `transition: var(--transition-control)` (kept in sync below). */
   --transition-control-base: background-color var(--transition-base),
                              border-color var(--transition-base),
-                             color var(--transition-base),
                              box-shadow var(--transition-base),
                              opacity var(--transition-base),
                              transform var(--transition-base);
@@ -111,10 +111,6 @@
   --loop-pulse: 1.2s;
   /* Connector-preview icon handoff (three-chevron flow, not a loader). */
   --loop-indeterminate: 1.4s;
-
-  /* Application-wide layout tokens. Components that need these dimensions
-     must read them here rather than hard-coding px values. */
-  --sidebar-w: 280px;
 
   --radius-xs: 4px;
   --radius-2xs: 3px;
@@ -506,7 +502,7 @@
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(var(--glass-blur-overlay));
+  backdrop-filter: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1030,8 +1026,6 @@ html[data-theme="dark"] .ea-drop-hint {
 .input-wrapper--dialog textarea.setting-rich-text,
 .dock-source-row,
 .prov-fetch-search,
-#sidebar,
-#detail-panel,
 .dc-trace-code,
 .dc-trace-pre,
 .selection-action-bar .sab-btn.sab-grow,
@@ -1044,12 +1038,18 @@ html[data-theme="dark"] .ea-drop-hint {
               max-width var(--motion-collapse),
               max-height var(--motion-collapse),
               padding var(--transition-slow),
-              /* Content fade rides the SAME motion token as the slide: on
-                 the old base timing (0.18s) every sliding panel's content
-                 vanished ~100ms before the box finished moving — the
-                 "content gone, box still sliding" desync. The app sidebar's
-                 behaviour is THE reference: fade and slide in lockstep. */
               opacity var(--motion-collapse);
+}
+/* Sidebar / detail-panel width folds have NO opacity transition: their content
+   opacity is written per frame from the panel's live rendered width by the
+   shared `animateWidthPanelState` controller in ui/animate.ts, so the fade and
+   slide always finish in the same frame. */
+#sidebar,
+#detail-panel {
+  transition: width var(--motion-collapse),
+              min-width var(--motion-collapse),
+              max-width var(--motion-collapse),
+              padding var(--transition-slow);
 }
 /* Grid-axis surfaces only: the structural (non-motion) part of the fold. */
 .ea-collapse,
@@ -1061,10 +1061,9 @@ html[data-theme="dark"] .ea-drop-hint {
   grid-template-rows: 1fr;
   contain: layout paint;
 }
-/* Content fade for grid folds — same reference behaviour as the app
-   sidebar: as the row collapses, the inner fades out on the SAME motion
-   token instead of being clipped abruptly; on expand it fades back in
-   while the row is still growing. */
+/* Content fade for grid folds — as the row collapses, the inner fades out on
+   the SAME motion token instead of being clipped abruptly; on expand it fades
+   back in while the row is still growing. */
 .ea-collapse > .ea-collapse-inner,
 .ea-collapse--inline > .ea-collapse-inner,
 .si-panel-body > .si-panel-inner,
@@ -1128,8 +1127,6 @@ html[data-theme="dark"] .ea-drop-hint {
   --loop-quick: 0.25s;
   --loop-hold: 1100ms;
   --loop-breathe: 1.6s;
-  --loop-drift: 9s;
-  --loop-ambient: 14s;
 }
 
 /* Plugin fragments enter through the same scene. Their wrapper is
@@ -1185,4 +1182,89 @@ html[data-theme="dark"] .ea-drop-hint {
   --control-fold-scale: 0.85;
   --control-hidden-scale: 0.6;
   --control-hover-scale-peak: 1.08;
+}
+
+
+/* ── Canonical text-input focus ring (single recipe across dialogs/forms/search) ──
+   Same accent-derived --focus-ring + soft --focus-ring-halo as .input:focus-visible,
+   so text inputs never fall back to an untinted border-only or mismatched ring. */
+.encre-dialog-input:focus,
+.toast-input:focus,
+#rename-dialog-input:focus,
+.sidebar-settings-search-input:focus,
+.child-url-input:focus,
+.search-input:focus,
+.model-form-input:focus,
+.model-form-select:focus,
+.settings-text-input:focus,
+.setting-textarea:focus,
+.code-textarea:focus,
+.si-tree-inline-input:focus,
+.si-office-find-input:focus,
+.si-review-commit-input:focus {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px var(--focus-ring-halo);
+  outline: none;
+}
+
+
+/* ── Stable ink on hover: pointer hover changes the plate wash, never text hue/step ──
+   Overrides legacy `:hover { color: var(--text-primary) }` jumps on secondary/muted
+   labels (90+ rules) and selected-row hover flicker. Danger (error-red) and
+   accent-filled controls are intentionally excluded so semantic signals stay. */
+.nav-item:hover,
+.nav-item-square:hover,
+.ws-tree-session-item:hover,
+.search-result-item:hover:not(.selected),
+.header-tabs .tab:hover,
+.tab:hover,
+.tab--editor:hover,
+.tab--term:hover {
+  color: var(--text-secondary) !important;
+}
+.automation-tab:hover,
+.subview-tab:hover {
+  color: var(--text-tertiary) !important;
+}
+.session-crumb:hover {
+  color: var(--text-muted) !important;
+}
+.context-menu-item:not(.context-menu-item-danger):hover,
+.settings-dropdown-item:hover,
+.mention-dropdown-item:hover:not(:disabled),
+.encre-menu-item-row:not(.encre-menu-item-danger):hover,
+.settings-dropdown-trigger:not(:disabled):hover,
+.btn-ghost:not(:disabled):hover,
+.btn-secondary:not(:disabled):hover,
+.btn-outline:not(:disabled):hover {
+  color: var(--text-primary) !important;
+}
+
+
+/* ── Content card elevation: cards lift gently off the content paper ──
+   Light: pure white cards (--card-surface = --paper-primary). Dark: pure-neutral #151515
+   cards on #0c0c0c near-black paper — never a pitch-black void of invisible black boxes. */
+html[data-theme="dark"] .si-card,
+html[data-theme="dark"] .settings-card,
+html[data-theme="dark"] .model-card,
+html[data-theme="dark"] .about-banner,
+html[data-theme="dark"] .about-info-card,
+html[data-theme="dark"] .about-links-card,
+html[data-theme="dark"] .personal-skin-card,
+html[data-theme="dark"] .toast-dialog {
+  background-color: var(--card-surface);
+}
+
+/* ── Global unified text-input focus: ONE clean accent hairline, NO laser halo ──
+   Kills browser default outlines and legacy box-shadow glow rings everywhere. */
+:is(
+  input[type="text"], input[type="password"], input[type="search"],
+  input[type="number"], input[type="email"], input[type="url"], input:not([type]),
+  textarea, select, [contenteditable="true"],
+  .settings-dropdown-trigger, .settings-text-input, .setting-textarea,
+  .code-textarea, .encre-dialog-input, .toast-input, #rename-dialog-input
+):focus {
+  outline: none !important;
+  border-color: var(--accent) !important;
+  box-shadow: none !important;
 }

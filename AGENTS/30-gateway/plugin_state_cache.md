@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent` |
-| Size | 91 lines |
+| Size | 106 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [plugin_state_cache.py](../../core/encre_agent/plugin_state_cache.py) |

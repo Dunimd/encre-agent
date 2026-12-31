@@ -39,7 +39,6 @@ import hashlib
 import hmac
 import ipaddress
 import json
-import logging
 import mimetypes
 import os
 import re
@@ -72,13 +71,14 @@ from encre.pluginapi.gateway import (
     get_data_dir,
     release_scoped_lock,
 )
+from encre.pluginapi.system import get_logger
 from encre.pluginapi.system import (
     get_env_value,
     masked_secret_prompt,
     save_env_value,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # LINE Messaging API endpoints (https://developers.line.biz/en/reference/messaging-api/)
 LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply"

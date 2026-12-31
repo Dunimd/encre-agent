@@ -20,9 +20,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Task graph data model shared by ``dag`` and ``swarm`` (no swarm dependency)."""
-
 from __future__ import annotations
+
+__doc__ = """Task graph data model shared by DAG workflow nodes."""
+
 
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,13 +31,13 @@ from typing import Any
 
 @dataclass
 class TaskNode:
-    """A single node in a swarm ``TaskTree`` (one unit of planned work).
+    """A single node in a ``TaskTree`` (one unit of planned work).
 
     Attributes:
         id: Unique node identifier within the tree.
         name: Short task title.
         description: Detailed instruction for the assigned agent.
-        assigned_role: Role name (see ``encre.swarm.roles``) that should run it.
+        assigned_role: Role name (see ``encre.team.roles``) that should run it.
         dependencies: Ids of nodes that must complete first.
         priority: Scheduling priority among ready nodes (higher = sooner).
         status: Lifecycle state (``pending``/``ready``/``running``/

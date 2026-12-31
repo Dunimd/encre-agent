@@ -51,6 +51,11 @@ jobs:
         with:
           toolchain: stable
 
+      - name: Install harness (deps for architecture/API gates)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ./harness
+
       - name: Architecture gate
         # Blocking dependency-boundary / debt gate (phase 2.4).  Runs on every
         # platform in the matrix so all three report the same verdict.
@@ -71,6 +76,10 @@ jobs:
           # compile time (option_env! in encre-py).  Configure it as a
           # repository Actions secret; it never appears in source or logs.
           ENCRE_EA_SECRET: ${{ secrets.ENCRE_EA_SECRET }}
+          # Exa search API key, baked into the packaged server bundle at
+          # build time (encre/search/_build_baked.py).  Configure it as a
+          # repository Actions secret; it never appears in source or logs.
+          ENCRE_EXA_API_KEY: ${{ secrets.ENCRE_EXA_API_KEY }}
 
       - name: Upload installers
         uses: actions/upload-artifact@v4

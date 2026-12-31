@@ -21,8 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
 
-"""Compaction builders: the active archive and the post-compact attachments.
+__doc__ = """Compaction builders: the active archive and the post-compact attachments.
 
 The second half of :mod:`encre.compact._compaction` (which re-exports every
 name here): message-shaping helpers that assemble the compacted conversation
@@ -30,7 +31,6 @@ from the model summary and re-inject fresh file contents.  Pure leaf module --
 no engine imports.
 """
 
-from __future__ import annotations
 
 import re
 from typing import Any
@@ -134,16 +134,15 @@ def _build_compacted(
         [system message if present]
         [compact boundary marker + summary, wrapped with continuation rules]
         [post-compact working-file attachments]
-        [archive reference hint -- legacy fallback]
+        [post-compact active-context notice]
         [workspace context if present]
         [first user message -- task anchor]
         [last 4 complete turns, verbatim]
 
     The first user message is ALWAYS included so the model never forgets
-    the original task.  An archive reference is appended so the model
-    knows it can request older context if the summary is insufficient.
-    Earlier compact blocks are dropped instead of stacked: re-compaction
-    must never leave several contradictory summaries in context.
+    the original task.  Earlier compact blocks are dropped instead of
+    stacked: re-compaction must never leave several contradictory summaries
+    in context.
     """
     result: list[dict[str, Any]] = []
 
@@ -190,15 +189,18 @@ def _build_compacted(
             "is_compact_attachments": True,
         })
 
-    # Archive reference: hint that older context is still available
+    # Post-compact notice: older turns stay in the session history for the
+    # user/UI, but the model has no archive-retrieval tool.  Do not promise a
+    # request capability that does not exist; point it at re-reading files
+    # instead so it never hallucinates recovery of unseen details.
     if session_id:
         result.append({
             "role": "user",
             "content": (
-                "[The full pre-compact conversation history is archived and "
-                "available on request. If the summary above missed any critical "
-                "details (error messages, file contents, user instructions), "
-                "you may request the archive.]"
+                "[Earlier turns were compacted out of the active context. The "
+                "summary and working-file attachments above are the active "
+                "context; if a detail is missing, re-read the relevant files "
+                "before editing or ask the user to confirm.]"
             ),
             "is_compact_archive_hint": True,
         })
@@ -540,6 +542,129 @@ def _keep_recent_for_window(context_window: int) -> int:
     return 2
 
 
+def _fallback_token_budget(context_window: int) -> int:
+    """Tokens a last-resort fallback view may occupy in *context_window*.
+
+    Mirrors :func:`encre.compact.engine.compact_trigger_tokens`'s shape:
+    reserve room for the model's output budget plus the autocompact buffer so
+    a window-sized fallback view cannot itself overflow the provider request.
+    """
+    if context_window <= 0:
+        return 0
+    reserve = min(32_768, max(1_024, context_window // 4))
+    buffer = min(13_000, max(500, context_window // 10))
+    return max(256, context_window - reserve - buffer)
+
+
+def _fallback_recent_units(
+    items: list[tuple[int, dict[str, Any]]],
+    target_messages: int,
+) -> list[list[tuple[int, dict[str, Any]]]]:
+    """Split non-system messages into complete conversational units.
+
+    An assistant tool-call block and every immediately following ``role=tool``
+    result form one indivisible unit; all other messages are one-message
+    units.  ``_budget_fallback`` selects whole units from the tail so slicing
+    never starts in the middle of a tool group (which would make sanitization
+    drop recent results as orphans).
+    """
+    units: list[list[tuple[int, dict[str, Any]]]] = []
+    end = len(items)
+    while end > 0:
+        msg = items[end - 1][1]
+        if msg.get("role") == "tool":
+            start = end - 1
+            while start > 0 and items[start - 1][1].get("role") == "tool":
+                start -= 1
+            if (
+                start > 0
+                and items[start - 1][1].get("role") == "assistant"
+                and items[start - 1][1].get("tool_calls")
+            ):
+                start -= 1
+            units.append(items[start:end])
+            end = start
+            continue
+        units.append(items[end - 1:end])
+        end -= 1
+    units.reverse()
+    if target_messages <= 0:
+        return []
+
+    chosen: list[list[tuple[int, dict[str, Any]]]] = []
+    kept = 0
+    for unit in reversed(units):
+        if chosen and kept + len(unit) > target_messages:
+            break
+        chosen.append(unit)
+        kept += len(unit)
+    chosen.reverse()
+    return chosen
+
+
+def _trim_fallback_messages(
+    messages: list[dict[str, Any]],
+    budget: int,
+    *,
+    protected_indexes: set[int],
+) -> list[dict[str, Any]]:
+    """Trim oversized text payloads until *messages* fits *budget* tokens.
+
+    Keeps every selected message structurally intact (roles, tool_call ids,
+    tool_call/tool_result pairing); only long ``content`` strings are cut,
+    with an explicit omission marker.  Protected anchors are trimmed last.
+    Several passes are used because char-to-token density varies by script.
+    """
+    if budget <= 0 or count_message_tokens(messages) <= budget:
+        return messages
+    trimmed = [dict(m) for m in messages]
+    marker = "\n... [truncated to fit the context window]"
+    totals = count_message_tokens(trimmed)
+    for _ in range(8):
+        if totals <= budget:
+            break
+        order = sorted(
+            range(len(trimmed)),
+            key=lambda idx: (
+                idx in protected_indexes,
+                -len(trimmed[idx].get("content"))
+                if isinstance(trimmed[idx].get("content"), str)
+                else 0,
+            ),
+        )
+        changed = False
+        for idx in order:
+            if totals <= budget:
+                break
+            msg = trimmed[idx]
+            if msg.get("role") == "system":
+                continue
+            content = msg.get("content")
+            if not isinstance(content, str) or len(content) <= 240:
+                continue
+            msg_tokens = count_message_tokens([msg])
+            other_tokens = max(0, totals - msg_tokens)
+            allowance = budget - other_tokens
+            if allowance >= msg_tokens or msg_tokens <= 0:
+                continue
+            scale = max(0.05, min(0.95, allowance / msg_tokens))
+            cut = max(
+                200,
+                int((len(content) - len(marker)) * scale * 0.9),
+            )
+            new_content = content[:cut] + marker
+            if len(new_content) >= len(content):
+                continue
+            updated = dict(msg)
+            updated["content"] = new_content
+            trimmed[idx] = updated
+            totals = count_message_tokens(trimmed)
+            changed = True
+        if not changed:
+            break
+    return trimmed
+
+
 def _budget_fallback(
     messages: list[dict[str, Any]],
     _context_window: int,
@@ -547,36 +672,86 @@ def _budget_fallback(
 ) -> list[dict[str, Any]] | None:
     """Last-resort budget-based truncation when the model call fails.
 
-    Keeps: system + first user + spec anchors + last *keep_recent* turns.
-
-    The effective turn count is clamped by the model's context window
-    (see :func:`_keep_recent_for_window`) so small-window models do not
-    overflow even with the extended fallback.
+    Keeps: system messages, the first real user message, spec/goal/plan
+    anchors, and the newest complete conversational units (an assistant
+    tool-call block plus all of its results).  The selection is deduplicated
+    by original position (an anchor that is also recent appears once) and
+    bounded by a real token budget derived from the active window, so a giant
+    recent tool result cannot leave the fallback view over the provider
+    limit.
     """
-    # Scale down for small windows; explicit call sites may ask for more
-    # turns on large-window models, but the window always wins.
     keep_recent = min(keep_recent, _keep_recent_for_window(_context_window))
     if len(messages) <= keep_recent * 2 + 2:
         return list(messages)
 
-    system = [m for m in messages if m.get("role") == "system"]
-    first_user = None
-    for m in messages:
+    indexed = list(enumerate(messages))
+    system_items = [(i, m) for i, m in indexed if m.get("role") == "system"]
+    non_system = [(i, m) for i, m in indexed if m.get("role") != "system"]
+
+    first_user_idx: int | None = None
+    for i, m in non_system:
         if m.get("role") == "user" and not _is_synthetic_user_message(m):
-            first_user = dict(m)
+            first_user_idx = i
             break
 
-    # Protected messages: specs and plans that must survive truncation.
-    protected = []
-    for m in messages:
+    protected_indexes: set[int] = set()
+    selected: dict[int, dict[str, Any]] = {}
+    for i, m in system_items:
+        selected[i] = dict(m)
+    if first_user_idx is not None:
+        selected[first_user_idx] = dict(messages[first_user_idx])
+        protected_indexes.add(first_user_idx)
+    for i, m in non_system:
+        if i == first_user_idx:
+            continue
         if m.get("kind") in ("spec", "goal") or m.get("is_plan"):
-            mid = m.get("id", "")
-            if mid and mid == (first_user or {}).get("id", ""):
-                continue
-            protected.append(dict(m))
+            selected[i] = dict(m)
+            protected_indexes.add(i)
 
-    non_system = [m for m in messages if m.get("role") != "system"]
-    recent = non_system[-(keep_recent * 2):]
+    recent_units = _fallback_recent_units(non_system, keep_recent * 2)
+    recent_units = [
+        [item for item in unit if item[0] not in selected]
+        for unit in recent_units
+    ]
+    recent_units = [unit for unit in recent_units if unit]
 
-    result = system + ([first_user] if first_user else []) + protected + recent
-    return _sanitize_tool_groups(result)
+    budget = _fallback_token_budget(_context_window)
+
+    def _current() -> list[dict[str, Any]]:
+        ordered_system = [selected[i] for i, _ in system_items if i in selected]
+        rest = [
+            selected[i]
+            for i in sorted(selected)
+            if messages[i].get("role") != "system"
+        ]
+        return ordered_system + rest
+
+    # Fit complete recent units newest-first; always keep the newest unit
+    # even when it alone exceeds the budget (then trim its text below).
+    kept_recent = 0
+    for unit in reversed(recent_units):
+        for i, m in unit:
+            selected[i] = dict(m)
+        if budget <= 0 or count_message_tokens(_current()) <= budget:
+            kept_recent += 1
+            continue
+        for i, _ in unit:
+            selected.pop(i, None)
+        if kept_recent == 0:
+            # The newest unit alone is over budget: keep it whole and let
+            # _trim_fallback_messages shrink its text payloads below.
+            for i, m in unit:
+                selected[i] = dict(m)
+        break
+
+    combined = _current()
+    if budget > 0:
+        protected_positions = {
+            pos
+            for pos, msg in enumerate(combined)
+            if any(msg is selected[i] for i in protected_indexes)
+        }
+        combined = _trim_fallback_messages(
+            combined, budget, protected_indexes=protected_positions,
+        )
+    return _sanitize_tool_groups(combined)

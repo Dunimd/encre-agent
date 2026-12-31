@@ -1,0 +1,128 @@
+/* ── Compact (phone-style) layout ───────────────────────────────────
+   Single-column page stack for narrow / forced-compact windows: the app
+   sidebar is always the root page and the main content area slides in as a
+   full-width subpage on top of it (`#app.compact-subpage-open`), with
+   `#btn-compact-back` in the header returning to the root page. */
+
+body.compact-mode #app {
+  position: relative;
+  display: block;
+  overflow: hidden;
+}
+
+/* Root page: the sidebar fills the whole content box, never collapses. */
+body.compact-mode #sidebar {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  --panel-content-opacity: 1;
+  --panel-content-shift: 0px;
+}
+
+body.compact-mode #sidebar > * {
+  width: 100%;
+  min-width: 0;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+body.compact-mode .sidebar-content-normal {
+  padding: 4px 0 12px;
+}
+
+body.compact-mode #session-list {
+  padding: 0 10px 8px;
+}
+
+body.compact-mode .ws-tree-session-item {
+  margin-bottom: 1px;
+  padding: 9px 12px;
+  border-radius: 10px;
+}
+
+/* New task moves to a floating circular button (same round launcher as the
+   fullscreen inner-sidebar .si-float-btn); its original sidebar row stays in
+   the DOM as the single click target so existing new-session flow is reused. */
+body.compact-mode #sidebar-main-nav {
+  display: none;
+}
+
+#btn-compact-new-task {
+  display: none;
+}
+
+body.compact-mode #btn-compact-new-task {
+  display: flex;
+  position: absolute;
+  inset-inline-start: auto;
+  inset-inline-end: 16px;
+  bottom: 28px;
+  z-index: 6;
+  cursor: pointer;
+  translate: none;
+  transition:
+    background-color var(--transition-base),
+    border-color var(--transition-base),
+    box-shadow var(--transition-base),
+    opacity var(--transition-base);
+}
+
+body.compact-mode #app.compact-subpage-open #btn-compact-new-task,
+body.compact-mode #app.settings-mode #btn-compact-new-task,
+body.compact-mode.splash-mode #btn-compact-new-task {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* The launch splash owns the whole window until the app is ready; the
+   compact root's floating new-task button must never paint over it. */
+body.compact-mode.splash-mode #btn-compact-new-task {
+  display: none;
+}
+
+/* Subpage: the main area covers the root page and slides in from the end. */
+body.compact-mode #main-area {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  margin: 0;
+  border-radius: 0;
+  background: var(--paper-primary);
+  pointer-events: none;
+  transform: translateX(100%);
+  transition: transform var(--transition-slow);
+}
+
+body.compact-mode #app.compact-subpage-open #main-area {
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+/* Header: compact chrome keeps the EA menu, back affordance + window controls.
+   The EA menu sits flush to the leading edge like the desktop header (no
+   compact-only padding offset pushing it inward). */
+body.compact-mode #header-bar {
+  gap: 4px;
+  padding-inline: 0;
+  min-height: 40px;
+}
+
+body.compact-mode .header-left {
+  padding-inline-start: 4px;
+}
+
+body.compact-mode #btn-toggle-sidebar,
+body.compact-mode #btn-sidebar-search,
+body.compact-mode #header-bar #mode-seg,
+body.compact-mode #btn-automation-back {
+  display: none;
+}
+
+/* The ESD / task-history divider belongs to the compact root page only; the
+   regular desktop sidebar never renders it. */
+body:not(.compact-mode) #sidebar-esd-divider {
+  display: none;
+}

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Deterministic, hierarchical id generator for sessions, branches and entities.
+__doc__ = """Deterministic, hierarchical id generator for sessions, branches and entities.
 
 Every id produced by :class:`BranchIDGenerator` follows the same colon-delimited
 shape::

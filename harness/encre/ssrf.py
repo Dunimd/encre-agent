@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Server-Side Request Forgery (SSRF) guard for Encre Agent.
+from __future__ import annotations
+
+__doc__ = """Server-Side Request Forgery (SSRF) guard for Encre Agent.
 
 Protects against SSRF attacks by blocking requests to private, loopback,
 link-local, and other non-routable IP address ranges. This is critical
@@ -32,7 +34,7 @@ to internal services.
 The verdict kernel -- URL parsing, DNS resolution with a TTL cache, CIDR
 matching for IPv4/IPv6 and internal hostname suffixes -- lives in Encre
 Agent Core's Rust engine (``native/crates/encre-core/src/ssrf.rs``).  This
-module is a thin wrapper that forwards to ``encre.native``; no address
+module is a thin wrapper that forwards to ``encre.native_api``; no address
 range or hostname rule is evaluated in Python.
 
 Usage::
@@ -44,7 +46,6 @@ Usage::
         raise ValueError("Blocked URL")
 """
 
-from __future__ import annotations
 
 import ipaddress
 from typing import ClassVar
@@ -282,4 +283,9 @@ class EncreSSRFGuard:
         native.ssrf_clear_dns_cache()
 
 
-__all__ = ["EncreSSRFGuard"]
+def ssrf_redirect_guard(url: str) -> str:
+    """Return *url* when it passes SSRF validation, else ``""``."""
+    return url if EncreSSRFGuard().validate_url(url) else ""
+
+
+__all__ = ["EncreSSRFGuard", "ssrf_redirect_guard"]

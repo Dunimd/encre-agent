@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Self-evolution contracts: signals, claims, budgets and reports.
+from __future__ import annotations
+
+__doc__ = """Self-evolution contracts: signals, claims, budgets and reports.
 
 Self-evolution and memory are one system.  The loop observes *signals* while
 it works (a tool succeeded, a tool failed, the user corrected the agent, a
@@ -36,7 +38,6 @@ Everything here is dependency-free so the kernel can import these types
 without importing the memory graph or any evolution implementation.
 """
 
-from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum

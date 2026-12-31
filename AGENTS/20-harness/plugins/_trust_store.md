@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 194 lines |
+| Size | 199 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_trust_store.py](../../../harness/encre/plugins/_trust_store.py) |

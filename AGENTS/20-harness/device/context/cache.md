@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.device.context` |
-| Size | 78 lines |
+| Size | 73 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [cache.py](../../../../harness/encre/device/context/cache.py) |

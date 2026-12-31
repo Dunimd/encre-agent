@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Catalog builder for the L1 device context block.
+__doc__ = """Catalog builder for the L1 device context block.
 
 Takes the collected provider data and produces a compact, human-readable
 string that tells the model what device information and tools are
@@ -85,23 +85,10 @@ def build_catalog(provider_data: dict[str, dict[str, Any] | None]) -> str:
             # that this is the user's live physical location, and tell the
             # model HOW to turn raw coordinates into a usable place name.
             lines.append(
-                "### User Location (authoritative)\n"
-                f"The user's CURRENT PHYSICAL LOCATION, reported by this device's "
-                f"OS location service: Latitude {lat:.4f}, Longitude {lon:.4f}"
-                f"{tz_suffix}.\n"
-                "This is ground truth about where the user is right now. When asked "
-                '("where am I", "我的位置", nearby places, local weather/time), '
-                "answer from these coordinates -- never claim you have no access to "
-                "the user's location while this section exists. You are expected to "
-                "recognise the approximate city/region yourself and say so directly "
-                "(city-level certainty is enough); optionally refine to a more "
-                f'precise place via web_search ("{lat:.4f} {lon:.4f}") when a finer '
-                "answer is needed.\n"
-                "IMPORTANT: never determine the user's location from IP addresses "
-                'or network lookups (curl ipinfo, "my ip location" searches, '
-                "etc.) -- proxy/VPN egress makes IP geolocation meaningless and it "
-                "WILL contradict these coordinates. When sources conflict, these "
-                "OS-provided coordinates always win."
+                f"Location (authoritative): {lat:.4f}, {lon:.4f}{tz_suffix} — OS-reported "
+                "current user location. Answer 'where am I'/weather/time from these "
+                f'coordinates (city-level is enough; refine via web_search "{lat:.4f} {lon:.4f}" '
+                "if needed). Never use IP geolocation (proxy/VPN unreliable); these win."
             )
         elif tz_parts:
             lines.append(
@@ -118,9 +105,9 @@ def build_catalog(provider_data: dict[str, dict[str, Any] | None]) -> str:
             if label not in have_tools:
                 have_tools.append(label)
     if have_tools:
-        lines.append("Device tools available: " + ", ".join(sorted(have_tools)))
         lines.append(
-            "The above device context is already available in this prompt. Answer questions about device/location directly from this information. Call device_* tools only for real-time data or more detail beyond what is listed above."
+            "Device tools: " + ", ".join(sorted(have_tools))
+            + " — context above is already loaded; call device_* only for real-time or finer detail."
         )
 
     return "\n".join(lines) if len(lines) > 1 else ""

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Abstract base class for all LLM backends.
 
 Defines the :class:`BaseBackend` interface that every provider-specific backend
@@ -72,12 +72,10 @@ from encre.utils.types import (
 )
 
 from ._base_common import _USAGE_STANDARD_KEYS as _USAGE_STANDARD_KEYS
+from ._base_common import format_backend_error as format_backend_error
+from ._base_common import normalize_usage as normalize_usage
 
-from ._base_part1 import (
-    _BaseBackend_Part1 as _BaseBackend_Part1,
-    format_backend_error as format_backend_error,
-    normalize_usage as normalize_usage,
-)
+from ._base_part1 import _BaseBackend_Part1 as _BaseBackend_Part1
 
 from ._base_part2 import _BaseBackend_Part2 as _BaseBackend_Part2
 
@@ -103,9 +101,9 @@ class BaseBackend(_BaseBackend_Part1, _BaseBackend_Part2, ABC):
     | GoogleBackend             | Google Gemini                             |
     +---------------------------+-------------------------------------------+
 
-    Vendor differences are declared as ``ProviderProfile`` data in the
-    product layer (``encre_agent.provider_catalog``).  No model list or built-in
-    model is defined here: the model always comes from user configuration.
+    Vendor differences are declared as ``ProviderProfile`` data registered by
+    the host product.  No model list or built-in model is defined here: the
+    model always comes from user configuration.
     """
 
     sampling_overrides: dict[str, Any] = {}
@@ -153,6 +151,20 @@ class BaseBackend(_BaseBackend_Part1, _BaseBackend_Part2, ABC):
             :class:`BackendFinish`, or :class:`BackendError`.
         """
         ...
+
+    async def native_compact(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        max_tokens: int = 4096,
+    ) -> str | None:
+        """Provider-native compaction summary, when the provider supports it.
+
+        Returns the summary text produced server-side, or ``None`` when the
+        provider has no native compaction (callers then fall back to the
+        regular model-summarised compaction path).
+        """
+        return None
 
     @abstractmethod
     def supports_tool_calling(self) -> bool:

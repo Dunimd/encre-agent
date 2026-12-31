@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Tools phase: preparation, gating, and intra-turn secondary tools.
+from __future__ import annotations
+
+__doc__ = """Tools phase: preparation, gating, and intra-turn secondary tools.
 
 Extracted verbatim from the original monolithic ``_run_impl``.  Contains:
 

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Shared Git workflow policy.
+from __future__ import annotations
+
+__doc__ = """Shared Git workflow policy.
 
 Both Git entry points enforce the user's Settings · Git choices:
 
@@ -34,7 +36,6 @@ the same prefix as one created through the Git tool, and that
 ``git push --force`` is blocked no matter which tool issues it.
 """
 
-from __future__ import annotations
 
 from collections.abc import Iterable
 

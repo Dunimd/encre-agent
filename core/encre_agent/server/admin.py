@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""HTTP admin surface for the running Encre server process.
+from __future__ import annotations
+
+__doc__ = """HTTP admin surface for the running Encre server process.
 
 This module is the non-WebSocket half of the server.  :func:`handle_admin` is
 invoked by the ``process_request`` hook installed in
@@ -32,11 +34,15 @@ consumed by the local Encre Agent Desktop rather than by the network at large.
 
 The routes fall into three groups:
 
-* read-only operational data -- ``/health``, ``/`` , ``/config``,
+* read-only operational data -- ``/health``, ``/`` , ``/doctor`` , ``/config``,
   ``/sessions``, ``/stats``;
 * server-wide control -- ``/sessions/<id>/cancel`` and ``/reload``;
-* workspace git operations -- ``/git/status``, ``/git/diff``, ``/git/commit``,
-  ``/git/push``, ``/git/pull``, ``/git/behind``, ``/git/pr``.
+* workspace git operations -- ``/git/status``, ``/git/init``, ``/git/diff``,
+  ``/git/commit``, ``/git/push``, ``/git/pull``, ``/git/behind``, ``/git/pr``,
+  ``/git/branches``, ``/git/branch/switch``, ``/git/stage``, ``/git/unstage``,
+  ``/git/discard``, ``/git/fetch``, ``/git/undo-commit``, ``/git/remotes``,
+  ``/git/remote/add``, ``/git/tags``, ``/git/tag/create``, ``/git/stash``,
+  ``/git/clone`` and ``/git/worktree/*``.
 
 Two protections are enforced in :func:`handle_admin` itself, before any route
 is reached, because the port is bound on ``localhost`` and therefore reachable
@@ -60,22 +66,24 @@ Also imported for the handshake gate in :mod:`encre_agent.server.app`:
     * :func:`_origin_is_local`
 """
 
-from __future__ import annotations
 
 import json
-import logging
+import os
+import platform
+import sys
 import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from encre.capabilities.process import create_subprocess_run
 
+from encre.logging_config import get_logger
 from encre_agent.server.session_manager import (
     ZOMBIE_SILENCE_SECONDS,
     SessionManager,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _start_time = time.time()
 
@@ -88,6 +96,88 @@ _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 #: Substrings (lowercase) of config keys whose values must never leave the
 #: process in plaintext through the admin API.
 _SECRET_MARKERS = ("api_key", "token", "secret", "password")
+
+
+def _doctor_report() -> dict[str, Any]:
+    """Build a read-only health report for the running product service.
+
+    Checks the runtime version, data/log directory access, native kernel
+    availability, configuration-store readability, and installed plugin
+    directory.  Every check has ``id``, ``status`` (``ok``/``warn``/``fail``)
+    and a concise human-readable ``detail``; no secret values are included.
+    """
+    from encre import __version__ as agent_version
+    from encre.native_api import native_available
+    from encre_agent.paths import get_data_dir, get_log_file
+
+    checks: list[dict[str, Any]] = []
+
+    def add(check_id: str, status: str, detail: str) -> None:
+        checks.append({"id": check_id, "status": status, "detail": detail})
+
+    python_ok = sys.version_info >= (3, 11)
+    add("python", "ok" if python_ok else "fail", platform.python_version())
+
+    data_root = get_data_dir(ensure=False)
+    try:
+        if data_root.exists():
+            writable = data_root.is_dir() and os.access(data_root, os.W_OK)
+            add("data_dir", "ok" if writable else "fail", str(data_root))
+        else:
+            parent = data_root.parent
+            parent_ok = parent.exists() and os.access(parent, os.W_OK)
+            add(
+                "data_dir",
+                "warn" if parent_ok else "fail",
+                f"{data_root} (not created yet)",
+            )
+    except OSError as exc:
+        add("data_dir", "fail", f"{data_root}: {type(exc).__name__}")
+
+    log_file = get_log_file()
+    try:
+        if log_file.exists():
+            readable = log_file.is_file() and os.access(log_file, os.R_OK)
+            add("logs", "ok" if readable else "fail", str(log_file))
+        else:
+            add("logs", "warn", f"{log_file} (no log file yet)")
+    except OSError as exc:
+        add("logs", "fail", f"{log_file}: {type(exc).__name__}")
+
+    native_ok = bool(native_available())
+    add("native", "ok" if native_ok else "warn", "available" if native_ok else "not loaded")
+
+    try:
+        from encre import config_store
+
+        loaded = config_store.load_config()
+        add("config_store", "ok" if isinstance(loaded, dict) else "warn", "loaded")
+    except Exception as exc:  # noqa: BLE001 - doctor reports every failure
+        add("config_store", "fail", f"{type(exc).__name__}: {exc}")
+
+    plugins_root = get_data_dir("plugins", ensure=False)
+    try:
+        if plugins_root.is_dir():
+            count = sum(1 for entry in plugins_root.iterdir() if entry.is_dir())
+            add("plugins", "ok", f"{count} installed")
+        else:
+            add("plugins", "warn", f"{plugins_root} (not created yet)")
+    except OSError as exc:
+        add("plugins", "fail", f"{plugins_root}: {type(exc).__name__}")
+
+    if any(c["status"] == "fail" for c in checks):
+        overall = "error"
+    elif any(c["status"] == "warn" for c in checks):
+        overall = "degraded"
+    else:
+        overall = "ok"
+    return {
+        "status": overall,
+        "version": agent_version,
+        "python": platform.python_version(),
+        "platform": platform.platform(),
+        "checks": checks,
+    }
 
 
 def _redact_secrets(data: Any) -> Any:
@@ -248,6 +338,9 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             }
         )
 
+    if base_path == "/doctor":
+        return _json_response(_doctor_report())
+
     if base_path == "/config":
         # The configuration is split across encrypted JSON files under
         # <data_dir>/config/ -- read it through the store.  Loading the
@@ -345,6 +438,25 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             }
         )
 
+    if base_path == "/sessions/search":
+        from encre_agent.session_inventory import search_sessions
+
+        q = (query.get("q") or [""])[0]
+        try:
+            limit = max(1, min(100, int((query.get("limit") or ["20"])[0])))
+        except (TypeError, ValueError):
+            limit = 20
+        if not q.strip():
+            return _json_response({"query": q, "results": [], "total": 0})
+        rows: list[dict[str, Any]] = []
+        for dir_path in manager._all_sessions_dirs():
+            for row in search_sessions(dir_path, q, limit=limit):
+                row["store"] = dir_path
+                rows.append(row)
+        rows.sort(key=lambda row: (row.get("updated") or 0), reverse=True)
+        rows = rows[:limit]
+        return _json_response({"query": q, "results": rows, "total": len(rows)})
+
     if base_path.startswith("/sessions/") and base_path.endswith("/cancel"):
         session_id = base_path.split("/")[2]
         # Unified strong-kill entry: a thread-safe cancel marshalled onto the
@@ -370,7 +482,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         )
 
     if base_path == "/evolution/config":
-        # Self-evolution panel config (dream consolidation + environment
+        # Self-evolution panel config (consolidation consolidation + environment
         # scanning).  GET reads the whole config; any recognized key present
         # in the query merge-writes first and the updated config is returned
         # either way -- a single round trip for both the load and each toggle.
@@ -402,7 +514,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         float_ranges = {
             "autonomy_idle_after": (60.0, 24 * 3600.0),
             "autonomy_tick": (30.0, 3600.0),
-            "dream_min_interval_hours": (0.5, 168.0),
+            "consolidation_interval_hours": (0.5, 168.0),
         }
         str_keys = {"evolution_model"}
         enum_keys = {"autonomy_tool_mode": {"off", "readonly", "write"}}
@@ -458,7 +570,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
     if base_path == "/evolution/snapshot":
         # The evolution graph data endpoint: one read-only aggregation over
         # the evolution state directory (competence curves, style/environment
-        # profiles, the latest dream report, arbitration funnel tally) plus
+        # profiles, the latest consolidation report, arbitration funnel tally) plus
         # the live graph-shape section when the substrate is available.
         try:
             from encre import evolution_snapshot
@@ -483,7 +595,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         try:
             payload = evolution_tree(store=_live_store)
             try:
-                from encre.paths import get_data_dir
+                from encre_agent.paths import get_data_dir
                 from encre.improve.evolution.engine import get_shared_evolution_engine
 
                 engine = get_shared_evolution_engine()
@@ -554,7 +666,209 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
 
             repo = EncreGitRepo(workspace=workspace)
             output = repo.get_porcelain_status()
+            # ``in_repo`` lets the review panel tell "not a Git repository"
+            # apart from "repository with an empty status" so it can offer
+            # the VS Code-style "Initialize Repository" action.
+            return _json_response({"output": output, "in_repo": repo.is_in_repo()})
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path == "/git/init":
+        workspace = query.get("workspace", [""])[0]
+        _ws_err = _workspace_error(workspace)
+        if _ws_err:
+            return _json_response({"error": _ws_err}, 400)
+        try:
+            from encre import EncreGitRepo
+
+            repo = EncreGitRepo(workspace=workspace)
+            output = repo.init()
+            return _json_response({"output": output, "branch": repo.get_branch()})
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path == "/git/branches":
+        workspace = query.get("workspace", [""])[0]
+        _ws_err = _workspace_error(workspace)
+        if _ws_err:
+            return _json_response({"error": _ws_err}, 400)
+        try:
+            from encre import EncreGitRepo
+
+            repo = EncreGitRepo(workspace=workspace)
+            return _json_response({
+                "current": repo.get_branch(),
+                "base": repo.resolve_base_branch(),
+                "branches": repo.list_branches(),
+            })
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path == "/git/branch/switch":
+        workspace = query.get("workspace", [""])[0]
+        _ws_err = _workspace_error(workspace)
+        if _ws_err:
+            return _json_response({"error": _ws_err}, 400)
+        name = query.get("name", [""])[0].strip()
+        create = query.get("create", [""])[0].lower() in ("1", "true", "yes")
+        if not name:
+            return _json_response({"error": "branch name required"}, 400)
+        try:
+            from encre import EncreGitRepo
+
+            repo = EncreGitRepo(workspace=workspace)
+            output = repo.switch_branch(name, create=create)
             return _json_response({"output": output})
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path in ("/git/stage", "/git/unstage", "/git/discard"):
+        workspace = query.get("workspace", [""])[0]
+        _ws_err = _workspace_error(workspace)
+        if _ws_err:
+            return _json_response({"error": _ws_err}, 400)
+        # ``paths`` is a JSON array of repo-relative paths; omitted/empty means
+        # every change in the working tree (VS Code's "* All Changes" actions).
+        paths: list[str] | None = None
+        raw_paths = query.get("paths", [""])[0]
+        if raw_paths:
+            try:
+                parsed = json.loads(raw_paths)
+                if isinstance(parsed, list):
+                    paths = [str(p) for p in parsed if isinstance(p, str) and p] or None
+            except Exception:
+                return _json_response({"error": "paths must be a JSON array"}, 400)
+        try:
+            from encre import EncreGitRepo
+
+            repo = EncreGitRepo(workspace=workspace)
+            if base_path == "/git/stage":
+                output = repo.stage(paths)
+            elif base_path == "/git/unstage":
+                output = repo.unstage(paths)
+            else:
+                output = repo.discard(paths)
+            return _json_response({"output": output})
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path == "/git/fetch":
+        workspace = query.get("workspace", [""])[0]
+        _ws_err = _workspace_error(workspace)
+        if _ws_err:
+            return _json_response({"error": _ws_err}, 400)
+        try:
+            from encre import EncreGitRepo
+
+            repo = EncreGitRepo(workspace=workspace)
+            return _json_response({"output": repo.fetch()})
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path == "/git/undo-commit":
+        workspace = query.get("workspace", [""])[0]
+        _ws_err = _workspace_error(workspace)
+        if _ws_err:
+            return _json_response({"error": _ws_err}, 400)
+        try:
+            from encre import EncreGitRepo
+
+            repo = EncreGitRepo(workspace=workspace)
+            return _json_response({"output": repo.undo_last_commit()})
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path == "/git/remotes":
+        workspace = query.get("workspace", [""])[0]
+        _ws_err = _workspace_error(workspace)
+        if _ws_err:
+            return _json_response({"error": _ws_err}, 400)
+        try:
+            from encre import EncreGitRepo
+
+            repo = EncreGitRepo(workspace=workspace)
+            return _json_response({"remotes": repo.list_remotes()})
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path == "/git/remote/add":
+        workspace = query.get("workspace", [""])[0]
+        _ws_err = _workspace_error(workspace)
+        if _ws_err:
+            return _json_response({"error": _ws_err}, 400)
+        name = query.get("name", [""])[0].strip()
+        url = query.get("url", [""])[0].strip()
+        try:
+            from encre import EncreGitRepo
+
+            repo = EncreGitRepo(workspace=workspace)
+            return _json_response({"output": repo.add_remote(name, url)})
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path == "/git/tags":
+        workspace = query.get("workspace", [""])[0]
+        _ws_err = _workspace_error(workspace)
+        if _ws_err:
+            return _json_response({"error": _ws_err}, 400)
+        try:
+            from encre import EncreGitRepo
+
+            repo = EncreGitRepo(workspace=workspace)
+            return _json_response({"tags": repo.list_tags()})
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path == "/git/tag/create":
+        workspace = query.get("workspace", [""])[0]
+        _ws_err = _workspace_error(workspace)
+        if _ws_err:
+            return _json_response({"error": _ws_err}, 400)
+        name = query.get("name", [""])[0].strip()
+        message = query.get("message", [""])[0]
+        try:
+            from encre import EncreGitRepo
+
+            repo = EncreGitRepo(workspace=workspace)
+            return _json_response({"output": repo.create_tag(name, message)})
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path == "/git/stash":
+        workspace = query.get("workspace", [""])[0]
+        _ws_err = _workspace_error(workspace)
+        if _ws_err:
+            return _json_response({"error": _ws_err}, 400)
+        action = query.get("action", ["list"])[0]
+        message = query.get("message", [""])[0]
+        include_untracked = query.get("include_untracked", [""])[0].lower() in ("1", "true", "yes")
+        try:
+            index = int(query.get("index", ["0"])[0] or "0")
+        except ValueError:
+            index = 0
+        try:
+            from encre import EncreGitRepo
+
+            repo = EncreGitRepo(workspace=workspace)
+            if action == "push":
+                return _json_response({"output": repo.stash_push(message, include_untracked)})
+            if action == "pop":
+                return _json_response({"output": repo.stash_pop()})
+            if action == "drop":
+                return _json_response({"output": repo.stash_drop(index)})
+            return _json_response({"stashes": repo.stash_list()})
+        except Exception as e:
+            return _json_response({"error": str(e)})
+
+    if base_path == "/git/clone":
+        url = query.get("url", [""])[0].strip()
+        dest = query.get("dest", [""])[0].strip()
+        if not url or not dest:
+            return _json_response({"error": "repository URL and destination are required"}, 400)
+        try:
+            from encre import EncreGitRepo
+
+            return _json_response({"output": EncreGitRepo.clone(url, dest)})
         except Exception as e:
             return _json_response({"error": str(e)})
 
@@ -563,9 +877,9 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         _ws_err = _workspace_error(workspace)
         if _ws_err:
             return _json_response({"error": _ws_err}, 400)
-        # ``filter`` selects staged/working/all; ``file`` narrows to a single path.
-        # ``old_file`` is the HEAD-side path of a rename/copy entry: sending
-        # both sides lets git pair them into a rename diff.
+        # ``filter`` selects staged/unstaged/all; ``file`` narrows to a single
+        # path.  ``old_file`` is the HEAD-side path of a rename/copy entry:
+        # sending both sides lets git pair them into a rename diff.
         filter_type = query.get("filter", ["all"])[0]
         file_path = query.get("file", [None])[0]
         old_path = query.get("old_file", [None])[0]
@@ -573,7 +887,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             from encre import EncreGitRepo
 
             repo = EncreGitRepo(workspace=workspace)
-            output = repo.get_diff_ex(filter_type=filter_type, file_path=file_path, old_path=old_path)
+            output = repo.get_diff(file_path=file_path, old_path=old_path, filter_type=filter_type)
             return _json_response({"output": output})
         except Exception as e:
             return _json_response({"error": str(e)})
@@ -590,9 +904,14 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         message = query.get("message", [""])[0]
         if not message:
             return _json_response({"error": "message required"}, 400)
+        amend = query.get("amend", [""])[0].lower() in ("1", "true", "yes")
         try:
+            commit_args = ["git", "commit"]
+            if amend:
+                commit_args.append("--amend")
+            commit_args += ["-m", message]
             result = create_subprocess_run(
-                ["git", "commit", "-m", message],
+                commit_args,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

@@ -1,6 +1,6 @@
 ---
 name: environment
-version: 2
+version: 0.5.1
 priority: 8
 condition: ~
 ---

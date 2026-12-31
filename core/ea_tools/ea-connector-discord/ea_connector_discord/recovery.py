@@ -61,7 +61,6 @@ Public API: :class:`DiscordRecoveryStore`.
 """
 
 import datetime as dt
-import logging
 import os
 import sqlite3
 import threading
@@ -71,8 +70,9 @@ from typing import Any, Callable
 
 from encre.pluginapi.fs import makedirs
 from encre.pluginapi.system import get_data_dir
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # File name of the recovery ledger.  The file lives under the ``gateway/``
 # subdirectory of the active profile's data directory (see ``path()``), so two

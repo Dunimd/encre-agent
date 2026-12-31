@@ -26,8 +26,8 @@ from __future__ import annotations
 import time
 from datetime import datetime, timedelta
 from typing import Any
-from encre.paths import get_data_dir
 from encre.storage.io import read_json, write_json
+from encre.storage.keys import storage_key
 from encre.time_format import local_day_key, local_hour, resolve_timezone, to_configured_datetime
 
 from ._consolidation_common import (
@@ -40,8 +40,8 @@ from ._consolidation_common import (
 
 
 def _config_path() -> str:
-    """Path of the shared evolution config file (ciphertext at rest)."""
-    return str(get_data_dir() / "memory" / "evolution" / "evolution.json")
+    """Logical key of the shared evolution config document (ciphertext at rest)."""
+    return storage_key("memory", "evolution", "evolution.json")
 
 
 def load_evolution_config() -> dict[str, Any]:
@@ -61,7 +61,7 @@ def save_evolution_config(cfg: dict[str, Any]) -> None:
     try:
         write_json(_config_path(), cfg)
     except Exception:
-        logger.warning("[memdir.consolidation] failed to persist config", exc_info=True)
+        logger.warning("failed to persist config", exc_info=True)
 
 
 def resolve_evolution_model(key: str = "evolution_model") -> str:
@@ -84,11 +84,11 @@ def resolve_evolution_model(key: str = "evolution_model") -> str:
             first = models[0]
             return str(getattr(first, "model_id", "") or getattr(first, "name", "") or "")
     except Exception:
-        logger.debug("[memdir.consolidation] default evolution model resolution failed", exc_info=True)
+        logger.debug("default evolution model resolution failed", exc_info=True)
     return ""
 
 
-class NightlyConsolidator:
+class ConsolidationPass:
     """Scheduled corpus-wide consolidation pass over the memory graph.
 
     Args:
@@ -96,7 +96,7 @@ class NightlyConsolidator:
         curator: Optional :class:`~encre.memdir.curator.MemoryCurator`; when
             present its corpus passes (pruning) are reused instead of
             duplicated -- one pruning implementation, never two.
-        dream_hour: Local hour (0-23) the pass prefers to run at.
+        consolidation_hour: Local hour (0-23) the pass prefers to run at.
         enabled: Master switch; a disabled consolidator keeps its thread off.
         queue: Optional arbitration queue
             (:class:`~encre.memdir.arbitration.ArbitrationQueue`-shaped, with
@@ -106,17 +106,15 @@ class NightlyConsolidator:
         executor: Optional arbitration executor
             (:class:`~encre.memdir.arbitration.ArbitrationExecutor`-shaped,
             with ``drain``).  This is the *consumption* half: when anything
-            was enqueued this pass, the drain runs inside the dream window
+            was enqueued this pass, the drain runs inside the consolidation window
             (bounded per pass).
-        distiller: Optional :class:`~encre.improve.evolution.distiller.DreamDistiller`;
-            when present its ``mine()`` runs after the gray-zone collection,
-            so hypothesis mining shares the window and the funnel.  The dream
+            so hypothesis mining shares the window and the funnel.  The consolidation
             report stays the audit record either way.
         reflection_hook: Optional callable that replaces the direct
             ``run_once`` invocation of a scheduled pass.  The owning engine
             passes the evolution port's ``reflect``, so the idle/night trigger
             gets the snapshot/review/rollback safety net; the hook itself calls
-            ``run_once`` through the dream strategy, never a second pass.
+            ``run_once`` through the consolidation strategy, never a second pass.
     """
 
     def __init__(
@@ -124,11 +122,10 @@ class NightlyConsolidator:
         store: Any,
         *,
         curator: Any = None,
-        dream_hour: int = 0,
+        consolidation_hour: int = 0,
         enabled: bool = True,
         queue: Any = None,
         executor: Any = None,
-        distiller: Any = None,
         on_run: Any = None,
         idle_probe: Any = None,
         reflection_hook: Any = None,
@@ -137,12 +134,11 @@ class NightlyConsolidator:
         self._curator = curator
         self._queue = queue
         self._executor = executor
-        self._distiller = distiller
-        self._dream_hour = max(0, min(23, int(dream_hour)))
+        self._consolidation_hour = max(0, min(23, int(consolidation_hour)))
         self._enabled = bool(enabled)
         # Idle probe: ``() -> bool`` answering "is the machine free right
         # now?" (no live user conversation).  Injected by the owning engine;
-        # without one the consolidator falls back to the nightly hour only.
+        # without one the consolidator falls back to the periodic hour only.
         self._idle_probe = idle_probe
         # Reflection hook: the owning engine's evolution-port ``reflect``
         # callable.  When present the scheduled pass goes through the port
@@ -157,33 +153,33 @@ class NightlyConsolidator:
         self._last_run_date: str = ""
 
     # ------------------------------------------------------------------
-    # Scheduling (clock-driven by the Firmiana governor -- no private thread)
+    # Scheduling (clock-driven by the background driver -- no private thread)
     # ------------------------------------------------------------------
 
     def maybe_run(self) -> bool:
-        """Run one pass when the dream window is due; return whether it ran.
+        """Run one pass when the consolidation window is due; return whether it ran.
 
-        The single scheduling entry point, driven by the Firmiana governor's
+        The single scheduling entry point, driven by the background driver's
         heartbeat (there is no private timer thread any more).  Two trigger
         paths share one gating:
 
         * **Nightly floor** -- once per local day at/after the shared
           ``autonomy_quiet_start`` hour (the original guarantee; a machine
-          that never sits idle still gets its nightly housekeeping).
+          that never sits idle still gets its periodic housekeeping).
         * **Idle drive** -- whenever the injected ``idle_probe`` says the
-          machine is free and at least ``dream_min_interval_hours`` have
+          machine is free and at least ``consolidation_interval_hours`` have
           passed since the last pass.
 
         The shared evolution config is hot-read every call, so a change
         saved from the desktop's self-evolution panel takes effect without
         a restart.  The single ``autonomy_enabled`` switch governs both
-        autonomous runs and dream consolidation.
+        autonomous runs and consolidation consolidation.
         """
         try:
             cfg = load_evolution_config()
             try:
-                quiet_start = int(cfg.get("autonomy_quiet_start", self._dream_hour))
-                self._dream_hour = max(0, min(23, quiet_start))
+                quiet_start = int(cfg.get("autonomy_quiet_start", self._consolidation_hour))
+                self._consolidation_hour = max(0, min(23, quiet_start))
             except (TypeError, ValueError) as exc:
                 logger.debug("invalid quiet_start value in autonomy config: %s", exc)
             self._enabled = bool(cfg.get("autonomy_enabled", self._enabled))
@@ -191,18 +187,18 @@ class NightlyConsolidator:
                 return False
             today = local_day_key()
             hour = local_hour()
-            nightly_due = self._last_run_date != today and hour >= self._dream_hour
+            nightly_due = self._last_run_date != today and hour >= self._consolidation_hour
             idle_due = False
             if callable(self._idle_probe):
                 try:
-                    min_interval = float(cfg.get("dream_min_interval_hours", 6) or 6)
+                    min_interval = float(cfg.get("consolidation_interval_hours", 6) or 6)
                 except (TypeError, ValueError):
                     min_interval = 6.0
                 min_interval = max(0.5, min_interval) * 3600.0
                 try:
                     machine_idle = bool(self._idle_probe())
                 except Exception:
-                    logger.debug("[memdir.consolidation] idle probe failed", exc_info=True)
+                    logger.debug("idle probe failed", exc_info=True)
                     machine_idle = False
                 idle_due = machine_idle and (time.time() - self._last_run_ts) >= min_interval
             if not (nightly_due or idle_due):
@@ -212,7 +208,7 @@ class NightlyConsolidator:
             self._run_pass()
             return True
         except Exception:
-            logger.warning("[memdir.consolidation] dream tick failed", exc_info=True)
+            logger.warning("consolidation tick failed", exc_info=True)
             return False
 
     def _run_pass(self) -> None:
@@ -221,7 +217,7 @@ class NightlyConsolidator:
         The hook is the evolution port's ``reflect``: it snapshots the
         substrate before the pass, reviews the effort metrics afterwards and
         rolls back a regression.  A failing hook degrades to the raw pass so
-        the nightly guarantee survives a broken port.
+        the periodic guarantee survives a broken port.
         """
         hook = self._reflection_hook
         if callable(hook):
@@ -230,7 +226,7 @@ class NightlyConsolidator:
                 return
             except Exception:
                 logger.warning(
-                    "[memdir.consolidation] reflection hook failed; running the raw pass",
+                    "reflection hook failed; running the raw pass",
                     exc_info=True,
                 )
         self.run_once()
@@ -240,7 +236,7 @@ class NightlyConsolidator:
     # ------------------------------------------------------------------
 
     def run_once(self) -> dict[str, Any]:
-        """Run one full consolidation pass and write the dream report.
+        """Run one full consolidation pass and write the consolidation report.
 
         Returns:
             A summary dict with the pass counts (also logged).
@@ -258,14 +254,14 @@ class NightlyConsolidator:
                     summary["archived"] = (
                         len(archived) if isinstance(archived, list | tuple) else int(archived or 0)
                     )
-                    # Fade candidates are measurements for Firmiana's review,
-                    # not actions: the dream never hides a long-term memory.
+                    # Fade candidates are measurements for the host's review,
+                    # not actions: the consolidation never hides a long-term memory.
                     summary["fade_candidate_count"] = int(
                         result.get("fade_candidate_count", 0) or 0
                     )
                     summary["fade_candidates"] = list(result.get("fade_candidates", []) or [])
         except Exception:
-            logger.warning("[memdir.consolidation] decay sweep failed", exc_info=True)
+            logger.warning("decay sweep failed", exc_info=True)
         # 2) Corpus-wide weak-link pruning through the curator's own pass --
         #    never a second pruning implementation.
         try:
@@ -273,7 +269,7 @@ class NightlyConsolidator:
             if callable(prune):
                 summary["pruned"] = int(prune() or 0)
         except Exception:
-            logger.warning("[memdir.consolidation] pruning failed", exc_info=True)
+            logger.warning("pruning failed", exc_info=True)
         # 3) Gray-zone collection is report-only: math surfaces candidates as
         #    audit hints; memory changes stay model-driven through memory_*
         #    tools, never an automatic background queue/drain.
@@ -296,8 +292,8 @@ class NightlyConsolidator:
             gray.sort(key=lambda g: g["confidence"])
             summary["gray_zone"] = gray[:50]
         except Exception:
-            logger.warning("[memdir.consolidation] gray-zone scan failed", exc_info=True)
-        # 4) Write the report -- the dream the morning surface can read.
+            logger.warning("gray-zone scan failed", exc_info=True)
+        # 4) Write the report -- the consolidation the morning surface can read.
         try:
             out = self._store.long_term()
             confs = [float(getattr(e, "confidence", 0.0) or 0.0) for e in out]
@@ -307,33 +303,33 @@ class NightlyConsolidator:
                 "mean_confidence": round(sum(confs) / len(confs), 4) if confs else 0.0,
             }
             write_json(
-                str(get_data_dir() / "memory" / "evolution" / "dream_report.json"),
+                storage_key("memory", "evolution", "consolidation_report.json"),
                 summary,
             )
         except Exception:
-            logger.warning("[memdir.consolidation] failed to write report", exc_info=True)
+            logger.warning("failed to write report", exc_info=True)
         logger.info(
-            "[memdir.consolidation] dream pass done: archived={0} pruned={1} gray={2}",
+            "consolidation pass done: archived={0} pruned={1} gray={2}",
             summary["archived"],
             summary["pruned"],
             len(summary["gray_zone"]),
         )
         # Surface callback (engine-owned): lets the desktop mirror announce
-        # the dream's completion live, so the evolution surface shows the
-        # dream actually ran instead of silently working overnight.
+        # the consolidation's completion live, so the evolution surface shows the
+        # consolidation actually ran instead of silently working overnight.
         on_run = getattr(self, "_on_run", None)
         if callable(on_run):
             try:
                 on_run(summary)
             except Exception:
-                logger.warning("[memdir.consolidation] on_run callback failed", exc_info=True)
+                logger.warning("on_run callback failed", exc_info=True)
         return summary
 
 
 def _read_state(name: str) -> dict[str, Any]:
     """Read one evolution state file (missing/corrupt -> empty dict)."""
     try:
-        data = read_json(str(get_data_dir() / "memory" / "evolution" / name))
+        data = read_json(storage_key("memory", "evolution", name))
         if isinstance(data, dict):
             return data
     except Exception:

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.improve.evolution` |
-| Size | 741 lines |
+| Size | 775 lines |
 | Tag | — |
 | `__all__` | SelfEvolutionEngine, bridge_gateway_hooks, emit_gateway_hook, get_shared_evolution_engine |
 | Source | [engine.py](../../../../harness/encre/improve/evolution/engine.py) |
@@ -52,8 +52,8 @@ Visibility: **EXPOSED** · Owns every learning component with one lifecycle and 
 | `add_event_listener` | `def add_event_listener(fn: Any) -> None` | Register a sync ``fn(kind, event)`` surface listener. | PUBLIC |
 | `notify_surface` | `def notify_surface(kind: str, session_id: str='', payload: Any=None) -> None` | Push a non-bus engine event to the surface listeners. | PUBLIC |
 | `attach` | `def attach(bus: Any) -> None` | Bind graph, curator and satellites to an event backbone. | PUBLIC |
-| `start` | `def start() -> None` | Start the engine's daemon side (the Firmiana governor heartbeat). | PUBLIC |
-| `stop` | `def stop() -> None` | Stop the governor heartbeat. | PUBLIC |
+| `start` | `def start() -> None` | Start the engine's daemon side: the harness-owned autonomy governor (`encre.improve.autonomy.governor`). | PUBLIC |
+| `stop` | `def stop() -> None` | Stop the governor heartbeat (awaits or schedules the async stop). | PUBLIC |
 | `stable_profile_entries` | `def stable_profile_entries() -> list[Any]` | Select the graph's high-confidence knowledge about the user: project-scoped, never contradicted, confirmed by real user outcomes (never retrieval or autonomy acceptance), de-duplicated and capped at 6. | PUBLIC |
 | `stable_profile_block` | `def stable_profile_block() -> str` | Render the stable profile as a prompt block (empty when none). | PUBLIC |
 | `snapshot` | `def snapshot() -> dict[str, Any]` | The evolution surface's data (delegates to the one exporter). | PUBLIC |
@@ -65,7 +65,7 @@ Visibility: **EXPOSED** · Owns every learning component with one lifecycle and 
 Owned port handles (set in `__init__`, `None` when construction failed):
 `evolution_port` (`DefaultEvolutionPort`), `write_gate` (`EvolutionWriteGate`),
 `probation` (`ProbationLedger`).  The engine registers `ToolExperienceStrategy` and
-`MemoryDreamStrategy`; the agent surface registers `FeedbackStrategy` and
+`MemoryConsolidationStrategy`; the agent surface registers `FeedbackStrategy` and
 `SkillCrystallisationStrategy`.
 
 ### `_SurfaceEvent`

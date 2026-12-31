@@ -1,26 +1,10 @@
 ---
 name: current_datetime
-version: 3
+version: 0.5.1
 priority: 9
 condition: ~
 ---
 
 ## Current Date
 
-Today is: **{{date}}**
-
-**IMPORTANT: The current year is {{year}}.** Your training data may have
-an earlier cutoff date, but the actual current date is {{year}}.
-Use this information when the task involves time-sensitive topics,
-news, events, scheduling, or any scenario where recency matters.
-
-Configured timezone: **{{timezone}}**
-Preferred date format: **{{date_format}}**
-Preferred time format: **{{time_format}}**
-
-When you write dates or times in replies, notes, files, or tool output,
-follow the configured timezone and preferred date/time formats above.
-For the current time of day, use a shell tool (e.g. `date`) instead
-of guessing, converting it to the configured timezone if the shell runs
-in a different one. The prompt intentionally omits clock time so the
-static prefix stays cacheable across turns.
+Today is **{{date}}** (year **{{year}}** — trust over training cutoffs). Timezone **{{timezone}}** · Date **{{date_format}}** · Time **{{time_format}}**. Run a shell `date` command for clock time; it is omitted to keep the prompt cacheable.

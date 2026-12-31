@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_chart.actions.area
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_chart.actions.area
 
 ``area`` chart: filled regions under each series.
 
@@ -30,7 +32,6 @@ readable even when regions stack visually; series names land in the
 legend as with line charts.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

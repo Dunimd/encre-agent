@@ -16,7 +16,6 @@ metadata:
 
 ## Prerequisites
 
-- `mediakit-cli` is auto-installed on activation (`@volcengine/mediakit-cli`); verify with `mediakit-cli --version`.
 - Cloud auth: `MEDIAKIT_API_KEY` (env or `~/.mediakit/config.json`); set `MEDIAKIT_SURFACE=skill` on every call.
 - Check config with `mediakit-cli config show`; authoritative flags for the installed version: `mediakit-cli editing <tool> --schema`.
 - Cloud async tools return `task_id`; poll with `mediakit-cli shared query-task --task-id <id> [--poll-complete]` (cloud only).

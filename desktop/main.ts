@@ -56,6 +56,11 @@ let serverProcess: ChildProcess | null = null;
 let serverStartError: string | null = null;
 // The primary application window (null when hidden/closed).
 let mainWindow: BrowserWindow | null = null;
+// Normal window geometry captured when the user forces compact (phone) mode;
+// restored when compact mode is turned off. Cleared when the window dies.
+const COMPACT_WINDOW_WIDTH = 390;
+const COMPACT_WINDOW_HEIGHT = 844;
+let compactWindowRestore: { bounds: { x: number; y: number; width: number; height: number }; maximized: boolean } | null = null;
 // System tray icon handle.
 let tray: Tray | null = null;
 // Set to true right before an explicit "Quit" so the window close handler
@@ -89,6 +94,17 @@ const GIT_STATUS_CACHE = new Map<string, { ts: number; result: any }>();
 const GIT_DIFF_CACHE = new Map<string, { ts: number; result: any }>();
 // Time-to-live (ms) for the git caches before a fresh command is run.
 const GIT_CACHE_TTL_MS = 5000;
+
+// Drop every cached git read for one repository. Every mutating git IPC
+// (init, branch switch, stage/unstage/discard, commit, stash, …) calls this
+// right after the backend operation succeeds, so the next read never sees
+// pre-operation status/diff data.
+function invalidateGitCaches(repoPath: string): void {
+  GIT_STATUS_CACHE.delete(repoPath);
+  for (const key of Array.from(GIT_DIFF_CACHE.keys())) {
+    if (key.startsWith(`${repoPath}::`)) GIT_DIFF_CACHE.delete(key);
+  }
+}
 
 // Opt out of Windows' native window-occlusion detection.
 //
@@ -2150,6 +2166,53 @@ function getDataDir(): string {
   return path.join(home, ".dunimd", "encre");
 }
 
+/** Durable crash/error report log under the active data directory. */
+function crashLogFile(): string {
+  return path.join(getDataDir(), "crashes.jsonl");
+}
+
+/** Append one diagnostic crash record; reporting failures never escape. */
+function recordCrashReport(kind: string, detail: Record<string, unknown>): void {
+  try {
+    fs.mkdirSync(getDataDir(), { recursive: true });
+    const record = { timestamp: new Date().toISOString(), kind, ...detail };
+    fs.appendFileSync(crashLogFile(), JSON.stringify(record) + "\n", "utf-8");
+  } catch { /* crash reporting must never crash the process */ }
+}
+
+/** Read bounded crash history for the diagnostics report. */
+function readCrashReports(limit = 5): { count: number; items: Array<Record<string, unknown>> } {
+  try {
+    const logFile = crashLogFile();
+    if (!fs.existsSync(logFile)) return { count: 0, items: [] };
+    const stat = fs.statSync(logFile);
+    const maxBytes = 256 * 1024;
+    const start = Math.max(0, stat.size - maxBytes);
+    const length = stat.size - start;
+    const fd = fs.openSync(logFile, "r");
+    let raw = "";
+    try {
+      const buf = Buffer.alloc(length);
+      fs.readSync(fd, buf, 0, length, start);
+      raw = buf.toString("utf-8");
+    } finally {
+      fs.closeSync(fd);
+    }
+    const lines = raw.split("\n").filter((line) => line.trim());
+    const items: Array<Record<string, unknown>> = [];
+    for (const line of lines.slice(-limit)) {
+      try {
+        items.push(JSON.parse(line) as Record<string, unknown>);
+      } catch {
+        items.push({ kind: "unparsed", raw: line.slice(0, 500) });
+      }
+    }
+    return { count: lines.length, items };
+  } catch {
+    return { count: 0, items: [] };
+  }
+}
+
 /* Helpers for starting, stopping, and tracking long-lived background services (bundled backend processes) and reporting their health and status. */
 
 /**
@@ -2514,10 +2577,9 @@ let currentTrayLocale = resolveStartupLocale();
 let currentTrayTheme: "dark" | "light" = "light";
 // Currently active session mode in the tray ("normal" or "workspace").
 let currentTrayMode = "normal";
-// Cache of all sessions shown in the tray popup.
-let traySessionsCache: any[] = [];
-// Cache of normal/workspace sessions shown in the tray popup.
-let traySessionsBothCache: { normal: any[]; workspace: any[]; workspaces?: any[] } = { normal: [], workspace: [], workspaces: [] };
+// Single tray snapshot derived by the renderer from the canonical session
+// store; only seeds the popup's first painted frame and live IPC pushes.
+let traySessionSnapshot: { normal: any[]; workspace: any[]; workspaces?: any[] } = { normal: [], workspace: [], workspaces: [] };
 // The floating tray popup window (null when not open).
 let trayPopup: BrowserWindow | null = null;
 
@@ -2583,7 +2645,7 @@ function persistResolvedTheme(theme: "dark" | "light"): void {
  * The window is revealed on a fallback timer that can beat the renderer's
  * first paint; when that happens the raw `backgroundColor` is what the user
  * sees, so it must match the splash background (light #ffffff / dark
- * `--bg-primary` #000000) instead of an off-palette dark gray.
+ * `--bg-primary` #0c0c0c) instead of an off-palette dark gray.
  * @returns The resolved concrete theme ("light" | "dark"), light on first run.
  */
 function resolveStartupTheme(): "dark" | "light" {
@@ -2662,19 +2724,43 @@ function resolveStartupSkin(): string {
 /**
  * Pushes the latest cached session/theme data to the open tray popup window.
  */
+function buildTrayPayload(): Record<string, unknown> {
+  return {
+    sessionsNormal: traySessionSnapshot.normal,
+    sessionsWorkspace: traySessionSnapshot.workspace,
+    workspaces: traySessionSnapshot.workspaces || [],
+    activeMode: currentTrayMode,
+    locale: currentTrayLocale,
+    theme: currentTrayTheme,
+    skin: currentTraySkin,
+  };
+}
+
 function sendTrayDataToPopup(): void {
   if (trayPopup && !trayPopup.isDestroyed()) {
-    trayPopup.webContents.send("tray-data", {
-      sessions: traySessionsCache,
-      sessionsNormal: traySessionsBothCache.normal,
-      sessionsWorkspace: traySessionsBothCache.workspace,
-      workspaces: traySessionsBothCache.workspaces || [],
-      activeMode: currentTrayMode,
-      locale: currentTrayLocale,
-      theme: currentTrayTheme,
-      skin: currentTraySkin,
-    });
+    trayPopup.webContents.send("tray-data", buildTrayPayload());
   }
+}
+
+ipcMain.on("tray:get-initial-data", (event) => {
+  event.returnValue = buildTrayPayload();
+});
+
+ipcMain.on("tray-popup-frame-ready", (event) => {
+  if (!trayPopup || trayPopup.isDestroyed() || event.sender !== trayPopup.webContents) return;
+  trayPopupFrameReady = true;
+  if (pendingTrayPopupShow) presentTrayPopupNow();
+});
+
+function presentTrayPopupNow(): void {
+  if (!trayPopup || trayPopup.isDestroyed()) return;
+  clearPendingTrayShow();
+  // Position is already set on <html> frame; show the already-painted buffer.
+  // Never call webContents.invalidate() after show(): forcing a full re-raster
+  // on the visible window drops the backdrop/material layer for a frame.
+  trayPopupShownAt = Date.now();
+  trayPopup.show();
+  trayPopup.focus();
 }
 
 /**
@@ -2687,6 +2773,7 @@ function closeTrayPopup(): void {
     clearTimeout(pendingTrayBlurClose);
     pendingTrayBlurClose = null;
   }
+  clearPendingTrayShow();
   if (trayPopup && !trayPopup.isDestroyed() && trayPopup.isVisible()) {
     trayPopup.hide();
   }
@@ -2699,6 +2786,17 @@ function closeTrayPopup(): void {
    cancels its own opening or reopens right after that blur closed it — which
    is why the tray sometimes needed several right-clicks. */
 let trayPopupShownAt = 0; // when the popup last became visible
+let trayPopupFrameReady = false; // renderer painted 2 compositor frames of current data
+let pendingTrayPopupShow = false; // reveal requested while frame is still warming
+let trayPopupShowTimer: NodeJS.Timeout | null = null;
+
+function clearPendingTrayShow(): void {
+  pendingTrayPopupShow = false;
+  if (trayPopupShowTimer) {
+    clearTimeout(trayPopupShowTimer);
+    trayPopupShowTimer = null;
+  }
+}
 let trayPopupClosedAt = 0; // when its `blur` last closed it
 /** Events arriving within this window belong to the same click. */
 const TRAY_POPUP_GUARD_MS = 350;
@@ -2745,6 +2843,44 @@ function cursorOnTrayIcon(): boolean {
  * the click appears to do nothing. A failed load or a dead renderer destroys
  * the window so the next toggle recreates it.
  */
+/** Window-level Fluent backing material resolved once per process. */
+type NativeBackdropKind = "mica" | "acrylic" | "vibrancy" | "none";
+
+function isWindows11(): boolean {
+  if (process.platform !== "win32") return false;
+  const parts = os.release().split(".");
+  return Number(parts[2] || 0) >= 22000;
+}
+
+/** Main/ESD AND tray windows all keep an OPAQUE backgroundColor: native
+ *  `backgroundMaterial` / `#00000000` window transparency makes Chromium treat the
+ *  page as a transparent window, breaking CSS `backdrop-filter` blur and causing
+ *  compositor close stalls (electron#30077 / #39959). Sharing one opaque window
+ *  model means main window and tray run the exact same rendering and glass rules. */
+const MAIN_BACKDROP: NativeBackdropKind = "none";
+const TRAY_BACKDROP: NativeBackdropKind = "none";
+
+function nativeBackdropWindowOptions(kind: NativeBackdropKind, role: "main" | "tray"): Electron.BrowserWindowConstructorOptions {
+  if (kind === "mica" || kind === "acrylic") {
+    // Chromium page background must be transparent so the DWM material shows;
+    // `transparent: true` is NOT needed (and fights DWM material on Win11).
+    return { backgroundColor: "#00000000", backgroundMaterial: kind };
+  }
+  if (kind === "vibrancy") {
+    return {
+      backgroundColor: "#00000000",
+      vibrancy: role === "tray" ? "popover" : "under-window",
+      visualEffectState: "active",
+    };
+  }
+  return {};
+}
+
+function trayWindowBackgroundColor(): string {
+  if (TRAY_BACKDROP !== "none") return "#00000000";
+  return currentTrayTheme === "dark" ? "#0c0c0c" : "#ffffff";
+}
+
 function ensureTrayPopup(): void {
   if (trayPopup && !trayPopup.isDestroyed()) return;
   if (!tray) return;
@@ -2755,14 +2891,18 @@ function ensureTrayPopup(): void {
     resizable: false,
     skipTaskbar: true,
     show: false,
+    backgroundColor: trayWindowBackgroundColor(),
     // A tray popup must never end up behind the window the click came from.
     alwaysOnTop: true,
-    backgroundColor: currentTrayTheme === "dark" ? "#1a1a1a" : "#ffffff",
+    ...nativeBackdropWindowOptions(TRAY_BACKDROP, "tray"),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: false,
+      // Keep painting while hidden so a reopen presents a warm compositor frame
+      // instead of a stale surface that refreshes a beat after appearing.
+      backgroundThrottling: false,
     },
   });
 
@@ -2773,6 +2913,7 @@ function ensureTrayPopup(): void {
   // Keep tray popup content zoom in sync with the main window (85%).
   trayPopup.webContents.setZoomFactor(0.85);
 
+  trayPopup.webContents.on("did-start-loading", () => { trayPopupFrameReady = false; });
   trayPopup.webContents.on("did-finish-load", () => {
     if (trayPopup && !trayPopup.isDestroyed()) trayPopup.webContents.setZoomFactor(0.85);
     sendTrayDataToPopup();
@@ -2855,17 +2996,22 @@ function anchorAndShowTrayPopup(): void {
   }
   x = Math.max(area.x + 4, Math.min(x, area.x + area.width - popupBounds.width - 4));
   y = Math.max(area.y + 4, Math.min(y, area.y + area.height - popupBounds.height - 4));
+  // Everything that could repaint the window happens BEFORE show(): position,
+  // zoom and fresh data. The renderer acks after two painted animation frames.
   trayPopup.setPosition(x, y);
-  trayPopupShownAt = Date.now();
-  trayPopup.show();
-  // The window may have moved, and a hidden window's surface can hold a
-  // stale frame (throttled painting) — present the current one instead
-  // (same present-path class as the main windows).
-  trayPopup.webContents.invalidate();
-  // Take focus explicitly: show() alone can leave focus with whatever the
-  // click had focused, and the popup then blurs — and closes — on the spot.
-  trayPopup.focus();
+  trayPopupFrameReady = false;
   sendTrayDataToPopup();
+  if (trayPopupFrameReady) {
+    presentTrayPopupNow();
+    return;
+  }
+  pendingTrayPopupShow = true;
+  if (trayPopupShowTimer) clearTimeout(trayPopupShowTimer);
+  // Safety net so a stalled renderer can never make the click feel dead.
+  trayPopupShowTimer = setTimeout(() => {
+    trayPopupShowTimer = null;
+    presentTrayPopupNow();
+  }, 160);
 }
 
 /**
@@ -2883,7 +3029,7 @@ function toggleTrayPopup(): void {
     pendingTrayBlurClose = null;
   }
   if (trayPopup && !trayPopup.isDestroyed()) {
-    if (trayPopup.isVisible()) {
+    if (trayPopup.isVisible() || pendingTrayPopupShow) {
       closeTrayPopup();
       return;
     }
@@ -3056,6 +3202,7 @@ function createWindow(opts?: { immediate?: boolean }): void {
   // A freshly created window starts on-screen; never inherit a park (or the
   // maximize state) recorded for a window that no longer exists.
   parkedBounds = null;
+  compactWindowRestore = null;
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 860,
@@ -3064,7 +3211,8 @@ function createWindow(opts?: { immediate?: boolean }): void {
     frame: false,
     titleBarStyle: "hidden",
     titleBarOverlay: false,
-    backgroundColor: startupTheme === "dark" ? "#000000" : "#ffffff",
+    backgroundColor: MAIN_BACKDROP === "none" ? (startupTheme === "dark" ? "#0c0c0c" : "#ffffff") : "#00000000",
+    ...nativeBackdropWindowOptions(MAIN_BACKDROP, "main"),
     title: "Encre Agent",
     icon: loadAppIcon(),
     show: false,
@@ -3081,6 +3229,11 @@ function createWindow(opts?: { immediate?: boolean }): void {
       spellcheck: false,
     },
   });
+
+  // Hide native macOS traffic lights: the renderer draws its own fixed-colour
+  // dots (.platform-mac .window-btn) at the same spot, so native buttons would
+  // otherwise overlap and recolour with the OS appearance / focus state.
+  if (process.platform === "darwin") mainWindow.setWindowButtonVisibility(false);
 
   // Hold an execution request for the app's lifetime. Windows throttles
   // (EcoQoS) processes whose windows are hidden, and a throttled renderer is
@@ -3272,6 +3425,7 @@ function createWindow(opts?: { immediate?: boolean }): void {
 
   mainWindow.on("closed", () => {
     mainWindow = null;
+    compactWindowRestore = null;
   });
 
   // Windows-only: veto a system shutdown/restart/log-off while a task is
@@ -3347,8 +3501,28 @@ const BINARY_EXTENSIONS = new Set([
   ".dylib", ".bin", ".dat", ".ttf", ".otf", ".woff", ".woff2",
 ]);
 
-// Reads a file from disk, returning its UTF-8 content (for text files) or empty content (for binary files).
-ipcMain.handle("readFile", async (_event, filePath: string) => {
+// Picks a collision-free destination path inside dir (Explorer-style "name (1).ext").
+function uniqueDestPath(dir: string, name: string): string {
+  const dest = path.join(dir, name);
+  if (!fs.existsSync(dest)) return dest;
+  const dot = name.lastIndexOf(".");
+  const base = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : "";
+  for (let i = 1; ; i++) {
+    const candidate = path.join(dir, `${base} (${i})${ext}`);
+    if (!fs.existsSync(candidate)) return candidate;
+  }
+}
+
+// True when child is parent itself or lives anywhere beneath it.
+function isPathInside(child: string, parent: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+// Reads a file from disk into the attachment metadata shape shared by the
+// `readFile` and `attachments:stage` IPC channels.
+async function readFileInfo(filePath: string) {
   try {
     // Async read: a synchronous whole-file read blocks the process that owns
     // window input, so opening a large preview froze the entire app.
@@ -3365,7 +3539,10 @@ ipcMain.handle("readFile", async (_event, filePath: string) => {
   } catch {
     return null;
   }
-});
+}
+
+// Reads a file from disk, returning its UTF-8 content (for text files) or empty content (for binary files).
+ipcMain.handle("readFile", async (_event, filePath: string) => readFileInfo(filePath));
 
 // Reads filesystem metadata for a single path — used by the tab hover
 // tooltip (size + last-modified) so the renderer never has to read the file
@@ -3408,6 +3585,52 @@ ipcMain.handle("writeFileBase64", async (_event, filePath: string, data: string)
   } catch (err) {
     console.error("writeFileBase64 error:", err);
     return false;
+  }
+});
+
+// Stages one attachment into the session's tmp directory and returns the
+// canonical attachment record pointing at the staged copy. Sources are either
+// an existing file path (copied unless already inside dir), a base64 payload
+// (clipboard image without a path), or inline text (editor buffer).
+ipcMain.handle("attachments:stage", async (_event, options: {
+  dir?: string;
+  sourcePath?: string;
+  dataBase64?: string;
+  textContent?: string;
+  name?: string;
+}) => {
+  try {
+    const dir = String(options?.dir || "");
+    if (!dir) return { ok: false, reason: "failed" };
+    fs.mkdirSync(dir, { recursive: true });
+    let dest = "";
+    const sourcePath = String(options?.sourcePath || "");
+    if (sourcePath) {
+      const st = fs.statSync(sourcePath);
+      if (!st.isFile()) return { ok: false, reason: "failed" };
+      if (isPathInside(sourcePath, dir)) {
+        dest = sourcePath;
+      } else {
+        dest = uniqueDestPath(dir, path.basename(sourcePath));
+        fs.copyFileSync(sourcePath, dest);
+      }
+    } else if (typeof options?.dataBase64 === "string") {
+      const name = path.basename(String(options?.name || "attachment")) || "attachment";
+      dest = uniqueDestPath(dir, name);
+      fs.writeFileSync(dest, Buffer.from(options.dataBase64, "base64"));
+    } else if (typeof options?.textContent === "string") {
+      const name = path.basename(String(options?.name || "attachment")) || "attachment";
+      dest = uniqueDestPath(dir, name);
+      fs.writeFileSync(dest, options.textContent, "utf-8");
+    } else {
+      return { ok: false, reason: "failed" };
+    }
+    const info = await readFileInfo(dest);
+    if (!info) return { ok: false, reason: "failed" };
+    return { ok: true, path: dest, name: path.basename(dest), ...info };
+  } catch (err) {
+    console.error("attachments:stage error:", err);
+    return { ok: false, reason: "failed" };
   }
 });
 
@@ -3518,17 +3741,7 @@ ipcMain.handle("fs:paste-files", async (_event, sourcePaths: string[], targetDir
       return { success: false, error: "No source paths or target directory" };
     }
     fs.mkdirSync(targetDir, { recursive: true });
-    const uniqueDest = (name: string): string => {
-      const dest = path.join(targetDir, name);
-      if (!fs.existsSync(dest)) return dest;
-      const dot = name.lastIndexOf(".");
-      const base = dot > 0 ? name.slice(0, dot) : name;
-      const ext = dot > 0 ? name.slice(dot) : "";
-      for (let i = 1; ; i++) {
-        const candidate = path.join(targetDir, `${base} (${i})${ext}`);
-        if (!fs.existsSync(candidate)) return candidate;
-      }
-    };
+    const uniqueDest = (name: string): string => uniqueDestPath(targetDir, name);
     const copyRec = (src: string, dest: string): void => {
       const st = fs.statSync(src);
       if (st.isDirectory()) {
@@ -3544,11 +3757,6 @@ ipcMain.handle("fs:paste-files", async (_event, sourcePaths: string[], targetDir
     const errors: string[] = [];
     // Pasting a folder into itself (or into one of its own descendants) would
     // recurse forever, so those sources are skipped with an explanation.
-    const isInsideOrSame = (child: string, parent: string): boolean => {
-      const rel = path.relative(parent, child);
-      if (rel === "") return true;
-      return !rel.startsWith("..") && !path.isAbsolute(rel);
-    };
     for (const src of sourcePaths) {
       if (!fs.existsSync(src)) continue;
       const st = fs.statSync(src);
@@ -3556,7 +3764,7 @@ ipcMain.handle("fs:paste-files", async (_event, sourcePaths: string[], targetDir
         process.platform === "win32" || process.platform === "darwin"
           ? a.toLowerCase() === b.toLowerCase()
           : a === b;
-      if (st.isDirectory() && isInsideOrSame(targetDir, src)) {
+      if (st.isDirectory() && isPathInside(targetDir, src)) {
         errors.push(`${path.basename(src)}: cannot paste a folder into itself`);
         continue;
       }
@@ -4058,11 +4266,52 @@ ipcMain.handle("getDiagnostics", async () => {
       recentLogs = collected.slice(-target);
     } catch { /* best-effort */ }
   }
+  const crashSummary = readCrashReports(5);
+  // The product service owns the canonical health checks (python, data_dir,
+  // logs, native, config_store, plugins) and exposes them at GET /doctor.
+  // Desktop only adds its local crash-log state instead of re-probing the
+  // same runtime facts in JavaScript.
+  const checks: Array<{ id: string; status: "ok" | "warn" | "fail"; detail: string }> = [];
+  try {
+    const res = await localFetch("/doctor", { signal: AbortSignal.timeout(10_000) });
+    const body = (await res.json()) as {
+      version?: unknown;
+      checks?: Array<{ id?: unknown; status?: unknown; detail?: unknown }>;
+    };
+    if (res.ok && Array.isArray(body.checks)) {
+      if (typeof body.version === "string" && body.version) agentVersion = body.version;
+      for (const item of body.checks) {
+        const status = item.status === "ok" || item.status === "warn" || item.status === "fail" ? item.status : "warn";
+        checks.push({
+          id: String(item.id || "check"),
+          status,
+          detail: String(item.detail || ""),
+        });
+      }
+    } else {
+      checks.push({ id: "backend", status: "fail", detail: `doctor HTTP ${res.status}` });
+    }
+  } catch (err) {
+    checks.push({
+      id: "backend",
+      status: "warn",
+      detail: `doctor unavailable: ${err instanceof Error ? err.message : String(err)}`,
+    });
+  }
+  checks.push({
+    id: "crash_log",
+    status: crashSummary.count > 0 ? "warn" : "ok",
+    detail: `${crashSummary.count} crash report(s) recorded`,
+  });
   return {
     versions,
     dataDir,
     logFile,
     recentLogs,
+    crashFile: crashLogFile(),
+    crashCount: crashSummary.count,
+    crashes: crashSummary.items,
+    checks,
   };
 });
 
@@ -4073,6 +4322,78 @@ interface LogEntry {
   level: string;
   source: string;
   message: string;
+  module?: string;
+  extra?: string;
+}
+
+/**
+ * Parse one canonical Encre Agent log line (text or JSONL), falling back to
+ * the legacy `YYYY-MM-DD HH:MM:SS,mmm [LEVEL] source: message` shape for old
+ * rotated files.  The canonical record fields are `ts | level | logger |
+ * module:line | message | k=v ...`; `source` is the canonical logger name and
+ * notifications are never written to this diagnostic stream.
+ */
+function parseLogEntry(line: string): LogEntry | null {
+  const trimmed = line.trimStart();
+  if (trimmed.startsWith("{")) {
+    try {
+      const obj = JSON.parse(trimmed) as Record<string, unknown>;
+      if (obj && typeof obj === "object" && typeof obj.message === "string" && (obj.level || obj.logger)) {
+        const extraObj = obj.extra && typeof obj.extra === "object" && !Array.isArray(obj.extra)
+          ? (obj.extra as Record<string, unknown>)
+          : null;
+        const extra = extraObj
+          ? Object.entries(extraObj)
+              .map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`)
+              .join(" ")
+          : "";
+        const exc = typeof obj.exc === "string" ? obj.exc : "";
+        const module = typeof obj.module === "string" && obj.module
+          ? `${obj.module}:${typeof obj.line === "number" || typeof obj.line === "string" ? obj.line : ""}`
+          : "";
+        return {
+          timestamp: String(obj.ts ?? obj.timestamp ?? ""),
+          level: String(obj.level ?? "").toUpperCase(),
+          source: String(obj.logger ?? obj.source ?? ""),
+          message: exc ? `${obj.message}\n${exc}` : obj.message,
+          module,
+          extra,
+        };
+      }
+    } catch { /* fall through to text parsers */ }
+  }
+  const canonical = line.match(
+    /^(\d{4}-\d{2}-\d{2}T\S+)\s+\|\s+([A-Za-z]+)\s+\|\s+(\S+)\s+\|\s+([^|]+?)\s+\|\s+(.*)$/
+  );
+  if (canonical) {
+    let message = canonical[5];
+    let extra = "";
+    const split = message.match(/^(.*?)\s+\|\s+([A-Za-z_][A-Za-z0-9_]*=.*)$/);
+    if (split) {
+      message = split[1];
+      extra = split[2];
+    }
+    return {
+      timestamp: canonical[1],
+      level: canonical[2].toUpperCase(),
+      source: canonical[3],
+      message,
+      module: canonical[4].trim(),
+      extra,
+    };
+  }
+  const legacy = line.match(
+    /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:,\d{3})?)\s*\[(\w+)\]\s*([^:]+?):\s*(.*)$/
+  );
+  if (legacy) {
+    return {
+      timestamp: legacy[1].replace(",", "."),
+      level: legacy[2].toUpperCase(),
+      source: legacy[3].trim(),
+      message: legacy[4],
+    };
+  }
+  return null;
 }
 
 /**
@@ -4092,8 +4413,6 @@ ipcMain.handle("getLogs", async (_event, filters: {
   const toMs = filters.toDate ? new Date(filters.toDate + "T23:59:59").getTime() : Infinity;
   const offset = filters.offset ?? 0;
   const limit = filters.limit ?? 500;
-
-  const logLineRe = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:,\d{3})?)\s*\[(\w+)\]\s*([^:]+?):\s*(.*)$/;
 
   // Read only a bounded tail of the file. The backend logs at DEBUG level and
   // the file can reach hundreds of MB; reading it whole synchronously froze
@@ -4124,20 +4443,15 @@ ipcMain.handle("getLogs", async (_event, filters: {
   if (truncatedHead && rawLines.length > 0) rawLines = rawLines.slice(1);
   const rawCount = rawLines.length;
 
-    // Parse into entries (handle multi-line messages)
+    // Parse into entries (handle multi-line messages and tracebacks)
     const allEntries: LogEntry[] = [];
     let current: LogEntry | null = null;
 
     for (const line of rawLines) {
-      const m = line.match(logLineRe);
-      if (m) {
+      const parsed = parseLogEntry(line);
+      if (parsed) {
         if (current) allEntries.push(current);
-        current = {
-          timestamp: m[1].replace(",", "."),
-          level: m[2],
-          source: m[3].trim(),
-          message: m[4],
-        };
+        current = parsed;
       } else if (current && line.trim()) {
         current.message += "\n" + line;
       }
@@ -4375,6 +4689,10 @@ ipcMain.on("appearance:get-sync", (event) => {
     skin: currentTraySkin,
     localeKnown: startupLocaleKnown,
     interfaceSize: hostZoom === HOST_ZOOM_LARGE ? "large" : "medium",
+    windowMaterial: MAIN_BACKDROP,
+    trayWindowMaterial: TRAY_BACKDROP,
+    theme: currentTrayTheme,
+    trayMode: currentTrayMode,
   };
 });
 
@@ -4516,14 +4834,10 @@ ipcMain.on("tray-theme", (_event, themePreference: string) => {
   // with the matching splash color instead of an off-palette dark gray.
   persistResolvedTheme(currentTrayTheme);
   // Sync native theme so DevTools follows the app's theme
-  nativeTheme.themeSource = currentTrayTheme;
+  if (nativeTheme.themeSource !== currentTrayTheme) nativeTheme.themeSource = currentTrayTheme;
   // Update existing popup background color
   if (trayPopup && !trayPopup.isDestroyed()) {
-    trayPopup.setBackgroundColor(
-      currentTrayTheme === "dark"
-        ? "#1a1a1a"
-        : "#ffffff"
-    );
+    trayPopup.setBackgroundColor(trayWindowBackgroundColor());
   }
   sendTrayDataToPopup();
 });
@@ -4654,15 +4968,10 @@ ipcMain.on("quit-confirm-response", (_event, allowed: boolean) => {
   }
 });
 
-// Receives the full session list from the renderer for the tray popup.
-ipcMain.on("tray-sessions-update", (_event, sessions: any[]) => {
-  traySessionsCache = sessions;
-  sendTrayDataToPopup();
-});
-
-// Receives the split normal/workspace session lists for the tray popup.
-ipcMain.on("tray-sessions-both", (_event, payload: { normal: any[]; workspace: any[]; workspaces?: any[] }) => {
-  traySessionsBothCache = {
+// Receives the tray snapshot derived from the renderer's canonical session
+// store (one pipeline, one cache — no separate tray-side session fetching).
+ipcMain.on("tray-sessions", (_event, payload: { normal: any[]; workspace: any[]; workspaces?: any[] }) => {
+  traySessionSnapshot = {
     normal: payload.normal || [],
     workspace: payload.workspace || [],
     workspaces: payload.workspaces || [],
@@ -4689,9 +4998,7 @@ nativeTheme.on("updated", () => {
       if (resolved !== currentTrayTheme) {
         currentTrayTheme = resolved;
         if (trayPopup && !trayPopup.isDestroyed()) {
-          trayPopup.setBackgroundColor(
-            currentTrayTheme === "dark" ? "#1a1a1a" : "#ffffff"
-          );
+          trayPopup.setBackgroundColor(trayWindowBackgroundColor());
         }
         sendTrayDataToPopup();
       }
@@ -4972,7 +5279,9 @@ ipcMain.handle("gitStatus", async (_event, repoPath: string) => {
   try {
     const res = await localFetch(`/git/status?workspace=${encodeURIComponent(repoPath)}`);
     const data: any = await res.json();
-    const result = data.error ? { error: data.error } : { output: data.output || "" };
+    const result = data.error
+      ? { error: data.error }
+      : { output: data.output || "", in_repo: data.in_repo !== false };
     GIT_STATUS_CACHE.set(repoPath, { ts: Date.now(), result });
     return result;
   } catch (e) {
@@ -4980,27 +5289,21 @@ ipcMain.handle("gitStatus", async (_event, repoPath: string) => {
   }
 });
 
-ipcMain.handle("gitDiff", async (_event, repoPath: string, filePath?: string) => {
-  const cacheKey = `${repoPath}::${filePath || "__summary__"}`;
-  const now = Date.now();
-  const cached = GIT_DIFF_CACHE.get(cacheKey);
-  if (cached && now - cached.ts < GIT_CACHE_TTL_MS) {
-    return cached.result;
-  }
+ipcMain.handle("gitInit", async (_event, repoPath: string) => {
   try {
-    const params = new URLSearchParams({ workspace: repoPath, filter: "all" });
-    if (filePath) params.set("file", filePath);
-    const res = await localFetch(`/git/diff?${params}`);
+    const res = await localFetch(`/git/init?workspace=${encodeURIComponent(repoPath)}`);
     const data: any = await res.json();
-    const result = data.error ? { error: data.error } : { output: data.output || "" };
-    GIT_DIFF_CACHE.set(cacheKey, { ts: Date.now(), result });
-    return result;
+    if (data.error) return { error: data.error };
+    // A repository now exists where every earlier read reported "not a repo":
+    // drop cached status/diff entries so the next load lists the fresh repo.
+    invalidateGitCaches(repoPath);
+    return { output: data.output || "", branch: data.branch || "" };
   } catch (e) {
     return { error: (e as Error).message };
   }
 });
 
-ipcMain.handle("gitDiffEx", async (_event, repoPath: string, filter: string, filePath?: string, oldPath?: string) => {
+ipcMain.handle("gitDiff", async (_event, repoPath: string, filter: string, filePath?: string, oldPath?: string) => {
   const cacheKey = `${repoPath}::${filter}::${filePath || "__summary__"}::${oldPath || ""}`;
   const now = Date.now();
   const cached = GIT_DIFF_CACHE.get(cacheKey);
@@ -5023,12 +5326,174 @@ ipcMain.handle("gitDiffEx", async (_event, repoPath: string, filter: string, fil
   }
 });
 
-ipcMain.handle("gitCommit", async (_event, repoPath: string, message: string) => {
+ipcMain.handle("gitBranches", async (_event, repoPath: string) => {
   try {
-    const params = new URLSearchParams({ workspace: repoPath, message });
-    const res = await localFetch(`/git/commit?${params}`);
+    const res = await localFetch(`/git/branches?workspace=${encodeURIComponent(repoPath)}`);
+    const data: any = await res.json();
+    if (data.error) return { error: data.error, current: "", base: "", branches: [] };
+    return {
+      current: data.current || "",
+      base: data.base || "",
+      branches: Array.isArray(data.branches) ? data.branches : [],
+    };
+  } catch (e) {
+    return { error: (e as Error).message, current: "", base: "", branches: [] };
+  }
+});
+
+ipcMain.handle("gitSwitchBranch", async (_event, repoPath: string, name: string, create?: boolean) => {
+  try {
+    const params = new URLSearchParams({ workspace: repoPath, name });
+    if (create) params.set("create", "1");
+    const res = await localFetch(`/git/branch/switch?${params}`);
+    const data: any = await res.json();
+    if (data.error) return { error: data.error };
+    // The working tree changed underneath every cached status/diff: drop the
+    // entries for this repo so the next read reflects the new branch.
+    invalidateGitCaches(repoPath);
+    return { output: data.output || "" };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+});
+
+// Shared runner for the per-path working-tree mutations (stage / unstage /
+// discard). `paths` undefined or empty means every change in the repository,
+// matching VS Code's "Stage All Changes" / "Unstage All Changes" /
+// "Discard All Changes".
+async function gitPathsOp(repoPath: string, route: string, paths?: string[]) {
+  try {
+    const params = new URLSearchParams({ workspace: repoPath });
+    if (paths && paths.length) params.set("paths", JSON.stringify(paths));
+    const res = await localFetch(`/git/${route}?${params}`);
+    const data: any = await res.json();
+    if (data.error) return { error: data.error };
+    invalidateGitCaches(repoPath);
+    return { output: data.output || "" };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+ipcMain.handle("gitStage", (_event, repoPath: string, paths?: string[]) =>
+  gitPathsOp(repoPath, "stage", paths));
+ipcMain.handle("gitUnstage", (_event, repoPath: string, paths?: string[]) =>
+  gitPathsOp(repoPath, "unstage", paths));
+ipcMain.handle("gitDiscard", (_event, repoPath: string, paths?: string[]) =>
+  gitPathsOp(repoPath, "discard", paths));
+
+ipcMain.handle("gitFetch", async (_event, repoPath: string) => {
+  try {
+    const params = new URLSearchParams({ workspace: repoPath });
+    const res = await localFetch(`/git/fetch?${params}`);
+    const data: any = await res.json();
+    if (data.error) return { error: data.error };
+    invalidateGitCaches(repoPath);
+    return { output: data.output || "" };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+});
+
+ipcMain.handle("gitUndoCommit", async (_event, repoPath: string) => {
+  try {
+    const params = new URLSearchParams({ workspace: repoPath });
+    const res = await localFetch(`/git/undo-commit?${params}`);
+    const data: any = await res.json();
+    if (data.error) return { error: data.error };
+    invalidateGitCaches(repoPath);
+    return { output: data.output || "" };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+});
+
+ipcMain.handle("gitRemotes", async (_event, repoPath: string) => {
+  try {
+    const params = new URLSearchParams({ workspace: repoPath });
+    const res = await localFetch(`/git/remotes?${params}`);
+    const data: any = await res.json();
+    if (data.error) return { error: data.error, remotes: [] };
+    return { remotes: Array.isArray(data.remotes) ? data.remotes : [] };
+  } catch (e) {
+    return { error: (e as Error).message, remotes: [] };
+  }
+});
+
+ipcMain.handle("gitAddRemote", async (_event, repoPath: string, name: string, url: string) => {
+  try {
+    const params = new URLSearchParams({ workspace: repoPath, name, url });
+    const res = await localFetch(`/git/remote/add?${params}`);
     const data: any = await res.json();
     return data.error ? { error: data.error } : { output: data.output || "" };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+});
+
+ipcMain.handle("gitTags", async (_event, repoPath: string) => {
+  try {
+    const params = new URLSearchParams({ workspace: repoPath });
+    const res = await localFetch(`/git/tags?${params}`);
+    const data: any = await res.json();
+    if (data.error) return { error: data.error, tags: [] };
+    return { tags: Array.isArray(data.tags) ? data.tags : [] };
+  } catch (e) {
+    return { error: (e as Error).message, tags: [] };
+  }
+});
+
+ipcMain.handle("gitCreateTag", async (_event, repoPath: string, name: string, message?: string) => {
+  try {
+    const params = new URLSearchParams({ workspace: repoPath, name });
+    if (message) params.set("message", message);
+    const res = await localFetch(`/git/tag/create?${params}`);
+    const data: any = await res.json();
+    return data.error ? { error: data.error } : { output: data.output || "" };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+});
+
+// One IPC for the stash submenu: action is "list" | "push" | "pop" | "drop".
+ipcMain.handle("gitStash", async (_event, repoPath: string, action: string, opts?: { message?: string; includeUntracked?: boolean; index?: number }) => {
+  try {
+    const params = new URLSearchParams({ workspace: repoPath, action });
+    if (opts?.message) params.set("message", opts.message);
+    if (opts?.includeUntracked) params.set("include_untracked", "1");
+    if (typeof opts?.index === "number") params.set("index", String(opts.index));
+    const res = await localFetch(`/git/stash?${params}`);
+    const data: any = await res.json();
+    if (data.error) return { error: data.error };
+    if (action === "list") return { stashes: Array.isArray(data.stashes) ? data.stashes : [] };
+    invalidateGitCaches(repoPath);
+    return { output: data.output || "" };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+});
+
+// Clone is repository-agnostic (creates a new repo at `dest`).
+ipcMain.handle("gitClone", async (_event, url: string, dest: string) => {
+  try {
+    const params = new URLSearchParams({ url, dest });
+    const res = await localFetch(`/git/clone?${params}`);
+    const data: any = await res.json();
+    return data.error ? { error: data.error } : { output: data.output || "" };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+});
+
+ipcMain.handle("gitCommit", async (_event, repoPath: string, message: string, amend?: boolean) => {
+  try {
+    const params = new URLSearchParams({ workspace: repoPath, message });
+    if (amend) params.set("amend", "1");
+    const res = await localFetch(`/git/commit?${params}`);
+    const data: any = await res.json();
+    if (data.error) return { error: data.error };
+    invalidateGitCaches(repoPath);
+    return { output: data.output || "" };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -5076,7 +5541,10 @@ ipcMain.handle("gitPull", async (_event, repoPath: string) => {
     const params = new URLSearchParams({ workspace: repoPath });
     const res = await localFetch(`/git/pull?${params}`);
     const data: any = await res.json();
-    return data.error ? { error: data.error } : { output: data.output || "" };
+    if (data.error) return { error: data.error };
+    // A pull moves HEAD / the working tree.
+    invalidateGitCaches(repoPath);
+    return { output: data.output || "" };
   } catch (e) {
     return { error: (e as Error).message };
   }
@@ -5150,6 +5618,53 @@ ipcMain.handle("window-is-maximized", (event) => {
   return BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false;
 });
 
+// Entering compact mode resizes the main window to a phone portrait viewport
+// and remembers the previous desktop geometry; leaving compact restores it.
+ipcMain.handle("window-set-compact-mode", (event, enabled: boolean) => {
+  const win = mainWindow && !mainWindow.isDestroyed()
+    ? mainWindow
+    : BrowserWindow.fromWebContents(event.sender);
+  if (!win || win.isDestroyed()) return false;
+  if (enabled) {
+    if (compactWindowRestore) return true;
+    const maximized = win.isMaximized();
+    const bounds = win.getNormalBounds();
+    compactWindowRestore = { bounds, maximized };
+    const area = screen.getDisplayMatching(bounds).workArea;
+    const margin = 24;
+    const width = Math.min(COMPACT_WINDOW_WIDTH, Math.max(360, area.width - margin * 2));
+    const height = Math.min(COMPACT_WINDOW_HEIGHT, Math.max(320, area.height - margin * 2));
+    const x = Math.round(area.x + (area.width - width) / 2);
+    const y = Math.round(area.y + (area.height - height) / 2);
+    const apply = () => {
+      if (win.isDestroyed()) return;
+      win.setBounds({ x, y, width, height });
+    };
+    if (maximized) {
+      win.once("unmaximize", apply);
+      win.unmaximize();
+    } else {
+      apply();
+    }
+    return true;
+  }
+  if (!compactWindowRestore) return true;
+  const restore = compactWindowRestore;
+  compactWindowRestore = null;
+  const applyRestore = () => {
+    if (win.isDestroyed()) return;
+    win.setBounds(restore.bounds);
+    if (restore.maximized) win.maximize();
+  };
+  if (win.isMaximized()) {
+    win.once("unmaximize", applyRestore);
+    win.unmaximize();
+  } else {
+    applyRestore();
+  }
+  return true;
+});
+
 // Toggles the dev tools for the requesting window.
 ipcMain.handle("toggle-devtools", (event) => {
   BrowserWindow.fromWebContents(event.sender)?.webContents.toggleDevTools();
@@ -5182,15 +5697,21 @@ ipcMain.handle("open-external", async (_event, url: string) => {
     return true;
   } catch {}
   // Fallback: if shell.openExternal fails (e.g. on some Windows configs),
-  // try the platform-native open command
+  // try the platform-native open command and only report success when the
+  // helper actually exits cleanly.
   try {
-    const { exec } = require("child_process");
-    const cmd = process.platform === "win32"
-      ? `start "" "${url}"`
+    const { execFile } = require("child_process");
+    const bin = process.platform === "win32"
+      ? "rundll32"
       : process.platform === "darwin"
-        ? `open "${url}"`
-        : `xdg-open "${url}"`;
-    exec(cmd);
+        ? "open"
+        : "xdg-open";
+    const args = process.platform === "win32"
+      ? ["url.dll,FileProtocolHandler", url]
+      : [url];
+    await new Promise<void>((resolve, reject) => {
+      execFile(bin, args, (err: any) => (err ? reject(err) : resolve()));
+    });
     return true;
   } catch {
     return false;
@@ -5393,23 +5914,31 @@ function timezoneLegalRegion(): string {
  * Returns an uppercase ISO-3166 alpha-2 code, or "" when unavailable.
  */
 function osHomeCountry(): string {
-  try {
-    if (process.platform === "win32") {
-      // `Name` is the ISO-3166 alpha-2 home country (e.g. "CN"); `Nation`
-      // is a numeric GeoID (e.g. 45 = China) on many systems -- parse both.
-      const out = execSync(
-        'reg query "HKCU\\Control Panel\\International\\Geo" /v Name && reg query "HKCU\\Control Panel\\International\\Geo" /v Nation',
-        {
-          encoding: "utf-8",
-          timeout: 2000,
-          windowsHide: true,
-        }
-      ) as string;
-      const nameM = out.match(/Name\s+REG_SZ\s+([A-Za-z]{2})/);
-      if (nameM) return nameM[1].toUpperCase();
-      const nationM = out.match(/Nation\s+REG_SZ\s+(\d+)/);
-      if (nationM) return GEOLID_TO_ISO[nationM[1]] || "";
-    } else if (process.platform === "darwin") {
+  if (process.platform === "win32") {
+    // Query each registry value independently so a missing/failing `Name`
+    // never prevents the numeric GeoID fallback. `reg query` can be slow or
+    // transiently unavailable; the timeout is short and failures return "".
+    const readGeoValue = (name: string): string => {
+      try {
+        const out = execSync(
+          `reg query "HKCU\\Control Panel\\International\\Geo" /v ${name}`,
+          { encoding: "utf-8", timeout: 1500, windowsHide: true }
+        ) as string;
+        const re = new RegExp(`${name}\\s+REG_SZ\\s+(\\S+)`, "i");
+        const m = out.match(re);
+        return m ? m[1].trim() : "";
+      } catch {
+        return "";
+      }
+    };
+    const name = readGeoValue("Name");
+    if (/^[A-Za-z]{2}$/.test(name)) return name.toUpperCase();
+    const nation = readGeoValue("Nation");
+    if (/^\d+$/.test(nation)) return GEOLID_TO_ISO[nation] || "";
+    return "";
+  }
+  if (process.platform === "darwin") {
+    try {
       const out = execSync("defaults read -g AppleLocale", {
         encoding: "utf-8",
         timeout: 2000,
@@ -5418,8 +5947,8 @@ function osHomeCountry(): string {
       const s = out.trim().replace(/@.*$/, "");
       const m = s.match(/[a-z]{2,3}[-_]([A-Z]{2})/) || s.match(/^[a-z]{2,3}[-_]([A-Z]{2})/);
       if (m) return m[1];
-    }
-  } catch {}
+    } catch {}
+  }
   return "";
 }
 
@@ -5432,18 +5961,31 @@ const GEOLID_TO_ISO: Record<string, string> = {
   "236": "TW", "242": "GB", "244": "US",
 };
 
-/** Returns the legal region key matching the OS-reported country, or "us". */
+// Auto-detected once per process and reused: external OS probes and locale
+// APIs must never make two documents (or two windows) disagree.
+let cachedSystemLegalRegion: string | null = null;
+
+/** Returns the legal region key matching the OS-reported geography, or "us". */
 function systemLegalRegion(): string {
-  // 1. The OS's own home-country setting (Windows Region / macOS locale) --
-  //    the strongest "system-level geography" signal a user configures.
+  if (cachedSystemLegalRegion) return cachedSystemLegalRegion;
+  // 1. OS timezone -- the machine's real physical environment, and the most
+  //    reliable signal (a China PC with an English display language still
+  //    resolves to "cn"). Checked before any locale/country preference.
+  const tzRegion = timezoneLegalRegion();
+  if (tzRegion) {
+    cachedSystemLegalRegion = tzRegion;
+    return tzRegion;
+  }
+  // 2. The OS's own home-country setting (Windows Region / macOS locale).
   const home = osHomeCountry();
   if (home) {
-    if (COUNTRY_TO_LEGAL_REGION[home]) return COUNTRY_TO_LEGAL_REGION[home];
-    if (EU_COUNTRY_CODES.has(home)) return "eu";
+    const mapped = COUNTRY_TO_LEGAL_REGION[home]
+      || (EU_COUNTRY_CODES.has(home) ? "eu" : "");
+    if (mapped) {
+      cachedSystemLegalRegion = mapped;
+      return mapped;
+    }
   }
-  // 2. OS timezone -- the machine's real physical environment.
-  const tzRegion = timezoneLegalRegion();
-  if (tzRegion) return tzRegion;
   // 3. Electron-reported country code / locale subtag.
   let cc = home;
   if (!cc) {
@@ -5464,9 +6006,10 @@ function systemLegalRegion(): string {
       if (!cc && parts.length >= 1) cc = parts[0] || "";
     }
   }
-  if (COUNTRY_TO_LEGAL_REGION[cc]) return COUNTRY_TO_LEGAL_REGION[cc];
-  if (EU_COUNTRY_CODES.has(cc)) return "eu";
-  return "us";
+  const resolved = COUNTRY_TO_LEGAL_REGION[cc]
+    || (EU_COUNTRY_CODES.has(cc) ? "eu" : "us");
+  cachedSystemLegalRegion = resolved;
+  return resolved;
 }
 
 function getDocRegionFilePath(): string {
@@ -5497,16 +6040,17 @@ function writeDocRegion(region: string, source: "user" = "user"): void {
   } catch {}
 }
 
-// Returns the text of a policy/legal document for a jurisdiction.
-ipcMain.handle("getDocumentContent", async (_event, docId: string, region: string = "us") => {
+// Returns the text of a policy/legal document for a jurisdiction. The caller's
+// region is authoritative: never substitute a different jurisdiction here,
+// or the visible selector and the rendered document can disagree.
+ipcMain.handle("getDocumentContent", async (_event, docId: string, region: string = "") => {
   const rootDir = docsRepoRoot();
+  const resolvedRegion = typeof region === "string" && LEGAL_REGIONS[region]
+    ? region
+    : readDocRegion();
 
   if (docId === "thanks") {
-    const variants: Record<string, string> = {
-      default: "docs/THANKS.md",
-      cn: "docs/THANKS_CN.md",
-    };
-    const fileName = region === "cn" ? variants.cn : variants.default;
+    const fileName = resolvedRegion === "cn" ? "docs/THANKS_CN.md" : "docs/THANKS.md";
     const p = path.join(rootDir, fileName);
     try {
       return fs.readFileSync(p, "utf-8");
@@ -5518,31 +6062,22 @@ ipcMain.handle("getDocumentContent", async (_event, docId: string, region: strin
   const fileName = LEGAL_DOC_FILES[docId];
   if (!fileName) return `Document "${docId}" not found.`;
 
-  const candidates: string[] = [];
-  if (region && LEGAL_REGIONS[region]) {
-    candidates.push(path.join(rootDir, LEGAL_REGIONS[region], fileName));
+  const p = path.join(rootDir, LEGAL_REGIONS[resolvedRegion], fileName);
+  try {
+    return fs.readFileSync(p, "utf-8");
+  } catch {
+    return `Document "${fileName}" not found.`;
   }
-  // Fall back to the OS-reported country jurisdiction so the document always
-  // matches the user's real region rather than being inferred from the UI
-  // language (which would produce mismatched language/country combos).
-  const systemRegion = systemLegalRegion();
-  if (systemRegion && !candidates.some((c) => c.includes(LEGAL_REGIONS[systemRegion]))) {
-    candidates.push(path.join(rootDir, LEGAL_REGIONS[systemRegion], fileName));
-  }
-
-  for (const p of candidates) {
-    try {
-      return fs.readFileSync(p, "utf-8");
-    } catch {}
-  }
-  return `Document "${fileName}" not found.`;
 });
 
 ipcMain.handle("getDocRegion", async () => readDocRegion());
 
 ipcMain.handle("setDocRegion", async (_event, region: string) => {
-  if (typeof region === "string" && LEGAL_REGIONS[region]) {
-    writeDocRegion(region);
+  if (typeof region !== "string" || !LEGAL_REGIONS[region]) return;
+  writeDocRegion(region);
+  // Every window/tab showing a legal document follows the same choice.
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send("doc-region-changed", region);
   }
 });
 
@@ -5564,7 +6099,8 @@ ipcMain.handle("openChildWindow", (_event, view: string, label: string) => {
       // same drag/hit-region behaviour instead of diverging.
       titleBarStyle: "hidden",
       titleBarOverlay: false,
-      backgroundColor: "#0f0f0f",
+      backgroundColor: MAIN_BACKDROP === "none" ? (resolveStartupTheme() === "dark" ? "#0c0c0c" : "#ffffff") : "#00000000",
+      ...nativeBackdropWindowOptions(MAIN_BACKDROP, "main"),
       title: "ESD",
       icon: loadAppIcon(),
       show: false,
@@ -5577,6 +6113,7 @@ ipcMain.handle("openChildWindow", (_event, view: string, label: string) => {
         spellcheck: false,
       },
     });
+    if (process.platform === "darwin") child.setWindowButtonVisibility(false);
     childWindows.add(child);
     child.on("closed", () => childWindows.delete(child!));
     child.loadFile(path.join(__dirname, "..", "renderer", "index.html"), {
@@ -6238,7 +6775,10 @@ app.on("web-contents-created", (_event, wc) => {
         wc.insertCSS(GUEST_REVEAL_CSS, { cssOrigin: "user" });
       } catch {}
       if (guestRevealJs) {
-        try { wc.executeJavaScript(guestRevealJs, true); } catch {}
+        // executeJavaScript rejects for guests whose document is gone or is a
+        // load-error page; swallow it so Electron does not log the rejection
+        // as an unhandled GUEST_VIEW_MANAGER_CALL handler error.
+        try { void wc.executeJavaScript(guestRevealJs, true).catch(() => {}); } catch {}
       }
     };
 
@@ -6701,6 +7241,30 @@ app.on("web-contents-created", (_event, contents) => {
   });
 });
 
+app.on("render-process-gone", (_event, contents, details) => {
+  recordCrashReport("render-process-gone", {
+    webContentsId: contents.id,
+    reason: details.reason,
+    exitCode: details.exitCode,
+  });
+});
+
+app.on("child-process-gone", (_event, details) => {
+  recordCrashReport("child-process-gone", {
+    type: details.type,
+    reason: details.reason,
+    exitCode: details.exitCode,
+  });
+});
+
+process.on("uncaughtExceptionMonitor", (error, origin) => {
+  recordCrashReport("uncaughtException", {
+    origin,
+    message: error?.message ?? String(error),
+    stack: (error?.stack || "").slice(0, 4000),
+  });
+});
+
 // Application entry: runs once Electron is ready.
 app.whenReady().then(async () => {
   // Trust exactly one TLS certificate: the self-signed one the local backend
@@ -6727,7 +7291,9 @@ app.whenReady().then(async () => {
   // calendar popup) and any `prefers-color-scheme` query in the UI render light
   // regardless of the OS-level light/dark setting. Encre's default appearance is
   // light; an explicitly chosen theme is applied by the renderer on top.
-  nativeTheme.themeSource = "light";
+  nativeTheme.themeSource = (MAIN_BACKDROP !== "none" || TRAY_BACKDROP !== "none")
+    ? resolveStartupTheme()
+    : "light";
 
   // Start the lightweight "is a task running" poll that keeps the OS
   // shutdown/restart veto cache fresh (see the interception block above).

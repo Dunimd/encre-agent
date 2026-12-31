@@ -12,15 +12,15 @@
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
 
-"""Session LIFO undo stack for write-tool side effects.
+from __future__ import annotations
+
+__doc__ = """Session LIFO undo stack for write-tool side effects.
 
 Lives in the session layer so :class:`EncreSession` and the loop execute phase
 share one implementation without a ``session -> loop`` dependency cycle.
 """
 
-from __future__ import annotations
 
-import contextlib
 import json
 import os
 import threading
@@ -28,8 +28,21 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from encre.capabilities.fs import atomic_write, copy_file, makedirs, open_append, remove
+from encre.capabilities.fs import makedirs, remove
+from encre.capabilities.fs import read_bytes as read_fs_bytes
+from encre.capabilities.fs import write_bytes as write_fs_bytes
 from encre.logging_config import get_logger
+from encre.storage.io import (
+    append_jsonl,
+    delete_stored,
+    get_store,
+    key_exists,
+    read_bytes as read_stored_bytes,
+    read_jsonl,
+    write_bytes as write_stored_bytes,
+    write_text as write_stored_text,
+)
+from encre.storage.keys import storage_key
 
 logger = get_logger(__name__)
 
@@ -74,63 +87,61 @@ class UndoStack:
     BACKUP_SIZE_LIMIT = 1024 * 1024
 
     def __init__(self, session_dir: str | os.PathLike[str]) -> None:
-        self._dir = Path(session_dir) / "undo"
-        self._stack_path = self._dir / "stack.jsonl"
-        self._log_path = self._dir / "undo.jsonl"
+        raw = str(session_dir).replace("\\", "/")
+        base = Path(raw)
+        if base.is_absolute():
+            root = base / "undo"
+            self._root_key = str(root)
+            self._stack_path = str(root / "stack.jsonl")
+            self._log_path = str(root / "undo.jsonl")
+        else:
+            self._root_key = storage_key(raw, "undo")
+            self._stack_path = storage_key(self._root_key, "stack.jsonl")
+            self._log_path = storage_key(self._root_key, "undo.jsonl")
         self._lock = threading.Lock()
         self._records: list[dict[str, Any]] = []
         self._pending: dict[str, dict[str, Any]] = {}
         self._counter = 0
         self._load()
 
+    def _backup_key(self, seq: int, path: str) -> str:
+        name = _undo_backup_name(seq, path)
+        if Path(self._root_key).is_absolute():
+            return str(Path(self._root_key) / name)
+        return storage_key(self._root_key, name)
+
     # -- Persistence ---------------------------------------------------------
 
     def _load(self) -> None:
         """Load persisted records and re-sync the backup sequence counter.
 
-        A missing stack file or not-yet-created ``undo/`` directory is the
-        normal initial state -- never logged as an exception traceback.
+        A missing stack key is the normal initial state -- never logged as an
+        exception traceback.
         """
         try:
-            if self._stack_path.is_file():
-                with self._stack_path.open("r", encoding="utf-8", errors="replace") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        try:
-                            rec = json.loads(line)
-                        except ValueError:
-                            continue
-                        if isinstance(rec, dict) and rec.get("path"):
-                            self._records.append(rec)
-        except FileNotFoundError:
-            logger.debug("[undo] undo stack disappeared during load")
-        except OSError:
-            logger.debug("[undo] failed to load undo stack")
+            for rec in read_jsonl(self._stack_path):
+                if isinstance(rec, dict) and rec.get("path"):
+                    self._records.append(rec)
+        except Exception:
+            logger.debug("failed to load undo stack")
         # The counter continues past both the loaded records and any backup
-        # file left on disk (e.g. orphaned by a discarded pending capture).
+        # file left in the store (e.g. orphaned by a discarded pending capture).
         seqs = [int(rec.get("undo_seq", 0) or 0) for rec in self._records]
-        if self._dir.is_dir():
-            try:
-                for child in self._dir.iterdir():
-                    head = child.name.split("_", 1)[0]
-                    if head.isdigit():
-                        seqs.append(int(head))
-            except FileNotFoundError:
-                logger.debug("[undo] undo dir disappeared during listing")
-            except OSError:
-                logger.debug("[undo] failed to list undo dir")
+        try:
+            for entry in get_store().list(self._root_key):
+                head = entry.name.split("_", 1)[0]
+                if head.isdigit():
+                    seqs.append(int(head))
+        except Exception:
+            logger.debug("failed to list undo dir")
         self._counter = max(seqs, default=0)
 
     def _persist_append(self, record: dict[str, Any]) -> None:
         """Append one record line to ``stack.jsonl`` (best effort)."""
         try:
-            self._dir.mkdir(parents=True, exist_ok=True)
-            with open_append(self._stack_path, encoding="utf-8") as f:
-                f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
-        except OSError:
-            logger.debug("[undo] failed to persist stack record", exc_info=True)
+            append_jsonl(self._stack_path, record)
+        except Exception:
+            logger.debug("failed to persist stack record", exc_info=True)
 
     def _persist_rewrite(self) -> None:
         """Rewrite ``stack.jsonl`` from memory after a pop (best effort)."""
@@ -139,18 +150,16 @@ class UndoStack:
                 json.dumps(rec, ensure_ascii=False, default=str) + "\n"
                 for rec in self._records
             )
-            atomic_write(self._stack_path, payload.encode("utf-8"))
-        except OSError:
-            logger.debug("[undo] failed to rewrite stack file", exc_info=True)
+            write_stored_text(self._stack_path, payload)
+        except Exception:
+            logger.debug("failed to rewrite stack file", exc_info=True)
 
     def log_operation(self, entry: dict[str, Any]) -> None:
         """Append one audit line to ``undo.jsonl`` (redo trail, best effort)."""
         try:
-            self._dir.mkdir(parents=True, exist_ok=True)
-            with open_append(self._log_path, encoding="utf-8") as f:
-                f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
-        except OSError:
-            logger.debug("[undo] failed to append undo log", exc_info=True)
+            append_jsonl(self._log_path, entry)
+        except Exception:
+            logger.debug("failed to append undo log", exc_info=True)
 
     # -- Capture / commit / discard -------------------------------------------
 
@@ -178,16 +187,15 @@ class UndoStack:
             if pending["existed"]:
                 try:
                     if os.path.getsize(path) <= self.BACKUP_SIZE_LIMIT:
-                        self._dir.mkdir(parents=True, exist_ok=True)
                         seq = self._counter + 1
-                        bpath = self._dir / _undo_backup_name(seq, path)
-                        copy_file(path, bpath)
-                        pending["backup_path"] = str(bpath)
+                        bpath = self._backup_key(seq, path)
+                        write_stored_bytes(bpath, read_fs_bytes(path))
+                        pending["backup_path"] = bpath
                         pending["content_available"] = True
                         pending["undo_seq"] = seq
                         self._counter = seq
-                except OSError:
-                    logger.debug("[undo] failed to back up %s", path, exc_info=True)
+                except Exception:
+                    logger.debug("failed to back up %s", path, exc_info=True)
             self._pending[path] = pending
             return pending
 
@@ -239,11 +247,17 @@ class UndoStack:
 
     @staticmethod
     def _remove_backup(pending: dict[str, Any]) -> None:
-        """Delete the backup file of a pending capture, if any."""
+        """Delete the backup object of a pending capture, if any."""
         bpath = pending.get("backup_path")
-        if bpath:
-            with contextlib.suppress(OSError):
+        if not bpath:
+            return
+        try:
+            if Path(str(bpath)).is_absolute():
                 remove(bpath)
+            else:
+                delete_stored(bpath)
+        except Exception:
+            logger.debug("failed to remove backup %s", bpath, exc_info=True)
 
     # -- Pop / restore --------------------------------------------------------
 
@@ -280,13 +294,24 @@ class UndoStack:
                 if not record.get("content_available"):
                     return False
                 bpath = record.get("backup_path")
-                if not bpath or not os.path.isfile(bpath):
+                if not bpath:
                     return False
+                if Path(str(bpath)).is_absolute():
+                    if not os.path.isfile(bpath):
+                        return False
+                    data = read_fs_bytes(bpath)
+                else:
+                    if not key_exists(bpath):
+                        return False
+                    stored = read_stored_bytes(bpath)
+                    if stored is None:
+                        return False
+                    data = stored
                 parent = os.path.dirname(path)
                 if parent:
                     makedirs(parent)
-                copy_file(bpath, path)
+                write_fs_bytes(path, data)
                 return True
         except OSError:
-            logger.debug("[undo] restore failed for %s", path, exc_info=True)
+            logger.debug("restore failed for %s", path, exc_info=True)
         return False

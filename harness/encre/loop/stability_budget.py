@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Token-budget state and grace-call copy for the turn loop.
+__doc__ = """Token-budget state and grace-call copy for the turn loop.
 
 Section 10 of the stability helpers, split out of :mod:`encre.loop.stability`
 (which re-exports every name here so the historical import surface is
@@ -144,7 +144,7 @@ def build_delegation_guidance() -> str:
 
     Mirrors Claude Code's coordinator mode (coordinatorMode.ts): the main
     agent should *understand* a complex task itself, then delegate
-    self-contained subtasks to sub-agents (via the ``agent`` / ``swarm``
+    self-contained subtasks to sub-agents (via the ``agent`` tool
     tools) with explicit, actionable instructions -- rather than blindly
     forwarding the user's words and saying "based on your findings".
 
@@ -154,7 +154,7 @@ def build_delegation_guidance() -> str:
     return _load_runtime_text("delegation_guidance") or (
         "=== Delegation Guidance (coordinator mode) ===\n"
         "For complex, multi-step, or parallelisable work, DELEGATE to sub-agents "
-        "via the `agent` or `swarm` tools instead of doing everything yourself.\n"
+        "via the `agent` tool instead of doing everything yourself.\n"
         "When delegating:\n"
         "1. UNDERSTAND the task yourself first -- read the relevant code, grasp "
         "the goal -- so you can write a precise brief.\n"

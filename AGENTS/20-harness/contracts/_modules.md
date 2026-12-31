@@ -13,4 +13,6 @@
 | [tools.md](tools.md) | Versioned tool specification (ToolSpec v1). |
 | [version.md](version.md) | Version constants for the harness contracts. |
 | [evolution_lookup.md](evolution_lookup.md) | Provider hook for locating the shared evolution engine without layering cycles. |
+| [host_extensions.md](host_extensions.md) | Host extension registry shared by the host layer and plugin SDK. |
+| [host_hooks.md](host_hooks.md) | Generic capability hook registry a host layer fills (session briefs, tool policy, self-run brief, control surface, manage actions). |
 | [spans.md](spans.md) | Event-driven domain span handle (SPEC I.1). |

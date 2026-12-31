@@ -33,6 +33,7 @@ from encre.kernel.services import get_store
 from encre.memdir._memdir_models import DecayState, LinkRelation, MemoryEntry, MemoryType
 from encre.memdir.semantic import SemanticMemorySearch
 from encre.storage.io import read_json, read_jsonl_lines
+from encre.storage.keys import storage_key
 
 from ._layers_common import (
     SESSION_EPISODE_KEY as SESSION_EPISODE_KEY,
@@ -302,7 +303,7 @@ class _MemoryLayerStore_Part3:
         with self._lock:
             cached = self._search_cache.get(shape)
             if cached is None or cached[0] != snapshot:
-                searcher = SemanticMemorySearch(str(self._layers_dir))
+                searcher = SemanticMemorySearch(self._layers_key)
                 searcher.index({entry.id: str(entry.content or "") for entry in pool})
                 if len(self._search_cache) >= 4:
                     self._search_cache.clear()
@@ -370,7 +371,15 @@ class _MemoryLayerStore_Part3:
         Returns:
             Number of episode nodes created or updated.
         """
-        target = Path(sessions_dir) if sessions_dir is not None else self._root.parent / "sessions"
+        if sessions_dir is not None:
+            target = str(sessions_dir).replace("\\", "/")
+        else:
+            root_raw = self._root_key
+            if Path(root_raw).is_absolute():
+                target = str(Path(root_raw).parent / "sessions")
+            else:
+                parent = root_raw.rsplit("/", 1)[0] if "/" in root_raw else ""
+                target = storage_key(parent, "sessions") if parent else "sessions"
         store = get_store()
         if not store.is_dir(str(target)):
             return 0
@@ -466,14 +475,21 @@ class _MemoryLayerStore_Part3:
     def _session_document(session_dir: str) -> str:
         """Assemble one session's retrievable document from stored sources."""
         parts: list[str] = []
-        meta = read_json(Path(session_dir) / "meta.json", default=None)
+        raw = str(session_dir).replace("\\", "/")
+        if Path(raw).is_absolute():
+            meta_key = f"{raw.rstrip('/')}/meta.json"
+            events_key = f"{raw.rstrip('/')}/events.jsonl"
+        else:
+            meta_key = storage_key(raw, "meta.json")
+            events_key = storage_key(raw, "events.jsonl")
+        meta = read_json(meta_key, default=None)
         if isinstance(meta, dict):
             for key in ("title", "summary", "name", "description"):
                 value = meta.get(key)
                 if isinstance(value, str) and value.strip():
                     parts.append(value.strip()[:_SESSION_MAX_CHARS_PER_MESSAGE])
         taken = 0
-        for line in read_jsonl_lines(Path(session_dir) / "events.jsonl"):
+        for line in read_jsonl_lines(events_key):
             if taken >= _SESSION_MAX_MESSAGES:
                 break
             line = line.strip()

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.tools.builtin` |
-| Size | 66 lines |
+| Size | 67 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [goal_complete.py](../../../../harness/encre/tools/builtin/goal_complete.py) |

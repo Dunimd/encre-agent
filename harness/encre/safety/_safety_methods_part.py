@@ -1,17 +1,59 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
 import contextlib
 import json
-import logging
 from typing import Any
 from encre.safety.autosafety import EncreAutoSafetyClassifier
 from encre.safety.injection import screen_tool_output
-from encre.sandbox.types import NetworkPolicy, SandboxMode, SandboxResult
 from encre.utils.types import PermissionAllow, PermissionDecision, PermissionDeny
+from encre.logging_config import get_logger
 from ._safety_rules_part import (
     _CAPABILITY_KEYS,
 )
 
-logger = logging.getLogger('encre.safety.engine')
+logger = get_logger('encre.safety.engine')
+
+#: Built-in control tools that are safe to run when the auto-approval
+#: classifier is unavailable.  They only read runtime metadata or load prompt
+#: instructions; destructive plugin installation still goes through
+#: ``_permission_gate`` under its own ``install_*`` action name and is not
+#: covered by this allowlist.
+_AUTO_FALLBACK_SAFE_TOOLS = frozenset(
+    {"skill", "todo", "question", "goal_complete", "submit_review"}
+)
+_AUTO_FALLBACK_MANAGE_ACTIONS = frozenset(
+    {"discover", "plugin_list", "plugin_activate", "evo_status", "evo_reflect", "evo_veto"}
+)
+
+
+def _auto_fallback_safe_call(tool_name: str, tool_input: dict[str, Any]) -> bool:
+    """Whether *tool_name* may bypass the unconfigured auto-mode fallback deny."""
+    name = str(tool_name or "").strip()
+    if name in _AUTO_FALLBACK_SAFE_TOOLS:
+        return True
+    if name == "manage":
+        action = str((tool_input or {}).get("action") or "").strip().lower()
+        return action in _AUTO_FALLBACK_MANAGE_ACTIONS
+    return False
 
 
 class _EncreSafetyMethodsMixin:
@@ -36,77 +78,6 @@ class _EncreSafetyMethodsMixin:
             listen_hosts=list(policy.listen_hosts),
         ) as active:
             yield active
-
-    def native_sandbox_provides_fs_isolation(self) -> bool:
-        """Return True when the Rust native sandbox enforces real confinement.
-
-        All three platforms are driven by the same ``SandboxPolicy`` in
-        ``native/crates/encre-core/src/sandbox.rs``:
-
-          * Linux   -> Landlock + user/net/ipc namespaces + seccomp.
-          * macOS   -> sandbox_init(3) Seatbelt profile.
-          * Windows -> AppContainer ACL + Job Object (no capability = no net).
-
-        The answer comes from the native capability probe, so a platform that
-        silently degrades (missing Landlock, unavailable AppContainer) reports
-        ``False`` and keeps the Docker layer in place.
-        """
-        from encre import native_api as _native
-
-        if not getattr(_native, "_HAS_NATIVE", False):
-            return False
-        try:
-            caps = _native.sandbox_capabilities()
-        except Exception:
-            return False
-        return bool(caps.get("fs")) and bool(caps.get("net_outbound_block"))
-
-    def require_container_sandbox(self, tool_name: str) -> bool:
-        """Check if a tool call should be routed through the container sandbox.
-
-        Only ``bash`` commands are sandboxed (file operations use path
-        isolation instead).  The sandbox must be enabled, available, and
-        configured with a mode that supports container isolation.
-
-        Unified sandbox awareness: the Rust ``sandbox_execute`` already applies
-        OS-native confinement to every bash command (Landlock on Linux,
-        sandbox_init on macOS, AppContainer + Job Object on Windows).  When
-        that native isolation is available AND the configured network policy
-        is ``NONE`` (the native path's no-network guarantee), a Docker
-        container layer on top would be redundant -- it adds startup overhead
-        without strengthening FS or network isolation.  We therefore do NOT
-        force a container in that case, even when the mode is
-        CONTAINER/HYBRID.  A non-NONE network policy, or a platform that
-        honestly reports missing filesystem/network confinement, still routes
-        to Docker.
-        """
-        if tool_name not in ("bash",):
-            return False
-        if not self.sandbox_enabled or self.sandbox is None:
-            return False
-
-        mode = getattr(self.sandbox.config, "mode", None)
-        network = getattr(self.sandbox.config, "network", None)
-        net_policy = getattr(network, "policy", None)
-
-        if (
-            mode in (SandboxMode.CONTAINER, SandboxMode.HYBRID)
-            and self.native_sandbox_provides_fs_isolation()
-            and net_policy == NetworkPolicy.NONE
-        ):
-            # Native path already provides FS isolation + no network -- skip Docker.
-            return False
-
-        # Check the sandbox mode: CONTAINER or HYBRID trigger container isolation
-        if mode is not None:
-            return mode in (SandboxMode.CONTAINER, SandboxMode.HYBRID)
-        # Legacy/default: sandbox IS container mode
-        return True
-
-    def execute_in_sandbox(self, command: str, timeout: int | None = None) -> SandboxResult:
-        if self.sandbox is None:
-            raise RuntimeError("Sandbox not available")
-        return self.sandbox.execute(command, timeout)
 
     def set_policies(self, tools: dict[str, str], capabilities: dict[str, str]) -> None:
         """Replace the process-wide policy table in the Rust engine.
@@ -371,6 +342,8 @@ class _EncreSafetyMethodsMixin:
         if classifier is None:
             # No model to review with -- fall back to the static engine and
             # downgrade any residual prompt, since auto approval never asks.
+            if _auto_fallback_safe_call(tool_name, tool_input):
+                return PermissionAllow(reason="built-in control tool allowed in auto fallback")
             decision = await self._engine_check(tool_name, tool_input)
             if decision.behavior == "ask":
                 return PermissionAllow(reason=getattr(decision, "reason", ""))
@@ -394,6 +367,8 @@ class _EncreSafetyMethodsMixin:
             # reviewer was unreachable and static analysis could not clear
             # the call.  Fall back to the native engine and prefer Deny for
             # anything dangerous-looking; auto approval never asks the user.
+            if _auto_fallback_safe_call(tool_name, tool_input):
+                return PermissionAllow(reason="built-in control tool allowed in auto fallback")
             decision = await self._engine_check(tool_name, tool_input)
             if self._is_dangerous(tool_name, tool_input):
                 return PermissionDeny(

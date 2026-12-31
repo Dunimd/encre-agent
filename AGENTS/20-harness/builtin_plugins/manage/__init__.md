@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.manage` |
-| Size | 4 lines |
+| Size | 26 lines |
 | Tag | — |
 | `__all__` | create_plugin, manage_tool |
 | Source | [__init__.py](../../../../harness/encre/builtin_plugins/manage/__init__.py) |

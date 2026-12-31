@@ -18,7 +18,7 @@ user_invocable: true
 hidden: false
 version: 0.5.1
 author: Dunimd Team
-resources: templates/*, reference/*
+resources: reference/*
 ---
 
 # Encre Plugin Development
@@ -264,31 +264,34 @@ Handler shapes:
   Drop the flag only if the plugin has no host-side surfaces.
 - `context.state` is per-plugin, JSON-only and survives restarts. Persist timer
   phase/remaining/completed there, not only in memory.
+- For shared host documents use `encre.pluginapi.storage` with `storage_key(...)`
+  logical keys (`write_json` / `read_json` / `read_text` / `write_text`); never build
+  product data-root paths yourself. The host store owns location and encryption.
 
 ## Build, Install, Verify
 
 No-build path (works when the terminal is unavailable):
 
-1. `plugin_api(action="template", ...)` → write every returned file with
-   `file_write` under `<dist>/`.
-2. Copy the directory to `<data_root>/plugins/<dist>/`. The exact path is in
-   `plugin_api(action="contract").paths.plugins_dir`; honor `ENCRE_DATA_DIR`
-   when the host sets it.
-3. `manage(action="plugin_restart")` re-scans packages and activates any
-   enabled package eligible for automatic activation (no separate activate
-   step). If your package is installed but stays inactive (for example an
-   explicit manual/event activation policy or a skipped auto-activation), call
+1. `plugin_api(action="template", ...)` → write every returned file under
+   `<dist>/` in the session files directory (or workspace). Do not write into
+   the host plugin directory directly.
+2. Install, discover and activate in one call:
+   `manage(action="plugin_install", path="<dist>")`. Relative paths resolve
+   against the current workspace/session files directory; the host copies the
+   package into `<data_root>/plugins/<dist>/`, records it in the installed
+   ledger, discovers it and auto-activates it. No manual copy and no
+   `plugin_restart` follow-up.
+3. **Check the result**: the reply reports `state` and `package`. If the
+   package stays inactive (for example an explicit manual/event activation
+   policy or a skipped auto-activation), call
    `manage(action="plugin_activate", name="<dist>")`; disabled packages stay
-   disabled until `plugin_enable`.
-4. **Check the result**: `plugin_restart` activates all auto-eligible packages;
-   its `failed` map and `manage(action="plugin_list")` show whether anything
-   failed. A PENDING third-party package is approved with
-   `manage(action="plugin_install", name="<dist>")`, which activates it and
-   registers its contributions immediately.
-5. Verify: `manage(action="discover", query="<dist>")` and confirm the tool is
+   disabled until `plugin_enable`. Use `manage(action="plugin_list")` for the
+   full state and failure map. A PENDING third-party package is approved with
+   `manage(action="plugin_install", name="<dist>")`.
+4. Verify: `manage(action="discover", query="<dist>")` and confirm the tool is
    listed; every card returned is already active and directly callable. Then
    open the panel.
-6. If the panel still does not appear after activation, use
+5. If the panel still does not appear after activation, use
    `manage(action="plugin_reload", name="<dist>")` and re-check.
 
 Build path (the wheel still has to be installed into the host and activated):
@@ -301,10 +304,11 @@ encre-plugin verify <dist>    # isolated install + entry point smoke test
 `build` compiles `ui/src/index.ts` to `ui/plugin.js` and rejects unknown
 `ea-ui-*` classes / RPC names. Never hand-edit `ui/plugin.js`.
 
-`plugin_install` is **not** a local package installer: it only confirms a
-third-party plugin that discovery marked PENDING. Use the copy +
-`plugin_restart` path for a package you just authored; discovery activates it
-automatically.
+`plugin_install(path=...)` is the canonical installer for a package you
+authored: it copies, discovers and activates it in one call. Calling
+`plugin_install(name="<dist>")` without `path` only confirms a third-party
+package already marked PENDING. `plugin_restart` is only for re-scanning the
+whole plugin root after outside changes, not a required install step.
 
 ## Pomodoro Acceptance Checklist
 
@@ -320,8 +324,8 @@ automatically.
 - `ui/panel.html` is mounted at `mount_point="sidebar"` and actually counts
   down (Start/Pause/Reset work; no build needed).
 - State survives a reload via `context.state`.
-- `manage(action="plugin_restart")` registers and activates the package
-  automatically.
+- `manage(action="plugin_install", path="<dist>")` installs and activates the
+  package in one call.
 - `manage(action="discover", query="pomodoro")` shows the active tool, and the
   sidebar panel renders.
 

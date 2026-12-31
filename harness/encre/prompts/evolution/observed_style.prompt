@@ -1,12 +1,9 @@
 ---
 name: observed_style
-version: 1
+version: 0.5.1
 priority: 0
 condition: ~
 ---
 
 ## Observed User Style
-
-- dominant script: {{script}} (rolling window {{window}} messages)
-- average message length: {{avg_len}} chars
-- messages containing code blocks: {{code_share}}
+script: {{script}} ({{window}} msgs) · avg {{avg_len}} chars · code blocks {{code_share}}

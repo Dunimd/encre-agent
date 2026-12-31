@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Resolve where the product ships its bundled plugin packages.
+__doc__ = """Resolve where the product ships its bundled plugin packages.
 
 The harness side of plugin deployment (``encre.plugins``) scans package
 directories and knows nothing about product layout.  This module supplies the

@@ -64,7 +64,6 @@ Public API:
 
 import asyncio
 import json
-import logging
 import os
 import time
 import uuid
@@ -74,6 +73,7 @@ from typing import Any, Dict, Optional, Set
 import aiohttp
 
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.system import get_logger
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageEvent,
@@ -82,7 +82,7 @@ from encre.pluginapi.gateway import (
     classify_send_error,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Persistent notification service caps payloads; longer output is truncated.
 MAX_MESSAGE_LENGTH = 4096
@@ -462,7 +462,7 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             # is still functioning correctly, just receiving nothing.
             if not self._watch_domains and not self._watch_entities and not self._watch_all:
                 logger.warning(
-                    "[%s] No watch_domains, watch_entities, or watch_all configured. "
+                    "No watch_domains, watch_entities, or watch_all configured. "
                     "All state_changed events will be dropped. Configure filters in "
                     "your HA platform config to receive events.",
                     self.name,
@@ -472,12 +472,12 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             # so it must be created before the adapter reports itself running.
             self._listen_task = self._spawn_task(self._listen_loop(), name="ha-ws-listener")
             self._mark_connected()
-            logger.info("[%s] Connected to %s", self.name, self._hass_url)
+            logger.info('%s Connected to %s', self.name, self._hass_url)
             return True
 
         except Exception as e:
             await self._cleanup_ws()
-            logger.error("[%s] Failed to connect: %s", self.name, e)
+            logger.error('%s Failed to connect: %s', self.name, e)
             return False
 
     async def _receive_ws_json(self, timeout: float = 15.0) -> Dict[str, Any]:
@@ -528,7 +528,7 @@ class HomeAssistantAdapter(BasePlatformAdapter):
         try:
             msg = await self._receive_ws_json()
             if msg.get("type") != "auth_required":
-                logger.error("[%s] Expected auth_required, got: %s", self.name, msg.get("type"))
+                logger.error('%s Expected auth_required, got: %s', self.name, msg.get("type"))
                 await self._cleanup_ws()
                 return False
 
@@ -538,14 +538,14 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             msg = await self._receive_ws_json()
             if msg.get("type") == "auth_invalid":
                 logger.error(
-                    "[%s] Home Assistant rejected the access token: %s",
+                    '%s Home Assistant rejected the access token: %s',
                     self.name,
                     msg.get("message", "auth_invalid"),
                 )
                 await self._cleanup_ws()
                 return False
             if msg.get("type") != "auth_ok":
-                logger.error("[%s] Authentication failed: %s", self.name, msg.get("type"))
+                logger.error('%s Authentication failed: %s', self.name, msg.get("type"))
                 await self._cleanup_ws()
                 return False
 
@@ -565,18 +565,18 @@ class HomeAssistantAdapter(BasePlatformAdapter):
                 if msg.get("type") == "event":
                     continue
                 if msg.get("type") != "result" or msg.get("id") != sub_id or not msg.get("success"):
-                    logger.error("[%s] Failed to subscribe to events: %s", self.name, msg)
+                    logger.error('%s Failed to subscribe to events: %s', self.name, msg)
                     await self._cleanup_ws()
                     return False
                 return True
-            logger.error("[%s] No subscription acknowledgement received", self.name)
+            logger.error("No subscription acknowledgement received", self.name)
             await self._cleanup_ws()
             return False
         except asyncio.CancelledError:
             await self._cleanup_ws()
             raise
         except Exception as e:
-            logger.error("[%s] WebSocket handshake failed: %s", self.name, e)
+            logger.error('%s WebSocket handshake failed: %s', self.name, e)
             await self._cleanup_ws()
             return False
 
@@ -633,7 +633,7 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             await self._rest_session.close()
         self._rest_session = None
         self._mark_disconnected()
-        logger.info("[%s] Disconnected", self.name)
+        logger.info("Disconnected", self.name)
 
     # ------------------------------------------------------------------
     # Event listener
@@ -666,7 +666,7 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             except asyncio.CancelledError:
                 return
             except Exception as e:
-                logger.warning("[%s] WebSocket error: %s", self.name, e)
+                logger.warning('%s WebSocket error: %s', self.name, e)
 
             if not self._running:
                 return
@@ -679,7 +679,7 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             await self._cleanup_ws()
 
             delay = self._BACKOFF_STEPS[min(backoff_idx, len(self._BACKOFF_STEPS) - 1)]
-            logger.info("[%s] Reconnecting in %ds...", self.name, delay)
+            logger.info('%s Reconnecting in %ds...', self.name, delay)
             backoff_idx += 1
             try:
                 await asyncio.sleep(delay)
@@ -691,13 +691,13 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             try:
                 success = await self._ws_connect()
                 if success:
-                    logger.info("[%s] Reconnected", self.name)
+                    logger.info("Reconnected", self.name)
                 else:
-                    logger.warning("[%s] Reconnection rejected during handshake", self.name)
+                    logger.warning("Reconnection rejected during handshake", self.name)
             except asyncio.CancelledError:
                 return
             except Exception as e:
-                logger.warning("[%s] Reconnection failed: %s", self.name, e)
+                logger.warning('%s Reconnection failed: %s', self.name, e)
 
     async def _read_events(self) -> None:
         """Drain the WebSocket until it closes.
@@ -976,7 +976,7 @@ class HomeAssistantAdapter(BasePlatformAdapter):
             content,
         )
         if not result.success:
-            logger.warning("[homeassistant] notification send failed: %s", result.error)
+            logger.warning("notification send failed: %s", result.error)
         return result
 
     async def get_chat_info(self, chat_id: str) -> Dict[str, Any]:

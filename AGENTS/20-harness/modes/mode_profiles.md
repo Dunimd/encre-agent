@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.modes` |
-| Size | 245 lines |
+| Size | 246 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [mode_profiles.py](../../../harness/encre/modes/mode_profiles.py) |

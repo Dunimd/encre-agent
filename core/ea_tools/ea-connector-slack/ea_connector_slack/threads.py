@@ -27,14 +27,14 @@ from __future__ import annotations
 """Thread context, assistant metadata and session seeding mixin for ``SlackAdapter``."""
 
 import asyncio
-import logging
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from .common import _ThreadContextCache, is_retryable_slack_error, slack_retry_delay, slack_response_status
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _SlackThreadsMixin:
@@ -265,7 +265,7 @@ class _SlackThreadsMixin:
         try:
             await self._get_client(channel_id, team_id=team_id).assistant_threads_setSuggestedPrompts(**kwargs)
         except Exception as e:
-            logger.debug("[Slack] assistant.threads.setSuggestedPrompts failed: %s", e)
+            logger.debug("assistant.threads.setSuggestedPrompts failed: %s", e)
 
     def _assistant_thread_title_enabled(self) -> bool:
         """Whether automatic Slack AI DM thread titles are switched on.
@@ -311,7 +311,7 @@ class _SlackThreadsMixin:
                 title=title,
             )
         except Exception as e:
-            logger.debug("[Slack] assistant.threads.setTitle failed: %s", e)
+            logger.debug("assistant.threads.setTitle failed: %s", e)
             return
 
         self._titled_assistant_threads.add(key)
@@ -346,7 +346,7 @@ class _SlackThreadsMixin:
             session_store.get_or_create_session(source)
         except Exception:
             logger.debug(
-                "[Slack] Failed to seed assistant thread session for %s/%s",
+                "Failed to seed assistant thread session for %s/%s",
                 channel_id,
                 thread_ts,
                 exc_info=True,
@@ -382,7 +382,7 @@ class _SlackThreadsMixin:
             session_store.get_or_create_session(source)
         except Exception:
             logger.debug(
-                "[Slack] Failed to seed agent DM session for %s",
+                "Failed to seed agent DM session for %s",
                 channel_id,
                 exc_info=True,
             )
@@ -471,7 +471,7 @@ class _SlackThreadsMixin:
                     raise
                 delay = slack_retry_delay(exc, attempt, base=1.0)
                 logger.warning(
-                    "[Slack] conversations.replies failed (status=%s); retrying in %.1fs (attempt %d/%d)",
+                    "conversations.replies failed (status=%s); retrying in %.1fs (attempt %d/%d)",
                     slack_response_status(exc),
                     delay,
                     attempt + 1,
@@ -609,7 +609,7 @@ class _SlackThreadsMixin:
             return content
 
         except Exception as e:
-            logger.warning("[Slack] Failed to fetch thread context: %s", e)
+            logger.warning("Failed to fetch thread context: %s", e)
             return ""
 
     async def _fetch_thread_parent_text(
@@ -657,5 +657,5 @@ class _SlackThreadsMixin:
             )
             return text
         except Exception as exc:  # pragma: no cover - defensive
-            logger.debug("[Slack] Failed to fetch thread parent text: %s", exc)
+            logger.debug("Failed to fetch thread parent text: %s", exc)
             return ""

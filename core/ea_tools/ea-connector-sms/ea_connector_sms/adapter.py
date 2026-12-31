@@ -61,7 +61,6 @@ import base64
 import hashlib
 import hmac
 import json
-import logging
 import mimetypes
 import os
 import urllib.parse
@@ -70,6 +69,7 @@ from typing import Any, Dict, List, Optional
 import aiohttp
 
 from encre.pluginapi import Platform, PlatformConfig
+from encre.pluginapi.system import get_logger
 from encre.pluginapi.gateway import (
     BasePlatformAdapter,
     MessageDeduplicator,
@@ -84,7 +84,7 @@ from encre.pluginapi.gateway import (
     strip_markdown,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Twilio REST v2010-04-01 account resource root.  The Messages endpoint is
 # appended with the account SID; Twilio keeps this version pinned.
@@ -276,7 +276,7 @@ async def _post_twilio_message(
                 error_code = payload.get("code")
                 retry_after = _parse_retry_after(resp.headers.get("Retry-After"))
                 logger.error(
-                    "[sms] send failed to %s: %s %s",
+                    "send failed to %s: %s %s",
                     redact_phone(to_number),
                     resp.status,
                     error_msg,
@@ -306,7 +306,7 @@ async def _post_twilio_message(
         except asyncio.CancelledError:
             raise
         except (asyncio.TimeoutError, aiohttp.ClientError) as e:
-            logger.error("[sms] send error to %s: %s", redact_phone(to_number), e)
+            logger.error("send error to %s: %s", redact_phone(to_number), e)
             last_error = str(e)
             last_kind = "transient"
             if attempt >= _SEND_MAX_ATTEMPTS:
@@ -318,7 +318,7 @@ async def _post_twilio_message(
                 )
             await asyncio.sleep(float(attempt))
         except Exception as e:
-            logger.error("[sms] send error to %s: %s", redact_phone(to_number), e)
+            logger.error("send error to %s: %s", redact_phone(to_number), e)
             kind = classify_send_error(exc=e)
             return SendResult(success=False, error=str(e), retryable=False, error_kind=kind)
 
@@ -449,7 +449,7 @@ class SmsAdapter(BasePlatformAdapter):
             try:
                 await runner.cleanup()
             except Exception as e:
-                logger.debug("[sms] webhook runner cleanup error: %s", e)
+                logger.debug("webhook runner cleanup error: %s", e)
 
     # ------------------------------------------------------------------
     # Required abstract methods
@@ -505,7 +505,7 @@ class SmsAdapter(BasePlatformAdapter):
 
         if self._insecure_no_signature and not self._webhook_url:
             logger.warning(
-                "[sms] SMS_INSECURE_NO_SIGNATURE=true — Twilio signature validation "
+                "SMS_INSECURE_NO_SIGNATURE=true — Twilio signature validation "
                 "is DISABLED. Any client that can reach port %d can inject messages. "
                 "Do NOT use this in production.",
                 self._webhook_port,
@@ -524,7 +524,7 @@ class SmsAdapter(BasePlatformAdapter):
             site = aiohttp.web.TCPSite(runner, self._webhook_host, self._webhook_port)
             await site.start()
         except Exception as e:
-            logger.error("[sms] Failed to start webhook server on %s:%d: %s", self._webhook_host, self._webhook_port, e)
+            logger.error("Failed to start webhook server on %s:%d: %s", self._webhook_host, self._webhook_port, e)
             try:
                 await runner.cleanup()
             except Exception:
@@ -537,13 +537,13 @@ class SmsAdapter(BasePlatformAdapter):
                 trust_env=True,
             )
         except Exception as e:
-            logger.error("[sms] Failed to create HTTP session: %s", e)
+            logger.error("Failed to create HTTP session: %s", e)
             await self._stop_runner()
             return False
         self._mark_connected()
 
         logger.info(
-            "[sms] Twilio webhook server listening on %s:%d, from: %s",
+            "Twilio webhook server listening on %s:%d, from: %s",
             self._webhook_host,
             self._webhook_port,
             redact_phone(self._from_number),
@@ -559,7 +559,7 @@ class SmsAdapter(BasePlatformAdapter):
             self._http_session = None
             await session.close()
         self._mark_disconnected()
-        logger.info("[sms] Disconnected")
+        logger.info("Disconnected")
 
     async def send(
         self,
@@ -848,7 +848,7 @@ class SmsAdapter(BasePlatformAdapter):
             async with session.get(media_url, auth=self._auth) as resp:
                 if resp.status >= 400:
                     logger.warning(
-                        "[sms] media download failed for %s media %d: HTTP %s",
+                        "media download failed for %s media %d: HTTP %s",
                         message_sid or "unknown",
                         index,
                         resp.status,
@@ -857,7 +857,7 @@ class SmsAdapter(BasePlatformAdapter):
                 data = await resp.content.read(_MAX_MEDIA_BYTES + 1)
                 if len(data) > _MAX_MEDIA_BYTES:
                     logger.warning(
-                        "[sms] media %d for %s exceeds %d bytes; skipped",
+                        "media %d for %s exceeds %d bytes; skipped",
                         index,
                         message_sid or "unknown",
                         _MAX_MEDIA_BYTES,
@@ -867,7 +867,7 @@ class SmsAdapter(BasePlatformAdapter):
             raise
         except Exception as e:
             logger.warning(
-                "[sms] media download error for %s media %d: %s",
+                "media download error for %s media %d: %s",
                 message_sid or "unknown",
                 index,
                 e,
@@ -882,7 +882,7 @@ class SmsAdapter(BasePlatformAdapter):
         filename = f"twilio_{message_sid or 'media'}_{index}{_media_extension(mime)}"
         cached = cache_media_bytes(data, filename=filename, mime_type=mime)
         if not cached:
-            logger.warning("[sms] failed to cache media %d for %s", index, message_sid or "unknown")
+            logger.warning("failed to cache media %d for %s", index, message_sid or "unknown")
         return cached
 
     async def _process_inbound(
@@ -916,7 +916,7 @@ class SmsAdapter(BasePlatformAdapter):
                     msg_type = MessageType.DOCUMENT
         if not text and not media_urls:
             logger.warning(
-                "[sms] dropping message %s: no text and all media downloads failed",
+                "dropping message %s: no text and all media downloads failed",
                 message_sid or "unknown",
             )
             return
@@ -961,7 +961,7 @@ class SmsAdapter(BasePlatformAdapter):
         try:
             raw = await request.read()
         except Exception as e:
-            logger.error("[sms] webhook read error: %s", e)
+            logger.error("webhook read error: %s", e)
             return self._twiml(400)
         if len(raw) > _TWILIO_WEBHOOK_MAX_BODY_BYTES:
             return self._twiml(413)
@@ -970,20 +970,20 @@ class SmsAdapter(BasePlatformAdapter):
             # are preserved because they are still signed parameters.
             form = urllib.parse.parse_qs(raw.decode("utf-8"), keep_blank_values=True)
         except Exception as e:
-            logger.error("[sms] webhook parse error: %s", e)
+            logger.error("webhook parse error: %s", e)
             return self._twiml(400)
 
         if not self._insecure_no_signature:
             if not self._webhook_url:
-                logger.warning("[sms] Rejected: SMS_WEBHOOK_URL is not configured")
+                logger.warning("Rejected: SMS_WEBHOOK_URL is not configured")
                 return self._twiml(403)
             twilio_sig = request.headers.get("X-Twilio-Signature", "")
             if not twilio_sig:
-                logger.warning("[sms] Rejected: missing X-Twilio-Signature header")
+                logger.warning("Rejected: missing X-Twilio-Signature header")
                 return self._twiml(403)
             flat_params = {k: v[0] for k, v in form.items() if v}
             if not self._validate_twilio_signature(self._webhook_url, flat_params, twilio_sig):
-                logger.warning("[sms] Rejected: invalid Twilio signature")
+                logger.warning("Rejected: invalid Twilio signature")
                 return self._twiml(403)
 
         # parse_qs yields lists, so each field is unwrapped to its first value.
@@ -998,7 +998,7 @@ class SmsAdapter(BasePlatformAdapter):
         # MessageStatus/SmsStatus field and no Body.
         if message_status and not text:
             logger.debug(
-                "[sms] status callback sid=%s status=%s error=%s",
+                "status callback sid=%s status=%s error=%s",
                 message_sid or "unknown",
                 message_status,
                 error_code or "-",
@@ -1011,16 +1011,16 @@ class SmsAdapter(BasePlatformAdapter):
 
         # Echo suppression: messages from the bot's own number must not loop.
         if from_number == self._from_number:
-            logger.debug("[sms] ignoring echo from own number %s", redact_phone(from_number))
+            logger.debug("ignoring echo from own number %s", redact_phone(from_number))
             return self._twiml()
 
         # Twilio retries webhook deliveries on timeouts; drop repeats.
         if self._dedup.is_duplicate(from_number, message_sid or None, text):
-            logger.debug("[sms] duplicate webhook ignored: sid=%s", message_sid or "unknown")
+            logger.debug("duplicate webhook ignored: sid=%s", message_sid or "unknown")
             return self._twiml()
 
         logger.info(
-            "[sms] inbound from %s -> %s (%d media): %s",
+            "inbound from %s -> %s (%d media): %s",
             redact_phone(from_number),
             redact_phone(to_number),
             len(media_items),

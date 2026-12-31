@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Observers: what the agent can learn without being told.
+from __future__ import annotations
+
+__doc__ = """Observers: what the agent can learn without being told.
 
 Two read-only observation channels feed context for the model:
 
@@ -47,10 +49,9 @@ model-facing ``memory_create`` tool deliberately cannot set that origin, so
 a model can never fake an explicit source.
 
 All state lives under ``<data>/memory/evolution/`` via
-:mod:`encre.secure_io` (ciphertext at rest).
+the storage seam ``encre.storage.io`` (ciphertext at rest).
 """
 
-from __future__ import annotations
 
 import os
 import statistics
@@ -60,8 +61,8 @@ from collections import deque
 from typing import Any
 
 from encre.logging_config import get_logger
-from encre.paths import get_data_dir
 from encre.storage.io import append_jsonl, read_json, write_json
+from encre.storage.keys import storage_key
 from encre.time_format import local_day_key, local_hour
 
 logger = get_logger(__name__)
@@ -82,8 +83,12 @@ STYLE_WINDOW = 200
 
 
 def _evolution_dir() -> str:
-    """The encrypted state directory shared by all evolution subsystems."""
-    return str(get_data_dir() / "memory" / "evolution")
+    """The encrypted state namespace shared by all evolution subsystems."""
+    return "memory/evolution"
+
+
+def _evolution_path(name: str) -> str:
+    return storage_key("memory", "evolution", name)
 
 
 # ---------------------------------------------------------------------------
@@ -141,12 +146,12 @@ def intake_explicit_suggestion(
             payload=candidate.to_dict(),
         )
         append_jsonl(
-            os.path.join(_evolution_dir(), "explicit.jsonl"),
+            _evolution_path("explicit.jsonl"),
             {"ts": time.time(), "content": text, "reason": reason, "session_id": session_id},
         )
         return "ok"
     except Exception as e:
-        logger.warning("[memdir.observe] explicit suggestion intake failed", exc_info=True)
+        logger.warning("explicit suggestion intake failed", exc_info=True)
         return f"Error: {e}"
 
 
@@ -166,7 +171,7 @@ class SessionStyleTracker:
     """
 
     def __init__(self, state_path: str | None = None) -> None:
-        self._path = state_path or os.path.join(_evolution_dir(), "style.json")
+        self._path = state_path or _evolution_path("style.json")
         self._lock = threading.Lock()
         self._samples: deque[dict[str, float]] = deque(maxlen=STYLE_WINDOW)
         self._load()
@@ -187,7 +192,7 @@ class SessionStyleTracker:
         try:
             write_json(self._path, {"recent": list(self._samples)})
         except Exception:
-            logger.warning("[memdir.observe] failed to persist style state", exc_info=True)
+            logger.warning("failed to persist style state", exc_info=True)
 
     @staticmethod
     def _cjk_ratio(text: str) -> float:
@@ -310,7 +315,7 @@ class EnvironmentObserver:
     """
 
     def __init__(self, state_path: str | None = None) -> None:
-        self._path = state_path or os.path.join(_evolution_dir(), "environment.json")
+        self._path = state_path or _evolution_path("environment.json")
         self._lock = threading.Lock()
         self._state: dict[str, Any] = {}
         self._last_tick = 0.0
@@ -346,7 +351,7 @@ class EnvironmentObserver:
         try:
             write_json(self._path, self._state)
         except Exception:
-            logger.warning("[memdir.observe] failed to persist environment state", exc_info=True)
+            logger.warning("failed to persist environment state", exc_info=True)
 
     def tick(self) -> None:
         """Run one throttled sampling pass (called by the governor)."""
@@ -411,14 +416,14 @@ class EnvironmentObserver:
             return ""
         from encre.prompts.loader import PromptLoader
 
-        ranked = sorted(apps.items(), key=lambda kv: int(kv[1].get("count", 0)), reverse=True)[:5]
+        ranked = sorted(apps.items(), key=lambda kv: int(kv[1].get("count", 0)), reverse=True)[:2]
         lines: list[str] = []
         for name, rec in ranked:
             hours = rec.get("hours") or [0] * 24
             peak = max(range(24), key=lambda h: int(hours[h]))
             lines.append(
-                f"- {name}: {int(rec.get('count', 0))} sightings across "
-                f"{len(rec.get('days') or [])} days, peak hour {peak:02d}:00"
+                f"- {name}: {int(rec.get('count', 0))}x / "
+                f"{len(rec.get('days') or [])}d, peak {peak:02d}:00"
             )
         return PromptLoader().load_with_context(
             "observed_environment", category="evolution", lines="\n".join(lines)

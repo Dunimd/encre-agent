@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.improve.eval` |
-| Size | 406 lines |
+| Size | 404 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [runner.py](../../../../harness/encre/improve/eval/runner.py) |

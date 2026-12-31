@@ -26,15 +26,15 @@ from __future__ import annotations
 
 """Channel, mention and sender authorization gating for ``SlackAdapter``."""
 
-import logging
 import os
 import re
 from typing import List, Optional
 
 from encre.pluginapi import Platform
 from encre.pluginapi.gateway import SessionSource
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _SlackGatingMixin:
@@ -73,7 +73,7 @@ class _SlackGatingMixin:
             return bool(auth_fn(source))
         except Exception:
             logger.debug(
-                "[Slack] Could not evaluate sender authorization for %s",
+                "Could not evaluate sender authorization for %s",
                 normalized,
                 exc_info=True,
             )
@@ -138,7 +138,7 @@ class _SlackGatingMixin:
             # reply_in_thread defaults to True: replies land in a thread.
             if self.config.extra.get("reply_in_thread", True):
                 logger.warning(
-                    "[Slack] %s: cron_continuable_surface=in_channel is set "
+                    "%s: cron_continuable_surface=in_channel is set "
                     "WITHOUT reply_in_thread=false. A continuable in-channel "
                     "cron job will deliver flat, but the bot will still reply "
                     "to your continuation in a thread —so it falls back to a "
@@ -306,15 +306,15 @@ class _SlackGatingMixin:
                 try:
                     compiled.append(re.compile(pat, re.IGNORECASE))
                 except re.error as exc:
-                    logger.warning("[Slack] Invalid mention pattern %r: %s", pat, exc)
+                    logger.warning("Invalid mention pattern %r: %s", pat, exc)
         elif patterns is not None:
             logger.warning(
-                "[Slack] mention_patterns must be a list or string; got %s",
+                "mention_patterns must be a list or string; got %s",
                 type(patterns).__name__,
             )
 
         if compiled:
-            logger.info("[Slack] Loaded %d mention pattern(s)", len(compiled))
+            logger.info("Loaded %d mention pattern(s)", len(compiled))
         self._compiled_mention_patterns = compiled
         return compiled
 

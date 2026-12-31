@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA debug skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA debug skill plugin.
 
 This plugin registers the ``debug`` skill with the Encre Agent plugin system.
 The skill helps the agent diagnose code problems by running targeted checks,
@@ -29,7 +31,6 @@ inspection and tracing, so failures can be located and explained quickly
 instead of being guessed at from stack traces alone.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

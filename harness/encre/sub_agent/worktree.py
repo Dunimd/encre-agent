@@ -7,7 +7,7 @@
 # The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
+# you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +33,7 @@ from encre.capabilities.fs import (
     copy_file,
     copy_tree,
     makedirs,
+    remove,
     remove_dir,
     remove_tree,
     temp_dir,
@@ -42,14 +44,63 @@ from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
 
+_IGNORED_NAMES = frozenset(
+    {
+        ".git",
+        "__pycache__",
+        "node_modules",
+        ".venv",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+    }
+)
+
+
+def _ignore_tree(_directory: str, names: list[str]) -> list[str]:
+    """Return cache/VCS entries skipped by copy and change tracking."""
+    return [name for name in names if name in _IGNORED_NAMES]
+
+
+def _file_digest(path: str) -> str:
+    """Return the SHA-256 digest of one file without loading it whole."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _snapshot_tree(root: str) -> dict[str, str]:
+    """Map relative regular-file paths under *root* to content digests."""
+    snapshot: dict[str, str] = {}
+    if not root or not os.path.isdir(root):
+        return snapshot
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in _IGNORED_NAMES)
+        for filename in filenames:
+            if filename in _IGNORED_NAMES:
+                continue
+            full = os.path.join(dirpath, filename)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            rel = os.path.relpath(full, root)
+            try:
+                snapshot[rel] = _file_digest(full)
+            except OSError:
+                continue
+    return snapshot
+
 
 @dataclass
 class WorktreeIsolation:
     """Isolates a sub-agent in a temporary worktree.
 
     Creates a copy of the relevant workspace area so the sub-agent can
-    read/write without affecting the parent's working directory.  On
-    completion, changed files can be synced back.
+    read/write without affecting the parent's working directory.  The caller
+    binds the child tool runtime to :attr:`temp_dir` explicitly; this helper
+    never changes the process-wide working directory, so concurrent isolated
+    sub-agents cannot interfere with each other.
 
     Two strategies:
     1. **Copy**: recursive copy of workspace files into a temp dir.
@@ -57,65 +108,66 @@ class WorktreeIsolation:
     2. **Git worktree**: ``git worktree add`` for the full repo.
        Preserves git history in the sub-agent.  Used when the workspace
        is a git repo and ``use_git_worktree=True``.
+
+    A digest baseline is captured when the worktree starts.  ``sync_back``
+    only writes paths actually changed, added, or removed inside the
+    worktree, so concurrent parent edits to untouched files are preserved.
     """
 
     workspace_root: str
     temp_dir: str = ""
     use_git_worktree: bool = False
-    _copied_paths: list[str] = field(default_factory=list, repr=False)
-    _original_cwd: str = ""
+    _baseline: dict[str, str] = field(default_factory=dict, repr=False)
     _branch: str = field(default="", repr=False)
 
     async def __aenter__(self) -> WorktreeIsolation:
-        self._original_cwd = os.getcwd()
         if self.use_git_worktree:
             self.temp_dir = self._create_git_worktree()
         else:
             self.temp_dir = self._create_copy_worktree()
-        os.chdir(self.temp_dir)
+        self._baseline = _snapshot_tree(self.temp_dir)
         return self
 
     async def __aexit__(self, *args: Any) -> None:
-        os.chdir(self._original_cwd)
+        return None
 
     def sync_back(self, target_dir: str | None = None) -> list[str]:
-        """Copy changed files from the temp dir back to the workspace.
+        """Sync paths changed inside the temp worktree back to the workspace.
 
-        Returns a list of file paths that were updated.
+        Deletions are applied only when the target still matches the
+        worktree baseline, so a concurrent parent edit is never removed.
+        Returns the relative paths updated or deleted.
         """
         target = target_dir or self.workspace_root
         if not self.temp_dir or not os.path.isdir(self.temp_dir):
             return []
+        current = _snapshot_tree(self.temp_dir)
         changed: list[str] = []
-        for root, dirs, files in os.walk(self.temp_dir):
-            # A linked worktree carries a ``.git`` file (and possibly caches);
-            # never copy those back into the parent working tree.
-            dirs[:] = [
-                d
-                for d in dirs
-                if d
-                not in (
-                    ".git",
-                    "__pycache__",
-                    "node_modules",
-                    ".pytest_cache",
-                    ".mypy_cache",
-                    ".ruff_cache",
-                )
-            ]
-            for fname in files:
-                src = os.path.join(root, fname)
-                rel = os.path.relpath(src, self.temp_dir)
-                if rel.split(os.sep, 1)[0] == ".git":
+        for rel in sorted(current):
+            if self._baseline.get(rel) == current[rel]:
+                continue
+            src = os.path.join(self.temp_dir, rel)
+            dst = os.path.join(target, rel)
+            makedirs(os.path.dirname(dst))
+            copy_file(src, dst)
+            changed.append(rel)
+        for rel in sorted(self._baseline):
+            if rel in current:
+                continue
+            dst = os.path.join(target, rel)
+            if not os.path.isfile(dst):
+                continue
+            try:
+                if _file_digest(dst) != self._baseline[rel]:
+                    logger.warning(
+                        "worktree sync skipped deleting concurrently modified file: %s",
+                        rel,
+                    )
                     continue
-                dst = os.path.join(target, rel)
-                if os.path.isfile(dst):
-                    with open(src, "rb") as f_src, open(dst, "rb") as f_dst:
-                        if f_src.read() == f_dst.read():
-                            continue
-                makedirs(os.path.dirname(dst))
-                copy_file(src, dst)
-                changed.append(rel)
+            except OSError:
+                continue
+            remove(dst)
+            changed.append(rel)
         return changed
 
     def cleanup(self) -> None:
@@ -150,20 +202,26 @@ class WorktreeIsolation:
         if os.path.isdir(self.temp_dir):
             remove_tree(self.temp_dir, ignore_errors=True)
         self.temp_dir = ""
+        self._baseline.clear()
 
     def _create_copy_worktree(self) -> str:
         td = temp_dir(prefix="encre_sub_agent_")
         root = Path(self.workspace_root)
         if root.is_dir():
             for entry in root.iterdir():
-                if entry.name.startswith((".", "__pycache__", "node_modules", ".git")):
+                if entry.name in _IGNORED_NAMES:
                     continue
                 dst = Path(td) / entry.name
                 if entry.is_dir():
-                    copy_tree(str(entry), str(dst), symlinks=True, ignore_dangling_symlinks=True)
+                    copy_tree(
+                        str(entry),
+                        str(dst),
+                        symlinks=True,
+                        ignore_dangling_symlinks=True,
+                        ignore=_ignore_tree,
+                    )
                 else:
                     copy_file(str(entry), str(dst))
-                self._copied_paths.append(entry.name)
         return td
 
     def _create_git_worktree(self) -> str:

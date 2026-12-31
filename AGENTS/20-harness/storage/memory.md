@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.storage` |
-| Size | 181 lines |
+| Size | 216 lines |
 | Tag | — |
 | `__all__` | MemoryStore |
 | Source | [memory.py](../../../harness/encre/storage/memory.py) |

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.skills` |
-| Size | 271 lines |
+| Size | 326 lines |
 | Tag | — |
 | `__all__` | SkillPlugin |
 | Source | [plugin.py](../../../harness/encre/skills/plugin.py) |
@@ -41,6 +41,7 @@ Visibility: **PUBLIC** · Base class for plugins that contribute bundled agent s
 | `co_authors` | `list[str]` | `[]` |
 | `license` | `str` | `'Apache-2.0'` |
 | `homepage` | `str` | `'https://github.com/mf2023/Encre'` |
+| `docs` | `str` | `''` |
 | `source` | `PluginSource` | `PluginSource.BUNDLED` |
 | `tier` | `str` | `'system-default'` |
 | `dependencies` | `list[str]` | `[]` |

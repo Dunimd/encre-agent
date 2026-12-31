@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Loop-execution skill prompt loader.
+__doc__ = """Loop-execution skill prompt loader.
 
 Parses a ``[interval] <prompt>`` command and loads the ``loop`` prompt from
 the ``skills`` category, substituting the prompt text and resolved interval.

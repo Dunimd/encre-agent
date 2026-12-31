@@ -1,15 +1,10 @@
 ---
 name: mode
-version: 3
+version: 0.5.1
 priority: 2
 condition: ~
 ---
 
-## Session Environment - No Project Workspace
+## Session Environment — No Project Workspace
 
-You are in the general environment, not bound to a project workspace. The live response register says what kind of turn this is.
-
-- Use the exact path the user or context specifies.
-- When no path is given, save files under your session files directory: `{{files_root}}` (e.g. `hello.py` → `{{files_root}}/hello.py`; `scripts/build.py` → `{{files_root}}/scripts/build.py`).
-- Never write into the app's launch directory or invent a project root; output goes to the session files directory unless the user names a path.
-- You may read files anywhere with `file_read`. Use dedicated file tools, never shell text manipulation.
+No project workspace bound. Save outputs under the session files directory `{{files_root}}` (e.g. `hello.py` → `{{files_root}}/hello.py`) unless the user names a path. Never write into the app launch directory or invent a project root. Read files anywhere with `file_read`; use dedicated file tools, not shell text manipulation.

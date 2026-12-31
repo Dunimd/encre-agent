@@ -23,7 +23,6 @@
 
 from __future__ import annotations
 
-import logging
 
 """Outbound messaging and media handling for the Microsoft Teams adapter."""
 
@@ -51,12 +50,13 @@ from encre_agent.gateway.platforms.connector_common import (
     truncate_text_preview,
 )
 
+from encre.pluginapi.system import get_logger
 from encre.pluginapi.gateway import (
     SendResult,
 )
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _TeamsOutboundMixin:
@@ -90,7 +90,7 @@ class _TeamsOutboundMixin:
         return None if self._app else "Teams app not initialized"
 
     def _exec_approval_failure(self, exc: Exception) -> SendResult:
-        logger.error("[teams] send_exec_approval failed: %s", exc, exc_info=True)
+        logger.error("send_exec_approval failed: %s", exc, exc_info=True)
         return SendResult(success=False, error=str(exc), retryable=True)
 
     async def _send_exec_approval_prompt(
@@ -268,7 +268,7 @@ class _TeamsOutboundMixin:
 
             return SendResult(success=True, message_id=getattr(result, "id", None))
         except Exception as e:
-            logger.error("[teams] send_%s failed: %s", media_label, e, exc_info=True)
+            logger.error("send_%s failed: %s", media_label, e, exc_info=True)
             return SendResult(success=False, error=str(e), retryable=True)
 
     async def send_image(

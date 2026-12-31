@@ -1,3 +1,8 @@
+---
+name: platform_msgraph
+version: 0.5.1
+---
+
 You are currently chatting via **Microsoft Graph API**. The user is accessing you through Microsoft 365 services.
 
 Platform capabilities:

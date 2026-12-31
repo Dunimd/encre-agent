@@ -21,16 +21,18 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
 
-"""Prompt cache and recall framing for :class:`ContextBuilder`.
+__doc__ = """Prompt cache and recall framing for :class:`ContextBuilder`.
 
 Split out of :mod:`encre.loop.context` (which re-exports every name here).
 The single keyed cache behind every context builder, plus the recall framing
 header prepended to non-empty recall bodies.
 """
 
-from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import time
 from typing import Any
@@ -130,13 +132,10 @@ class PromptCache:
 
 
 _RECALL_PREAMBLE = (
-    "## Memory Context (automatic and partial)\n"
-    "\n"
-    "What follows was recalled for the current message -- it is not everything "
-    "you have stored about it, and an empty or thin recall is not proof that "
-    "nothing was recorded. When this turn hinges on prior context that is not "
-    "shown here, run `memory_search` (and `memory_read` for a full entry) "
-    "before concluding it never got written.\n"
+    "## Memory Context (automatic, partial)\n"
+    "Recalled for this message; not exhaustive. If the turn hinges on prior "
+    "context missing here, `memory_search` (and `memory_read` for full entries) "
+    "before assuming it was never recorded.\n"
 )
 
 
@@ -152,3 +151,183 @@ def _frame_recall(body: str) -> str:
         return body
     return _RECALL_PREAMBLE + body
 
+
+def _canonical_segment(value: Any) -> str:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class PromptPrefixDiagnostics:
+    """Track byte-level prompt prefixes and provider cache-hit accounting."""
+
+    def __init__(self) -> None:
+        self._segments: list[tuple[str, str]] = []
+        self._segment_hashes: list[str] = []
+        self._last_diff: dict[str, Any] = {}
+        self.requests: int = 0
+        self.prompt_tokens_total: int = 0
+        self.cache_read_tokens: int = 0
+        self.cache_creation_tokens: int = 0
+
+    def _build_segments(
+        self,
+        messages: list[dict[str, Any]] | None,
+        tools: list[dict[str, Any]] | None,
+    ) -> tuple[list[tuple[str, str]], list[str]]:
+        segments: list[tuple[str, str]] = []
+        hashes: list[str] = []
+        tool_payload = _canonical_segment(tools or [])
+        segments.append(("tools", tool_payload))
+        hashes.append(_sha256(tool_payload))
+        for idx, message in enumerate(messages or []):
+            payload = _canonical_segment(message)
+            segments.append((f"message[{idx}]", payload))
+            hashes.append(_sha256(payload))
+        return segments, hashes
+
+    def before_request(
+        self,
+        messages: list[dict[str, Any]] | None,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Fingerprint the outgoing request and locate the first changed segment."""
+        segments, hashes = self._build_segments(messages, tools)
+        previous = self._segment_hashes
+        first_changed = 0
+        limit = min(len(previous), len(hashes))
+        while first_changed < limit and previous[first_changed] == hashes[first_changed]:
+            first_changed += 1
+        if not previous:
+            changed_kind = "initial"
+            stable_hashes = []
+        elif first_changed == len(hashes) and first_changed == len(previous):
+            changed_kind = "none"
+            stable_hashes = hashes
+        elif first_changed < len(hashes):
+            label = segments[first_changed][0] if first_changed < len(segments) else "unknown"
+            if label == "tools":
+                changed_kind = "tools"
+            elif first_changed >= len(previous):
+                changed_kind = "added"
+            else:
+                changed_kind = "message"
+            stable_hashes = hashes[:first_changed]
+        else:
+            changed_kind = "removed"
+            stable_hashes = hashes[:first_changed]
+
+        full_hash = _sha256("\n".join(hashes))
+        stable_hash = _sha256("\n".join(stable_hashes)) if stable_hashes else ""
+        total_bytes = sum(len(payload.encode("utf-8")) for _, payload in segments)
+        self._segments = segments
+        self._segment_hashes = hashes
+        diff = {
+            "segment_count": len(segments),
+            "total_bytes": total_bytes,
+            "prefix_hash": full_hash,
+            "stable_prefix_hash": stable_hash,
+            "stable_segments": len(stable_hashes),
+            "first_changed_index": first_changed,
+            "changed_kind": changed_kind,
+            "tools_changed": changed_kind in ("initial", "tools"),
+            "cache_invalidated": changed_kind not in ("none", "initial"),
+            "first_changed_label": (
+                segments[first_changed][0] if first_changed < len(segments) else ""
+            ),
+        }
+        self._last_diff = diff
+        return dict(diff)
+
+    def record_usage(
+        self,
+        usage: dict[str, Any] | None,
+        *,
+        model: str = "",
+        turn: int = 0,
+    ) -> dict[str, Any]:
+        """Account one model response's canonical usage and compute hit rate."""
+        canonical: dict[str, Any] = {}
+        if isinstance(usage, dict) and usage:
+            try:
+                from encre.backends.base import normalize_usage
+
+                canonical = normalize_usage(usage)
+            except Exception:
+                canonical = dict(usage)
+        input_total = int(
+            canonical.get("input_tokens_total")
+            or canonical.get("input_tokens", 0)
+            or 0
+        )
+        cache_read = int(canonical.get("cache_read_input_tokens", 0) or 0)
+        cache_creation = int(canonical.get("cache_creation_input_tokens", 0) or 0)
+        if not canonical.get("input_tokens_total"):
+            input_total = max(
+                input_total,
+                int(canonical.get("input_tokens", 0) or 0)
+                + cache_read
+                + cache_creation,
+            )
+        hit_rate = (cache_read / input_total) if input_total > 0 else 0.0
+        if hit_rate > 1.0:
+            hit_rate = 1.0
+        source_fields = tuple(
+            sorted(
+                key
+                for key in canonical
+                if key
+                in {
+                    "input_tokens",
+                    "input_tokens_total",
+                    "output_tokens",
+                    "total_tokens",
+                    "cache_read_input_tokens",
+                    "cache_creation_input_tokens",
+                }
+            )
+        )
+        self.requests += 1
+        self.prompt_tokens_total += max(0, input_total)
+        self.cache_read_tokens += max(0, cache_read)
+        self.cache_creation_tokens += max(0, cache_creation)
+        cumulative_rate = (
+            self.cache_read_tokens / self.prompt_tokens_total
+            if self.prompt_tokens_total > 0
+            else 0.0
+        )
+        return {
+            "turn": int(turn or 0),
+            "model": model,
+            "prompt_tokens_total": max(0, input_total),
+            "cache_read_tokens": max(0, cache_read),
+            "cache_creation_tokens": max(0, cache_creation),
+            "hit_rate": round(hit_rate, 6),
+            "source_fields": source_fields,
+            "prefix": dict(self._last_diff),
+            "cumulative": {
+                "requests": self.requests,
+                "prompt_tokens_total": self.prompt_tokens_total,
+                "cache_read_tokens": self.cache_read_tokens,
+                "cache_creation_tokens": self.cache_creation_tokens,
+                "hit_rate": round(cumulative_rate, 6),
+            },
+        }
+
+    def reset(self) -> None:
+        """Clear prefix history and accumulated usage totals."""
+        self._segments = []
+        self._segment_hashes = []
+        self._last_diff = {}
+        self.requests = 0
+        self.prompt_tokens_total = 0
+        self.cache_read_tokens = 0
+        self.cache_creation_tokens = 0

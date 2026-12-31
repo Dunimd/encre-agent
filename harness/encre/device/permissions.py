@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Application-wide device permission authority.
+from __future__ import annotations
+
+__doc__ = """Application-wide device permission authority.
 
 The General settings panel exposes one master switch
 (``device_context_enabled``) plus a per-category map
@@ -47,7 +49,6 @@ Categories map onto the existing device providers::
     input     -> desktop input / clipboard automation
 """
 
-from __future__ import annotations
 
 import json
 from typing import Any

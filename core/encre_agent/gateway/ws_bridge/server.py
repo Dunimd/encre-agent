@@ -23,21 +23,23 @@
 
 from __future__ import annotations
 
-"""Agent-side WebSocket bridge for remote platform adapters.
+from encre.utils.task_tracking import track_task
+
+__doc__ = """Agent-side WebSocket bridge for remote platform adapters.
 
 This module implements :class:`WsBridgeServer`, a localhost WebSocket
 server that accepts connections from remote or plugin adapters and
 routes their traffic into
-:class:`encre.gateway.run.GatewayRunner`.  Each accepted connection is
+:class:`encre_agent.gateway.run.GatewayRunner`.  Each accepted connection is
 wrapped as a
-:class:`~encre.gateway.ws_bridge.remote_adapter.RemotePlatformAdapter`
+:class:`~encre_agent.gateway.ws_bridge.remote_adapter.RemotePlatformAdapter`
 so the runner drives it exactly like an in-process adapter.
 
 The bridge is used only for adapters that cannot run in-process.  Core
-adapters (:mod:`encre.gateway.platforms`) run in the same process and
+adapters (:mod:`encre_agent.gateway.platforms`) run in the same process and
 interact directly with the runner, bypassing this server entirely.  This
 server is unrelated to
-:class:`encre.transport.ws.EncreWSHandler`, which serves the desktop
+:class:`encre_agent.transport.ws.EncreWSHandler`, which serves the desktop
 renderer over a different protocol.
 
 The server is the bridge's server half: it owns the listening socket,
@@ -59,7 +61,6 @@ Public API: :class:`WsBridgeServer` with :meth:`WsBridgeServer.start`,
 import asyncio
 import contextlib
 import json
-import logging
 import time
 from typing import Any
 
@@ -67,8 +68,9 @@ from encre_agent.gateway.session import SessionSource
 from encre_agent.gateway.ws_bridge.protocol import GatewayMessage, GatewayOp
 from encre import TextDelta, ToolResult
 from encre import Finish
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.ws_bridge.server")
+logger = get_logger("encre_agent.gateway.ws_bridge.server")
 
 # Maximum silence a connection may show before it is considered dead.
 # Informational only; the websockets library runs its own ping cycle.
@@ -153,13 +155,13 @@ class WsBridgeServer:
     enforces the maximum connection cap, and dispatches inbound
     ``SUBMIT`` / ``SUBMIT_STREAM`` / ``CANCEL`` / ``ADAPTER_UPDATE`` /
     ``SHUTDOWN`` frames into the parent
-    :class:`encre.gateway.run.GatewayRunner`.  Replies from the runner's
+    :class:`encre_agent.gateway.run.GatewayRunner`.  Replies from the runner's
     event router are streamed back as bridge wire messages.
 
     Lifecycle: construct with the runner (and optionally a non-default
     host/port/cap), :meth:`start` to bind the listening socket,
     :meth:`stop` to close every adapter socket and the listener.  The
-    runner owns this object; :mod:`encre.gateway.run` starts and stops
+    runner owns this object; :mod:`encre_agent.gateway.run` starts and stops
     it with the gateway itself.
 
     Invariants:
@@ -177,7 +179,7 @@ class WsBridgeServer:
       reference holder, not a cancellation mechanism.
 
     Attributes:
-        _runner: The :class:`encre.gateway.run.GatewayRunner` that
+        _runner: The :class:`encre_agent.gateway.run.GatewayRunner` that
             executes submitted prompts.  Accessed through its private
             ``_router`` and ``_instances`` attributes, so this server is
             coupled to the runner's internals by design.
@@ -300,9 +302,9 @@ class WsBridgeServer:
     async def stop(self) -> None:
         """Stop listening and close every open adapter connection.
 
-        Closes all live sockets, clears the adapter registry, and stops
-        the underlying server.  Safe to call even if :meth:`start` was
-        never called or was already stopped.
+        Closes all live sockets, cancels in-flight submit tasks, clears the
+        adapter registry, and stops the underlying server.  Safe to call even
+        if :meth:`start` was never called or was already stopped.
 
         Args:
             None.
@@ -320,6 +322,13 @@ class WsBridgeServer:
             with contextlib.suppress(Exception):
                 await conn.ws.close()
         self._adapters.clear()
+        pending = list(self._background_tasks)
+        for task in pending:
+            if not task.done():
+                task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._background_tasks.clear()
         if self._server:
             self._server.close()
             await self._server.wait_closed()
@@ -331,7 +340,7 @@ class WsBridgeServer:
 
         Consumed by the gateway's admin surface and re-serialized into
         the ``gateway_status`` frame that
-        :class:`encre.transport.ws.EncreWSHandler` pushes to the desktop
+        :class:`encre_agent.transport.ws.EncreWSHandler` pushes to the desktop
         renderer, which is how the UI shows whether remote adapters are
         attached.
 
@@ -405,8 +414,16 @@ class WsBridgeServer:
 
                 if msg.op == GatewayOp.HELLO:
                     adapter_name = msg.data.get("name", adapter_name)
+                    if adapter_name not in self._adapters and len(self._adapters) >= self._max_connections:
+                        await self._send(ws, GatewayMessage.error("Server at capacity"))
+                        await ws.close(4001, "Server at capacity")
+                        break
                     conn.name = adapter_name
                     conn.capabilities = msg.data.get("capabilities", [])
+                    existing = self._adapters.get(adapter_name)
+                    if existing is not None and existing is not conn:
+                        with contextlib.suppress(Exception):
+                            await existing.ws.close(4002, "Replaced by a new connection")
                     self._adapters[adapter_name] = conn
                     logger.info("Remote adapter '%s' connected (%d total)", adapter_name, self.adapter_count)
                     await self._send(ws, GatewayMessage.hello(adapter_name))
@@ -418,11 +435,11 @@ class WsBridgeServer:
 
                 elif msg.op == GatewayOp.SUBMIT:
                     _t = asyncio.ensure_future(self._handle_submit(ws, conn, msg))
-                    self._background_tasks.add(_t)
+                    track_task(_t, self._background_tasks)
 
                 elif msg.op == GatewayOp.SUBMIT_STREAM:
                     _t2 = asyncio.ensure_future(self._handle_submit_stream(ws, conn, msg))
-                    self._background_tasks.add(_t2)
+                    track_task(_t2, self._background_tasks)
 
                 elif msg.op == GatewayOp.CANCEL:
                     session_id = msg.data.get("session_id", "")
@@ -437,10 +454,10 @@ class WsBridgeServer:
                 elif msg.op == GatewayOp.SHUTDOWN:
                     break
 
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("connection closed with error: %s", exc)
         finally:
-            if adapter_name in self._adapters:
+            if self._adapters.get(adapter_name) is conn:
                 del self._adapters[adapter_name]
             logger.info("Remote adapter '%s' disconnected (%d remaining)", adapter_name, self.adapter_count)
             self._sync_adapter_list()
@@ -473,16 +490,16 @@ class WsBridgeServer:
         prompt = msg.data.get("prompt", "")
         request_id = str(msg.data.get("request_id", ""))
         if not prompt.strip():
-            logger.warning("[ws-bridge] %s submit empty prompt", conn.name)
+            logger.warning("%s submit empty prompt", conn.name)
             await self._send(ws, GatewayMessage.error("Empty prompt", request_id=request_id))
             return
         session_id = msg.data.get("session_id")
         system_prompt = msg.data.get("system_prompt")
         source_dict = msg.data.get("source")
-        logger.info("[ws-bridge] %s submit prompt=%.60s session=%s", conn.name, prompt, session_id or "(new)")
+        logger.info("%s submit prompt=%.60s session=%s", conn.name, prompt, session_id or "(new)")
         router = getattr(self._runner, "_router", None)
         if router is None:
-            logger.warning("[ws-bridge] %s submit failed -- runner not ready", conn.name)
+            logger.warning("%s submit failed -- runner not ready", conn.name)
             await self._send(ws, GatewayMessage.error("Engine not ready", request_id=request_id))
             return
         try:
@@ -510,7 +527,7 @@ class WsBridgeServer:
                     await self._send(ws, GatewayMessage.text_delta(result, session_id=session_id or "", request_id=request_id))
                 await self._send(ws, GatewayMessage.finish(request_id=request_id))
         except Exception as e:
-            logger.error("[ws-bridge] %s submit error: %s %s", conn.name, type(e).__name__, e)
+            logger.error("%s submit error: %s %s", conn.name, type(e).__name__, e)
             await self._send(ws, GatewayMessage.error(str(e), request_id=request_id))
 
     async def _handle_submit_stream(self, ws: Any, conn: _AdapterConnection, msg: GatewayMessage) -> None:
@@ -547,16 +564,16 @@ class WsBridgeServer:
         prompt = msg.data.get("prompt", "")
         request_id = str(msg.data.get("request_id", ""))
         if not prompt.strip():
-            logger.warning("[ws-bridge] %s submit_stream empty prompt", conn.name)
+            logger.warning("%s submit_stream empty prompt", conn.name)
             await self._send(ws, GatewayMessage.error("Empty prompt", request_id=request_id))
             return
         session_id = msg.data.get("session_id")
         system_prompt = msg.data.get("system_prompt")
         source_dict = msg.data.get("source")
-        logger.info("[ws-bridge] %s submit_stream prompt=%.60s session=%s", conn.name, prompt, session_id or "(new)")
+        logger.info("%s submit_stream prompt=%.60s session=%s", conn.name, prompt, session_id or "(new)")
         router = getattr(self._runner, "_router", None)
         if router is None:
-            logger.warning("[ws-bridge] %s submit_stream failed -- runner not ready", conn.name)
+            logger.warning("%s submit_stream failed -- runner not ready", conn.name)
             await self._send(ws, GatewayMessage.error("Engine not ready", request_id=request_id))
             return
         text_len = 0
@@ -595,9 +612,9 @@ class WsBridgeServer:
                         if event.context_usage:
                             context_usage = dict(event.context_usage) if hasattr(event.context_usage, "items") else {}
                         if event.error:
-                            logger.warning("[ws-bridge] %s finish with error: %s (text_len=%d)", conn.name, event.error, text_len)
+                            logger.warning("%s finish with error: %s (text_len=%d)", conn.name, event.error, text_len)
                         else:
-                            logger.info("[ws-bridge] %s finish reason=%s text_len=%d", conn.name, event.reason, text_len)
+                            logger.info("%s finish reason=%s text_len=%d", conn.name, event.reason, text_len)
                         await self._send(
                             ws,
                             GatewayMessage.finish(
@@ -605,7 +622,7 @@ class WsBridgeServer:
                             ),
                         )
         except Exception as e:
-            logger.error("[ws-bridge] %s submit_stream error: %s %s", conn.name, type(e).__name__, e)
+            logger.error("%s submit_stream error: %s %s", conn.name, type(e).__name__, e)
             await self._send(ws, GatewayMessage.error(str(e), request_id=request_id))
 
     def _sync_adapter_list(self) -> None:
@@ -661,4 +678,4 @@ class WsBridgeServer:
         try:
             await ws.send(json.dumps(msg.to_dict()))
         except Exception as e:
-            logger.warning("[ws-bridge] send error: %s", e)
+            logger.warning("send error: %s", e)

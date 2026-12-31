@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Multimodal capability mixin for OpenAI-protocol backends.
 
 The :class:`MultimodalMixin` class implements the full surface of the
@@ -53,7 +53,6 @@ import base64
 import inspect
 import io
 import json
-import logging
 import mimetypes
 import os
 import re
@@ -334,7 +333,6 @@ _REEXPORTED_IMPORTS = (
     inspect,
     io,
     json,
-    logging,
     lru_cache,
     mimetypes,
     os,

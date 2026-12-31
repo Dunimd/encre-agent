@@ -21,6 +21,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """SPEC A.5: build both wheels and verify physical isolation in a fresh venv.
 
 Builds ``encre-harness`` (top-level package ``encre``) and ``encre-agent``
@@ -35,7 +37,6 @@ on teardown, together with any ``build/`` or ``*.egg-info`` directories that
 ``pip wheel`` newly created in the source trees.
 """
 
-from __future__ import annotations
 
 import json
 import os

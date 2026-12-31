@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre` |
-| Size | 624 lines |
+| Size | 619 lines |
 | Tag | — |
 | `__all__` | default_keybinds, load_keybinds, save_keybinds |
 | Source | [keybinds.py](../../core/encre_agent/keybinds.py) |

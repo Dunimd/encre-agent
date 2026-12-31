@@ -1,6 +1,6 @@
 ---
 name: environment_awareness_off
-version: 1
+version: 0.5.1
 priority: 0
 condition: ~
 ---

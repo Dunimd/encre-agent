@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """SDK-only checks and backend tests for the bundled ``ea-tool-notify`` plugin."""
 
-from __future__ import annotations
 
 import asyncio
 import sys

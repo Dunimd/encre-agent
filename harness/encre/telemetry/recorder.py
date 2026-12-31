@@ -41,9 +41,6 @@ from __future__ import annotations
 # ---------------------------------------------------------------------------
 import contextlib
 import json
-import math
-import os
-import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -52,6 +49,7 @@ from encre.events.retry import RetryObservation
 from encre.kernel.services import get_store
 from encre.logging_config import get_logger
 from encre.policy_version import policy_versions_stamped
+from encre.safety import redact_text
 from encre.storage.io import read_jsonl_lines
 
 logger = get_logger("encre.telemetry")
@@ -82,6 +80,78 @@ def _compute_cost_usd(model: str, input_tokens: int, output_tokens: int) -> floa
     return (input_tokens / 1_000_000.0) * float(info.pricing_input_per_1m) + (
         output_tokens / 1_000_000.0
     ) * float(info.pricing_output_per_1m)
+
+
+def _usage_cache_stats(token_usage: dict[str, Any] | None) -> dict[str, Any]:
+    """Derive canonical token and prompt-cache figures for one turn.
+
+    ``input_tokens_total`` (written by :func:`encre.backends.base.normalize_usage`)
+    is the full prompt token count, so ``cache_hit_tokens / input_tokens``
+    can never exceed 100%.  Legacy turn records written before that field
+    existed need two repairs:
+
+    * Anthropic-style payloads kept uncached-only ``input_tokens`` next to
+      the separate cache figures; when a cache-creation count is present or
+      cache reads exceed ``input_tokens`` the prompt total is reconstructed
+      as ``input + cache_read + cache_creation``.
+    * DeepSeek-style payloads report ``total_tokens = input + output`` with
+      ``input_tokens`` already being the full prompt, and old normalization
+      summed alias fields for the same cache count (``prompt_cache_hit_tokens``
+      + ``prompt_tokens_details.cached_tokens``).  Those records show a cache
+      read above ``input_tokens`` while still obeying the OpenAI total-token
+      identity; the true hit count is half of the recorded value.
+
+    The rate is always clamped to ``[0, 1]`` so no historical record can
+    report an impossible hit rate.
+
+    Args:
+        token_usage: A turn's ``token_usage`` mapping (raw or normalized).
+
+    Returns:
+        A dict with ``input_tokens`` (canonical prompt total),
+        ``output_tokens``, ``total_tokens``, ``cache_hit_tokens`` and
+        ``cache_hit_rate`` (0..1).
+    """
+    if not isinstance(token_usage, dict):
+        token_usage = {}
+    inp = int(token_usage.get("input_tokens", token_usage.get("prompt_tokens", 0)) or 0)
+    out = int(token_usage.get("output_tokens", token_usage.get("completion_tokens", 0)) or 0)
+    cache_read = max(0, int(token_usage.get("cache_read_input_tokens", 0) or 0))
+    cache_creation = max(0, int(token_usage.get("cache_creation_input_tokens", 0) or 0))
+    raw_total = token_usage.get("input_tokens_total")
+    reported_total = token_usage.get("total_tokens")
+    if isinstance(raw_total, (int, float)) and raw_total > 0:
+        total_input = int(raw_total)
+    else:
+        openai_total_identity = (
+            cache_creation == 0
+            and cache_read > inp
+            and cache_read <= inp * 2 + 64
+            and isinstance(reported_total, (int, float))
+            and reported_total > 0
+            and abs(reported_total - (inp + out)) <= max(2, inp * 0.01)
+        )
+        if openai_total_identity:
+            cache_read = min(inp, cache_read // 2)
+            total_input = inp
+        elif cache_creation > 0 or cache_read > inp:
+            total_input = inp + cache_read + cache_creation
+        else:
+            total_input = inp
+    total_input = max(total_input, cache_read)
+    hit = min(cache_read, total_input)
+    rate = round(hit / total_input, 4) if total_input > 0 else 0.0
+    if not isinstance(reported_total, (int, float)) or reported_total <= 0:
+        total_tokens = total_input + out
+    else:
+        total_tokens = reported_total
+    return {
+        "input_tokens": total_input,
+        "output_tokens": out,
+        "total_tokens": int(total_tokens),
+        "cache_hit_tokens": hit,
+        "cache_hit_rate": max(0.0, min(1.0, rate)),
+    }
 
 
 @dataclass
@@ -136,111 +206,6 @@ class TurnRecord:
     model: str = ""
     channel: str = ""
     timestamp: float = field(default_factory=time.time)
-
-
-# --- Secret redaction -------------------------------------------------------
-#
-# Structured credential patterns plus a context-gated high-entropy pass
-# keep secrets (API keys, tokens, passwords, private keys) out of telemetry
-# payloads and persisted session history.  :func:`redact_text` never throws
-# and is deliberately conservative: only quoted strings inside secret-keyed
-# lines are entropy-checked, so ordinary prose is untouched.
-
-_REDACT_PLACEHOLDER = "<redacted>"
-#: Skip the per-line entropy pass above this payload size (perf guard);
-#: the cheap structured regexes still run.
-_REDACT_ENTROPY_SKIP_BYTES = 256 * 1024
-_REDACT_ENTROPY_THRESHOLD = 4.5
-
-# key=value / key: value shapes ("api_key=abc123", "Authorization: Basic ...").
-_RE_SECRET_KV = re.compile(
-    r"(?i)\b(api[_-]?key|apikey|secret(?:[_-]?key)?|access[_-]?key|auth[_-]?token|"
-    r"token|password|passwd|pwd|authorization|bearer|private[_-]?key|"
-    r"client[_-]?secret|credential[s]?)"
-    r"[\"']?\s*([:=])\s*[\"']?([^\s\"'&,;]{6,})"
-)
-# Concrete credential formats.
-_RE_AWS_ACCESS_KEY = re.compile(r"\bAKIA[0-9A-Z]{16}\b")
-_RE_SK_API_KEY = re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}\b")
-_RE_GH_TOKEN = re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")
-_RE_BEARER = re.compile(r"(?i)\bBearer\s+([A-Za-z0-9._~+/=\-]{16,})")
-_RE_PEM_BLOCK = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----"
-)
-_RE_PEM_HEADER = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----")
-# High-entropy quoted strings (only inside secret-keyed context lines).
-_RE_QUOTED_SPAN = re.compile(r"[\"']([^\"'\n]{20,})[\"']")
-_RE_SECRET_CONTEXT = re.compile(
-    r"(?i)\b(key|secret|token|password|passwd|pwd|authorization|auth|credential)"
-)
-
-
-def _shannon_entropy(value: str) -> float:
-    """Return the Shannon entropy (bits per char) of *value*."""
-    if not value:
-        return 0.0
-    counts: dict[str, int] = {}
-    for ch in value:
-        counts[ch] = counts.get(ch, 0) + 1
-    n = float(len(value))
-    return -sum((c / n) * math.log2(c / n) for c in counts.values())
-
-
-def redact_text(text: str) -> tuple[str, int]:
-    """Redact secret-looking material from *text*.
-
-    Returns ``(redacted_text, replacement_count)`` with matches replaced by
-    ``<redacted>``.  Structured patterns (key/value shapes, AWS AKIA keys,
-    ``sk-`` API keys, GitHub tokens, Bearer headers, PEM private-key
-    blocks) always run; the high-entropy quoted-string pass (Shannon
-    entropy > 4.5, length >= 20) only fires on lines carrying a
-    secret-keyed keyword and is skipped entirely for payloads over 256 KB
-    to bound latency on large tool outputs.
-    """
-    if not text:
-        return text, 0
-    count = 0
-
-    def _kv_sub(m: re.Match[str]) -> str:
-        nonlocal count
-        count += 1
-        return f"{m.group(1)}{m.group(2)}{_REDACT_PLACEHOLDER}"
-
-    def _plain_sub(_m: re.Match[str]) -> str:
-        nonlocal count
-        count += 1
-        return _REDACT_PLACEHOLDER
-
-    def _bearer_sub(_m: re.Match[str]) -> str:
-        nonlocal count
-        count += 1
-        return f"Bearer {_REDACT_PLACEHOLDER}"
-
-    def _entropy_sub(m: re.Match[str]) -> str:
-        nonlocal count
-        if _shannon_entropy(m.group(1)) > _REDACT_ENTROPY_THRESHOLD:
-            count += 1
-            return f"{m.group(0)[0]}{_REDACT_PLACEHOLDER}{m.group(0)[-1]}"
-        return m.group(0)
-
-    text = _RE_PEM_BLOCK.sub(_plain_sub, text)
-    text = _RE_PEM_HEADER.sub(_plain_sub, text)
-    text = _RE_SECRET_KV.sub(_kv_sub, text)
-    text = _RE_AWS_ACCESS_KEY.sub(_plain_sub, text)
-    text = _RE_SK_API_KEY.sub(_plain_sub, text)
-    text = _RE_GH_TOKEN.sub(_plain_sub, text)
-    text = _RE_BEARER.sub(_bearer_sub, text)
-
-    if len(text) <= _REDACT_ENTROPY_SKIP_BYTES:
-        lines = text.split("\n")
-        for i, line in enumerate(lines):
-            if not _RE_SECRET_CONTEXT.search(line):
-                continue
-            new_line = _RE_QUOTED_SPAN.sub(_entropy_sub, line)
-            if new_line != line:
-                lines[i] = new_line
-        text = "\n".join(lines)
-    return text, count
 
 
 def _redact_strings(node: Any) -> int:
@@ -321,12 +286,10 @@ class EncreTelemetry:
                 self._otlp = None
 
     def _ensure_output(self) -> None:
-        """Resolve the telemetry output directory (the store creates it on write)."""
+        """Resolve the telemetry logical namespace (the store owns its location)."""
         if self._output_dir:
             return
-        from encre.config import get_data_dir
-        _dir = get_data_dir() / "telemetry"
-        self._output_dir = str(_dir)
+        self._output_dir = "telemetry"
 
     def _write_jsonl(self, record: dict[str, Any]) -> None:
         """Serialize, redact, encrypt, and append one telemetry record.
@@ -340,7 +303,9 @@ class EncreTelemetry:
         if not self._output_dir:
             self._ensure_output()
         try:
-            _path = os.path.join(self._output_dir, f"{self.session_id}.jsonl")
+            from encre.storage.keys import storage_key
+
+            _path = storage_key(self._output_dir, f"{self.session_id}.jsonl")
             # Stamp every persisted record with the policy version registry
             # (Task 8.1) -- the common write path covers all record kinds.
             record.setdefault("policy_versions", self._policy_versions)
@@ -539,26 +504,30 @@ class EncreTelemetry:
         if not self.enabled:
             return
         token_usage = token_usage or {}
+        # Inherit the last known model when a turn carries no model id (e.g.
+        # a follow-up backend call or internal turn): it is still usage of the
+        # model that is actually running, never a separate "unknown" bucket.
+        effective_model = model or self._current_model
         record = TurnRecord(
             turn_number=turn_number,
             event_count=event_count,
             latency_ms=latency_ms,
             compact_triggered=compact_triggered,
             token_usage=token_usage,
-            model=model,
+            model=effective_model,
             channel=channel,
         )
         self.turns.append(record)
         # Remember the active model/channel so tool calls that follow this
         # turn (and any tool-only sessions launched from here) inherit them.
-        if model:
-            self._current_model = model
+        if effective_model:
+            self._current_model = effective_model
         if channel:
             self._current_channel = channel
         # Cost tracking: price this turn's tokens against the model.
         inp = token_usage.get("input_tokens", token_usage.get("prompt_tokens", 0)) or 0
         out = token_usage.get("output_tokens", token_usage.get("completion_tokens", 0)) or 0
-        cost = _compute_cost_usd(model, inp, out)
+        cost = _compute_cost_usd(effective_model, inp, out)
         self._session_cost_usd += cost
         entry = {
             "event": "turn",
@@ -636,14 +605,12 @@ class EncreTelemetry:
         for r in self.retries:
             retry_by_type[r.error_detail] = retry_by_type.get(r.error_detail, 0) + 1
 
-        session_input_tokens = sum(
-            (t.token_usage.get("input_tokens", t.token_usage.get("prompt_tokens", 0)) or 0)
-            for t in self.turns
-        )
-        session_cache_hit_tokens = sum(
-            (t.token_usage.get("cache_read_input_tokens", 0) or 0)
-            for t in self.turns
-        )
+        session_input_tokens = 0
+        session_cache_hit_tokens = 0
+        for t in self.turns:
+            stats = _usage_cache_stats(t.token_usage)
+            session_input_tokens += stats["input_tokens"]
+            session_cache_hit_tokens += stats["cache_hit_tokens"]
 
         return {
             "session_duration_s": session_duration_s,
@@ -726,7 +693,9 @@ class EncreTelemetry:
         if not self._output_dir:
             self._session_cost_usd = 0.0
             return 0.0
-        path = os.path.join(self._output_dir, f"{self.session_id}.jsonl")
+        from encre.storage.keys import storage_key
+
+        path = storage_key(self._output_dir, f"{self.session_id}.jsonl")
         lines = read_jsonl_lines(path)
         if not lines:
             self._session_cost_usd = 0.0
@@ -755,9 +724,10 @@ class EncreTelemetry:
 
     @staticmethod
     def _cumulative_path() -> str:
-        """Return the absolute path to the cumulative counter JSON file."""
-        from encre.config import get_data_dir
-        return str(get_data_dir() / "telemetry" / "cumulative.json")
+        """Return the logical key of the cumulative counter JSON document."""
+        from encre.storage.keys import storage_key
+
+        return storage_key("telemetry", "cumulative.json")
 
     @staticmethod
     def _load_cumulative() -> dict[str, Any]:
@@ -776,19 +746,30 @@ class EncreTelemetry:
                 "total_input_tokens": 0,
                 "total_output_tokens": 0,
                 "total_cache_hit_tokens": 0,
+                "total_cache_input_tokens": 0,
                 "total_tool_calls": 0,
                 "tool_call_breakdown": {},
                 "total_cost_usd": 0.0,
                 "model_cost_breakdown": {},
             }
+            legacy = "total_cache_input_tokens" not in data
             for k, v in defaults.items():
                 data.setdefault(k, v)
+            if legacy:
+                # Files written before the canonical prompt total existed:
+                # seed the cache denominator so it can never be smaller than
+                # the recorded hits (keeps the rate within [0, 1]).
+                data["total_cache_input_tokens"] = max(
+                    int(data.get("total_input_tokens", 0) or 0),
+                    int(data.get("total_cache_hit_tokens", 0) or 0),
+                )
             return data
         except (FileNotFoundError, json.JSONDecodeError):
             return {
                 "total_input_tokens": 0,
                 "total_output_tokens": 0,
                 "total_cache_hit_tokens": 0,
+                "total_cache_input_tokens": 0,
                 "total_tool_calls": 0,
                 "tool_call_breakdown": {},
                 "total_cost_usd": 0.0,
@@ -799,8 +780,8 @@ class EncreTelemetry:
     def _save_cumulative(data: dict[str, Any]) -> None:
         """Persist the cumulative counter dict to disk.
 
-        Writes to ``telemetry/cumulative.json`` via :func:`encre.secure_io.
-        write_json`.  Failures are silently swallowed so telemetry I/O
+        Writes to ``telemetry/cumulative.json`` via the storage seam
+        ``write_json``.  Failures are silently swallowed so telemetry I/O
         errors never crash the agent loop.
         """
         try:
@@ -824,13 +805,15 @@ class EncreTelemetry:
         """
         if not token_usage:
             return
-        inp = token_usage.get("input_tokens", token_usage.get("prompt_tokens", 0)) or 0
-        out = token_usage.get("output_tokens", token_usage.get("completion_tokens", 0)) or 0
-        cache_hit = token_usage.get("cache_read_input_tokens", 0) or 0
+        stats = _usage_cache_stats(token_usage)
+        inp = stats["input_tokens"]
+        out = stats["output_tokens"]
+        cache_hit = stats["cache_hit_tokens"]
         cu = self._load_cumulative()
         cu["total_input_tokens"] += inp
         cu["total_output_tokens"] += out
         cu["total_cache_hit_tokens"] = cu.get("total_cache_hit_tokens", 0) + cache_hit
+        cu["total_cache_input_tokens"] = cu.get("total_cache_input_tokens", 0) + inp
         cu["total_cost_usd"] = round(cu.get("total_cost_usd", 0.0) + cost_usd, 6)
         if model:
             mb = cu.setdefault("model_cost_breakdown", {})
@@ -874,13 +857,14 @@ class EncreTelemetry:
         total_tokens = total_input + total_output
         total_tool_calls = cumulative["total_tool_calls"]
         tool_call_breakdown = dict(cumulative["tool_call_breakdown"])
-        cache_hit_rate = round(total_cache_hit / total_input, 4) if total_input else 0.0
 
         # Scan JSONL files for model breakdown and session list
-        from encre.config import get_data_dir
-        telemetry_dir = get_data_dir() / "telemetry"
+        telemetry_dir = "telemetry"
         model_breakdown: dict[str, dict[str, int]] = {}
+        daily_usage: dict[tuple[str, str, str], dict[str, int]] = {}
         session_summaries: dict[str, dict[str, Any]] = {}
+        scanned_cache_input = 0
+        scanned_cache_hits = 0
 
         if get_store().is_dir(str(telemetry_dir)):
             for entry in sorted(
@@ -897,9 +881,11 @@ class EncreTelemetry:
                 session_input = 0
                 session_output = 0
                 session_tokens = 0
+                session_cache_hit = 0
                 session_tool_calls = 0
                 session_tool_breakdown: dict[str, int] = {}
                 session_model = ""
+                session_model_tokens: dict[str, int] = {}
                 session_channel = ""
                 turn_count = 0
                 session_first_active = 0.0
@@ -926,15 +912,21 @@ class EncreTelemetry:
 
                     if evt == "turn":
                         tu = data.get("token_usage", {}) or {}
-                        inp = tu.get("input_tokens", tu.get("prompt_tokens", 0)) or 0
-                        out = tu.get("output_tokens", tu.get("completion_tokens", 0)) or 0
-                        total = tu.get("total_tokens", inp + out) or 0
+                        stats = _usage_cache_stats(tu)
+                        inp = stats["input_tokens"]
+                        out = stats["output_tokens"]
+                        total = stats["total_tokens"]
+                        hit = stats["cache_hit_tokens"]
                         session_input += inp
                         session_output += out
                         session_tokens += total
+                        session_cache_hit += hit
                         turn_count += 1
                         model = data.get("model", "") or ""
-                        session_model = model
+                        if model:
+                            session_model = model
+                            if total > 0:
+                                session_model_tokens[model] = session_model_tokens.get(model, 0) + total
                         channel = data.get("channel", "") or ""
                         if channel:
                             session_channel = channel
@@ -950,6 +942,20 @@ class EncreTelemetry:
                             md["output_tokens"] += out
                             md["total_tokens"] += total
                             md["turns"] += 1
+                        # Real per-turn daily buckets keep the chart and heatmap
+                        # aligned with what actually ran on each calendar day,
+                        # including models removed from the config later.
+                        if ts and total > 0:
+                            day_key = time.strftime("%Y-%m-%d", time.localtime(float(ts)))
+                            bucket_key = (day_key, model, channel or "normal")
+                            bucket = daily_usage.get(bucket_key)
+                            if bucket is None:
+                                bucket = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "turns": 0}
+                                daily_usage[bucket_key] = bucket
+                            bucket["input_tokens"] += inp
+                            bucket["output_tokens"] += out
+                            bucket["total_tokens"] += total
+                            bucket["turns"] += 1
 
                     elif evt == "tool_call":
                         tn = data.get("tool_name", "unknown")
@@ -969,7 +975,11 @@ class EncreTelemetry:
                     elif evt == "session_summary":
                         pass
 
+                if session_model_tokens:
+                    session_model = max(session_model_tokens.items(), key=lambda kv: kv[1])[0]
                 if session_tokens > 0 or session_tool_calls > 0:
+                    scanned_cache_input += session_input
+                    scanned_cache_hits += session_cache_hit
                     # Fallback: use file mtime if no event timestamp found
                     if session_first_active == 0:
                         session_first_active = entry.mtime
@@ -996,12 +1006,30 @@ class EncreTelemetry:
             key=lambda s: s.get("first_active", 0) or 0,
         )
 
+        # Prefer the scanned per-turn records (they reconcile legacy
+        # Anthropic-style rows) so the headline rate stays clamped to
+        # [0, 1]; fall back to cumulative counters when every session file
+        # is gone.
+        if scanned_cache_input > 0:
+            cache_input_total = scanned_cache_input
+            cache_hit_total = scanned_cache_hits
+        else:
+            cache_input_total = int(cumulative.get("total_cache_input_tokens", 0) or 0)
+            if cache_input_total <= 0:
+                cache_input_total = max(int(total_input or 0), int(total_cache_hit or 0))
+            cache_hit_total = int(total_cache_hit or 0)
+        cache_hit_rate = (
+            round(min(cache_hit_total, cache_input_total) / cache_input_total, 4)
+            if cache_input_total > 0
+            else 0.0
+        )
+
         return {
             "total_sessions": len(session_summaries),
             "total_tokens": total_tokens,
             "total_input_tokens": total_input,
             "total_output_tokens": total_output,
-            "total_cache_hit_tokens": total_cache_hit,
+            "total_cache_hit_tokens": cache_hit_total,
             "cache_hit_rate": cache_hit_rate,
             "total_tool_calls": total_tool_calls,
             "tool_call_breakdown": tool_call_breakdown,
@@ -1013,5 +1041,17 @@ class EncreTelemetry:
                     key=lambda x: -x[1]["total_tokens"],
                 )
             },
+            "daily_usage": [
+                {
+                    "date": day_key,
+                    "model": model,
+                    "channel": channel,
+                    "input_tokens": bucket["input_tokens"],
+                    "output_tokens": bucket["output_tokens"],
+                    "total_tokens": bucket["total_tokens"],
+                    "turns": bucket["turns"],
+                }
+                for (day_key, model, channel), bucket in sorted(daily_usage.items())
+            ],
             "sessions": sorted_sessions,
         }

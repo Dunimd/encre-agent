@@ -1,4 +1,26 @@
-"""Distributed plugin transport layer.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """Distributed plugin transport layer.
 
 Plugins can run in three execution contexts, selected by the manifest's
 ``transport`` field:
@@ -30,7 +52,6 @@ so the agent loop is unaware of transport details.
 """
 
 
-from __future__ import annotations
 
 
 import asyncio as asyncio
@@ -89,9 +110,46 @@ from encre.logging_config import get_logger
 from encre.plugins.audit import log_tool_call
 
 
-from ._transport_part import ToolMetadata as ToolMetadata, CallResult as CallResult, _skill_from_meta as _skill_from_meta, _hook_from_meta as _hook_from_meta, PluginTransport as PluginTransport, LocalTransport as LocalTransport, _LineReader as _LineReader, _NativeStdin as _NativeStdin, _plugin_read_paths as _plugin_read_paths, _plugin_write_paths as _plugin_write_paths, PluginIsolationError as PluginIsolationError, _ProcessTransportRpcMixin as _ProcessTransportRpcMixin
+from ._transport_part import ToolMetadata as ToolMetadata, CallResult as CallResult, _skill_from_meta as _skill_from_meta, _hook_from_meta as _hook_from_meta, PluginTransport as PluginTransport, LocalTransport as LocalTransport, _LineReader as _LineReader, _NativeStdin as _NativeStdin, _plugin_read_paths as _plugin_read_paths, _plugin_write_paths as _plugin_write_paths, PluginIsolationError as PluginIsolationError, PluginToolCancelled as PluginToolCancelled, _ProcessTransportRpcMixin as _ProcessTransportRpcMixin, _has_running_loop as _has_running_loop_in_transport
+
+
+class RemoteToolProxy:
+    """Transparent proxy exposing a remote/process tool via ``execute`` and ``to_*_format``."""
+
+    def __init__(self, meta: ToolMetadata, transport: PluginTransport) -> None:
+        self.name = meta.name
+        self.description = meta.description
+        self.input_schema = meta.input_schema
+        self.category = meta.category
+        self.intents = meta.intents
+        self._transport = transport
+
+    def execute(self, **kwargs: Any) -> Any:
+        """Sync entry: returns data, or a coroutine for ``await`` on a running loop."""
+        if _has_running_loop_in_transport():
+            return self.aexecute(**kwargs)
+        return asyncio.run(self.aexecute(**kwargs))
+
+    async def aexecute(self, **kwargs: Any) -> Any:
+        result = await self._transport.aexecute_tool(self.name, kwargs)
+        if not result.ok:
+            raise RuntimeError(result.error)
+        return result.data
+
+    def to_openai_format(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {"name": self.name, "description": self.description, "parameters": self.input_schema},
+        }
+
+    def to_anthropic_format(self) -> dict[str, Any]:
+        return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
 from ._transport_part import allow_untrusted_local_plugins as allow_untrusted_local_plugins, effective_allow_local as effective_allow_local, guard_policy_kwargs_for as guard_policy_kwargs_for, is_trusted_manifest as is_trusted_manifest, set_local_plugin_policy as set_local_plugin_policy
-from ._transport_part import RemoteToolProxy as RemoteToolProxy  # noqa: F401
+from ._transport_native import (
+    _NativeSandboxProcess as _NativeSandboxProcess,
+    _prepare_env as _prepare_env,
+    _spawn_native_worker as _spawn_native_worker,
+)
 
 
 logger = get_logger("encre.plugins.transport")
@@ -110,153 +168,6 @@ _CPU_OVER_LIMIT_POLLS = 3
 
 
 _IS_WINDOWS = sys.platform == "win32"
-
-
-def _prepare_env(
-    extra: dict[str, str] | None = None,
-    allow: list[str] | None = None,
-) -> dict[str, str]:
-    """Build the child-process environment via the Rust sandbox policy.
-
-    Sensitive variables (TOKEN/KEY/SECRET/PASSWORD/CREDENTIAL) never cross
-    the plugin boundary unless the plugin's effective ``resource/environment``
-    grant lists them in *allow* — the filtering itself lives in the native
-    core so every platform shares one implementation.
-    """
-    try:
-        from encre import native_api as _native
-
-        return dict(_native.plugin_sandbox_prepare_env(dict(extra or {}), list(allow or [])))
-    except Exception as exc:
-        # The native core is the authoritative filter; if it is somehow
-        # unavailable, fail closed — spawn no child with a dirty environment.
-        raise RuntimeError(f"plugin_sandbox_prepare_env unavailable: {exc}") from exc
-
-
-class _NativeSandboxProcess:
-    """Popen-compatible handle over a Rust ``SandboxSession``.
-
-    All spawn-time confinement (Landlock plugin policy / macOS sandbox /
-    Windows AppContainer + Job Object), environment filtering and resource
-    limits are owned by Rust.  Python only writes/reads the protocol lines.
-    """
-
-    def __init__(self, session: Any, isolation: str) -> None:
-        self._session = session
-        self.isolation = isolation
-        self._returncode: int | None = None
-        self._stdout = _LineReader(session, "stdout")
-        self._stderr = _LineReader(session, "stderr")
-        self.stdin = _NativeStdin(session)
-
-    @property
-    def pid(self) -> int:
-        return int(self._session.pid())
-
-    @property
-    def stdout(self) -> _LineReader:
-        return self._stdout
-
-    @property
-    def stderr(self) -> _LineReader:
-        return self._stderr
-
-    def poll(self) -> int | None:
-        if self._returncode is not None:
-            return self._returncode
-        try:
-            code = self._session.wait(0)
-        except Exception:
-            return self._returncode
-        if code is not None:
-            self._returncode = int(code)
-        return self._returncode
-
-    def wait(self, timeout: float | None = None) -> int:
-        ms = 0 if timeout is None else max(0, int(timeout * 1000))
-        code = self._session.wait(ms)
-        if code is None:
-            raise subprocess.TimeoutExpired(cmd="plugin-worker", timeout=timeout)
-        self._returncode = int(code)
-        return self._returncode
-
-    def terminate(self) -> None:
-        with contextlib.suppress(Exception):
-            self._session.kill()
-        self._returncode = -1
-
-    def kill(self) -> None:
-        self.terminate()
-
-    def close(self) -> None:
-        self.stdin.close()
-
-
-def _spawn_native_worker(
-    argv: list[str],
-    cwd: str,
-    env: dict[str, str],
-    pkg_dir: Path,
-    plugin_name: str,
-    grants: dict[str, Any] | None,
-    timeout: float = 120.0,
-    limits_json: str | None = None,
-) -> _NativeSandboxProcess | None:
-    """Spawn through the native OS sandbox; ``None`` means unavailable/failed.
-
-    Never falls back to an unisolated process itself: the caller decides
-    whether isolation is mandatory (default, fail-closed) or explicitly
-    allowed to run unisolated (``allow_unisolated=True``).
-    """
-    try:
-        from encre import native_api as _native
-
-        cls = getattr(_native, "SandboxSession", None)
-        spawn = getattr(cls, "spawn_confined", None) if cls is not None else None
-        if not callable(spawn):
-            return None
-        result: dict[str, Any] = {}
-
-        def _spawn() -> None:
-            try:
-                value = spawn(
-                    argv,
-                    cwd,
-                    env,
-                    None,
-                    _plugin_read_paths(pkg_dir, grants),
-                    _plugin_write_paths(plugin_name, grants),
-                    json.dumps(grants or {}, ensure_ascii=False),
-                    limits_json,
-                )
-                result["value"] = value
-                if result.get("abandoned"):
-                    # Caller already timed out: kill the child instead of
-                    # leaking a confined process that nobody owns.
-                    with contextlib.suppress(Exception):
-                        value[0].kill()
-            except BaseException as exc:
-                result["error"] = exc
-
-        worker = threading.Thread(target=_spawn, name="native-sandbox-spawn", daemon=True)
-        worker.start()
-        worker.join(timeout=timeout)
-        if worker.is_alive():
-            result["abandoned"] = True
-            logger.warning(
-                "Native plugin sandbox spawn timed out for '%s' after %.0fs; "
-                "native confinement unavailable for this attempt",
-                plugin_name,
-                timeout,
-            )
-            return None
-        if "error" in result:
-            raise result["error"]
-        session, level = result["value"]
-        return _NativeSandboxProcess(session, str(level))
-    except Exception as exc:
-        logger.warning("Native plugin sandbox spawn failed for '%s': %s", plugin_name, exc)
-        return None
 
 
 class ProcessTransport(_ProcessTransportRpcMixin, PluginTransport):
@@ -363,6 +274,11 @@ class ProcessTransport(_ProcessTransportRpcMixin, PluginTransport):
             "ENCRE_PLUGIN_FACTORY": self._factory_target,
             "ENCRE_PLUGIN_PKG_DIR": str(self._pkg_dir),
         }
+        from encre.storage.io import local_path as _storage_local_path
+
+        _host_root = _storage_local_path("")
+        if _host_root is not None:
+            env_extra["ENCRE_STORAGE_ROOT"] = str(_host_root)
         if self._module_file:
             env_extra["ENCRE_PLUGIN_MODULE_FILE"] = self._module_file
         env_allow = [
@@ -377,8 +293,15 @@ class ProcessTransport(_ProcessTransportRpcMixin, PluginTransport):
         if self._plugin_name:
             from encre.plugins.state import plugin_data_dir, state_path
 
-            env["ENCRE_PLUGIN_STATE_PATH"] = str(state_path(self._plugin_name))
-            env["ENCRE_PLUGIN_DATA_DIR"] = str(plugin_data_dir(self._plugin_name))
+            try:
+                state_file = str(state_path(self._plugin_name))
+                plugin_data = str(plugin_data_dir(self._plugin_name))
+            except RuntimeError as exc:
+                raise PluginIsolationError(
+                    f"plugin data directory requires a local host store: {self._plugin_name!r}"
+                ) from exc
+            env["ENCRE_PLUGIN_STATE_PATH"] = state_file
+            env["ENCRE_PLUGIN_DATA_DIR"] = plugin_data
             # Grants travel with the spawn, not just with the later ``activate``
             # RPC: the worker installs its interception layer with these in
             # force, so import-time I/O is arbitrated too.
@@ -482,12 +405,19 @@ class ProcessTransport(_ProcessTransportRpcMixin, PluginTransport):
         method: str,
         params: dict[str, Any] | None = None,
         timeout_override: float | None = None,
+        *,
+        cancel_event: threading.Event | None = None,
     ) -> Any:
         """RPC implementation; caller must hold :attr:`_rpc_lock`.
 
         Re-entrant by design (no re-locking): respawn recovery replays the
         ``activate`` RPC through this method while already inside the lock.
+        When ``cancel_event`` fires while waiting for the reply, the worker
+        process tree is killed so the blocked plugin call cannot outlive the
+        cancelled user turn, and the lock is released for a clean respawn.
         """
+        if cancel_event is not None and cancel_event.is_set():
+            raise PluginToolCancelled(f"Plugin RPC '{method}' cancelled")
         if not self._ensure_process():
             raise RuntimeError("Plugin subprocess not running")
         if self._respawned and self._was_activated:
@@ -499,7 +429,10 @@ class ProcessTransport(_ProcessTransportRpcMixin, PluginTransport):
             with contextlib.suppress(Exception):
                 # Replay the exact activation RPC so the fresh worker gets the
                 # same resource grants as the original one.
-                self._rpc_locked("activate", self._activate_params or {"context": {}})
+                self._rpc_locked(
+                    "activate", self._activate_params or {"context": {}},
+                    cancel_event=cancel_event,
+                )
         if timeout_override is not None:
             timeout = float(timeout_override)
         else:
@@ -511,24 +444,38 @@ class ProcessTransport(_ProcessTransportRpcMixin, PluginTransport):
             "params": params or {},
         }
         line = json.dumps(req, ensure_ascii=False) + "\n"
-        assert self._proc is not None and self._proc.stdin is not None
-        self._proc.stdin.write(line)
-        self._proc.stdin.flush()
+        proc = self._proc
+        assert proc is not None and proc.stdin is not None and proc.stdout is not None
+        proc.stdin.write(line)
+        proc.stdin.flush()
 
-        # S2: read stdout in a daemon thread so we can enforce a timeout.
+        # S2: read stdout in a daemon thread so we can enforce a timeout and
+        # react to cancellation while a plugin tool is still running.
         result_holder: dict[str, str] = {}
 
         def _reader() -> None:
-            assert self._proc is not None and self._proc.stdout is not None
-            result_holder["line"] = self._proc.stdout.readline()
+            try:
+                result_holder["line"] = proc.stdout.readline()
+            except Exception:
+                result_holder["line"] = ""
 
         reader = threading.Thread(target=_reader, daemon=True)
         reader.start()
-        reader.join(timeout=timeout)
-        if reader.is_alive():
-            # Timed out — kill the subprocess to unblock the reader.
-            self._kill_process(reason=f"RPC '{method}' timed out after {timeout}s")
-            raise TimeoutError(f"Plugin RPC '{method}' timed out after {timeout}s")
+        deadline = time.monotonic() + timeout
+        while reader.is_alive():
+            if cancel_event is not None and cancel_event.is_set():
+                self._kill_process(reason=f"RPC '{method}' cancelled by user")
+                raise PluginToolCancelled(f"Plugin RPC '{method}' cancelled")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self._kill_process(reason=f"RPC '{method}' timed out after {timeout}s")
+                raise TimeoutError(f"Plugin RPC '{method}' timed out after {timeout}s")
+            reader.join(timeout=min(0.1, remaining))
+        if cancel_event is not None and cancel_event.is_set():
+            # The reply raced with cancellation: still stop the worker so no
+            # side-effectful plugin process keeps working after the turn ended.
+            self._kill_process(reason=f"RPC '{method}' cancelled by user")
+            raise PluginToolCancelled(f"Plugin RPC '{method}' cancelled")
 
         resp_line = result_holder.get("line", "")
         if not resp_line:
@@ -549,11 +496,7 @@ class ProcessTransport(_ProcessTransportRpcMixin, PluginTransport):
         On exceed: logs a warning, sets ``_watchdog_killed``, and kills the
         subprocess so the next ``_rpc()`` call fails fast.
         """
-        try:
-            import psutil
-        except ImportError:
-            logger.debug("psutil not available; watchdog disabled")
-            return
+        import psutil
         memory_limit_mb = self._limits.get("memory_mb")
         cpu_limit = self._limits.get("cpu")  # core fraction, e.g. 1.5
         cpu_limit_percent = None

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.tools` |
-| Size | 61 lines |
+| Size | 80 lines |
 | Tag | — |
 | `__all__` | EncreTool, ToolRegistry |
 | Source | [__init__.py](../../../harness/encre/tools/__init__.py) |

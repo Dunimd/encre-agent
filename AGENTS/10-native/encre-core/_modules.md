@@ -11,6 +11,7 @@
 | [ledger.md](ledger.md) | — |
 | [lib.md](lib.md) | — |
 | [lsp_proto.md](lsp_proto.md) | — |
+| [logging.md](logging.md) | Unified native logging facade bridged to the Python canonical pipeline |
 | [memmath.md](memmath.md) | — |
 | [path_guard.md](path_guard.md) | — |
 | [permission.md](permission.md) | — |

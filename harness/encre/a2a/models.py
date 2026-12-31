@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Core A2A (Agent-to-Agent) wire models.
+from __future__ import annotations
+
+__doc__ = """Core A2A (Agent-to-Agent) wire models.
 
 Standard-library dataclasses with ``to_dict()`` / ``from_dict()`` helpers for
 the A2A JSON-RPC wire shapes (compatible with the A2A 0.2 / 0.3 / 1.0 JSON
@@ -30,7 +32,6 @@ with ``kind="text"``).  Importing this module pulls in zero third-party
 packages and never touches the agent loop.
 """
 
-from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field

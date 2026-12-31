@@ -1,6 +1,6 @@
 ---
 name: auto_continue_message
-version: 2
+version: 0.5.1
 priority: 100
 condition: ~
 ---

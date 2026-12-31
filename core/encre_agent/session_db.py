@@ -23,28 +23,32 @@
 
 from __future__ import annotations
 
-"""SQLite-backed store for a session's summary-panel data.
+__doc__ = """SQLite-backed per-session store for summary data and transcript recovery.
 
-Each session directory owns one ``session.db`` file holding the ``plan_items``,
-``artifacts`` and ``references`` collections.  Those tables are written by
-``EncreSession.save_to_dir()`` rather than rebuilt from compacted messages, so
-the data survives context compaction and comes back verbatim on load.  Every
-value is stored as an encrypted JSON string (AES-256-GCM through
-:mod:`encre.crypto`), matching the rest of session storage, and a single
-connection guarded by a lock keeps concurrent access safe.
+Each session directory owns one ``session.db`` file holding ``plan_items``,
+``artifacts`` and ``references`` (never rebuilt from compacted messages, so
+they survive context compaction) plus an encrypted ``messages`` recovery
+mirror written on every non-refused save.  The append-only ``events.jsonl``
+(v2) and turn/view files remain the primary transcript sources; if they are
+lost or damaged, the canonical transcript loader fills missing messages from
+the encrypted DB mirror and re-materializes turn files on the next save.
+Legacy ``compaction_lineage`` tables from the removed precomputed lineage are
+dropped on open (lineage is now derived on demand from the transcript).
+Every value is stored as an encrypted JSON string (AES-256-GCM through
+:mod:`encre.crypto`), and one lock-guarded connection is used.
 """
 
 import contextlib
 import json
-import logging
 import pathlib
 import sqlite3
 import threading
 from typing import Any
 
 from encre_agent.crypto import decrypt, encrypt
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.session.db")
+logger = get_logger("encre_agent.session_db")
 
 _DB_FILENAME = "session.db"
 
@@ -62,14 +66,15 @@ def _encode(items: list[dict[str, Any]]) -> list[str]:
 
 
 class SessionDB:
-    """Per-session SQLite store for summary-panel data.
+    """Per-session SQLite store for summary-panel data and transcript recovery.
 
     Holds ``plan_items``, ``artifacts`` and ``references`` in one sqlite file
-    inside the session directory (``session.db``).  These tables are written by
-    ``EncreSession.save_to_dir()`` and never rebuilt from compacted messages,
-    so they survive context compaction and are restored verbatim on load -- like
-    the meta file, but in a database that is dedicated to and unique per
-    session.
+    inside the session directory (``session.db``), plus an encrypted
+    ``messages`` recovery mirror that lets the canonical loader recover the
+    conversation when turn files, ``view.json`` and trajectory events are all
+    lost.  Summary tables are never rebuilt from compacted messages so they
+    survive context compaction; ``messages`` is replaced in the same
+    transaction on every non-refused save.
 
     Values are stored as encrypted JSON strings (AES-256-GCM via
     :mod:`encre.crypto`), matching the rest of the session storage.  The class
@@ -104,9 +109,12 @@ class SessionDB:
         """Create the database file, enable WAL, and apply the schema.
 
         Tables are created with ``IF NOT EXISTS`` so opening an existing
-        session database leaves its contents untouched.  The connection is
-        created with ``check_same_thread=False`` because access is serialised
-        by the class-level lock instead of by SQLite's thread affinity.
+        session database leaves its contents untouched.  The legacy
+        ``compaction_lineage`` table is dropped (lineage is derived on demand
+        from the transcript); the ``messages`` recovery mirror is created and
+        preserved.  The connection is created with
+        ``check_same_thread=False`` because access is serialised by the
+        class-level lock instead of by SQLite's thread affinity.
         """
         self._path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self._path), check_same_thread=False)
@@ -126,6 +134,11 @@ class SessionDB:
                 ord INTEGER PRIMARY KEY,
                 data TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS messages (
+                ord INTEGER PRIMARY KEY,
+                data TEXT NOT NULL
+            );
+            DROP TABLE IF EXISTS compaction_lineage;
             """
         )
         conn.commit()
@@ -145,19 +158,29 @@ class SessionDB:
 
     # ── public API ───────────────────────────────────────────────────────
 
-    def save(self, plan_items: list[dict[str, Any]], artifacts: list[dict[str, Any]], references: list[dict[str, Any]]) -> None:
+    def save(
+        self,
+        plan_items: list[dict[str, Any]],
+        artifacts: list[dict[str, Any]],
+        references: list[dict[str, Any]],
+        *,
+        messages: list[dict[str, Any]] | None = None,
+    ) -> None:
         """Replace every stored summary-panel collection in one transaction.
 
-        All three tables are cleared and re-inserted, so *save* is a full
-        replacement rather than an incremental merge.  Artifacts are keyed by
-        their ``path`` so the table stays unique, while insertion order is
-        preserved through the ``ord`` column of each table.
+        All three summary tables are cleared and re-inserted, so *save* is a
+        full replacement rather than an incremental merge.  Artifacts are
+        keyed by their ``path`` so the table stays unique, while insertion
+        order is preserved through the ``ord`` column of each table.
 
         Args:
             plan_items: Plan rows, in the order they should be listed.
             artifacts: Artifact rows; each is expected to carry a ``path`` and
                 falls back to its index when it does not.
             references: Reference rows, in listing order.
+            messages: Full persisted transcript snapshot for the encrypted
+                recovery mirror; ``None`` leaves ``messages`` untouched (e.g.
+                when an unsafe overwrite was refused).
 
         A closed database is a no-op, so callers can invoke this unconditionally
         after constructing a :class:`SessionDB`.
@@ -169,7 +192,14 @@ class SessionDB:
             conn = self._conn
             if conn is None:
                 return
+            encoded_messages = _encode(messages) if messages is not None else None
             with conn:
+                if encoded_messages is not None:
+                    conn.execute("DELETE FROM messages")
+                    conn.executemany(
+                        "INSERT INTO messages (ord, data) VALUES (?, ?)",
+                        [(i, d) for i, d in enumerate(encoded_messages)],
+                    )
                 conn.execute("DELETE FROM plan_items")
                 conn.execute("DELETE FROM artifacts")
                 conn.execute("DELETE FROM references_")
@@ -215,28 +245,46 @@ class SessionDB:
                     "SELECT data FROM references_ ORDER BY ord"
                 ).fetchall())
             except Exception as e:
-                logger.warning("[SessionDB] load failed for %s: %s", self._path, e)
+                logger.warning("load failed for %s: %s", self._path, e)
                 return [], [], []
         return plan_items, artifacts, references
 
-    def has_data(self) -> bool:
-        """Report whether any summary-panel table holds at least one row.
+    def load_messages(self) -> list[dict[str, Any]]:
+        """Return the encrypted transcript recovery mirror in message order.
 
-        Every table is probed so a session that stores only references (or only
-        plan items) still counts as having data.  A closed database or a query
-        failure reports ``False`` rather than raising.
+        Returns an empty list when the mirror is empty, the database is closed,
+        or a query fails; decryption failures skip only the bad row.
+        """
+        with self._lock:
+            conn = self._conn
+            if conn is None:
+                return []
+            try:
+                rows = conn.execute("SELECT data FROM messages ORDER BY ord").fetchall()
+                return self._decode(rows)
+            except Exception as e:
+                logger.warning("load_messages failed for %s: %s", self._path, e)
+                return []
+
+    def has_data(self) -> bool:
+        """Report whether any stored table holds at least one row.
+
+        Every table is probed so a session that stores only references, only
+        plan items, or only the message recovery mirror still counts as having
+        data.  A closed database or a query failure reports ``False`` rather
+        than raising.
         """
         with self._lock:
             conn = self._conn
             if conn is None:
                 return False
             try:
-                for table in ("plan_items", "artifacts", "references_"):
+                for table in ("plan_items", "artifacts", "references_", "messages"):
                     row = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
                     if row and row[0] > 0:
                         return True
             except Exception as e:
-                logger.warning("[SessionDB] has_data failed for %s: %s", self._path, e)
+                logger.warning("has_data failed for %s: %s", self._path, e)
                 return False
         return False
 

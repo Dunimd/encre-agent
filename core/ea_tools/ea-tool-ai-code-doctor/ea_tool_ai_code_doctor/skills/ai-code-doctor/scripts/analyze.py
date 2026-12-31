@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Static analyzer for the ``ai-code-doctor`` skill.
+from __future__ import annotations
+
+__doc__ = """Static analyzer for the ``ai-code-doctor`` skill.
 
 This script is the analysis engine that the ai-code-doctor skill invokes
 on a target Python file or directory. It is a pure read-only tool — it
@@ -71,7 +73,6 @@ Public entry points:
 * :func:`main` — CLI entry point; called from the ``__main__`` guard.
 """
 
-from __future__ import annotations
 
 import ast
 import json

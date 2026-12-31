@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.contracts` |
-| Size | 50 lines |
+| Size | 51 lines |
 | Tag | — |
 | `__all__` | StoreEntry |
 | Source | [storage.py](../../../harness/encre/contracts/storage.py) |

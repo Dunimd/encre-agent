@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_device.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_device.
 
 Lazy re-export of the ``ea-tool-device`` plugin package. The package init
 re-exports the ``device_tool`` object and the ``create_plugin`` factory so the
@@ -30,7 +32,6 @@ names are exposed through :data:`__all__`; importing the package does not
 eagerly construct any runtime state.
 """
 
-from __future__ import annotations
 
 from ea_tool_device.tool import device_tool
 from ea_tool_device.plugin import create_plugin

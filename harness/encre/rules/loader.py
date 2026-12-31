@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Plugin-contributed rules loader.
+__doc__ = """Plugin-contributed rules loader.
 
 Rules are plugin contributions only.  Activated plugins expose their rules
 through ``PluginRegistry.get_all_rules()`` (manifest ``contributes.rules`` /

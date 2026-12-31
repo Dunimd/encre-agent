@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_video_generation.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_video_generation.
 
 Public entry point for the ``ea-tool-video-generation`` plugin. The package
 init re-exports the ``create_plugin`` factory so the harness can discover and
@@ -31,8 +33,8 @@ package. Importing the package is intentionally cheap: it only pulls in the
 plugin manifest definition, never any media-generation dependency.
 """
 
-from __future__ import annotations
 
 from ea_tool_video_generation.plugin import create_plugin
+from ea_tool_video_generation.tool import generate_video_tool, retrieve_video_tool
 
-__all__ = ["create_plugin"]
+__all__ = ["create_plugin", "generate_video_tool", "retrieve_video_tool"]

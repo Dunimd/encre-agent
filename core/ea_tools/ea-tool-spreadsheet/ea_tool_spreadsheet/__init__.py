@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the ``ea-tool-spreadsheet`` plugin.
+from __future__ import annotations
+
+__doc__ = """Package entry point for the ``ea-tool-spreadsheet`` plugin.
 
 Re-exports the ``EncreTool`` instance used to read and write CSV and
 Excel (``.xlsx`` / ``.xls``) spreadsheet files, plus the
@@ -34,7 +36,6 @@ only reads CSV can still ``import ea_tool_spreadsheet`` without
 installing ``openpyxl``.
 """
 
-from __future__ import annotations
 
 from ea_tool_spreadsheet.tool import spreadsheet_tool
 from ea_tool_spreadsheet.plugin import create_plugin

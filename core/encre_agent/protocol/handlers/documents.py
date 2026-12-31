@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Office document editing handlers for the desktop Office viewer.
+__doc__ = """Office document editing handlers for the desktop Office viewer.
 
 Mixed into ``EncreWSHandler`` to answer ``ClientDocumentEdit``: one command
 from the viewer's editing ribbon (Word "append text", Excel "write sheet",
@@ -48,12 +48,12 @@ Public API:
 - :class:`DocumentHandlers`
 """
 
-import logging
 from typing import Any
 
 from encre_agent.server.protocol import ClientDocumentEdit
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 #: Plugin tool names the Office viewer is allowed to invoke.  Restricting the
 #: frame to these three keeps ``document_edit`` from becoming a generic tool
@@ -116,7 +116,7 @@ class DocumentHandlers:
             if plugin_name not in active:
                 shared.activate(plugin_name)
         except Exception:
-            logger.debug("[document_edit] lazy activation of %s failed", plugin_name, exc_info=True)
+            logger.debug("lazy activation of %s failed", plugin_name, exc_info=True)
             return None
 
         # Re-read the registry's tool list after activation.
@@ -125,7 +125,7 @@ class DocumentHandlers:
                 if getattr(candidate, "name", "") == name and hasattr(candidate, "execute"):
                     return candidate
         except Exception:
-            logger.debug("[document_edit] tool lookup after activation failed", exc_info=True)
+            logger.debug("tool lookup after activation failed", exc_info=True)
         return None
 
     async def _fan_out_edit(self, msg_type: str, **fields: Any) -> None:
@@ -141,7 +141,7 @@ class DocumentHandlers:
             broadcaster = _BroadcastWs(self)
             await self._send(broadcaster, msg_type, **fields)
         except Exception:
-            logger.debug("[document_edit] broadcast of %s failed", msg_type, exc_info=True)
+            logger.debug("broadcast of %s failed", msg_type, exc_info=True)
 
     async def _h_document_edit(self, ws: Any, msg: ClientDocumentEdit) -> None:
         """Execute one Office plugin tool call and report the outcome.
@@ -241,7 +241,7 @@ class DocumentHandlers:
                 error="" if ok else text,
             )
         except Exception as exc:
-            logger.error("[document_edit] %s %s failed: %s", tool_name, action, exc, exc_info=True)
+            logger.error("%s %s failed: %s", tool_name, action, exc, exc_info=True)
             await self._send(
                 ws,
                 "document_edit_result",

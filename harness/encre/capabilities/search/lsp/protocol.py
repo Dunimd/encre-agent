@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Protocol dataclasses shared across the Encre LSP integration.
+__doc__ = """Protocol dataclasses shared across the Encre LSP integration.
 
 These lightweight ``dataclass`` types model the subset of the Language Server
 Protocol we consume: positions, ranges, locations, diagnostics, hover results

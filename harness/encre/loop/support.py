@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Runtime-support mixin for the agent loop.
+from __future__ import annotations
+
+__doc__ = """Runtime-support mixin for the agent loop.
 
 Groups the cross-phase helper methods of :class:`~encre.loop.runner.EncreLoop`:
 working-set / task-stage bridges, turn summaries, delegation
@@ -34,7 +36,7 @@ import asyncio
 import contextlib
 import json
 import time
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator
 from typing import Any
 
 from encre.backends.retry import RETRY_BUDGET_SINK, RETRY_NOTICE_SINK
@@ -42,7 +44,7 @@ from encre.compact.engine import extract_user_requirements
 from encre.contracts.events import new_envelope
 from encre.events.retry import RetryObservation
 from encre.logging_config import get_logger
-from encre.utils.loop_helpers import _PROMPT_CACHE_TTL_SECONDS, _WRITE_TOOL_NAMES
+from encre.utils.loop_helpers import _PROMPT_CACHE_TTL_SECONDS, _WRITE_TOOL_NAMES, tool_call_name
 from encre.utils.types import BackendError, BackendEvent
 
 logger = get_logger(__name__)
@@ -276,9 +278,9 @@ class LoopSupportMixin:
             req = extract_user_requirements(summary)
             if req:
                 self._state_mgr.user_requirements_summary = req
-                logger.debug("[compact] user requirements summary updated")
+                logger.debug("user requirements summary updated")
         except Exception:
-            logger.warning("[compact] user requirements update failed", exc_info=True)
+            logger.warning("user requirements update failed", exc_info=True)
 
     def _infer_task_stage(self, prompt: str, prepared: list[dict[str, Any]] | None = None) -> str:
         """Infer the current task stage from the prompt and prepared tools.
@@ -378,7 +380,7 @@ class LoopSupportMixin:
 
         Returns:
             A ``(should_delegate, role, reason)`` tuple. ``role`` is one of
-            ``"researcher"``, ``"executor"`` or ``"critic"`` and ``reason`` is a
+            ``"researcher"``, ``"coder"`` or ``"reviewer"`` and ``reason`` is a
             short explanation; both are empty strings when delegation is not
             recommended.
         """
@@ -405,27 +407,27 @@ class LoopSupportMixin:
             )
         ):
             return True, "researcher", "parallel research would reduce repeated discovery turns"
-        # WORKSPACE mode: before heavy implementation begins, force a
-        # planner/architect pass so the coder is anchored to a written
-        # design contract instead of free-styling.  The planner output is
-        # persisted as a contract artifact (see save_architecture_contract)
-        # and re-injected on every turn.
+        # WORKSPACE mode: before heavy implementation begins, force an
+        # architect pass so the coder is anchored to a written design
+        # contract instead of free-styling.  The architect output is persisted
+        # as a contract artifact (see save_architecture_contract) and
+        # re-injected on every turn.
         if self._profile.workspace_delegation and stage == "execute" and write_count >= 2:
             return (
                 True,
-                "planner",
+                "architect",
                 "workspace delivery requires a written architecture contract before implementation",
             )
         if stage == "execute" and write_count >= 2 and tool_count >= 4:
             return (
                 True,
-                "executor",
+                "coder",
                 "execution has become multi-step and benefits from a focused implementer",
             )
         if stage in {"verify", "report"} or any(
             x in prompt_lower for x in ("review", "audit", "check regression", "inspect", "复核")
         ):
-            return True, "critic", "a reviewer sub-agent can inspect regressions and residual risks"
+            return True, "reviewer", "a reviewer sub-agent can inspect regressions and residual risks"
         should_delegate, reason = self.meta.should_delegate(prompt)
         if should_delegate:
             return True, "researcher", reason
@@ -488,7 +490,7 @@ class LoopSupportMixin:
             )
             content = str(result.get("content", "") or "").strip()
             if content:
-                # Persist planner/architect guidance as a binding architecture
+                # Persist architect guidance as a binding architecture
                 # contract artifact in the workspace (if any).  The contract is
                 # re-injected into the system prompt on every turn, so the main
                 # agent stays anchored to the agreed design instead of drifting.
@@ -502,11 +504,11 @@ class LoopSupportMixin:
                         )
                         if _saved:
                             logger.info(
-                                "[delegate] saved %s contract artifact: %s", delegate, _saved
+                                "saved %s contract artifact: %s", delegate, _saved
                             )
                 except Exception:
                     logger.warning(
-                        "[delegate] failed to persist %s contract artifact", delegate, exc_info=True
+                        "failed to persist %s contract artifact", delegate, exc_info=True
                     )
                 history = list(self._state_mgr.delegate_history)
                 history.append(
@@ -524,7 +526,7 @@ class LoopSupportMixin:
                 self.meta.record_delegation(prompt, delegate, True)
                 return content[:1500]
         except Exception:
-            logger.warning("[delegate] advisor sub-agent failed", exc_info=True)
+            logger.warning("advisor sub-agent failed", exc_info=True)
             self.meta.record_delegation(prompt, delegate, False)
         return ""
 
@@ -584,28 +586,96 @@ class LoopSupportMixin:
         Returns:
             None.
         """
+        # Final teardown owns the whole agent tree: stop the loop, cascade
+        # cancel to child loops (signalling their terminal abort events) and
+        # cancel detached background sub-agents before the backend goes away.
+        with contextlib.suppress(Exception):
+            self.cancel()
         # Lazy plugins may listen for the loop lifecycle (``session_end``).
         self._emit_plugin_event("session_end")
         # The self-evolution engine is a PROCESS-WIDE singleton: this loop
         # only unbinds its own runtime handle -- it must never stop the
-        # shared engine or the Firmiana governor heartbeat, which other live
+        # shared engine or the background driver heartbeat, which other live
         # sessions still depend on.
         engine = getattr(self, "evolution_engine", None)
         if engine is not None:
             try:
                 engine.unbind_runtime(self)
             except Exception:
-                logger.warning("[aclose] engine unbind failed", exc_info=True)
+                logger.warning("engine unbind failed", exc_info=True)
         # A speculative summary precompute must not outlive the loop (its
         # backend is about to be closed).
         self._cancel_summary_precompute()
-        if self.backend is not None:
+        await self.abort_inflight()
+
+    async def abort_inflight(self) -> None:
+        """Drop the backend HTTP client to abort any in-flight model request.
+
+        Unlike :meth:`aclose`, this is not a loop teardown: the backend keeps
+        its configuration and lazily recreates the client on the next request,
+        so the session stays reusable after a Stop, rollback or eviction.
+        Product layers call this single contract instead of poking
+        ``loop.backend.aclose`` directly.  The abort cascades through
+        ``_child_loops`` because each sub-agent loop owns its own backend and
+        an in-flight child model request must stop with the parent turn.
+        No-op when no backend is configured anywhere in the tree.
+        """
+        seen: set[int] = set()
+        backends: list[Any] = []
+        stack: list[Any] = [self]
+        while stack:
+            current = stack.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            backend = getattr(current, "backend", None)
+            if backend is not None:
+                backends.append(backend)
+            children = getattr(current, "_child_loops", None)
+            if children:
+                stack.extend(list(children))
+        unique_backends: list[Any] = []
+        seen_backends: set[int] = set()
+        for backend in backends:
+            if id(backend) in seen_backends:
+                continue
+            seen_backends.add(id(backend))
+            unique_backends.append(backend)
+        for backend in unique_backends:
             try:
-                await self.backend.aclose()
+                await backend.aclose()
             except Exception as e:
-                logger.warning(
-                    f"Error closing backend: {e}", extra={"backend": type(self.backend).__name__}
-                )
+                logger.warning('Error closing backend: %s', e, extra={'backend': type(backend).__name__})
+
+    def _signal_running_tool_abort(self, *, include_children: bool = True) -> None:
+        """Signal the shell abort event of this loop (and optionally its children).
+
+        Long-lived terminal commands run as subprocesses outside the asyncio
+        task tree: cancelling the task or setting the tool-stop flag never
+        reaches them on its own.  The terminal tool registers an abort event
+        under the owning session id and watches it directly, so every stop
+        path (whole-turn cancel, per-tool stop, parent cancel cascading into
+        sub-agents) must set the matching events here.  Event lookup is by
+        session id and tolerates a missing event (no terminal command is
+        running).
+
+        Args:
+            include_children: When ``True`` (whole-turn cancel) also signal
+                every loop in ``_child_loops``.  Per-tool stop passes
+                ``False``: it must abort only the terminal tool this loop is
+                currently running, never a detached background sub-agent's
+                shell.
+        """
+        from encre.tools.runtime import get_bash_abort_event
+
+        loops = [self, *(getattr(self, "_child_loops", None) or ())] if include_children else [self]
+        for lp in loops:
+            sid = str(getattr(getattr(lp, "session", None), "id", "") or "")
+            if not sid:
+                continue
+            evt = get_bash_abort_event(sid)
+            if evt is not None:
+                evt.set()
 
     def cancel(self) -> None:
         """Signal the agent loop to stop at the next checkpoint.
@@ -614,15 +684,46 @@ class LoopSupportMixin:
         single Stop click terminates the entire agent tree.
         """
         self._cancel_event.set()
+        # Abort in-flight model requests as part of the single Stop path.
+        # Product layers may also await abort_inflight() explicitly; both
+        # paths share idempotent backend aclose(), and this guard keeps one
+        # scheduled abort per loop while a previous abort is still running.
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        if running_loop is not None:
+            abort_task = getattr(self, "_abort_task", None)
+            if abort_task is None or abort_task.done():
+                self._abort_task = running_loop.create_task(self.abort_inflight())
+        # A terminal command runs outside the asyncio task tree; signal its
+        # abort event for this loop and every child loop so the whole tree's
+        # subprocesses stop with the turn.
+        self._signal_running_tool_abort()
         # Stop any in-flight speculative summary; the turn is being cancelled.
         self._cancel_summary_precompute()
+        # Streaming pre-execution tasks must stop with the turn: without this
+        # a long bash command launched while streaming would outlive Stop and
+        # could later write its result into a new attempt's result map.
+        self._reset_streaming_tool_state(cancel=True)
         # Snapshot to avoid mutation-during-iteration: a child cancel may
         # synchronously trigger cleanup that touches ``_child_loops``.
         for child in list(self._child_loops):
             try:
                 child.cancel()
             except Exception:
-                logger.warning("[cancel] failed to cancel child loop", exc_info=True)
+                logger.warning("failed to cancel child loop", exc_info=True)
+        # Background sub-agents are NOT child loops (the parent turn never
+        # awaits them): cancel their handles explicitly so a terminated
+        # Team Leader takes its detached members with it.
+        manager = getattr(self, "_bg_sub_agents", None)
+        if manager is not None:
+            try:
+                manager.cancel_all()
+            except Exception:
+                logger.warning(
+                    "failed to cancel background sub-agents", exc_info=True
+                )
         # Allow sanitize to re-run on the next turn so any incomplete
         # assistant+tool_calls message (from an interrupted tool execution)
         # is cleaned up before the backend sees it, preventing 400 errors.
@@ -695,7 +796,7 @@ class LoopSupportMixin:
                 last["interrupted"] = True
                 self.session.mark_messages_dirty()
                 logger.info(
-                    "[run] merged partial streamed assistant into last message (%d text, %d thinking chars)",
+                    "merged partial streamed assistant into last message (%d text, %d thinking chars)",
                     len(pending_text),
                     len(pending_thinking),
                 )
@@ -718,7 +819,7 @@ class LoopSupportMixin:
                 msg_kwargs["interrupted"] = True
                 self.session.add_message("assistant", pending_text or None, **msg_kwargs)
                 logger.info(
-                    "[run] persisted partial streamed assistant (%d text, %d thinking chars)",
+                    "persisted partial streamed assistant (%d text, %d thinking chars)",
                     len(pending_text),
                     len(pending_thinking),
                 )
@@ -739,7 +840,11 @@ class LoopSupportMixin:
         if last_asst_idx < 0:
             return 0
         asst = msgs[last_asst_idx]
-        declared = {tc.get("id", "") for tc in asst.get("tool_calls", []) if tc.get("id")}
+        declared = {
+            tc.get("id", "")
+            for tc in (asst.get("tool_calls") or [])
+            if isinstance(tc, dict) and tc.get("id")
+        }
         if not declared:
             return 0
         # Collect tool_result ids that immediately follow this assistant.
@@ -762,14 +867,14 @@ class LoopSupportMixin:
             added += 1
         if added:
             logger.info(
-                "[run] finalized cancelled turn: %d tombstone(s) for orphan tool_use",
+                "finalized cancelled turn: %d tombstone(s) for orphan tool_use",
                 added,
             )
         # A tombstoned ``submit_review`` means nobody is waiting on the review
         # any more. Close the record too, or the card keeps claiming the user
         # still has a decision to make.
         cancelled_names = {
-            str(tc.get("name") or "")
+            tool_call_name(tc)
             for tc in asst.get("tool_calls") or []
             if isinstance(tc, dict) and tc.get("id") in missing
         }
@@ -791,10 +896,16 @@ class LoopSupportMixin:
                 current = getattr(self, "_current_review", None)
                 if current is not None and current.review_id == entry.get("review_id"):
                     current.status = "cancelled"
+                # Wake any coroutine still awaiting event.wait() before
+                # dropping our reference; clearing without set() would leave
+                # it parked until its 1800s timeout.
+                event = self._review_event
+                if event is not None:
+                    event.set()
                 self._review_event = None
                 self._review_decision = None
                 logger.info(
-                    "[review] pending review cancelled with the turn: %s", entry.get("review_id")
+                    "pending review cancelled with the turn: %s", entry.get("review_id")
                 )
                 return entry
         return None
@@ -907,7 +1018,7 @@ class LoopSupportMixin:
                     yield event
         except TimeoutError:
             logger.error(
-                "[run] backend.chat() timed out after %.0fs -- check API key / network", timeout
+                "backend.chat() timed out after %.0fs -- check API key / network", timeout
             )
             yield BackendError(f"API request timed out after {timeout}s")
         except Exception:
@@ -918,7 +1029,7 @@ class LoopSupportMixin:
                     pending_task.cancel()
         if timed_out:
             logger.error(
-                "[run] backend.chat() timed out after %.0fs -- check API key / network", timeout
+                "backend.chat() timed out after %.0fs -- check API key / network", timeout
             )
             yield BackendError(f"API request timed out after {timeout}s")
 
@@ -973,17 +1084,6 @@ class LoopSupportMixin:
         """
         return self._skill_mgr.render_active_doc_skills()
 
-    def _render_tool_skill_index(self, tool_names: Iterable[str]) -> str:
-        """Render the compact index of usage guides for the turn's active tools.
-
-        Args:
-            tool_names: Names of the tools exposed to the model this turn.
-
-        Returns:
-            The rendered tool-guide index, or ``""`` when nothing matches.
-        """
-        return self._skill_mgr.render_tool_skill_index(tool_names)
-
     def _cache_activated_skill(self, skill_name: str, body: str) -> str:
         """Cache a skill activated through the ``skill`` tool.
 
@@ -999,11 +1099,90 @@ class LoopSupportMixin:
     # --- Context building ---
     # Delegates to :class:`ContextBuilder`.
 
+    # Tools whose invocation touches runtime/session state or waits for user
+    # input; even a read-only flag on them is not a licence to run mid-stream.
+    _STREAMING_PRE_EXECUTE_EXCLUDED = frozenset({"question", "agent", "manage"})
+
+    def _should_pre_execute_streaming(
+        self, tool_name: str, args_raw: str | dict[str, Any] | None,
+    ) -> bool:
+        """Whether a streamed tool call is safe to pre-execute in background.
+
+        Only read-only tools may run while the model is still streaming.  A
+        write/shell call pre-executed before the response commits could fire a
+        side effect that the failed/retried attempt never records; read-only
+        tools are free of that risk and still hide their latency behind the
+        rest of the stream.
+        """
+        if not tool_name or tool_name in self._STREAMING_PRE_EXECUTE_EXCLUDED:
+            return False
+        try:
+            args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
+        except (json.JSONDecodeError, TypeError):
+            return False
+        if not isinstance(args, dict):
+            return False
+        try:
+            tool = self.tool_registry.get(tool_name)
+            if tool is None or not self.discovery.is_tool_callable(tool_name):
+                return False
+            return bool(tool.is_readonly(args))
+        except Exception:
+            return False
+
+    def _store_streaming_tool_result(
+        self,
+        client_id: str,
+        payload: dict[str, Any],
+        *,
+        epoch: int,
+    ) -> bool:
+        """Store one pre-execution result only when its attempt is still live."""
+        current = int(getattr(self, "_streaming_tool_epoch", 0))
+        if int(epoch) != current:
+            logger.debug(
+                "dropping stale result for %s (epoch %s != %s)",
+                client_id,
+                epoch,
+                current,
+            )
+            return False
+        self._streaming_tool_results[client_id] = payload
+        return True
+
+    def _reset_streaming_tool_state(self, *, cancel: bool = True) -> None:
+        """Invalidate all streaming pre-execution tasks and cached results.
+
+        One canonical reset used by: retry/model-fallback discard, turn start,
+        Stop, and run teardown.  Bumping the epoch first guarantees a task
+        that ignores cancellation cannot publish a late result into the next
+        attempt; cancelling the tasks then stops their work as soon as the
+        event loop can deliver the cancellation.
+        """
+        self._streaming_tool_epoch = int(
+            getattr(self, "_streaming_tool_epoch", 0)
+        ) + 1
+        tasks = getattr(self, "_streaming_tool_tasks", None)
+        if tasks:
+            if cancel:
+                for task in list(tasks):
+                    if not task.done():
+                        task.cancel()
+            tasks.clear()
+        results = getattr(self, "_streaming_tool_results", None)
+        if results is not None:
+            results.clear()
+        clients = getattr(self, "_streaming_tool_clients", None)
+        if clients is not None:
+            clients.clear()
+
     async def _pre_execute_in_background(
         self,
         client_id: str,
         tool_name: str,
         args_raw: str | dict[str, Any],
+        *,
+        epoch: int | None = None,
     ) -> None:
         """Pre-execute a tool in background during streaming tool execution.
 
@@ -1022,11 +1201,15 @@ class LoopSupportMixin:
         Stores the raw execution result in ``self._streaming_tool_results``
         so the post-streaming execution phase can skip re-execution.
         """
+        if epoch is None:
+            epoch = int(getattr(self, "_streaming_tool_epoch", 0))
+        if int(epoch) != int(getattr(self, "_streaming_tool_epoch", 0)):
+            return
         try:
             args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
         except (json.JSONDecodeError, TypeError):
             logger.debug(
-                "[pre_execute] skipping %s for %s -- arguments not yet valid JSON",
+                "skipping %s for %s -- arguments not yet valid JSON",
                 tool_name,
                 client_id,
             )
@@ -1044,15 +1227,27 @@ class LoopSupportMixin:
             tool = self.tool_registry.get(tool_name)
             if tool is None:
                 logger.warning(
-                    "[pre_execute] unknown tool %s for %s",
+                    "unknown tool %s for %s",
                     tool_name,
                     client_id,
                 )
                 self._streaming_tool_clients.discard(client_id)
                 return
-            if not self.discovery.is_tool_visible(tool_name):
+            if not self.discovery.is_tool_callable(tool_name):
                 logger.info(
-                    "[pre_execute] inactive tool %s for %s; deferring to normal gate",
+                    "unregistered tool %s for %s; deferring to normal gate",
+                    tool_name,
+                    client_id,
+                )
+                self._streaming_tool_clients.discard(client_id)
+                return
+            try:
+                readonly = bool(tool.is_readonly(args))
+            except Exception:
+                readonly = False
+            if not readonly:
+                logger.debug(
+                    "%s for %s is not read-only; deferring to normal execution",
                     tool_name,
                     client_id,
                 )
@@ -1086,17 +1281,21 @@ class LoopSupportMixin:
                     "file_edit",
                 ) and str(args.get("file_path", "") or "").lower().endswith(".md")
                 if not _md_artifact and not self._mode_mgr.spec_write_allowed(self.spec_engine):
-                    self._streaming_tool_results[client_id] = {
-                        "result": (
-                            "Blocked: Spec mode is active and the specification has not been "
-                            "approved yet. Write tools are disabled. Present the specification "
-                            "for user review first."
-                        ),
-                        "is_error": True,
-                        "latency_ms": 0.0,
-                        "recovery_history": [],
-                        "tool": tool,
-                    }
+                    self._store_streaming_tool_result(
+                        client_id,
+                        {
+                            "result": (
+                                "Blocked: Spec mode is active and the specification has not been "
+                                "approved yet. Write tools are disabled. Present the specification "
+                                "for user review first."
+                            ),
+                            "is_error": True,
+                            "latency_ms": 0.0,
+                            "recovery_history": [],
+                            "tool": tool,
+                        },
+                        epoch=epoch,
+                    )
                     return
 
             gate = await gate_tool_call(
@@ -1104,20 +1303,24 @@ class LoopSupportMixin:
             )
             if gate.deferred or not (gate.ok or gate.block_result):
                 logger.debug(
-                    "[pre_execute] skipping %s for %s -- deferred to normal gate",
+                    "skipping %s for %s -- deferred to normal gate",
                     tool_name,
                     client_id,
                 )
                 self._streaming_tool_clients.discard(client_id)
                 return
             if gate.block_result:
-                self._streaming_tool_results[client_id] = {
-                    "result": gate.error,
-                    "is_error": True,
-                    "latency_ms": 0.0,
-                    "recovery_history": [],
-                    "tool": tool,
-                }
+                self._store_streaming_tool_result(
+                    client_id,
+                    {
+                        "result": gate.error,
+                        "is_error": True,
+                        "latency_ms": 0.0,
+                        "recovery_history": [],
+                        "tool": tool,
+                    },
+                    epoch=epoch,
+                )
                 return
 
             # Execution via the exact same _run_capability -> CapabilityGateway
@@ -1135,27 +1338,35 @@ class LoopSupportMixin:
                 apply_fault=False,
             )
 
-            self._streaming_tool_results[client_id] = {
-                "result": _outcome.result,
-                "is_error": _outcome.is_error,
-                "latency_ms": _outcome.latency_ms,
-                "recovery_history": _outcome.recovery_history,
-                "tool": tool,
-                "sub_agent_messages": _outcome.messages,
-                "sub_agent_references": _outcome.references,
-            }
+            self._store_streaming_tool_result(
+                client_id,
+                {
+                    "result": _outcome.result,
+                    "is_error": _outcome.is_error,
+                    "latency_ms": _outcome.latency_ms,
+                    "recovery_history": _outcome.recovery_history,
+                    "tool": tool,
+                    "sub_agent_messages": _outcome.messages,
+                    "sub_agent_references": _outcome.references,
+                },
+                epoch=epoch,
+            )
         except Exception as exc:
             logger.warning(
-                "[pre_execute] %s for %s failed: %s",
+                "%s for %s failed: %s",
                 tool_name,
                 client_id,
                 exc,
                 exc_info=True,
             )
-            self._streaming_tool_results[client_id] = {
-                "result": f"Tool pre-execution crashed: {type(exc).__name__}: {exc}",
-                "is_error": True,
-                "latency_ms": 0.0,
-                "recovery_history": [],
-                "tool": self.tool_registry.get(tool_name),
-            }
+            self._store_streaming_tool_result(
+                client_id,
+                {
+                    "result": f"Tool pre-execution crashed: {type(exc).__name__}: {exc}",
+                    "is_error": True,
+                    "latency_ms": 0.0,
+                    "recovery_history": [],
+                    "tool": self.tool_registry.get(tool_name),
+                },
+                epoch=epoch,
+            )

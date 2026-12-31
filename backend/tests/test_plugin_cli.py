@@ -146,8 +146,11 @@ class TestCatalogEntry:
 
     def test_verify_build_entry_maps_fields(self):
         entry = build_catalog_entry(
-            _manifest(), pypi_package="ea-plugin-demo",
-            artifacts={"d.whl": {"sha256": "a" * 64, "size": 10}}, published_at="2026-10-01T00:00:00+00:00")
+            _manifest(),
+            pypi_package="ea-plugin-demo",
+            artifacts={"d.whl": {"sha256": "a" * 64, "size": 10}},
+            published_at="2026-10-01T00:00:00+00:00",
+        )
         assert entry["name"] == "demo"
         assert entry["pypi_package"] == "ea-plugin-demo"
         assert entry["provides"] == {"tools": ["demo_tool"]}
@@ -190,11 +193,11 @@ class TestInitCommand:
         assert find_ea_entrypoint(py) == ("pomodoro", "ea_plugin_pomodoro.plugin:create_plugin")
         plugin_src = (pkg / "ea_plugin_pomodoro" / "plugin.py").read_text(encoding="utf-8")
         assert '"mount_point": "sidebar"' in plugin_src
-        assert 'provides_tools' in plugin_src
+        assert "provides_tools" in plugin_src
         readme = (pkg / "README.md").read_text(encoding="utf-8")
-        assert "plugin_restart" in readme
+        assert "plugin_install" in readme and 'path="<package-dir>"' in readme
         out = capsys.readouterr().out
-        assert "plugin_restart" in out
+        assert "plugin_install" in out
 
     def test_tool_scaffold_applies_prefix_once(self, tmp_path):
         cli_main(["init", "ea-tool-pomodoro", "--kind", "tool", "--dir", str(tmp_path)])
@@ -228,8 +231,11 @@ class TestCatalogCommand:
 
     def test_verify_regen_writes_valid_document(self, tmp_path):
         entry = build_catalog_entry(
-            _manifest(), pypi_package="ea-plugin-demo",
-            artifacts={"d.whl": {"sha256": "a" * 64, "size": 10}}, published_at="2026-10-01T00:00:00+00:00")
+            _manifest(),
+            pypi_package="ea-plugin-demo",
+            artifacts={"d.whl": {"sha256": "a" * 64, "size": 10}},
+            published_at="2026-10-01T00:00:00+00:00",
+        )
         reg = self._registry(tmp_path, entry)
         out = tmp_path / "catalog.json"
         cli_main(["catalog", "regen", "--registry", str(reg), "--out", str(out)])
@@ -238,8 +244,11 @@ class TestCatalogCommand:
 
     def test_verify_regen_refuses_invalid_entry(self, tmp_path):
         entry = build_catalog_entry(
-            _manifest(), pypi_package="ea-plugin-demo",
-            artifacts={"d.whl": {"sha256": "not-a-hash", "size": 10}}, published_at="2026-10-01T00:00:00+00:00")
+            _manifest(),
+            pypi_package="ea-plugin-demo",
+            artifacts={"d.whl": {"sha256": "not-a-hash", "size": 10}},
+            published_at="2026-10-01T00:00:00+00:00",
+        )
         reg = self._registry(tmp_path, entry)
         with pytest.raises(SystemExit):
             cli_main(["catalog", "regen", "--registry", str(reg), "--out", str(tmp_path / "catalog.json")])
@@ -250,14 +259,15 @@ class TestCatalogCommand:
 
 def _entry(name="demo", version="0.1.0", pkg="ea-plugin-demo") -> dict:
     return build_catalog_entry(
-        _manifest(name=name, version=version), pypi_package=pkg,
+        _manifest(name=name, version=version),
+        pypi_package=pkg,
         artifacts={"d.whl": {"sha256": "a" * 64, "size": 10}},
-        published_at="2026-10-01T00:00:00+00:00")
+        published_at="2026-10-01T00:00:00+00:00",
+    )
 
 
 def _git(*args: str, cwd: Path) -> str:
-    r = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True,
-                       text=True, check=True)
+    r = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=True)
     return r.stdout
 
 
@@ -298,13 +308,11 @@ class TestRegistryPR:
 
     def test_verify_resolve_registry_rejects_non_url(self):
         with pytest.raises(SystemExit):
-            cli_main_mod._resolve_registry(
-                SimpleNamespace(registry_dir=None, registry_url="evil repo; rm"))
+            cli_main_mod._resolve_registry(SimpleNamespace(registry_dir=None, registry_url="evil repo; rm"))
 
     def test_verify_resolve_registry_rejects_foreign_dir(self, tmp_path):
         with pytest.raises(SystemExit):
-            cli_main_mod._resolve_registry(
-                SimpleNamespace(registry_dir=str(tmp_path), registry_url="https://example.com/r.git"))
+            cli_main_mod._resolve_registry(SimpleNamespace(registry_dir=str(tmp_path), registry_url="https://example.com/r.git"))
 
     def test_verify_resolve_registry_clones_then_resyncs(self, origin_and_work, tmp_path, monkeypatch):
         origin, _work = origin_and_work
@@ -343,10 +351,12 @@ class TestRegistryTool:
         assert doc["plugins"][0]["name"] == "demo"
 
     def test_verify_check_pypi_subset_hits_only_requested_entries(self, tool, monkeypatch):
-        doc = {"plugins": [
-            _entry(),
-            _entry(name="other", pkg="ea-plugin-other"),
-        ]}
+        doc = {
+            "plugins": [
+                _entry(),
+                _entry(name="other", pkg="ea-plugin-other"),
+            ]
+        }
         seen: list[str] = []
         payload = {"urls": [{"filename": "d.whl", "digests": {"sha256": "a" * 64}}]}
 
@@ -439,10 +449,14 @@ class TestPluginUiSdk:
         with __import__("zipfile").ZipFile(wheel, "w") as zf:
             zf.writestr("ea_plugin_demo/ui/plugin.js", "ok")
             zf.writestr("ea_plugin_demo/ui/row.html", "<div></div>")
-        manifest = {"contributes": {"ui_contributions": [
-            {"kind": "js_module", "spec": {"path": "ui/plugin.js"}},
-            {"kind": "ui_override", "spec": {"slot": "session.row", "template_path": "ui/row.html"}},
-        ]}}
+        manifest = {
+            "contributes": {
+                "ui_contributions": [
+                    {"kind": "js_module", "spec": {"path": "ui/plugin.js"}},
+                    {"kind": "ui_override", "spec": {"slot": "session.row", "template_path": "ui/row.html"}},
+                ]
+            }
+        }
         cli_main_mod._verify_wheel_ui_assets(wheel, manifest)
 
     def test_ui_reference_finds_module_asset(self, tmp_path):

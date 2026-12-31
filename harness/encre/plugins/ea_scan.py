@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Automatic discovery of bundled EA extension packages.
+from __future__ import annotations
+
+__doc__ = """Automatic discovery of bundled EA extension packages.
 
 Every EA package is a self-contained pip project whose root directory is
 placed under ``ea_tools/``.  Discovery is fully directory-driven: dropping a
@@ -29,7 +31,7 @@ new package folder (e.g. ``ea-tool-foo/`` or ``ea-skill-bar/``) is enough to
 register it — no hardcoded module lists anywhere.
 
 All packages install into exactly ONE directory: ``<data_root>/plugins``
-(relocatable via ``ENCRE_DATA_DIR`` or the product's injected data root; the
+(relocatable by the host store root; the
 application installer's deployment target).  Discovery scans only that
 directory — there are no dev-tree or frozen-bundle fallbacks.  The only
 tools living outside it are the mandatory system tools hardcoded in the
@@ -60,7 +62,6 @@ directory is treated as ``user`` (third-party, never host-trusted).  Plaintext
 files inside ``<data>/plugins`` such as ``.bundled.names`` are never trusted.
 """
 
-from __future__ import annotations
 
 import hashlib
 import os
@@ -161,10 +162,7 @@ def packaged_skills(pkg: EaPackageInfo) -> list[str]:
         # too — the tool packages ship their use-instructions that way, and a
         # package can carry several.  Leaving them out made a multi-skill
         # package look like it had one skill.
-        found += [
-            f.stem for f in pkg.skills_dir.iterdir()
-            if f.is_file() and f.suffix.lower() == ".md" and f.name != "MEMORY.md"
-        ]
+        found += [f.stem for f in pkg.skills_dir.iterdir() if f.is_file() and f.suffix.lower() == ".md" and f.name != "MEMORY.md"]
     except OSError:
         return []
     return sorted(set(found))
@@ -191,11 +189,7 @@ def packaged_skill_entries(pkg: EaPackageInfo) -> list[dict[str, str]]:
                             "path": skill_md.relative_to(pkg.pkg_dir).as_posix(),
                         }
                     )
-            elif (
-                child.is_file()
-                and child.suffix.lower() == ".md"
-                and child.name != "MEMORY.md"
-            ):
+            elif child.is_file() and child.suffix.lower() == ".md" and child.name != "MEMORY.md":
                 entries.append(
                     {
                         "name": child.stem,
@@ -231,24 +225,18 @@ def packaged_rules(pkg: EaPackageInfo) -> list[dict[str, str]]:
     return entries
 
 
-def _plugin_install_root() -> Path:
-    """Return the unique plugin install directory.
+def _plugin_install_root() -> Path | None:
+    """Return the physical plugin install directory exposed by the host store.
 
-    ``<data_root>/plugins`` is the single deployment target: the
-    application installer puts every packaged plugin (``ea-tool-*`` /
-    ``ea-skill-*`` bundles, tool packages, skills) there, and discovery
-    scans only this directory.  The only tools living outside it are the
-    mandatory system tools hardcoded in the harness itself.
-
-    Resolved through :func:`encre.paths.get_data_dir` (the single source
-    of truth for the data tree) so an ``ENCRE_DATA_DIR`` override keeps
-    the WS ``plugin_install`` target and this scan root in lockstep — a
-    hand-rolled data path here used to diverge from the WS handler whenever
-    the env var was set (containers / CI / multi-instance).
+    ``<data_root>/plugins`` is the single deployment target, but the harness
+    never decides where ``<data_root>`` lives: the active store's host-local
+    bridge resolves the logical ``plugins`` namespace.  Non-local stores have
+    no physical plugin tree and return ``None``.
     """
-    from encre.paths import get_data_dir
+    from encre.storage.io import local_path
+    from encre.storage.keys import storage_key
 
-    return get_data_dir("plugins")
+    return local_path(storage_key("plugins"))
 
 
 def _bundled_source() -> Path | None:
@@ -342,12 +330,7 @@ _DEPLOY_CHECKED = False
 def _safe_pkg_name(name: str) -> bool:
     """Single non-hidden path segment (never ``.``/``..`` or path separators)."""
     return bool(
-        isinstance(name, str)
-        and name
-        and name not in (".", "..")
-        and not name.startswith(".")
-        and "/" not in name
-        and "\\" not in name
+        isinstance(name, str) and name and name not in (".", "..") and not name.startswith(".") and "/" not in name and "\\" not in name
     )
 
 
@@ -359,7 +342,8 @@ def _deploy_one_package(pkg: Path, target: Path) -> bool:
         elif target.is_dir():
             remove_tree(target)
         copy_tree(
-            pkg, target,
+            pkg,
+            target,
             ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"),
         )
         return True
@@ -384,18 +368,11 @@ def _ensure_deployed(root: Path) -> None:
     if source is None:
         return
     try:
-        from encre.kernel.services import get_store
-
-        if get_store().local_root(str(root.parent)) is None:
-            return
         root.mkdir(parents=True, exist_ok=True)
         stamp = root / ".bundled.stamp"
         legacy_ledger = root / ".bundled.names"
         fingerprint = _BUNDLED_STAMP_SCHEMA + _source_fingerprint(source)
-        shipped = {
-            p.name for p in source.iterdir()
-            if p.is_dir() and not p.is_symlink() and _safe_pkg_name(p.name)
-        }
+        shipped = {p.name for p in source.iterdir() if p.is_dir() and not p.is_symlink() and _safe_pkg_name(p.name)}
         trust = _trust_store.load_trust()
         if legacy_ledger.exists():
             legacy_ledger.unlink()
@@ -432,7 +409,8 @@ def _ensure_deployed(root: Path) -> None:
         if retired:
             logger.info(
                 "Undeployed %d bundled package(s) no longer shipped: %s",
-                len(retired), ", ".join(retired[:8]) + (" ..." if len(retired) > 8 else ""),
+                len(retired),
+                ", ".join(retired[:8]) + (" ..." if len(retired) > 8 else ""),
             )
         else:
             logger.info("Deployed bundled plugin packages to %s", root)
@@ -440,17 +418,18 @@ def _ensure_deployed(root: Path) -> None:
         logger.debug("Bundled plugin deployment skipped: %s", exc)
 
 
-def ea_tools_root() -> Path:
+def ea_tools_root() -> Path | None:
     """Return the directory containing installed plugin packages.
 
-    Always ``<data_root>/plugins`` (relocatable via ``ENCRE_DATA_DIR`` or the
-    product's injected data root) — the unique install location.  On
-    the way there, packages the host registered via
-    :func:`set_bundled_source_provider` are deployed into it if needed.  The
-    path is returned even when it does not exist yet; the scanner treats a
-    missing directory as "nothing installed" (entry-point discovery only).
+    The host store owns the physical location; a non-local store returns
+    ``None`` (no filesystem plugin tree to scan).  On the way there, packages
+    the host registered via :func:`set_bundled_source_provider` are deployed
+    into it if needed.  The path is returned even when it does not exist yet;
+    the scanner treats a missing directory as "nothing installed".
     """
     root = _plugin_install_root()
+    if root is None:
+        return None
     _ensure_deployed(root)
     return root
 
@@ -468,10 +447,7 @@ def bundled_deployed_names() -> set[str]:
     source = _bundled_source()
     if source is not None:
         try:
-            return {
-                p.name for p in source.iterdir()
-                if p.is_dir() and not p.is_symlink() and _safe_pkg_name(p.name)
-            }
+            return {p.name for p in source.iterdir() if p.is_dir() and not p.is_symlink() and _safe_pkg_name(p.name)}
         except OSError as exc:
             logger.debug("Bundled source listing failed: %s", exc)
             return set()
@@ -486,6 +462,7 @@ def _parse_pyproject(path: Path) -> dict[str, Any]:
     startups hit the mtime-validated cache and skip I/O entirely.
     """
     from encre.plugins.manifest_cache import parse_pyproject_cached
+
     data = parse_pyproject_cached(path)
     if not data:
         logger.debug("Empty/failed pyproject.toml at %s", path)
@@ -544,9 +521,7 @@ def _module_entry_present(module_name: str, pkg_dir: Path) -> bool:
     return (pkg_dir / top / "__init__.py").is_file() or (pkg_dir / f"{top}.py").is_file()
 
 
-def is_trusted_ea_package(
-    pkg_dir: Path, tier: str, *, bundled: set[str] | None = None
-) -> bool:
+def is_trusted_ea_package(pkg_dir: Path, tier: str, *, bundled: set[str] | None = None) -> bool:
     """True only when *pkg_dir* is a host-verified bundled package of *tier*.
 
     Requires all of:
@@ -564,7 +539,10 @@ def is_trusted_ea_package(
     if tier not in (TIER_MANDATORY, TIER_SYSTEM_DEFAULT) or not _safe_pkg_name(path.name):
         return False
     try:
-        root_resolved = ea_tools_root().resolve()
+        root = ea_tools_root()
+        if root is None:
+            return False
+        root_resolved = root.resolve()
         resolved = path.resolve()
         if path.is_symlink() or resolved != root_resolved / path.name or resolved.parent != root_resolved:
             return False
@@ -584,11 +562,7 @@ def is_trusted_ea_package(
     if source is not None:
         src_pkg = source / path.name
         try:
-            if (
-                not src_pkg.is_dir()
-                or src_pkg.is_symlink()
-                or src_pkg.resolve().parent != source.resolve()
-            ):
+            if not src_pkg.is_dir() or src_pkg.is_symlink() or src_pkg.resolve().parent != source.resolve():
                 return False
         except OSError as exc:
             logger.debug("Bundled source package check failed for %s: %s", src_pkg, exc)
@@ -616,6 +590,114 @@ def is_trusted_ea_package(
     return bool(expected) and pkg_digest == expected
 
 
+def scan_ea_package(pkg_dir: Path, *, bundled: set[str] | None = None) -> EaPackageInfo | None:
+    """Scan one EA package directory and return its metadata, or ``None``.
+
+    Shared by :func:`iter_ea_packages` (full install-root scan) and the
+    single-package discovery used by install/hot-reload paths, so both apply
+    the exact same validation, trust and tier rules.
+    """
+    from encre.builtin_plugins import is_builtin_plugin_name
+
+    # Prefix decides the plugin kind: ea-skill-* (pure skills),
+    # ea-connector-* (IM/MCP/sub-agent connectors), ea-tool-* (agent
+    # tools) and ea-plugin-* (core plugins, including central-repository
+    # wheels unpacked by the market installer).
+    if not pkg_dir.is_dir() or not pkg_dir.name.startswith(PLUGIN_PACKAGE_PREFIXES):
+        return None
+    # Harness-shipped built-ins (file read/write/edit, terminal, search,
+    # manage, memory) register in-process and are never part of the EA
+    # package scan; a stale/leftover directory with the same name under the
+    # data root must not be treated as a user package.
+    if is_builtin_plugin_name(pkg_dir.name):
+        logger.debug("Skipping built-in plugin directory %s (not an EA package)", pkg_dir)
+        return None
+    if pkg_dir.name.lower() in _RETIRED_INTERNAL_PACKAGE_NAMES:
+        logger.debug("Skipping retired internal capability package %s", pkg_dir.name)
+        return None
+    pyproject = pkg_dir / "pyproject.toml"
+    if not pyproject.is_file():
+        logger.debug("Skipping EA package directory %s: no pyproject.toml", pkg_dir.name)
+        return None
+    data = _parse_pyproject(pyproject)
+    if not data:
+        logger.debug("Skipping EA package directory %s: unreadable pyproject.toml", pkg_dir.name)
+        return None
+    module_name = _derive_module_name(pkg_dir, data)
+    if module_name is None:
+        logger.warning('Could not resolve module name for EA package %s', pkg_dir.name)
+        return None
+    if not _module_entry_present(module_name, pkg_dir):
+        logger.debug("EA package module %s not present in %s", module_name, pkg_dir)
+        return None
+
+    project = data.get("project", {}) if isinstance(data, dict) else {}
+    name = project.get("name", pkg_dir.name) if isinstance(project, dict) else pkg_dir.name
+    if is_builtin_plugin_name(str(name)):
+        logger.debug("Skipping built-in plugin package %s (not an EA package)", name)
+        return None
+    if str(name).lower() in _RETIRED_INTERNAL_PACKAGE_NAMES:
+        logger.debug("Skipping retired internal capability package %s", name)
+        return None
+    version = project.get("version", "0.0.0") if isinstance(project, dict) else "0.0.0"
+    description = project.get("description", "") if isinstance(project, dict) else ""
+    authors = project.get("authors") if isinstance(project, dict) else []
+    author = ""
+    co_authors: list[str] = []
+    if isinstance(authors, list) and authors:
+        first = authors[0]
+        if isinstance(first, dict):
+            author = first.get("name", "") or (first.get("email") or "")
+        for extra in authors[1:]:
+            extra_name = ""
+            if isinstance(extra, dict):
+                extra_name = str(extra.get("name") or extra.get("email") or "").strip()
+            elif isinstance(extra, str):
+                extra_name = extra.strip()
+            if extra_name:
+                co_authors.append(extra_name)
+    tool_ea = _extract_tool_ea(data)
+    declared_co_authors = tool_ea.get("co_authors")
+    if isinstance(declared_co_authors, list):
+        co_authors = [str(item).strip() for item in declared_co_authors if str(item).strip()]
+
+    eps = project.get("entry-points", {}).get(_ENTRY_POINT_GROUP) if isinstance(project, dict) else None
+    factory_target = ""
+    if isinstance(eps, dict) and eps:
+        factory_target = next(iter(eps.values()), "")
+    if not isinstance(factory_target, str):
+        factory_target = ""
+    if factory_target and ":" not in factory_target:
+        factory_target = f"{module_name}:create_plugin" if factory_target else ""
+    if bundled is None:
+        bundled = bundled_deployed_names()
+    declared_tier = _extract_tier(data)
+    trusted = is_trusted_ea_package(pkg_dir, declared_tier, bundled=bundled)
+    tier = declared_tier if trusted else TIER_USER
+    if declared_tier != tier:
+        logger.warning(
+            "EA package '%s' declares tier '%s' but failed bundled trust/integrity; treating as '%s'",
+            pkg_dir.name,
+            declared_tier,
+            tier,
+        )
+    skills_dir = pkg_dir / module_name / "skills"
+    return EaPackageInfo(
+        name=str(name),
+        version=str(version),
+        description=str(description),
+        author=author,
+        tier=tier,
+        module_name=module_name,
+        factory_target=factory_target or f"{module_name}:create_plugin",
+        pkg_dir=pkg_dir,
+        skills_dir=skills_dir if skills_dir.is_dir() else None,
+        tool_ea=tool_ea,
+        declared_tier=declared_tier,
+        co_authors=co_authors,
+    )
+
+
 def iter_ea_packages() -> Iterator[EaPackageInfo]:
     """Yield one :class:`EaPackageInfo` per installed EA package directory.
 
@@ -629,102 +711,10 @@ def iter_ea_packages() -> Iterator[EaPackageInfo]:
     skipped with a warning — they never break the rest of discovery.
     """
     root = ea_tools_root()
-    if not root.is_dir():
+    if root is None or not root.is_dir():
         return
     bundled = bundled_deployed_names()
-    from encre.builtin_plugins import is_builtin_plugin_name
-
     for pkg_dir in sorted(root.iterdir()):
-        # Prefix decides the plugin kind: ea-skill-* (pure skills),
-        # ea-connector-* (IM/MCP/sub-agent connectors), ea-tool-* (agent
-        # tools) and ea-plugin-* (core plugins, including central-repository
-        # wheels unpacked by the market installer).
-        if not pkg_dir.is_dir() or not pkg_dir.name.startswith(PLUGIN_PACKAGE_PREFIXES):
-            continue
-        # Harness-shipped built-ins (file read/write/edit, terminal, search,
-        # manage, memory) register in-process and are never part of the EA
-        # package scan; a stale/leftover directory with the same name under the
-        # data root must not be treated as a user package.
-        if is_builtin_plugin_name(pkg_dir.name):
-            logger.debug("Skipping built-in plugin directory %s (not an EA package)", pkg_dir)
-            continue
-        if pkg_dir.name.lower() in _RETIRED_INTERNAL_PACKAGE_NAMES:
-            logger.debug("Skipping retired internal capability package %s", pkg_dir.name)
-            continue
-        pyproject = pkg_dir / "pyproject.toml"
-        if not pyproject.is_file():
-            logger.debug("Skipping EA package directory %s: no pyproject.toml", pkg_dir.name)
-            continue
-        data = _parse_pyproject(pyproject)
-        if not data:
-            logger.debug("Skipping EA package directory %s: unreadable pyproject.toml", pkg_dir.name)
-            continue
-        module_name = _derive_module_name(pkg_dir, data)
-        if module_name is None:
-            logger.warning(f"Could not resolve module name for EA package {pkg_dir.name}")
-            continue
-        if not _module_entry_present(module_name, pkg_dir):
-            logger.debug("EA package module %s not present in %s", module_name, pkg_dir)
-
-        project = data.get("project", {}) if isinstance(data, dict) else {}
-        name = project.get("name", pkg_dir.name) if isinstance(project, dict) else pkg_dir.name
-        if is_builtin_plugin_name(str(name)):
-            logger.debug("Skipping built-in plugin package %s (not an EA package)", name)
-            continue
-        if str(name).lower() in _RETIRED_INTERNAL_PACKAGE_NAMES:
-            logger.debug("Skipping retired internal capability package %s", name)
-            continue
-        version = project.get("version", "0.0.0") if isinstance(project, dict) else "0.0.0"
-        description = project.get("description", "") if isinstance(project, dict) else ""
-        authors = project.get("authors") if isinstance(project, dict) else []
-        author = ""
-        co_authors: list[str] = []
-        if isinstance(authors, list) and authors:
-            first = authors[0]
-            if isinstance(first, dict):
-                author = first.get("name", "") or (first.get("email") or "")
-            for extra in authors[1:]:
-                extra_name = ""
-                if isinstance(extra, dict):
-                    extra_name = str(extra.get("name") or extra.get("email") or "").strip()
-                elif isinstance(extra, str):
-                    extra_name = extra.strip()
-                if extra_name:
-                    co_authors.append(extra_name)
-        tool_ea = _extract_tool_ea(data)
-        declared_co_authors = tool_ea.get("co_authors")
-        if isinstance(declared_co_authors, list):
-            co_authors = [str(item).strip() for item in declared_co_authors if str(item).strip()]
-
-        eps = project.get("entry-points", {}).get(_ENTRY_POINT_GROUP) if isinstance(project, dict) else None
-        factory_target = ""
-        if isinstance(eps, dict) and eps:
-            factory_target = next(iter(eps.values()), "")
-        if not isinstance(factory_target, str):
-            factory_target = ""
-        if factory_target and ":" not in factory_target:
-            factory_target = f"{module_name}:create_plugin" if factory_target else ""
-
-        declared_tier = _extract_tier(data)
-        trusted = is_trusted_ea_package(pkg_dir, declared_tier, bundled=bundled)
-        tier = declared_tier if trusted else TIER_USER
-        if declared_tier != tier:
-            logger.warning(
-                "EA package '%s' declares tier '%s' but failed bundled trust/integrity; treating as '%s'",
-                pkg_dir.name, declared_tier, tier,
-            )
-        skills_dir = pkg_dir / module_name / "skills"
-        yield EaPackageInfo(
-            name=str(name),
-            version=str(version),
-            description=str(description),
-            author=author,
-            tier=tier,
-            module_name=module_name,
-            factory_target=factory_target or f"{module_name}:create_plugin",
-            pkg_dir=pkg_dir,
-            skills_dir=skills_dir if skills_dir.is_dir() else None,
-            tool_ea=tool_ea,
-            declared_tier=declared_tier,
-            co_authors=co_authors,
-        )
+        pkg = scan_ea_package(pkg_dir, bundled=bundled)
+        if pkg is not None:
+            yield pkg

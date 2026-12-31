@@ -21,18 +21,20 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Stdio MCP transport with concurrent-safe response routing and reverse requests.
+from __future__ import annotations
+
+from encre.utils.task_tracking import track_task
+
+__doc__ = """Stdio MCP transport with concurrent-safe response routing and reverse requests.
 
 Extends ``_mcp_transport.StdioTransport`` (process owner) with a background stdout
 reader loop that resolves per-request futures, logs notifications, and answers
 server->client JSON-RPC requests instead of dropping them or deadlocking.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
-import logging
 from typing import Any
 
 from encre.tools._mcp_transport import (
@@ -43,8 +45,9 @@ from encre.tools._mcp_transport import (
     StdioTransport as _BaseStdioTransport,
 )
 from encre.tools.mcp_reverse import MCPReverseRequestHandlers
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.tools.mcp.stdio")
+logger = get_logger("encre.tools.mcp.stdio")
 
 
 def _consume_future_exception(fut: asyncio.Future) -> None:
@@ -161,8 +164,7 @@ class MCPStdioTransport(_BaseStdioTransport, MCPReverseRequestHandlers):
             if method and has_id:
                 # Server -> client request (must reply, must not drop)
                 task = asyncio.create_task(self._serve_reverse_request(msg))
-                self._bg_tasks.add(task)
-                task.add_done_callback(self._bg_tasks.discard)
+                track_task(task, self._bg_tasks)
             elif method:
                 # Server -> client notification
                 try:

@@ -172,7 +172,7 @@ class _ArbitrationExecutor_Part3:
                 raise
             except Exception:
                 logger.warning(
-                    "[memdir.arbitration] model call failed for task %s",
+                    "model call failed for task %s",
                     task.task_id, exc_info=True,
                 )
                 text = ""
@@ -187,11 +187,11 @@ class _ArbitrationExecutor_Part3:
                 parsed = None
             try:
                 if is_curate:
-                    verdict = self._validate_curate(parsed)
+                    verdict = self._validate_curate(parsed, authoritative=True)
                 elif is_distill:
-                    verdict = self._validate_distill(parsed)
+                    verdict = self._validate_distill(parsed, authoritative=True)
                 elif is_feedback:
-                    verdict = self._validate_feedback(parsed)
+                    verdict = self._validate_feedback(parsed, authoritative=True)
                 else:
                     verdict = self._validate_verdict(parsed)
             except Exception:
@@ -216,12 +216,12 @@ class _ArbitrationExecutor_Part3:
                     raise
                 except Exception:
                     logger.warning(
-                        "[memdir.arbitration] cross-check call failed for task %s",
+                        "cross-check call failed for task %s",
                         task.task_id, exc_info=True,
                     )
                     text2 = ""
                 try:
-                    verdict2 = self._validate_distill(self._parse_verdict(str(text2 or "")))
+                    verdict2 = self._validate_distill(self._parse_verdict(str(text2 or "")), authoritative=True)
                 except Exception:
                     verdict2 = None
                 if verdict2 is None:
@@ -243,7 +243,7 @@ class _ArbitrationExecutor_Part3:
                 ok = self._write_back(task, verdict)
             except Exception:
                 logger.warning(
-                    "[memdir.arbitration] write-back failed for task %s",
+                    "write-back failed for task %s",
                     task.task_id, exc_info=True,
                 )
                 ok = False
@@ -261,7 +261,7 @@ class _ArbitrationExecutor_Part3:
     def drain(self, limit: int | None = None) -> dict[str, int]:
         """Sync wrapper around :meth:`drain_async` for daemon threads.
 
-        Safe to call from a thread with no running event loop (the nightly
+        Safe to call from a thread with no running event loop (the periodic
         consolidator).  When a loop is already running in this thread the
         drain is scheduled on it instead of blocking.
         """

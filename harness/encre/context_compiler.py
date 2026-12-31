@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Context compiler: the single authority for model-context assembly.
+from __future__ import annotations
+
+__doc__ = """Context compiler: the single authority for model-context assembly.
 
 Every piece of model-visible prompt content -- soul identity files,
 safety rules, steering messages, recent session history, retrieved
@@ -42,7 +44,6 @@ sections are truncated with a head+tail strategy that inserts an
 explicit ``...[truncated N tokens]...`` marker.
 """
 
-from __future__ import annotations
 
 import hashlib
 import json
@@ -52,7 +53,7 @@ from enum import Enum, IntEnum
 from typing import Any
 
 from encre.logging_config import get_logger
-from encre.utils.tokens import count_message_tokens, estimate_tokens
+from encre.utils.tokens import count_conversation_tokens, estimate_tokens
 
 logger = get_logger(__name__)
 
@@ -222,6 +223,18 @@ class ContextTrust(str, Enum):
         """Whether content must stay outside the frozen system prompt."""
         return self in (ContextTrust.RETRIEVED, ContextTrust.UNTRUSTED)
 
+    @property
+    def is_system(self) -> bool:
+        """Whether content belongs in the frozen system prompt.
+
+        Only static, system-authored instructions are baked into the system
+        prompt.  User-specific data (soul files, profile, rules, device
+        context), session frames (register, specialty) and retrieved/tool
+        content are injected as synthetic context messages instead, so the
+        system prompt stays small, identical across users, and cacheable.
+        """
+        return self is ContextTrust.SYSTEM
+
 
 @dataclass
 class ContextProvenance:
@@ -365,20 +378,20 @@ class CompiledContext:
         """Sum of all per-section token counts."""
         return sum(self.sections_tokens.values())
 
-    def trusted_blocks(self) -> list[tuple[str, str]]:
+    def system_blocks(self) -> list[tuple[str, str]]:
         """Blocks safe to bake into the frozen system prompt."""
         return [
             (name, content)
             for name, content in self.blocks
-            if not self._provenance_for(name).trust.is_untrusted
+            if self._provenance_for(name).trust.is_system
         ]
 
-    def untrusted_blocks(self) -> list[tuple[str, str]]:
-        """Blocks that must stay outside the frozen system prompt."""
+    def context_blocks(self) -> list[tuple[str, str]]:
+        """Blocks injected as synthetic context messages (never baked)."""
         return [
             (name, content)
             for name, content in self.blocks
-            if self._provenance_for(name).trust.is_untrusted
+            if not self._provenance_for(name).trust.is_system
         ]
 
     def _provenance_for(self, name: str) -> ContextProvenance:
@@ -648,7 +661,7 @@ def _default_provenance(
     if section is ContextSection.IDENTITY:
         return ContextProvenance(
             source="context.soul",
-            trust=ContextTrust.SYSTEM,
+            trust=ContextTrust.USER,
             scope="session",
             provenance="identity_files",
             retention="session",
@@ -657,7 +670,7 @@ def _default_provenance(
     if section is ContextSection.SAFETY_RULES:
         return ContextProvenance(
             source="context.rules",
-            trust=ContextTrust.SYSTEM,
+            trust=ContextTrust.USER,
             scope="session",
             provenance="rules_and_hints",
             retention="session",
@@ -695,7 +708,7 @@ def _default_provenance(
         )
     return ContextProvenance(
         source="context.background",
-        trust=ContextTrust.SYSTEM,
+        trust=ContextTrust.USER,
         scope="session",
         provenance=name,
         retention="session",
@@ -838,7 +851,9 @@ def compute_context_usage(
 
     Args:
         system_prompt: Final system message string sent this turn.
-        messages: Session context messages sent this turn.
+        messages: Session context messages sent this turn.  It carries the
+            frozen system prompt as its ``role="system"`` entry; that entry
+            is excluded here because *system_prompt* already accounts for it.
         tools: Backend tool payload (openai format dicts).
         model: Model name for the shared token estimator.
         context_window: Model context window in tokens (0 = unknown).
@@ -853,7 +868,7 @@ def compute_context_usage(
         is unknown).
     """
     sys_tokens = estimate_tokens(system_prompt or "", model) if system_prompt else 0
-    msg_tokens = count_message_tokens(messages, model) if messages else 0
+    msg_tokens = count_conversation_tokens(messages, model) if messages else 0
     skills_tokens = estimate_tokens(skills_text, model) if skills_text else 0
     # The skill surface lives inside the system prompt: report it as its own
     # segment and remove it from the system figure so the four segments stay
@@ -893,31 +908,27 @@ def adjust_context_usage_for_messages(
     usage: dict[str, Any] | None,
     messages: list[dict[str, Any]] | None,
     model: str = "",
-    message_tokens: int | None = None,
 ) -> dict[str, Any] | None:
     """Refresh the ``messages`` segment of a cached usage breakdown.
 
     The prompt phase measures the composition once per run, but messages
     keep growing (tool calls) and compaction shrinks them.  Re-counting just
     the message segment keeps the gauge honest without paying for a full
-    system/tool re-serialisation on every turn.
+    system/tool re-serialisation on every turn.  The frozen system message
+    inside *messages* is excluded (see :func:`count_conversation_tokens`) so
+    it stays counted once, under ``system_prompt_tokens``.
 
     Args:
         usage: Previously computed breakdown (``None`` is returned as-is).
         messages: Current model-context messages.
         model: Model name for the estimator.
-        message_tokens: Pre-computed message tokens, when the caller already
-            counted them (avoids a second pass over a large history).
 
     Returns:
         A new breakdown dict, or ``None`` when *usage* is empty.
     """
     if not usage:
         return None
-    new_messages = (
-        int(message_tokens) if message_tokens is not None
-        else count_message_tokens(messages or [], model)
-    )
+    new_messages = count_conversation_tokens(messages, model)
     old_messages = int(usage.get("messages_tokens", 0) or 0)
     total = int(usage.get("total_tokens", 0) or 0) + (new_messages - old_messages)
     total = max(0, total)

@@ -425,7 +425,7 @@ encre/
 │   │   ├── hooks/             # EncreHookSystem
 │   │   ├── memdir/            # Persistent memory (frontmatter Markdown)
 │   │   ├── skills/            # Skill registry + 11 built-in skills
-│   │   ├── swarm/             # Teammate / mailbox / consensus
+│   │   ├── team/             # Teammate / mailbox / consensus
 │   │   ├── task/              # Task manager + bash/agent/workflow executors
 │   │   ├── server/            # WebSocket server + admin HTTP API
 │   │   ├── gateway/           # Gateway client/server protocol

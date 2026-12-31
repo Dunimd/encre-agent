@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 41 lines |
+| Size | 67 lines |
 | Tag | FROZEN PLUGIN API |
-| `__all__` | 27 names (dynamic: `sorted(_EXPORTS)`) |
+| `__all__` | 31 names (dynamic: `sorted(_EXPORTS)`) |
 | Source | [fs.py](../../../harness/encre/pluginapi/fs.py) |
 
 ## How it works
@@ -23,12 +23,16 @@ module `encre_agent.*`).
 |---|---|
 | `FsDenied` | `encre.capabilities.fs` |
 | `atomic_write` | `encre.capabilities.fs` |
+| `compute_diff` | `encre.capabilities.fs` |
 | `confine` | `encre.capabilities.fs` |
 | `copy_file` | `encre.capabilities.fs` |
 | `copy_tree` | `encre.capabilities.fs` |
 | `ensure_private_dir` | `encre.capabilities.fs` |
 | `exists` | `encre.capabilities.fs` |
 | `file_lock` | `encre.capabilities.fs` |
+| `file_size` | `encre.capabilities.fs` |
+| `is_dir` | `encre.capabilities.fs` |
+| `is_file` | `encre.capabilities.fs` |
 | `is_writable` | `encre.capabilities.fs` |
 | `iter_bytes` | `encre.capabilities.fs` |
 | `list_dir` | `encre.capabilities.fs` |

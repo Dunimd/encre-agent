@@ -7,7 +7,7 @@
 | [file_store.md](file_store.md) | 0 classes, 1 functions |
 | [crypto.md](crypto.md) | No module docstring. |
 | [migration.md](migration.md) | 0 classes, 23 functions |
-| [secure_io.md](secure_io.md) | No module docstring. |
+| [secure_io.md](secure_io.md) | Encrypted file adapter over the base FileStore. |
 | [session_db.md](session_db.md) | No module docstring. |
 | [session_inventory.md](session_inventory.md) | Which sessions are real conversations — one authority for every surface. |
 | [headless.md](headless.md) | 2 classes, 3 functions |
@@ -23,6 +23,8 @@
 | [slack_cli.md](slack_cli.md) | 0 classes, 2 functions |
 | [slash_commands.md](slash_commands.md) | Product-layer slash-command definitions and unified catalogue helper. |
 | [soul](soul/_modules.md) | Product-layer agent identity files (SOUL.md, IDENTITY.md, USER.md). |
+| [acp.md](acp.md) | Agent Client Protocol (ACP) stdio adapter. |
+| [cli_config.md](cli_config.md) | Shared CLI configuration loading for transport entry points. |
 | [__init__.md](__init__.md) | 0 classes, 0 functions |
 | [channels](channels/_modules.md) | `channels/` |
 | [gateway](gateway/_modules.md) | `gateway/` |

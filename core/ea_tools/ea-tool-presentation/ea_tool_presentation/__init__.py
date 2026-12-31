@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the ``ea-tool-presentation`` plugin.
+from __future__ import annotations
+
+__doc__ = """Package entry point for the ``ea-tool-presentation`` plugin.
 
 Re-exports the ``EncreTool`` instance used to read, create, and edit
 PowerPoint (``.pptx``) presentations, plus the ``create_plugin``
@@ -33,7 +35,6 @@ happens lazily inside the tool's action handlers, so a machine without
 ``python-pptx`` installed can still ``import ea_tool_presentation``.
 """
 
-from __future__ import annotations
 
 from ea_tool_presentation.tool import presentation_tool
 from ea_tool_presentation.plugin import create_plugin

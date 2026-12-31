@@ -82,7 +82,6 @@ Public API:
 """
 
 import asyncio
-import logging
 import socket as _socket
 import threading
 import time
@@ -101,8 +100,24 @@ from encre.pluginapi import Platform, PlatformConfig
 from encre.pluginapi.gateway import BasePlatformAdapter, MessageEvent, SendResult
 from .wecom_crypto import WeComCryptoError
 from .callback_crypto import _WeComCallbackCryptoMixin
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
+
+
+def _track_background_task(task: asyncio.Task[Any], bucket: set[asyncio.Task[Any]]) -> None:
+    """Keep a strong ref to a fire-and-forget task and log unhandled failures."""
+    bucket.add(task)
+
+    def _done(done: asyncio.Task[Any]) -> None:
+        bucket.discard(done)
+        if done.cancelled():
+            return
+        exc = done.exception()
+        if exc is not None:
+            logger.error("background task failed: %s", exc, exc_info=(type(exc), exc, exc.__traceback__))
+
+    task.add_done_callback(_done)
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8645
@@ -287,10 +302,10 @@ class WecomCallbackAdapter(_WeComCallbackCryptoMixin, BasePlatformAdapter):
         # platform silently stays offline.
         del is_reconnect
         if not self._apps:
-            logger.warning("[WecomCallback] No callback apps configured")
+            logger.warning("No callback apps configured")
             return False
         if not check_wecom_callback_requirements():
-            logger.warning("[WecomCallback] aiohttp/httpx not installed")
+            logger.warning("aiohttp/httpx not installed")
             return False
 
         # Fail fast on an occupied port: binding is what would otherwise raise
@@ -299,7 +314,7 @@ class WecomCallbackAdapter(_WeComCallbackCryptoMixin, BasePlatformAdapter):
             with _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM) as sock:
                 sock.settimeout(1)
                 sock.connect(("127.0.0.1", self._port))
-            logger.error("[WecomCallback] Port %d already in use", self._port)
+            logger.error("Port %d already in use", self._port)
             return False
         except (ConnectionRefusedError, OSError):
             pass
@@ -324,7 +339,7 @@ class WecomCallbackAdapter(_WeComCallbackCryptoMixin, BasePlatformAdapter):
             self._poll_task = asyncio.create_task(self._poll_loop())
             self._mark_connected()
             logger.info(
-                "[WecomCallback] HTTP server listening on %s:%s%s",
+                "HTTP server listening on %s:%s%s",
                 self._host,
                 self._port,
                 self._path,
@@ -337,14 +352,14 @@ class WecomCallbackAdapter(_WeComCallbackCryptoMixin, BasePlatformAdapter):
                     await self._refresh_access_token(app)
                 except Exception as exc:
                     logger.warning(
-                        "[WecomCallback] Initial token refresh failed for app '%s': %s",
+                        "Initial token refresh failed for app '%s': %s",
                         app.get("name", "default"),
                         exc,
                     )
             return True
         except Exception:
             await self._cleanup()
-            logger.exception("[WecomCallback] Failed to start")
+            logger.exception("Failed to start")
             return False
 
     async def disconnect(self) -> None:
@@ -368,7 +383,7 @@ class WecomCallbackAdapter(_WeComCallbackCryptoMixin, BasePlatformAdapter):
             self._poll_task = None
         await self._cleanup()
         self._mark_disconnected()
-        logger.info("[WecomCallback] Disconnected")
+        logger.info("Disconnected")
 
     async def _cleanup(self) -> None:
         """Tear down the aiohttp runner, site, application and httpx client.
@@ -445,7 +460,7 @@ class WecomCallbackAdapter(_WeComCallbackCryptoMixin, BasePlatformAdapter):
                     # force a fresh fetch on the retry. Second-attempt token
                     # errors fall through and are reported as a send failure.
                     logger.warning(
-                        "[WecomCallback] Token rejected for app '%s' (errcode=%s), refreshing",
+                        "Token rejected for app '%s' (errcode=%s), refreshing",
                         app.get("name", "default"),
                         errcode,
                     )
@@ -576,7 +591,7 @@ class WecomCallbackAdapter(_WeComCallbackCryptoMixin, BasePlatformAdapter):
         # bombs).
         body_bytes = await request.read()
         if len(body_bytes) > _MAX_BODY:
-            logger.warning("[WecomCallback] Payload too large (%d bytes) -- rejected", len(body_bytes))
+            logger.warning("Payload too large (%d bytes) -- rejected", len(body_bytes))
             return web.Response(status=413, text="payload too large")
         body = body_bytes.decode("utf-8", errors="replace")
 
@@ -599,7 +614,7 @@ class WecomCallbackAdapter(_WeComCallbackCryptoMixin, BasePlatformAdapter):
                         with self._seen_lock:
                             if event.message_id in self._seen_messages:
                                 if now - self._seen_messages[event.message_id] < MESSAGE_DEDUP_TTL_SECONDS:
-                                    logger.debug("[WecomCallback] Duplicate MsgId %s, skipping", event.message_id)
+                                    logger.debug("Duplicate MsgId %s, skipping", event.message_id)
                                     return web.Response(text="success", content_type="text/plain")
                                 del self._seen_messages[event.message_id]
                             self._seen_messages[event.message_id] = now
@@ -625,7 +640,7 @@ class WecomCallbackAdapter(_WeComCallbackCryptoMixin, BasePlatformAdapter):
                 # callback, keep trying the next one.
                 continue
             except Exception:
-                logger.exception("[WecomCallback] Error handling message")
+                logger.exception("Error handling message")
                 break
         return web.Response(status=400, text="invalid callback payload")
 
@@ -643,10 +658,9 @@ class WecomCallbackAdapter(_WeComCallbackCryptoMixin, BasePlatformAdapter):
             event = await self._message_queue.get()
             try:
                 task = asyncio.create_task(self.handle_message(event))
-                self._background_tasks.add(task)
-                task.add_done_callback(self._background_tasks.discard)
+                _track_background_task(task, self._background_tasks)
             except Exception:
-                logger.exception("[WecomCallback] Failed to enqueue event")
+                logger.exception("Failed to enqueue event")
 
     # ------------------------------------------------------------------
     # XML / crypto helpers

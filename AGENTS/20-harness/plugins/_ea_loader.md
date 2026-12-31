@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 227 lines |
+| Size | 236 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_ea_loader.py](../../../harness/encre/plugins/_ea_loader.py) |
@@ -42,7 +42,7 @@ Do not import these across components: `_IMPORT_LOCK`, `_is_within_dir`, `_modul
 | `untrusted_import_guard_kwargs` | `def untrusted_import_guard_kwargs(pkg: Any, pkg_dir: Path, plugin_name: str) -> dict[str, Any]` | Minimal guard scope for a confirmed untrusted EA package's local import. | PUBLIC |
 | `load_ea_plugin_from_package` | `def load_ea_plugin_from_package(pkg: Any, *, verify_bundled: bool, factory: str='') -> Any` | Verify, import and instantiate an EA package factory under a guard policy. | PUBLIC |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - The EA loader now builds its spec with `importlib.util.spec_from_file_location` (real `SourceFileLoader` metadata) instead of a loader-less `ModuleSpec`, still executing the exact verified source bytes it read itself. After successful execution it sets `spec._initializing = False` to match CPython's import-completion marker so `encre.sandbox.guard._module_for_frame` attributes bundled packages (`ea_connector_*`) correctly.
 

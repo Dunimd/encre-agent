@@ -27,7 +27,6 @@ from __future__ import annotations
 """Socket Mode connection lifecycle mixin for ``SlackAdapter``."""
 
 import asyncio
-import logging
 import os
 from typing import Any, Dict, Optional
 
@@ -37,13 +36,14 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from encre.pluginapi.gateway import safe_url_for_log
 
+from encre.pluginapi.system import get_logger
 from .common import (
     _apply_slack_proxy,
     _resolve_slack_proxy_url,
     slack_retry_handlers,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _SlackConnectionMixin:
@@ -83,7 +83,7 @@ class _SlackConnectionMixin:
                 await handler.close_async()
             except Exception as e:  # pragma: no cover - defensive logging
                 logger.warning(
-                    "[Slack] Error while closing Socket Mode handler: %s",
+                    "Error while closing Socket Mode handler: %s",
                     e,
                     exc_info=True,
                 )
@@ -95,7 +95,7 @@ class _SlackConnectionMixin:
             except asyncio.CancelledError:
                 pass
             except Exception:  # pragma: no cover - defensive logging
-                logger.debug("[Slack] Socket Mode task failed while stopping", exc_info=True)
+                logger.debug("Socket Mode task failed while stopping", exc_info=True)
 
     async def _socket_transport_connected(self) -> Optional[bool]:
         """Best-effort probe of the current Socket Mode transport state.
@@ -118,7 +118,7 @@ class _SlackConnectionMixin:
                 value = await value
             return bool(value)
         except Exception:  # pragma: no cover - optional client API
-            logger.debug("[Slack] Could not inspect Socket Mode transport state", exc_info=True)
+            logger.debug("Could not inspect Socket Mode transport state", exc_info=True)
             return None
 
     async def _restart_socket_mode(self, reason: str) -> None:
@@ -143,14 +143,14 @@ class _SlackConnectionMixin:
                 if await self._socket_transport_connected() is not False:
                     return
 
-            logger.warning("[Slack] Socket Mode unhealthy (%s); reconnecting", reason)
+            logger.warning("Socket Mode unhealthy (%s); reconnecting", reason)
             await self._stop_socket_mode_handler()
 
             attempts = int(getattr(self, "_socket_reconnect_attempts", 0))
             if attempts > 0:
                 delay = min(2.0 * (2 ** (attempts - 1)), 60.0)
                 logger.info(
-                    "[Slack] Socket Mode reconnect attempt %d in %.1fs",
+                    "Socket Mode reconnect attempt %d in %.1fs",
                     attempts + 1,
                     delay,
                 )
@@ -162,7 +162,7 @@ class _SlackConnectionMixin:
             try:
                 self._start_socket_mode_handler()
             except Exception as exc:  # pragma: no cover - defensive logging
-                logger.error("[Slack] Socket Mode reconnect failed: %s", exc, exc_info=True)
+                logger.error("Socket Mode reconnect failed: %s", exc, exc_info=True)
 
     async def _socket_watchdog_loop(self) -> None:
         """Watch Socket Mode and reconnect if its task or transport dies.
@@ -202,7 +202,7 @@ class _SlackConnectionMixin:
                 raise
             except Exception:  # pragma: no cover - defensive logging
                 logger.warning(
-                    "[Slack] Socket Mode watchdog iteration failed; continuing",
+                    "Socket Mode watchdog iteration failed; continuing",
                     exc_info=True,
                 )
 
@@ -230,12 +230,12 @@ class _SlackConnectionMixin:
             exc = None
         if exc is not None:
             logger.warning(
-                "[Slack] Socket Mode watchdog exited with error; restarting: %s",
+                "Socket Mode watchdog exited with error; restarting: %s",
                 exc,
                 exc_info=True,
             )
         else:
-            logger.warning("[Slack] Socket Mode watchdog exited; restarting")
+            logger.warning("Socket Mode watchdog exited; restarting")
         self._socket_watchdog_task = None
         self._ensure_socket_watchdog()
 
@@ -286,12 +286,12 @@ class _SlackConnectionMixin:
         except asyncio.CancelledError:
             return
         except Exception:  # pragma: no cover - defensive logging
-            logger.debug("[Slack] Could not inspect Socket Mode task exception", exc_info=True)
+            logger.debug("Could not inspect Socket Mode task exception", exc_info=True)
 
         if exc is not None:
-            logger.warning("[Slack] Socket Mode task exited with error: %s", exc, exc_info=True)
+            logger.warning("Socket Mode task exited with error: %s", exc, exc_info=True)
         else:
-            logger.warning("[Slack] Socket Mode task exited unexpectedly")
+            logger.warning("Socket Mode task exited unexpectedly")
 
         self._spawn_task(
             self._restart_socket_mode("socket task exited"),
@@ -338,7 +338,7 @@ class _SlackConnectionMixin:
             if "im:history" in granted and "mpim:history" not in granted:
                 warned.add(team_key)
                 logger.warning(
-                    "[Slack] Group DMs (multi-person DMs) will not work in "
+                    "Group DMs (multi-person DMs) will not work in "
                     "workspace %s: the app is missing the 'mpim:history' scope "
                     "and 'message.mpim' event. Add 'mpim:history' (and "
                     "'mpim:read') to bot scopes, add 'message.mpim' to event "
@@ -397,7 +397,7 @@ class _SlackConnectionMixin:
             if not bot_id:
                 warned.add(team_key)
                 logger.warning(
-                    "[Slack] The configured Slack token for workspace %s "
+                    "The configured Slack token for workspace %s "
                     "authenticated as a USER (member %s), not a bot —the "
                     "auth.test response has no 'bot_id'. This is almost "
                     "certainly a user token (xoxp-...) instead of a Bot User "
@@ -435,16 +435,16 @@ class _SlackConnectionMixin:
         app_token = str(extra.get("app_token") or os.getenv("SLACK_APP_TOKEN") or "").strip()
 
         if not raw_token:
-            logger.error("[Slack] SLACK_BOT_TOKEN not set")
+            logger.error("SLACK_BOT_TOKEN not set")
             return False
         if not app_token:
-            logger.error("[Slack] SLACK_APP_TOKEN not set")
+            logger.error("SLACK_APP_TOKEN not set")
             return False
 
         proxy_url = _resolve_slack_proxy_url()
         if proxy_url:
             logger.info(
-                "[Slack] Using proxy for Slack transport: %s",
+                "Using proxy for Slack transport: %s",
                 safe_url_for_log(proxy_url),
             )
 
@@ -465,9 +465,9 @@ class _SlackConnectionMixin:
                     if tok and tok not in bot_tokens:
                         bot_tokens.append(tok)
                         team_label = entry.get("team_name", team_id) if isinstance(entry, dict) else team_id
-                        logger.info("[Slack] Loaded saved token for workspace %s", team_label)
+                        logger.info("Loaded saved token for workspace %s", team_label)
             except Exception as e:
-                logger.warning("[Slack] Failed to read %s: %s", tokens_file, e)
+                logger.warning("Failed to read %s: %s", tokens_file, e)
 
         try:
             self._running = False
@@ -488,7 +488,7 @@ class _SlackConnectionMixin:
                     pass
                 except Exception:  # pragma: no cover - defensive logging
                     logger.debug(
-                        "[Slack] Prior watchdog task failed while stopping",
+                        "Prior watchdog task failed while stopping",
                         exc_info=True,
                     )
 
@@ -536,7 +536,7 @@ class _SlackConnectionMixin:
                     self._bot_user_id = bot_user_id
 
                 logger.info(
-                    "[Slack] Authenticated as @%s in workspace %s (team: %s)",
+                    "Authenticated as @%s in workspace %s (team: %s)",
                     bot_name,
                     team_name,
                     team_id,
@@ -566,19 +566,19 @@ class _SlackConnectionMixin:
                 try:
                     await self._stop_socket_mode_handler()
                 except Exception:  # pragma: no cover - defensive logging
-                    logger.debug("[Slack] Cleanup after failed start raised", exc_info=True)
+                    logger.debug("Cleanup after failed start raised", exc_info=True)
                 raise
 
             self._mark_connected()
             logger.info(
-                "[Slack] Socket Mode connected (%d workspace(s))",
+                "Socket Mode connected (%d workspace(s))",
                 len(self._team_clients),
             )
             return True
 
         except Exception as e:  # pragma: no cover - defensive logging
             self._mark_disconnected()
-            logger.error("[Slack] Connection failed: %s", e, exc_info=True)
+            logger.error("Connection failed: %s", e, exc_info=True)
             return False
 
     async def create_handoff_thread(
@@ -612,7 +612,7 @@ class _SlackConnectionMixin:
                 return str(ts)
         except Exception as exc:
             logger.warning(
-                "[%s] Handoff thread: seed-post failed for channel %s: %s",
+                '%s Handoff thread: seed-post failed for channel %s: %s',
                 self.name,
                 parent_chat_id,
                 exc,
@@ -635,7 +635,7 @@ class _SlackConnectionMixin:
                 # The watchdog may have lost the cancellation race and exited with an
                 # unrelated exception instead. Log it and carry on so handler
                 # cleanup and lock release still happen.
-                logger.debug("[Slack] Watchdog task raised during disconnect", exc_info=True)
+                logger.debug("Watchdog task raised during disconnect", exc_info=True)
 
         await self._stop_socket_mode_handler()
         await self._cancel_background_tasks()
@@ -644,7 +644,7 @@ class _SlackConnectionMixin:
         self._proxy_url = None
         self._mark_disconnected()
 
-        logger.info("[Slack] Disconnected")
+        logger.info("Disconnected")
 
     @staticmethod
     def _metadata_team_id(metadata: Optional[Dict[str, Any]]) -> str:

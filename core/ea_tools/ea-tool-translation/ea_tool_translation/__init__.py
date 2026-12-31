@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Public surface of the ``ea-tool-translation`` plugin package.
+from __future__ import annotations
+
+__doc__ = """Public surface of the ``ea-tool-translation`` plugin package.
 
 This package implements the ``translation`` system-default tool exposed by
 Encre Agent. The public contract is intentionally tiny so that the plugin
@@ -40,7 +42,6 @@ ea_tool_translation import *`` behaves predictably when the package is
 loaded through ``importlib.import_module``.
 """
 
-from __future__ import annotations
 
 from ea_tool_translation.plugin import create_plugin
 from ea_tool_translation.tool import translation_tool

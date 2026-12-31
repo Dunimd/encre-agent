@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Skill type definitions.
+__doc__ = """Skill type definitions.
 
 Defines the enums (:class:`SkillContext`, :class:`SkillSource`), the source
 priority ordering, and the :class:`BundledSkillDefinition` dataclass that

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""The agent loop runner: assembles ``EncreLoop`` from mixins and drives the phase pipeline.
+from __future__ import annotations
+
+__doc__ = """The agent loop runner: assembles ``EncreLoop`` from mixins and drives the phase pipeline.
 
 ``EncreLoop`` drives conversational turns while orchestrating tool execution
 (discovery, permission gating, safety, bounded concurrency), recovery
@@ -149,9 +151,10 @@ class EncreLoop(
         last active before breakdowns started being recorded).  It mirrors
         the prompt-phase measurement for the resting session: the frozen
         system prompt, the active tool payload and the current context
-        messages, with the static skill catalogue standing in for
-        activation-specific skill prompts.  The next finished turn
-        overwrites the estimate with the exact in-request breakdown.
+        messages.  The active skill surface remains inside *system_prompt*
+        and is therefore counted under ``system_prompt_tokens`` on this
+        fallback path; the next finished turn overwrites the estimate with
+        the exact in-request breakdown.
         """
         try:
             from encre.context_compiler import compute_context_usage
@@ -160,7 +163,7 @@ class EncreLoop(
             tools = None
             if self.backend is not None and self.backend.supports_tool_calling():
                 try:
-                    tools = self.discovery.get_active_tools_payload(
+                    tools = self.discovery.get_default_tools_payload(
                         fmt="openai", profile=self._model_profile()
                     )
                 except Exception:
@@ -179,7 +182,7 @@ class EncreLoop(
                 skills_text="",
             )
         except Exception:
-            logger.debug("[loop] on-demand context usage recompute failed", exc_info=True)
+            logger.debug("on-demand context usage recompute failed", exc_info=True)
             return None
 
     async def run(
@@ -227,7 +230,7 @@ class EncreLoop(
                 payload={"session_id": self.session.id},
             )
         except ExecutionConflict as exc:
-            logger.warning("[run] execution ownership conflict: %s", exc)
+            logger.warning("execution ownership conflict: %s", exc)
             yield create_finish("error", error=str(exc))
             return
 
@@ -251,6 +254,7 @@ class EncreLoop(
         try:
             # A saved session can be attached to this loop after construction.
             self._bind_session_sidecars()
+            self._sweep_effect_residue()
             run_cancel = asyncio.Event()
             self._cancel_event = run_cancel
             self._mode_mgr.rebind_cancel_event(run_cancel)
@@ -334,75 +338,9 @@ class EncreLoop(
                 )
             except LostExecutionOwnership:
                 logger.warning(
-                    "[run] lost execution fence before settle: %s",
+                    "lost execution fence before settle: %s",
                     execution_id,
                 )
-
-    async def _resolve_structured_output(
-        self,
-        text: str,
-        schema_dict: dict[str, Any],
-        schema_type: Any,
-        prompt: str,
-    ) -> tuple[Any, str, str]:
-        """Validate final answer and run at most ONE corrective model call.
-
-        Returns ``(value, error_text, canonical_json)``.  ``error_text`` is empty
-        on success (either initial or corrected).  Never loops more than once.
-        """
-        from encre.backends.structured import (
-            schema_system_instruction,
-            validate_structured_text,
-        )
-
-        value, error_text, cjson = validate_structured_text(
-            text, schema_dict, schema_type=schema_type
-        )
-        if not error_text:
-            return value, "", cjson
-
-        first_error = error_text
-        gateway = self._get_model_port(self.backend)
-        correction_messages = [
-            {"role": "system", "content": schema_system_instruction(schema_dict)},
-            {"role": "user", "content": prompt},
-            {"role": "assistant", "content": text or "(empty response)"},
-            {
-                "role": "user",
-                "content": (
-                    "Your previous answer failed JSON Schema validation with the "
-                    f"following specific errors:\n{error_text}\n"
-                    "Return ONLY the corrected JSON value that fixes these errors. "
-                    "Do not include markdown fences or explanations."
-                ),
-            },
-        ]
-        try:
-            corrected = await asyncio.wait_for(
-                gateway.complete(
-                    correction_messages,
-                    max_tokens=4096,
-                    output_schema=schema_dict,
-                ),
-                timeout=120.0,
-            )
-        except Exception as exc:
-            msg = (
-                f"Structured output correction call failed ({type(exc).__name__}: {exc}); "
-                f"initial validation errors: {first_error}"
-            )
-            return None, msg[:1500], ""
-
-        value2, error2, cjson2 = validate_structured_text(
-            corrected, schema_dict, schema_type=schema_type
-        )
-        if not error2:
-            return value2, "", cjson2
-        msg = (
-            "Structured output failed schema validation after one corrective attempt.\n"
-            f"Final validation errors:\n{error2}"
-        )
-        return None, msg[:1500], ""
 
     async def _run_owned(
         self,
@@ -434,6 +372,7 @@ class EncreLoop(
 
         _loop_token = set_active_loop(self)
         self._turn_active = True
+        self._session_end_hook_fired = False
         # Inject the workspace path into the bash tool so the Rust
         # sandbox_execute can apply Landlock (Linux) or path isolation
         # (other platforms) automatically.
@@ -472,6 +411,10 @@ class EncreLoop(
             self._record_session_end(exc=exc)
             raise
         finally:
+            # A pre-executed tool task must never outlive its turn: cancel any
+            # task still pending on the abnormal/cancel teardown path.
+            with contextlib.suppress(Exception):
+                self._reset_streaming_tool_state(cancel=True)
             # Defense layer (exception/asyncio-cancel path): even if the run
             # was torn down by an exception or hard task cancellation -- which
             # skips the normal convergence point in _run_impl -- close any
@@ -480,7 +423,16 @@ class EncreLoop(
             try:
                 self._finalize_cancelled_turn()
             except Exception:
-                logger.warning("[run] finalize in finally failed", exc_info=True)
+                logger.warning("finalize in finally failed", exc_info=True)
+            # Run-scoped lifecycle teardown: session-end hooks and clean-up of
+            # persistent terminal sessions happen once per run, never inside a
+            # retry / inner tool iteration.  Both are best-effort.
+            with contextlib.suppress(Exception):
+                await self._emit_session_end_once()
+            with contextlib.suppress(Exception):
+                from encre.loop.phases.end_of_turn import _cleanup_terminal_sessions
+
+                await _cleanup_terminal_sessions()
             # Persist evolution/learning state so learned experience survives
             # restarts.  Best-effort: never blocks the run teardown.
             for _comp in (self.learner, self.feedback):
@@ -555,7 +507,17 @@ class EncreLoop(
             self.set_run_mode(slash_command_mode)
 
         # Reset per-run recovery state via the unified recovery engine.
+        # The numeric retry budget is reset once per run (user turn); it is
+        # re-armed in EndOfTurn after a completed model/tool iteration, so a
+        # retry loop that skips EndOfTurn (post-stream empty/truncated retries)
+        # cannot reset its own budget and spin forever.
         self.recovery_engine.reset_for_new_turn()
+        self.recovery_engine.budget.reset_turn()
+        # A previous cancelled run's async-generator cleanup may still be
+        # deferred when this run starts.  Close any orphan tool_use left in
+        # persisted history before the first model request, or the provider
+        # rejects the new turn with a tool_call/tool_result mismatch.
+        self._finalize_cancelled_turn()
         # Per-run idempotence flag for the terminal ``session_ended``
         # attribution event (see ``_record_session_end``).
         self._session_end_recorded = False
@@ -566,11 +528,7 @@ class EncreLoop(
             session_id=self.session.id or "",
         )
         # Log effective max_turns so we can diagnose unexpected session stops
-        logger.info(
-            f"[run] _run_impl start turn={self.session.turn_count} "
-            f"max_turns={self.config.max_turns} "
-            f"backend={self.config.backend_type} model={self.config.model}"
-        )
+        logger.info('_run_impl start turn=%s max_turns=%s backend=%s model=%s', self.session.turn_count, self.config.max_turns, self.config.backend_type, self.config.model)
         # Main session: force unlimited turns so no config/workspace override
         # can cap it.  Sub-agents (depth > 0) keep their own max_turns so they
         # can still terminate naturally via text-only response.
@@ -601,7 +559,7 @@ class EncreLoop(
                     + resume_block
                 )
                 logger.info(
-                    "[run] resuming interrupted turn: %d completed tool step(s) journaled",
+                    "resuming interrupted turn: %d completed tool step(s) journaled",
                     len(resume_marker.get("steps", [])),
                 )
 
@@ -635,13 +593,15 @@ class EncreLoop(
             t.reset_turn()
             t.turn_start = time.time()
             self._compacted_this_turn = False
-            self._streaming_tool_results.clear()
-            self._streaming_tool_clients.clear()
-            # Per-turn recovery bookkeeping: the retry budget is turn-scoped
-            # (see RetryBudget) and write tracking drives the post-tools
-            # checkpoint recorded after the pipeline below.
+            # Invalidate any streaming pre-execution left over from a prior
+            # attempt/turn before the fresh turn starts.
+            self._reset_streaming_tool_state(cancel=True)
+            # Per-turn recovery bookkeeping: the numeric retry budget is
+            # re-armed by a completed EndOfTurn, not at the top of every
+            # iteration (otherwise post-stream retries skip EndOfTurn yet still
+            # reset the budget and loop without bound).  Write tracking drives
+            # the post-tools checkpoint recorded after the pipeline below.
             self._writes_this_turn = False
-            self.recovery_engine.budget.reset_turn()
             # Fallback bookkeeping is turn-scoped too: models that failed
             # earlier turns must be eligible again.  Clearing here (not only
             # after a clean turn) matters because a turn that ends via EXIT
@@ -650,6 +610,9 @@ class EncreLoop(
             # set poisoned, so every later turn resolved ZERO fallback
             # candidates and the pool silently stopped cycling.
             self._fallback_tried.clear()
+            # Stop-hook blocking is per-run bounded: a fresh user turn gets a
+            # new budget of MAX_STOP_HOOK_BLOCKS re-entries.
+            self._stop_hook_blocks = 0
             # Turn-scoped trace correlation: every llm.*/tool.* span emitted
             # inside this turn becomes a child of the turn span and carries
             # session.id/turn attributes (spans created by telemetry subscriber).
@@ -661,7 +624,7 @@ class EncreLoop(
             _t_ts = time.time()
             await self.hook_system.emit_turn_start(self.session.turn_count)
             self.event_stream.publish(TurnStarted(turn=self.session.turn_count))
-            logger.info(f"[run] emit_turn_start done turn={self.session.turn_count} ({time.time() - _t_ts:.2f}s)")
+            logger.info('emit_turn_start done turn=%s (%.2fs)', self.session.turn_count, time.time() - _t_ts)
             _t_ck = time.time()
             self.session.checkpoint(f"turn_{self.session.turn_count}")
             await self.hook_system.emit_checkpoint(f"turn_{self.session.turn_count}")
@@ -671,7 +634,7 @@ class EncreLoop(
                     label=f"turn_{self.session.turn_count}",
                 )
             )
-            logger.info(f"[run] emit_checkpoint done turn={self.session.turn_count} ({time.time() - _t_ck:.2f}s)")
+            logger.info('emit_checkpoint done turn=%s (%.2fs)', self.session.turn_count, time.time() - _t_ck)
             # Emit compact notification if a background compact completed
             if self._compact_notification is not None:
                 yield self._compact_notification
@@ -719,14 +682,10 @@ class EncreLoop(
                 # loop and run the post-loop finalisation below.
                 break
             if _outcome.action is PhaseAction.EXIT:
-                # A phase raised the historical ``TurnExit``: terminate the
-                # whole run immediately, skipping the post-loop finalisation
-                # exactly like the original monolithic method returning from
-                # inside its monolithic loop.  Covers the normal stop, the
-                # withheld-error stop and the interrupt paths; attribute the
-                # end cause before returning.
-                _exit_hint = "error" if getattr(t, "error_consumed", False) else (getattr(t, "slot_finish_reason", "") or "turn_exit")
-                self._record_session_end(hint=_exit_hint)
+                # Converge the turn tail + journal/checkpoint bookkeeping that
+                # a TurnExit from PostStreamPhase skips (normal text-only stop,
+                # error stop, cancel short-circuit).
+                await self._finalize_exit_turn(t)
                 return
 
             # ``_fallback_tried`` is cleared at TURN START (see the per-turn
@@ -769,8 +728,8 @@ class EncreLoop(
                 turn=self.session.turn_count,
                 detail=reason,
             )
-        logger.warning(f"[run] session ending turn={self.session.turn_count} max_turns={self.config.max_turns} reason={reason}")
-        await self.hook_system.emit_session_end()
+        logger.warning('session ending turn=%s max_turns=%s reason=%s', self.session.turn_count, self.config.max_turns, reason)
+        await self._emit_session_end_once()
         self.event_stream.publish(
             SessionEnded(
                 session_id=self.session.id or "",

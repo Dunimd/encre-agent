@@ -1,19 +1,28 @@
 # 法律文档索引（Legal Documentation Index）
 
-本目录按「洲 / 国家或地区代码」组织，每个辖区包含六份本地化法律文档：
+**最后更新：2026 年 12 月 29 日 · Version 0.5.1**
 
-| 文件 | 内容 |
-|---|---|
-| `PRIVACY.md` | 隐私政策 |
-| `TERMS.md` | 服务条款 |
-| `USER_AGREEMENT.md` | 用户协议 |
-| `MINORS_PRIVACY.md` | 未成年人数据保护 |
-| `CONTENT_GUIDELINES.md` | 社区/内容准则 |
-| `DATA_PROCESSING.md` | 数据处理说明 |
+本目录按「洲 / 国家或地区代码」组织，每个辖区包含六份本地化法律文档。六份文档共同构成 Dunimd 面向该辖区的完整法律文件集，彼此交叉引用、同步更新。
 
-各文件以其所在司法辖区的适用语言撰写；标注「当地语言版本优先」的辖区，以当地语言版本为准。桌面端应用内的默认英文入口指向 **美国（us）** 版本，中文入口指向 **中国大陆（cn）** 版本（见 `desktop/main.ts`）。
+| 文件 | 内容 | 主要作用 |
+|---|---|---|
+| `PRIVACY.md` | 隐私政策 / Privacy Notice | 说明个人信息的收集、使用、共享、跨境传输、安全措施及用户权利 |
+| `TERMS.md` | 服务条款 / Terms of Service | 约定服务范围、软件许可、付费与消费者权利、责任限制、终止及争议解决 |
+| `USER_AGREEMENT.md` | 用户协议 / User Agreement | 统领六份文档的总协议，约定资格、账号、用户内容、AI 使用及文件效力顺序 |
+| `MINORS_PRIVACY.md` | 未成年人数据保护 / Minors' Data Protection Rules | 说明未成年人年龄门槛、监护人同意、数据最小化、权利及安全措施 |
+| `CONTENT_GUIDELINES.md` | 社区 / 内容准则 / Content Guidelines | 列明禁止内容、AI 生成内容披露义务、知识产权、执法与申诉流程 |
+| `DATA_PROCESSING.md` | 数据处理说明 / Data Processing Rules | 说明本地优先架构、数据流、各服务处理活动、遥测、子处理者、留存与删除 |
 
-> 所有文档仅供信息参考，不构成法律意见。
+## 效力顺序与语言
+
+- 在适用法律允许的范围内，文件冲突时按以下顺序适用：**强制性当地法律 > `MINORS_PRIVACY.md` > `CONTENT_GUIDELINES.md` > `USER_AGREEMENT.md` > `TERMS.md` > `PRIVACY.md` 与 `DATA_PROCESSING.md`（作为告知性文件）**。强制性当地法律始终优先。
+- 各文件以其所在司法辖区的适用语言撰写；标注「当地语言版本优先」的辖区，以当地语言版本为准。
+- 阿拉伯语 / 希伯来语双语辖区（ae、sa、eg、il）同时提供当地语言与英文完整文本；当地法律要求时，以当地语言版本为准。
+- 加拿大（ca）以英文撰写，并包含魁北克省法语消费者所需的关键法语告知要素；法语消费者可要求提供法语版本。
+- 桌面端应用内的默认英文入口指向 **美国（us）** 版本，中文入口指向 **中国大陆（cn）** 版本（见 `desktop/main.ts`）。
+- 各文件统一标注最后更新日期 **2026 年 12 月 29 日** 与版本 **0.5.1**。重大变更将至少提前 30 日通过 [dunimd.com](https://dunimd.com) 及应用内通知公布。
+
+> 所有文档仅供信息参考，不构成法律意见。各地法律持续变化，正式对外发布前建议由当地执业律师复核。
 
 ---
 
@@ -71,7 +80,10 @@
 
 ## 维护说明
 
-- 统一更新日期：2026 年 8 月 22 日。
-- 联系方式：dunimd@outlook.com · dunimd.com
+- 统一更新日期：**2026 年 12 月 29 日**；统一版本：**0.5.1**。
+- 产品事实基准：Encre Agent 由 Dunimd 开发，采用本地优先架构；当前包含 24 个聊天平台连接器、55 个 LLM 提供商与 205 个插件包。Encre Agent 以 Apache License 2.0 开源；托管服务与其他 Dunimd 组件适用各辖区 `TERMS.md`。
+- 联系方式：dunimd@outlook.com · [dunimd.com](https://dunimd.com)
+- 项目仓库：[GitHub](https://github.com/Dunimd/encre-agent) · [Gitee](https://gitee.com/dunimd/encre-agent)
 - 安全漏洞披露：[SECURITY.md](../SECURITY.md)
-- 各国法律持续变化，正式发布前建议由执业律师复核（尤其墨西哥、埃及等采用保守措辞的版本）。
+- 各文件均包含六份文档之间的相对链接；修改文件名或目录结构时必须同步更新 `desktop/main.ts` 中的 `LEGAL_DOC_FILES` / `LEGAL_REGIONS` 映射及本索引。
+- 各国法律持续变化，正式发布前建议由执业律师复核（尤其墨西哥、埃及、沙特、阿联酋等采用当地语言优先或保守措辞的版本）。

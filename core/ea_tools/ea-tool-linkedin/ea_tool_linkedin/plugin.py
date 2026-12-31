@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA linkedin tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA linkedin tool plugin.
 
 This plugin registers the ``linkedin`` tool with the Encre Agent plugin system.
 The skill drafts and publishes LinkedIn content — posts, articles and updates —
@@ -29,7 +31,6 @@ matching tone and audience, so the agent can produce ready-to-share
 professional posts.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

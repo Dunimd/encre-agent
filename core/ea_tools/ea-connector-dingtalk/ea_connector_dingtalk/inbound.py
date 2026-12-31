@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
@@ -52,8 +51,9 @@ from .common import (
     DINGTALK_TYPE_MAPPING,
 )
 from .gating import _DingTalkGatingMixin
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _DingTalkInboundMixin(_DingTalkGatingMixin):
@@ -66,7 +66,7 @@ class _DingTalkInboundMixin(_DingTalkGatingMixin):
         """Process an incoming DingTalk chatbot message."""
         msg_id = getattr(message, "message_id", None) or uuid.uuid4().hex
         if self._dedup.is_duplicate(msg_id):
-            logger.debug("[%s] Duplicate message %s, skipping", self.name, msg_id)
+            logger.debug('%s Duplicate message %s, skipping', self.name, msg_id)
             return
 
         # Chat context
@@ -83,7 +83,7 @@ class _DingTalkInboundMixin(_DingTalkGatingMixin):
         # Allowed-users gate (applies to both DM and group)
         if not self._is_user_allowed(sender_id, sender_staff_id):
             logger.debug(
-                "[%s] Dropping message from non-allowlisted user staff_id=%s sender_id=%s",
+                '%s Dropping message from non-allowlisted user staff_id=%s sender_id=%s',
                 self.name,
                 sender_staff_id,
                 sender_id,
@@ -97,7 +97,7 @@ class _DingTalkInboundMixin(_DingTalkGatingMixin):
         _early_text = self._extract_text(message) or ""
         if not self._should_process_message(message, _early_text, is_group, chat_id):
             logger.debug(
-                "[%s] Dropping group message that failed mention gate message_id=%s chat_id=%s",
+                '%s Dropping group message that failed mention gate message_id=%s chat_id=%s',
                 self.name,
                 msg_id,
                 chat_id,
@@ -136,7 +136,7 @@ class _DingTalkInboundMixin(_DingTalkGatingMixin):
         msg_type, media_urls, media_types = self._extract_media(message)
 
         if not text and not media_urls:
-            logger.debug("[%s] Empty message, skipping", self.name)
+            logger.debug("Empty message, skipping", self.name)
             return
 
         source = self.build_source(
@@ -167,7 +167,7 @@ class _DingTalkInboundMixin(_DingTalkGatingMixin):
         )
 
         logger.debug(
-            "[%s] Message from %s in %s: %s",
+            '%s Message from %s in %s: %s',
             self.name,
             sender_nick,
             chat_id[:20] if chat_id else "?",
@@ -320,7 +320,7 @@ class _DingTalkInboundMixin(_DingTalkGatingMixin):
         """Fetch download URL for a single code using the robot SDK."""
         if not self._robot_sdk:
             logger.warning(
-                "[%s] Robot SDK not initialized, cannot resolve media code",
+                "Robot SDK not initialized, cannot resolve media code",
                 self.name,
             )
             return
@@ -344,12 +344,12 @@ class _DingTalkInboundMixin(_DingTalkGatingMixin):
                         obj[key] = url
             else:
                 logger.warning(
-                    "[%s] Failed to download media: empty response for code %s",
+                    '%s Failed to download media: empty response for code %s',
                     self.name,
                     code,
                 )
         except Exception as e:
-            logger.error("[%s] Error resolving media code %s: %s", self.name, code, e)
+            logger.error('%s Error resolving media code %s: %s', self.name, code, e)
 
     def _fire_done_reaction(self, chat_id: str) -> None:
         """Swap the Thinking reaction for a Done reaction on the original message.
@@ -489,7 +489,7 @@ class _IncomingHandler(dingtalk_stream.ChatbotHandler):
             # adapter so disconnect() can cancel it instead of leaking it.
             self._adapter._spawn_task(self._safe_on_message(chatbot_msg), name="dingtalk-inbound")
         except Exception:
-            logger.exception("[%s] Error preparing incoming message", self._adapter.name)
+            logger.exception("Error preparing incoming message", self._adapter.name)
             return AckMessage.STATUS_SYSTEM_EXCEPTION, "error"
 
         return AckMessage.STATUS_OK, "OK"
@@ -499,4 +499,4 @@ class _IncomingHandler(dingtalk_stream.ChatbotHandler):
         try:
             await self._adapter._on_message(chatbot_msg)
         except Exception:
-            logger.exception("[%s] Error processing incoming message", self._adapter.name)
+            logger.exception("Error processing incoming message", self._adapter.name)

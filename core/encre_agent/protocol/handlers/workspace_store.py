@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Workspace persistence: registry, per-workspace config, icons, indices.
+__doc__ = """Workspace persistence: registry, per-workspace config, icons, indices.
 
 Module-level helpers backing the workspace workspace system used by
 ``WorkspacesHandlers`` and the session manager.  Everything here is plain
@@ -57,12 +57,11 @@ Public API:
 import base64
 import contextlib
 import json
-import logging
 import os
 import time
 from typing import Any
 
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
 from encre.capabilities.fs import (
     add_root,
     atomic_write,
@@ -72,8 +71,9 @@ from encre.capabilities.fs import (
     write_text,
 )
 from encre_agent.session_inventory import count_sessions
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 
 # ------------------------------------------------------------------
@@ -244,38 +244,34 @@ def _apply_workspace_config(config: Any, workspace_path: str) -> None:
             config.max_turns = ws_config["max_turns"]
         if "language" in ws_config:
             config.language = ws_config["language"]
-        # Constrain which models may serve this workspace's sessions.  The
-        # models_enabled flag is the master switch: when explicitly false, any
-        # stored model ids are ignored (selection is off, though the ids may
-        # still be kept in the file so the user can re-enable later).  When
-        # enabled but no model ids are configured, the pool is empty and runs
-        # must be refused (workspace_pool_state == "empty").
-        pool_flag = ws_config.get("models_enabled")
-        raw_models = ws_config.get("models")
+        # Constrain which models may serve this workspace's sessions through
+        # the shared pool parser.  ``models_enabled`` is the master switch:
+        # false/absent-with-no-models disables the pool, true with ids
+        # restricts it, and true with no ids is an explicitly empty pool that
+        # must refuse runs entirely (workspace_pool_state == "empty").
+        from encre_agent.model_selection import target_models_from_config_dict
+
         pool_ids: list[str] = []
-        if pool_flag is False:
+        parsed_ids = target_models_from_config_dict(ws_config)
+        if parsed_ids is None:
             config.target_model_ids = []
             config.workspace_pool_state = "off"
-        elif pool_flag is True or "models" in ws_config:
-            from encre_agent.model_selection import parse_target_model_ids
-            ids = parse_target_model_ids(raw_models) or []
-            pool_ids = list(ids)
-            config.target_model_ids = list(ids)
-            if ids:
+        else:
+            pool_ids = list(parsed_ids)
+            config.target_model_ids = list(pool_ids)
+            if pool_ids:
                 config.workspace_pool_state = "on"
                 # Pin the active model onto the first eligible pool member so
                 # the first request uses a pool model, not the global active
                 # model that may live outside the pool.
                 for _i, _m in enumerate(config.models):
-                    if _m.model_id in ids and getattr(_m, "enabled", True):
+                    if _m.model_id in pool_ids and getattr(_m, "enabled", True):
                         config.active_model_index = _i
                         config.apply_active_model()
                         break
             else:
                 # Pool is enabled but nothing is selected, so no model is usable.
                 config.workspace_pool_state = "empty"
-        else:
-            config.workspace_pool_state = "off"
         # The workspace keeps the model that its conversations last used.
         # Applied after the pool pin so the explicit choice wins, but only
         # when that model is still enabled and inside the pool -- otherwise

@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA travel-weather skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA travel-weather skill plugin.
 
 Registers the bundled travel-weather skill. This is a system-default
 skill: it ships with the product and is always available, so users can
 check destination weather without an extra install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

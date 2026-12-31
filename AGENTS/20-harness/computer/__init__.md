@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.computer` |
-| Size | 51 lines |
+| Size | 52 lines |
 | Tag | — |
 | `__all__` | BrowserState, BrowserViewport, EncreBrowserSession |
 | Source | [__init__.py](../../../harness/encre/computer/__init__.py) |

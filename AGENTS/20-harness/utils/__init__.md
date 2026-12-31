@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.utils` |
-| Size | 35 lines |
+| Size | 34 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [__init__.py](../../../harness/encre/utils/__init__.py) |

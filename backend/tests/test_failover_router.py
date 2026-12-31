@@ -333,6 +333,8 @@ class TestFailoverBackend:
             AssertionError: If the chain does not elect the first backend or
             report all three.
         """
+        from encre_agent.provider_catalog import install_providers
+        install_providers()
         be1 = create_backend("openai", api_key="sk-fake")
         be2 = create_backend("anthropic", api_key="sk-ant-fake")
         be3 = create_backend("deepseek", api_key="sk-fake")

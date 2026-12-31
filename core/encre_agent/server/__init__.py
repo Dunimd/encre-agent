@@ -23,27 +23,27 @@
 
 from __future__ import annotations
 
-"""Public facade for the ``encre.server`` package.
+__doc__ = """Public facade for the ``encre.server`` package.
 
 This package owns the network-facing surface of the Python ``encre`` layer: it
-is the hop between :mod:`encre.transport.ws` and the live agent runtime, so
+is the hop between :mod:`encre_agent.transport.ws` and the live agent runtime, so
 desktop clients (and headless drivers) reach the same agent core through here
-that platform adapters reach through :class:`encre.gateway.run.GatewayRunner`.
+that platform adapters reach through :class:`encre_agent.gateway.run.GatewayRunner`.
 
 Submodules grouped here:
 
 * :mod:`encre_agent.server.app` -- :class:`EncreServer`, the orchestrator that
   owns the managers and serves both the agent WebSocket and the HTTP admin
   surface.
-* :mod:`encre.server.protocol` -- the typed wire model framing messages
+* :mod:`encre_agent.server.protocol` -- the typed wire model framing messages
   between a client and the server.
-* :mod:`encre.server.session_manager` -- the live-session store and the
+* :mod:`encre_agent.server.session_manager` -- the live-session store and the
   ``data/sessions/<uuid>/`` on-disk state.
-* :mod:`encre.server.admin` -- the operational HTTP routes.
-* :mod:`encre.server.datacenter` -- the data-center data plane (survey, module
+* :mod:`encre_agent.server.admin` -- the operational HTTP routes.
+* :mod:`encre_agent.server.datacenter` -- the data-center data plane (survey, module
   rows, session trace), served over the WebSocket protocol through
-  :mod:`encre.protocol.handlers.datacenter`.
-* :mod:`encre.server.service` -- the background daemon lifecycle wrapper.
+  :mod:`encre_agent.protocol.handlers.datacenter`.
+* :mod:`encre_agent.server.service` -- the background daemon lifecycle wrapper.
 
 Public API:
     * :class:`EncreServer` (lazy)
@@ -65,7 +65,7 @@ def __getattr__(name: str):
     PEP 562 lets a module define ``__getattr__`` for attribute lookups that
     would otherwise fail; that is what makes ``from encre.server import
     EncreServer`` work here while keeping :mod:`encre_agent.server.app`
-    (and therefore :mod:`encre.gateway.run`, :mod:`encre.plugins.host` and
+    (and therefore :mod:`encre_agent.gateway.run`, :mod:`encre.plugins.host` and
     the native core) out of the import graph of anything that only wants the
     protocol framing.
 

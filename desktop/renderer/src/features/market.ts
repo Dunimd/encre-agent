@@ -96,17 +96,19 @@ import { hideViewAnimated, showViewAnimated } from "../ui/animate.js";
 import { renderCrumbs } from "../ui/crumbs.js";
 import { mountPanelEditor } from "../ui/panel_editor.js";
 import { openPluginAddEditor, closePluginAddEditor } from "./plugin_add.js";
+import { renderMarketHeroBackdrop } from "./market-hero-art.js";
 import { Dialog } from "../ui/dialog.js";
 import { PROGRESS_HOLD_MS, PROGRESS_WATCHDOG_MS, progressBar } from "../ui/progress.js";
 import { metaFor, toolIconHtml } from "../chat/tool_meta.js";
 import { pluginIconHtml } from "../ui/plugin_assets.js";
 import { openConnectorAuth } from "../ui/connector_auth.js";
+import { openPluginAuthCard } from "./plugin_auth.js";
 import { platformIconHtml } from "../ui/icons.js";
-import { GRANT_LABELS, canonicalResourceKey, grantMeta, isResourceToken, permIconHtml, permMeta } from "../ui/plugin_permissions.js";
+import { GRANT_LABELS, canonicalResourceKey, grantMeta, isResourceToken, permIconHtml, permMeta, pluginPermissionItems } from "../ui/plugin_permissions.js";
 import { handleMarkdownContentClick, renderMarkdown } from "../chat/chat_markdown.js";
 import { pluginStates } from "../core/plugin_info.js";
 import { marketIndex } from "../core/market_index.js";
-import type { ConnectorDescriptor, MarketCatalogEntry, PluginBinStatus, PluginProvides, PluginStateEntry } from "../core/types.js";
+import type { ConnectorDescriptor, MarketCatalogEntry, PluginAuthDeclaration, PluginAuthStatus, PluginBinStatus, PluginProvides, PluginStateEntry } from "../core/types.js";
 
 /** In-flight lifecycle operation per plugin name; cleared by the next
  *  snapshot / lifecycle reply.  Renders spinner-disabled buttons so a click
@@ -153,6 +155,10 @@ interface MarketItem {
   requiresBins: string[];
   /** Live installation status + version per required CLI, keyed by bin name. */
   binStatus: Record<string, PluginBinStatus>;
+  /** Declarative login contract (`auth` block) when the plugin has one. */
+  auth?: PluginAuthDeclaration;
+  /** Masked live login state paired with `auth`. */
+  authStatus?: PluginAuthStatus;
   /** Persisted capability switches (`plugin_configure`); absent = allowed. */
   options: Record<string, Record<string, boolean>>;
   homepage: string;
@@ -407,8 +413,14 @@ export class Market {
     showViewAnimated(this.el);
   }
 
-  close(): void {
-    if (!this.isOpen) return;
+  close(immediate = false): void {
+    if (!this.isOpen) {
+      // A previous animated close may still be fading over the slot; an
+      // immediate close (view hand-off) snaps it away instead of leaving the
+      // market painted above the incoming view.
+      if (immediate) hideViewAnimated(this.el, { immediate: true, force: true });
+      return;
+    }
     this.isOpen = false;
     if (this.skillReader) {
       unregisterSurface(this.skillReader);
@@ -418,7 +430,7 @@ export class Market {
     closePluginAddEditor();
     this.pending.clear();
     this.pendingSince.clear();
-    hideViewAnimated(this.el);
+    hideViewAnimated(this.el, { immediate });
   }
 
   toggle(): void {
@@ -552,11 +564,17 @@ export class Market {
           const displayName = entry?.display_name || d.name;
           const connectors = entry?.provides?.connectors || [];
           const im = connectors.find((c) => c.kind === "im");
+          const item = this.find(d.name);
           openConnectorAuth({
             connectorName: displayName,
             connectorIconHtml: im
               ? platformIconHtml(im.name, 34)
               : pluginIconHtml(entry?.icon || "", d.name, { emojiClass: "market-emoji" }),
+            // Mount inside the market body: repainting the detail page (plugin
+            // switch) replaces the node with the page, while scope registration
+            // still owns close-on-view-switch and click-away.
+            host: this.body ?? undefined,
+            docsUrl: this.docsOf(item || null),
             permissions: [],
             startAtConfig: true,
             config: {
@@ -763,6 +781,24 @@ export class Market {
     }
   }
 
+  /** Official docs for a plugin: its manifest docs URL, or — for connector
+   *  packages that declare their guide in the adapter ui spec — the matching
+   *  gateway adapter's ui.docs.  One resolver shared by every plugin card,
+   *  detail action and auth surface. */
+  private docsOf(a: MarketItem | null): string {
+    if (!a) return "";
+    const adapters = getState().gatewayStatus?.adapters ?? [];
+    for (const connector of a.connectorRefs || []) {
+      const hit = adapters.find((ad) => ad.name === connector.name);
+      // QR-scan connectors explain themselves with the live QR card; no
+      // tutorial/docs link is needed (or wanted) anywhere for them.
+      if (hit?.ui?.qr) return "";
+      const url = (hit?.ui?.docs || "").trim();
+      if (url) return url;
+    }
+    return (a.docs || "").trim();
+  }
+
   /** The support channel the plugin declares, as one [glyph, href] row: the
    *  homepage only — repository / docs / e-mail repeated the same jump with
    *  different doors, so they stay in the manifest, not on the toolbar. */
@@ -935,6 +971,8 @@ export class Market {
         connectorRefs: normalizeConnectors(p.provides),
         requiresBins: p.requires_bins || [],
         binStatus: p.bin_status || {},
+        auth: p.auth,
+        authStatus: p.auth_status,
         options: p.options || {},
         homepage: p.homepage || "",
         repository: p.repository || "",
@@ -1376,52 +1414,15 @@ export class Market {
 
   /**
    * The store's front page: the headline names the active shelf in its own
-   * colour, over one shared backdrop picture of generic light/dark tiles.
-   * Every shelf uses the exact same composition — nothing concrete is drawn
-   * into the picture and nothing shifts between tabs.
+   * colour, over one shared backdrop picture of generic hollow/solid cells
+   * rendered as a dot matrix (see features/market-hero-art.ts).  Every shelf
+   * uses the exact same composition — nothing concrete is drawn into the
+   * picture and nothing shifts between tabs.
    */
   private renderHero(): string {
     const brand = HERO_BRAND[this.category];
     return `<div class="market-hero">
-      <svg class="market-hero-backdrop" viewBox="0 0 1000 120" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
-        <g class="market-hero-mosaic" transform="translate(630 10) rotate(-11)">
-          <g class="market-hero-tile is-line">
-            <rect x="0" y="0" width="44" height="44" rx="11"/>
-            <rect x="116" y="0" width="44" height="44" rx="11"/>
-            <rect x="232" y="0" width="44" height="44" rx="11"/>
-            <rect x="348" y="0" width="44" height="44" rx="11"/>
-            <rect x="464" y="0" width="44" height="44" rx="11"/>
-            <rect x="58" y="58" width="44" height="44" rx="11"/>
-            <rect x="174" y="58" width="44" height="44" rx="11"/>
-            <rect x="290" y="58" width="44" height="44" rx="11"/>
-            <rect x="406" y="58" width="44" height="44" rx="11"/>
-            <rect x="522" y="58" width="44" height="44" rx="11"/>
-            <rect x="0" y="116" width="44" height="44" rx="11"/>
-            <rect x="116" y="116" width="44" height="44" rx="11"/>
-            <rect x="232" y="116" width="44" height="44" rx="11"/>
-            <rect x="348" y="116" width="44" height="44" rx="11"/>
-            <rect x="464" y="116" width="44" height="44" rx="11"/>
-            <rect x="58" y="174" width="44" height="44" rx="11"/>
-            <rect x="174" y="174" width="44" height="44" rx="11"/>
-            <rect x="290" y="174" width="44" height="44" rx="11"/>
-          </g>
-          <g class="market-hero-tile is-fill">
-            <rect x="58" y="0" width="44" height="44" rx="11"/>
-            <rect x="174" y="0" width="44" height="44" rx="11"/>
-            <rect x="290" y="0" width="44" height="44" rx="11"/>
-            <rect x="406" y="0" width="44" height="44" rx="11"/>
-            <rect x="0" y="58" width="44" height="44" rx="11"/>
-            <rect x="116" y="58" width="44" height="44" rx="11"/>
-            <rect x="232" y="58" width="44" height="44" rx="11"/>
-            <rect x="348" y="58" width="44" height="44" rx="11"/>
-            <rect x="464" y="58" width="44" height="44" rx="11"/>
-            <rect x="58" y="116" width="44" height="44" rx="11"/>
-            <rect x="174" y="116" width="44" height="44" rx="11"/>
-            <rect x="290" y="116" width="44" height="44" rx="11"/>
-            <rect x="406" y="116" width="44" height="44" rx="11"/>
-          </g>
-        </g>
-      </svg>
+      ${renderMarketHeroBackdrop()}
       <div class="market-hero-title">${t("market.discover")} <span class="market-hero-brand" style="--market-brand:${brand.color}">${brand.label}</span></div>
     </div>`;
   }
@@ -1695,6 +1696,41 @@ export class Market {
 
   // ── Per-plugin option switches (settings page) ─────────────────────
 
+  /** Declared login row on the settings-embedded plugin page.  Capability
+   *  row grammar: icon + title, a status dot whose tooltip carries the
+   *  masked state (account / error), and the shared corner ↗ arrow into the
+   *  connector-auth credential card.  No description line, no text button. */
+  private authSection(a: MarketItem): string {
+    const auth = a.auth;
+    if (!auth || !Object.keys(auth).length) return "";
+    const st = a.authStatus || {};
+    const title = auth.title || t("pluginAuth.sectionTitle");
+    const account = (st.account || "").trim();
+    let statusText = st.error || t("pluginAuth.signedOut");
+    let statusCls = "";
+    if (st.delegated) {
+      statusText = t("pluginAuth.delegated");
+    } else if (st.authenticated) {
+      statusText = account ? `${t("pluginAuth.signedIn")} · ${account}` : t("pluginAuth.signedIn");
+      statusCls = " is-authenticated";
+    } else if (st.configured) {
+      statusText = t("pluginAuth.configured");
+    }
+    const actionLabel = st.configured || st.authenticated
+      ? t("pluginAuth.manage")
+      : t("pluginAuth.login");
+    return `
+        <div class="market-sec-title">${esc(t("pluginAuth.sectionTitle"))}</div>
+        ${settingsCard("", " market-offer-row market-auth-row")}
+          <span class="market-offer-icon">${lucideIcon("key-round")}</span>
+          <span class="market-offer-text">
+            <span class="market-offer-title">${esc(title)}</span>
+          </span>
+          <span class="market-auth-dot${statusCls}" data-tooltip="${esc(statusText)}" aria-label="${esc(statusText)}"></span>
+          ${st.delegated ? "" : `<button type="button" class="btn-icon" data-action="plugin-auth" data-name="${esc(a.name)}" data-tooltip="${esc(actionLabel)}" aria-label="${esc(actionLabel)}">${lucideIcon("arrow-up-right")}</button>`}
+        </div>`;
+  }
+
   /** Optimistic switch state per plugin capability, keyed
    *  ``plugin\0kind\0key``; absent = allowed (the manifest default).  Each
    *  flip is mirrored to the backend through the ``plugin_configure`` frame
@@ -1944,6 +1980,7 @@ export class Market {
       return this.settingRow(lucideIcon(meta.icon), label, a.name, kind, key);
     };
     return `
+        ${embedded ? this.authSection(a) : ""}
         ${skills.length ? `
           <div class="market-sec-title">${t("market.surfaceSkills")}<span class="market-sec-count">${skills.length}</span></div>
           ${skills.map((s) => this.skillOffer(s, centralSkillDesc.get(s) || "")).join("")}
@@ -1984,14 +2021,18 @@ export class Market {
             : this.grantRows(a.uiPermissions)}` : ""}`;
   }
 
-  /** One CLI executable the plugin drives.  Shares the package's own icon,
-   *  shows its probed version + a green/red install indicator on the far right
-   *  (green: resolved executable; red: missing), and never adds a description
-   *  line — this row is reused for every CLI-backed tool package. */
+  /** One CLI executable the plugin drives.  Shares the package's own icon
+   *  and a green/red install indicator on the far right (green: resolved
+   *  executable; red: missing); the tooltip carries the probed version (or
+   *  "not installed").  No description line and no visible version text —
+   *  this row is reused for every CLI-backed tool package. */
   private cliOffer(a: MarketItem, name: string): string {
     const status = a.binStatus[name];
     const installed = !!status?.installed;
-    const version = installed ? (status?.version || "") : "";
+    const version = installed ? (status?.version || "").trim() : "";
+    const tip = installed
+      ? (version ? `${name} ${version}` : t("market.catInstalled"))
+      : t("pluginAuth.cliMissing");
     return `
       ${settingsCard("", " market-offer-row market-cli-row")}
         <span class="market-offer-icon">${pluginIconHtml(a.icon, a.name, { emojiClass: "market-emoji" })}</span>
@@ -1999,8 +2040,7 @@ export class Market {
           <span class="market-offer-title">${esc(name)}</span>
         </span>
         <span class="market-cli-meta">
-          ${version ? `<span class="market-cli-version">${esc(version)}</span>` : ""}
-          <span class="market-cli-dot ${installed ? "is-installed" : "is-missing"}" aria-hidden="true"></span>
+          <span class="market-cli-dot ${installed ? "is-installed" : "is-missing"}" data-tooltip="${esc(tip)}" aria-label="${esc(tip)}"></span>
         </span>
       </div>`;
   }
@@ -2246,6 +2286,29 @@ export class Market {
         // settings page.
         (window as any).__encreOpenSettings?.("plugins");
         (window as any).__encreOpenInstalledPlugin?.(name);
+        break;
+      }
+      case "plugin-auth": {
+        const app = name ? this.find(name) : undefined;
+        if (app) {
+          const permissions = pluginPermissionItems({
+            permissions: app.permissions,
+            resources: app.resources,
+            uiPermissions: app.uiPermissions,
+          }).map((p) => ({
+            icon: p.icon,
+            labelKey: p.labelKey,
+            label: p.labelKey ? undefined : p.id,
+          }));
+          void openPluginAuthCard({
+            name: app.name,
+            displayName: this.displayNameOf(app),
+            iconHtml: pluginIconHtml(app.icon, app.name, { emojiClass: "market-emoji" }),
+            permissions,
+            docsUrl: this.docsOf(app),
+            host: this.body ?? undefined,
+          });
+        }
         break;
       }
       case "configure": {

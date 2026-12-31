@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Curator: the self-evolution half of the memory graph.
+from __future__ import annotations
+
+__doc__ = """Curator: the self-evolution half of the memory graph.
 
 Core principle (project-wide, non-negotiable): **context != memory**, and
 memory is not a dead archive either.  The significance judge decides *what*
@@ -51,7 +53,6 @@ The curator is fully offline and rule-based (no LLM, no network), subscribes
 to the same event backbone as the judge, and never raises into a publisher.
 """
 
-from __future__ import annotations
 
 import math
 import threading
@@ -302,7 +303,7 @@ class MemoryCurator:
                 lambda event: self._on_event(event),
             )
         except Exception:
-            logger.warning("[memdir.curator] failed to subscribe to bus", exc_info=True)
+            logger.warning("failed to subscribe to bus", exc_info=True)
 
     def _on_event(self, event: Any) -> None:
         """Bus observer: collect candidates, queue curation when a turn ends."""
@@ -315,7 +316,7 @@ class MemoryCurator:
             elif kind == CURATE_TRIGGER_EVENT and session_id:
                 self._schedule_curate(session_id)
         except Exception:
-            logger.warning("[memdir.curator] event handling failed", exc_info=True)
+            logger.warning("event handling failed", exc_info=True)
 
     def _schedule_curate(self, session_id: str) -> None:
         """Queue one curation pass on the background worker.
@@ -356,7 +357,7 @@ class MemoryCurator:
                 self.curate(session_id)
             except Exception:
                 logger.warning(
-                    "[memdir.curator] background curation failed",
+                    "background curation failed",
                     exc_info=True,
                 )
 
@@ -445,9 +446,9 @@ class MemoryCurator:
         try:
             self._store.export_markdown()
         except Exception:
-            logger.debug("[memdir.curator] markdown projection failed", exc_info=True)
+            logger.debug("markdown projection failed", exc_info=True)
         logger.info(
-            "[memdir.curator] curated session={s} candidates={c} hubs={h} related={r} pruned={p} co_occurs={e} skills={k}",
+            "curated session={s} candidates={c} hubs={h} related={r} pruned={p} co_occurs={e} skills={k}",
             s=session_id,
             c=len(candidates),
             h=summary.get("entity_hubs", 0),
@@ -584,7 +585,7 @@ class MemoryCurator:
                 session_id=session_id,
             )
         except Exception:
-            logger.debug("[memdir.curator] contradiction hand-off failed", exc_info=True)
+            logger.debug("contradiction hand-off failed", exc_info=True)
 
     def _match_existing(self, content: str, top_k: int = 3) -> list[tuple[MemoryEntry, int]]:
         """Existing nodes most similar to ``content``, as ``(entry, hops)``.
@@ -600,7 +601,7 @@ class MemoryCurator:
             try:
                 hits = engine.recall(text, top_k=top_k, record_access=False)
             except Exception:
-                logger.debug("[memdir.curator] recall matching failed", exc_info=True)
+                logger.debug("recall matching failed", exc_info=True)
                 hits = []
             # A recall hit below the floor is noise, not a real match:
             # weakening a weakly-similar node on a hunch would let every
@@ -697,7 +698,7 @@ class MemoryCurator:
                     )
                 except Exception:
                     logger.warning(
-                        "[memdir.curator] co_occurs wiring failed",
+                        "co_occurs wiring failed",
                         exc_info=True,
                     )
                     continue
@@ -742,7 +743,7 @@ class MemoryCurator:
                     )
                 except Exception:
                     logger.debug(
-                        "[memdir.curator] related wiring failed %s->%s",
+                        "related wiring failed %s->%s",
                         a.id,
                         b.id,
                         exc_info=True,
@@ -793,7 +794,7 @@ class MemoryCurator:
                         pruned += 1
                 except Exception:
                     logger.debug(
-                        "[memdir.curator] weak-link prune failed %s->%s",
+                        "weak-link prune failed %s->%s",
                         entry.id,
                         target_id,
                         exc_info=True,
@@ -934,7 +935,7 @@ class MemoryCurator:
                     self._store.link(hub.id, entry.id, LinkRelation.MENTIONS.value)
                 except Exception:
                     logger.debug(
-                        "[memdir.curator] hub link failed hub=%s entry=%s",
+                        "hub link failed hub=%s entry=%s",
                         hub.id,
                         entry.id,
                         exc_info=True,
@@ -961,7 +962,7 @@ class MemoryCurator:
             self._store.store(hub)
         except Exception:
             logger.debug(
-                "[memdir.curator] hub creation failed token=%s",
+                "hub creation failed token=%s",
                 token,
                 exc_info=True,
             )
@@ -1014,6 +1015,6 @@ class MemoryCurator:
             )
         except Exception:
             logger.warning(
-                "[memdir.curator] failed to publish skill_candidate",
+                "failed to publish skill_candidate",
                 exc_info=True,
             )

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Slash-command confirmation routing.
+__doc__ = """Slash-command confirmation routing.
 
 Interactive slash commands can ask the user to confirm an action via a
 platform-native button.  Adapters call :func:`resolve` when a button is
@@ -36,10 +36,10 @@ only used for log correlation in :func:`resolve`.
 """
 
 import asyncio
-import logging
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Pending confirmations keyed by ``confirm_id``.
 #

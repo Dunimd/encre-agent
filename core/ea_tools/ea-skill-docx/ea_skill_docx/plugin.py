@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA docx skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA docx skill plugin.
 
 This plugin registers the ``docx`` skill with the Encre Agent plugin system.
 The skill creates, edits and inspects Word (``.docx``) documents, composing
@@ -29,7 +31,6 @@ paragraphs, tables and styles so the agent can produce formatted office
 documents without hand-authoring the underlying XML.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

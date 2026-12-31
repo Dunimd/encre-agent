@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""MCP-powered search engine backed by Exa.
+__doc__ = """MCP-powered search engine backed by Exa.
 
 The endpoint and API key come from :mod:`encre.search.config` (environment
 variables) -- nothing is embedded in the source tree and nothing is written
@@ -34,14 +34,42 @@ harvested immediately.  The connection is lazy; the key is injected as an
 
 import asyncio
 import json
-import logging
 import re
 from typing import Any
 
 from encre.search.config import load_search_config
 from encre.tools.mcp import HttpTransport, MCPClient
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.search")
+logger = get_logger("encre.search")
+
+#: Back-off applied once when Exa's free tier throttles a burst request.
+_RATE_LIMIT_RETRY_DELAY = 2.0
+
+
+def _is_rate_limit_error(message: str) -> bool:
+    """True when an MCP error text reports rate limiting / quota exhaustion."""
+    low = message.lower()
+    return any(tok in low for tok in ("rate limit", "ratelimited", "too many requests", "429"))
+
+
+def _describe_search_error(exc: Exception) -> str:
+    """Turn an MCP failure into an actionable message for the model/user."""
+    message = str(exc)
+    if _is_rate_limit_error(message):
+        return (
+            "Exa MCP rate limit reached on the free anonymous tier. Set an Exa "
+            "API key in ENCRE_EXA_API_KEY for dedicated limits. "
+            f"Details: {message}"
+        )
+    low = message.lower()
+    if any(tok in low for tok in ("401", "403", "unauthorized", "invalid api key", "forbidden")):
+        return (
+            "Exa MCP rejected the configured API key (invalid or expired). "
+            "Update ENCRE_EXA_API_KEY. "
+            f"Details: {message}"
+        )
+    return f"Search failed: {message}"
 
 
 class EncreSearchManager:
@@ -79,14 +107,12 @@ class EncreSearchManager:
                 raise RuntimeError("Web search has no endpoint: set ENCRE_EXA_BASE_URL.")
             headers: dict[str, str] = {}
             if config.has_key:
-                # The hosted server takes the key either as a bearer token or as
-                # the ``exaApiKey`` query parameter (that is the form Exa's own
-                # rate-limit message tells users to switch to); send both so
-                # either deployment style authenticates.
+                # Exa's hosted MCP authenticates with the ``x-api-key`` header
+                # (current dashboard instructions); ``Authorization: Bearer``
+                # is kept for older deployments. Never put the key in the URL
+                # query string: the URL is logged and leaks the credential.
+                headers["x-api-key"] = config.api_key
                 headers["Authorization"] = f"Bearer {config.api_key}"
-                if "exaApiKey=" not in url:
-                    sep = "&" if "?" in url else "?"
-                    url = f"{url}{sep}exaApiKey={config.api_key}"
             timeout = config.timeout
 
             transport = HttpTransport(url, timeout=timeout, headers=headers)
@@ -159,11 +185,20 @@ class EncreSearchManager:
         )
 
         try:
-            content_resp = await self._client.call_tool(self._search_tool, args)
+            try:
+                content_resp = await self._client.call_tool(self._search_tool, args)
+            except Exception as first_exc:
+                # The free anonymous tier throttles short bursts; one short
+                # back-off recovers those without surfacing a failure.
+                if not _is_rate_limit_error(str(first_exc)):
+                    raise
+                await asyncio.sleep(_RATE_LIMIT_RETRY_DELAY)
+                content_resp = await self._client.call_tool(self._search_tool, args)
         except Exception as exc:
+            message = _describe_search_error(exc)
             logger.warning("MCP search failed: %s", exc)
             await self.close()
-            return {"results": [], "suggestions": [], "_error": f"Search failed: {exc}"}
+            return {"results": [], "suggestions": [], "_error": message}
 
         normalized = _normalize_mcp_response(content_resp)
         results = normalized.get("results", [])
@@ -295,11 +330,21 @@ def _map_search_args(
 
     args: dict[str, Any] = {}
 
+    # Required string inputs: the search query goes into every query-like
+    # field, and ``objective`` (a newer Exa requirement describing the goal of
+    # the search) is filled with the same text so the call satisfies the
+    # server's schema instead of being rejected for a missing argument.
     for prop_name, prop_def in props.items():
-        prop_def.get("type", "string")
+        if prop_name not in required or prop_def.get("type", "string") != "string":
+            continue
+        low_name = prop_name.lower()
         pdesc = (prop_def.get("description", "") + " " + prop_name).lower()
-
-        if ("query" in pdesc or "search" in pdesc or "keyword" in pdesc) and prop_name in required:
+        if low_name in {"objective", "goal", "purpose", "intent"} or "goal for" in pdesc:
+            args[prop_name] = query
+        elif (
+            low_name in {"query", "q", "search_query", "keyword", "keywords", "term"}
+            or "query" in pdesc or "search" in pdesc or "keyword" in pdesc
+        ):
             args[prop_name] = query
 
     # If no schema match found, fall back to our standard parameter

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_cloud_storage.plugin
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_cloud_storage.plugin
 
 Plugin manifest and factory for the ``ea-tool-cloud-storage`` system-default
 plugin.
@@ -34,7 +36,6 @@ missing optional SDKs (boto3 / google-cloud-storage / azure-storage-blob)
 never break tool discovery.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 from ea_tool_cloud_storage.tool import cloud_storage_tool

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.delegation` |
-| Size | 468 lines |
+| Size | 505 lines |
 | Tag | — |
 | `__all__` | DelegationEngine |
 | Source | [engine.py](../../../harness/encre/delegation/engine.py) |
@@ -39,7 +39,7 @@ status, cancellation and result normalisation.
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `__init__` | `def __init__(agent_runner: Any, *, session: Any=None, event_bus: Any=None, execution_kernel: Any=None) -> None` | Inject the mechanism, optional session/bus and the durable execution kernel. | PUBLIC |
+| `__init__` | `def __init__(agent_runner: Any, *, session: Any=None, event_bus: Any=None, execution_kernel: Any=None) -> None` | Inject the mechanism, optional session/bus and the durable execution kernel; cancel queued orphaned delegations once per process/kernel via `_recover_orphaned_delegations` (WeakSet `_RECOVERED_KERNELS`), so constructing one engine per resumed session does not rescan/rewrite the execution store. | PUBLIC |
 | `delegate` | `async def delegate(request: DelegationRequest) -> DelegationResult` | Run ``request`` to completion and return its result. | PUBLIC |
 | `spawn` | `def spawn(request: DelegationRequest) -> DelegationHandle` | Start ``request`` in the background and return its handle. | PUBLIC |
 | `wait` | `async def wait(handle: DelegationHandle) -> DelegationResult` | Await ``handle`` (cancellation tolerated). | PUBLIC |

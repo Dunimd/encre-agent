@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA internal-comms skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA internal-comms skill plugin.
 
 This plugin registers the ``internal-comms`` skill with the Encre Agent plugin
 system. The skill drafts and coordinates internal communications — announcements,
@@ -29,7 +31,6 @@ updates and team notes — matching tone and audience so the agent can produce
 ready-to-share internal messages.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

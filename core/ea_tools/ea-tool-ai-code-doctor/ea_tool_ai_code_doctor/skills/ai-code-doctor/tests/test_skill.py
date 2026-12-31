@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Unit tests for the ai-code-doctor skill's analysis and reporting helpers.
+from __future__ import annotations
+
+__doc__ = """Unit tests for the ai-code-doctor skill's analysis and reporting helpers.
 
 This module exercises :mod:`analyze` (file collection, AST hub detection,
 I/O point classification), :mod:`check_interface` (public-interface
@@ -31,7 +33,6 @@ validation). Tests are self-contained and write fixtures to a temporary
 directory so they never touch the repository tree.
 """
 
-from __future__ import annotations
 
 import ast
 import json

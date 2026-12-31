@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Thinking/reasoning configuration package.
+__doc__ = """Thinking/reasoning configuration package.
 
 Exposes the thinking-config types (:class:`AdaptiveThinking`,
 :class:`DisabledThinking`, :class:`EnabledThinking`, :class:`ThinkingConfig`)

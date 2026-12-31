@@ -46,7 +46,10 @@ import os
 from pathlib import Path
 
 from ark_sdk.resources.model_customization_job import ModelCustomizationJob
-from loguru import logger
+
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 
 # =========================================================================
@@ -253,7 +256,7 @@ def get_output_model_id(job_id: str) -> str:
     """
     job = ModelCustomizationJob.get(job_id)
     finetune_status = job.phase
-    logger.info(f"Task {job_id} finetune status is {finetune_status}")
+    logger.info('Task %s finetune status is %s', job_id, finetune_status)
     if finetune_status == "Completed":
         # Refresh so the outputs list is populated; the initial ``.get()``
         # does not always fetch the artefact references.
@@ -261,7 +264,7 @@ def get_output_model_id(job_id: str) -> str:
         # Reach into the SDK's name-mangled private attribute.
         if hasattr(job, "_ModelCustomizationJob__outputs"):
             outputs = job._ModelCustomizationJob__outputs
-            logger.info(f"Outputs found: {outputs}")
+            logger.info('Outputs found: %s', outputs)
             if outputs and len(outputs) > 0:
                 # Walk newest-first so the latest checkpoint wins.
                 for output in reversed(outputs):

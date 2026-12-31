@@ -14,7 +14,7 @@
 
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
-| `save_architecture_contract` | function | `def save_architecture_contract(workspace: str, role: str, content: str, parent_task: str='') -> str \| None` | Persist a planner/architect sub-agent's output as a contract artifact. Host-owned persistence runs under `encre.sandbox.guard.host_scope()` so it succeeds when called through the SDK from a plugin whose narrow guard roots exclude the workspace. | PUBLIC |
+| `save_architecture_contract` | function | `def save_architecture_contract(workspace: str, role: str, content: str, parent_task: str='') -> str \| None` | Persist an architect sub-agent's output as a contract artifact (`ARCHITECTURE.md`); unknown roles return `None`. Host-owned persistence runs under `encre.sandbox.guard.host_scope()` so it succeeds when called through the SDK from a plugin whose narrow guard roots exclude the workspace. | PUBLIC |
 | `load_architecture_contract` | function | `def load_architecture_contract(workspace: str) -> str` | Return the persisted architecture contract blocks for the workspace. | PUBLIC |
 | `is_contract_role` | function | `def is_contract_role(name: str) -> bool` | True for sub-agent roles whose output should be persisted as a contract. | PUBLIC |
 | `latest_contract_mtime` | function | `def latest_contract_mtime(workspace: str) -> float` | Return the newest modification time across contract files (0 if none). | PUBLIC |
@@ -29,7 +29,7 @@ Do not import these across components: `_CONTRACT_DIR_REL`, `_MAX_CONTRACT_CHARS
 | Name | Value |
 |---|---|
 | `_CONTRACT_DIR_REL` | `os.path.join('.encre', 'contracts')` |
-| `_ROLE_FILES` | `(('planner', 'PLAN.md'), ('architect', 'ARCHITECTURE.md'))` |
+| `_ROLE_FILES` | `(('architect', 'ARCHITECTURE.md'),)` |
 | `_MAX_CONTRACT_CHARS` | `12000` |
 
 ## Module-level functions
@@ -38,7 +38,7 @@ Do not import these across components: `_CONTRACT_DIR_REL`, `_MAX_CONTRACT_CHARS
 |---|---|---|---|
 | `_contract_dir` | `def _contract_dir(workspace: str) -> str` |  | INTERNAL |
 | `_load_file` | `def _load_file(path: str) -> str` |  | INTERNAL |
-| `save_architecture_contract` | `def save_architecture_contract(workspace: str, role: str, content: str, parent_task: str='') -> str \| None` | Persist a planner/architect sub-agent's output as a contract artifact; runs under `guard.host_scope()`. | PUBLIC |
+| `save_architecture_contract` | `def save_architecture_contract(workspace: str, role: str, content: str, parent_task: str='') -> str \| None` | Persist an architect sub-agent's output as a contract artifact (`ARCHITECTURE.md`); runs under `guard.host_scope()`. | PUBLIC |
 | `load_architecture_contract` | `def load_architecture_contract(workspace: str) -> str` | Return the persisted architecture contract blocks for the workspace. | PUBLIC |
 | `is_contract_role` | `def is_contract_role(name: str) -> bool` | True for sub-agent roles whose output should be persisted as a contract. | PUBLIC |
 | `latest_contract_mtime` | `def latest_contract_mtime(workspace: str) -> float` | Return the newest modification time across contract files (0 if none). | PUBLIC |

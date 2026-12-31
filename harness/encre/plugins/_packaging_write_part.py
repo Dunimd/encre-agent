@@ -1,18 +1,40 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
 import json
 import pprint
 import re
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from encre.capabilities.fs import copy_file, remove_tree, write_text
+from encre.capabilities.fs import copy_file, remove_tree, rename, temp_dir, write_text
 from encre.contracts.version import HARNESS_VERSION
 from encre.logging_config import get_logger
-from encre.plugins.manifest import MANIFEST_FILENAME
+from encre.plugins.manifest import MANIFEST_FILENAME, is_valid_plugin_name
 from encre.plugins.types import connector_entry
 from ._packaging_spec_part import (
     KIND_PROVIDES_FIELD,
     PackageSpec,
+    _EA_PKG_PREFIXES,
     _KIND_ICONS,
     _SIG_FILENAME,
     _safe_pkg_name,
@@ -23,10 +45,12 @@ logger = get_logger("encre.plugins.packaging")
 
 def plugins_root() -> Path:
     """The single plugin install root (shared with discovery)."""
-    from encre.plugins.ea_scan import _plugin_install_root
+    from encre.storage.io import prepare_local_dir
+    from encre.storage.keys import storage_key
 
-    root = Path(_plugin_install_root())
-    root.mkdir(parents=True, exist_ok=True)
+    root = prepare_local_dir(storage_key("plugins"))
+    if root is None:
+        raise RuntimeError("plugin installation requires a local host store")
     return root
 
 
@@ -116,14 +140,10 @@ def _provides_value(spec: PackageSpec) -> Any:
     """The manifest value declared for the spec's contribution kind."""
     if spec.kind == "skill":
         names = [
-            str(entry.get("name", "")).strip()
-            for entry in spec.entries
-            if isinstance(entry, dict) and str(entry.get("name", "")).strip()
+            str(entry.get("name", "")).strip() for entry in spec.entries if isinstance(entry, dict) and str(entry.get("name", "")).strip()
         ]
         return names or [spec.name]
-    entries = [dict(entry) for entry in spec.entries if isinstance(entry, dict)] or [
-        {"name": spec.name}
-    ]
+    entries = [dict(entry) for entry in spec.entries if isinstance(entry, dict)] or [{"name": spec.name}]
     if spec.kind == "connector":
         connectors: list[dict[str, Any]] = []
         for entry in entries:
@@ -204,9 +224,7 @@ def _gen_plugin_py(spec: PackageSpec) -> str:
     def fmt(value: Any) -> str:
         return pprint.pformat(value, width=84, sort_dicts=False, compact=False)
 
-    provides_lines = "".join(
-        f"        {provide_field}={fmt(value)},\n" for provide_field, value in provides.items()
-    )
+    provides_lines = "".join(f"        {provide_field}={fmt(value)},\n" for provide_field, value in provides.items())
     resources = _manifest_resources(spec)
     resources_line = f"        resources={fmt(resources)},\n" if resources else ""
     return (
@@ -320,9 +338,7 @@ def write_package(spec: PackageSpec, root: Path | None = None) -> Path:
         _write_relative(payload_dir, rel, text, target)
     write_text(
         module_dir / "__init__.py",
-        '"""Generated standard EA plugin package."""\n\n'
-        "from .plugin import create_plugin\n\n"
-        '__all__ = ["create_plugin"]\n',
+        '"""Generated standard EA plugin package."""\n\nfrom .plugin import create_plugin\n\n__all__ = ["create_plugin"]\n',
         encoding="utf-8",
     )
     write_text(module_dir / "plugin.py", _gen_plugin_py(spec), encoding="utf-8")
@@ -340,31 +356,54 @@ class InstallResult:
     plugin_name: str
     pkg_dir: str = ""
     reason: str = ""
+    version: str = ""
+    sha256: str = ""
 
 
-def install_package(registry: Any, spec: PackageSpec, *, root: Path | None = None) -> InstallResult:
-    """Write *spec* and run it through the registry's single install path.
+def _unregister_existing(registry: Any, plugin_name: str) -> None:
+    """Drop any stale live registration before re-installing *plugin_name*."""
+    if registry.get_manifest(plugin_name) is None and registry.get(plugin_name) is None:
+        return
+    try:
+        registry.unregister(plugin_name)
+    except Exception:
+        logger.debug("pre-install unregister of '%s' failed", plugin_name, exc_info=True)
 
-    On any failure the ledger entry and the written directory are removed,
-    so a rejected install leaves nothing behind.
+
+def _finalize_install(
+    registry: Any,
+    *,
+    plugin_name: str,
+    version: str,
+    pkg_dir: Path,
+    source: str,
+    sha256: str = "",
+) -> InstallResult:
+    """The one post-write pipeline shared by every install adapter.
+
+    Every install route (generated spec, local package directory, uploaded
+    archive) lands a standard EA package directory first, then enters here:
+    drop any stale registration, discover just that package, write the ledger
+    record, and confirm activation.  Failure rolls back the ledger entry and
+    runtime registration; callers decide whether to delete the directory.
     """
-    plugin_name = spec.plugin_name
-    if registry.get_manifest(plugin_name) is not None:
-        try:
-            registry.unregister(plugin_name)
-        except Exception:
-            logger.debug("pre-install unregister of '%s' failed", plugin_name, exc_info=True)
+    _unregister_existing(registry, plugin_name)
+    from encre.plugins.integrity import forget_integrity
+
+    forget_integrity(plugin_name)
     try:
-        pkg_dir = write_package(spec, root)
-    except Exception as exc:
-        return InstallResult(False, plugin_name, reason=f"package write failed: {exc}")
-    try:
-        registry.discover_all()
+        discover_package = getattr(registry, "discover_package", None)
+        if callable(discover_package):
+            if not discover_package(pkg_dir):
+                raise RuntimeError("package was not discovered (manifest rejected)")
+        else:
+            registry.discover_all()
         if registry.get_manifest(plugin_name) is None:
             raise RuntimeError("package was not discovered (manifest rejected)")
-        registry.record_installed(
-            plugin_name, HARNESS_VERSION, source=spec.source, pkg_dir=str(pkg_dir)
-        )
+        record_kwargs: dict[str, Any] = {"source": source, "pkg_dir": str(pkg_dir)}
+        if sha256:
+            record_kwargs["sha256"] = sha256
+        registry.record_installed(plugin_name, version, **record_kwargs)
         if not registry.confirm_activation(plugin_name, host=registry.default_host_dict()):
             reason = registry.list_failed().get(plugin_name, "activation failed")
             raise RuntimeError(reason)
@@ -375,9 +414,145 @@ def install_package(registry: Any, spec: PackageSpec, *, root: Path | None = Non
             registry.unregister(plugin_name)
         except Exception:
             logger.debug("cleanup of '%s' failed", plugin_name, exc_info=True)
+        return InstallResult(
+            False,
+            plugin_name,
+            pkg_dir=str(pkg_dir),
+            reason=str(exc),
+            version=version,
+            sha256=sha256,
+        )
+    return InstallResult(
+        True,
+        plugin_name,
+        pkg_dir=str(pkg_dir),
+        version=version,
+        sha256=sha256,
+    )
+
+
+def install_package(registry: Any, spec: PackageSpec, *, root: Path | None = None) -> InstallResult:
+    """Write *spec* and run it through the registry's single install path.
+
+    On any failure the ledger entry and the written directory are removed,
+    so a rejected install leaves nothing behind.
+    """
+    plugin_name = spec.plugin_name
+    _unregister_existing(registry, plugin_name)
+    try:
+        pkg_dir = write_package(spec, root)
+    except Exception as exc:
+        return InstallResult(False, plugin_name, reason=f"package write failed: {exc}")
+    result = _finalize_install(
+        registry,
+        plugin_name=plugin_name,
+        version=HARNESS_VERSION,
+        pkg_dir=pkg_dir,
+        source=spec.source,
+    )
+    if not result.ok:
         remove_tree(pkg_dir, ignore_errors=True)
+    return result
+
+
+def _local_package_meta(src: Path) -> tuple[str, str]:
+    """Validate a local standard EA package directory; return (name, version)."""
+    if not src.is_dir():
+        raise ValueError(f"local plugin package directory does not exist: {src}")
+    pyproject = src / "pyproject.toml"
+    if not pyproject.is_file():
+        raise ValueError("local plugin package has no pyproject.toml")
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    project = data.get("project") if isinstance(data.get("project"), dict) else {}
+    name = str((project or {}).get("name") or "").strip()
+    if not name or "/" in name or "\\" in name or ".." in name:
+        raise ValueError("package pyproject.toml carries no valid project name")
+    if not name.startswith(_EA_PKG_PREFIXES):
+        raise ValueError(f"standard plugin package name must carry an ea- prefix (got '{name}')")
+    if not is_valid_plugin_name(name):
+        raise ValueError(f"invalid plugin name '{name}'")
+    eps = (project or {}).get("entry-points")
+    eps = eps.get("ea.plugins") if isinstance(eps, dict) else None
+    if not isinstance(eps, dict) or not eps:
+        raise ValueError("package pyproject.toml carries no ea.plugins entry point")
+    factory = next((v for v in eps.values() if isinstance(v, str) and v.strip()), "")
+    if ":" not in factory:
+        raise ValueError("plugin entry point target is not 'module:factory'")
+    module = factory.split(":", 1)[0].split(".", 1)[0]
+    if not module.startswith("ea_"):
+        raise ValueError(f"plugin module '{module}' must start with 'ea_'")
+    if not (src / module).is_dir() and not (src / f"{module}.py").is_file():
+        raise ValueError(f"package module '{module}' not found in the directory")
+    return name, str((project or {}).get("version") or "0.0.0")
+
+
+def _copy_local_tree(src_root: Path, dest_root: Path) -> None:
+    """Copy an authored package directory into staging, skipping caches."""
+    for path in sorted(src_root.rglob("*")):
+        rel = path.relative_to(src_root)
+        if any(part in ("__pycache__", ".git") for part in rel.parts):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        if path.suffix in (".pyc", ".pyo"):
+            continue
+        if path.name in (MANIFEST_FILENAME, _SIG_FILENAME):
+            continue
+        dest = (dest_root / rel).resolve()
+        if dest_root not in dest.parents:
+            raise ValueError(f"file path escapes the package: {rel}")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        copy_file(path, dest)
+
+
+def install_local_package(registry: Any, source: str | Path, *, root: Path | None = None) -> InstallResult:
+    """Install an authored local standard EA package directory.
+
+    The package is copied into the plugin root (staged first), recorded in the
+    installed ledger, discovered and activated in one step.  Relative paths are
+    resolved by the caller; this function receives the concrete directory.
+    """
+    src = Path(source).expanduser().resolve()
+    try:
+        plugin_name, version = _local_package_meta(src)
+    except Exception as exc:
+        return InstallResult(False, src.name, reason=f"invalid local plugin package: {exc}")
+    staging: Path | None = None
+    target: Path | None = None
+    in_place = False
+    try:
+        base = (Path(root) if root is not None else plugins_root()).resolve()
+        base.mkdir(parents=True, exist_ok=True)
+        target = (base / plugin_name).resolve()
+        if target.parent != base:
+            raise ValueError(f"package path escapes the plugin root: {target}")
+        in_place = src == target
+        _unregister_existing(registry, plugin_name)
+        if not in_place:
+            staging = Path(temp_dir(prefix=f".local-{_safe_pkg_name(plugin_name)}.", directory=str(base)))
+            _copy_local_tree(src, staging)
+            if target.exists():
+                remove_tree(target, ignore_errors=True)
+            rename(staging, target)
+            staging = None
+        pkg_dir = target
+        result = _finalize_install(
+            registry,
+            plugin_name=plugin_name,
+            version=version,
+            pkg_dir=pkg_dir,
+            source="user",
+        )
+        if not result.ok and not in_place:
+            remove_tree(pkg_dir, ignore_errors=True)
+        return result
+    except Exception as exc:
+        logger.warning("local install of '%s' rejected: %s", plugin_name, exc)
+        if staging is not None:
+            remove_tree(staging, ignore_errors=True)
+        if not in_place and target is not None:
+            remove_tree(target, ignore_errors=True)
         return InstallResult(False, plugin_name, reason=str(exc))
-    return InstallResult(True, plugin_name, pkg_dir=str(pkg_dir))
 
 
 def uninstall_package(registry: Any, plugin_name: str, *, root: Path | None = None) -> bool:
@@ -423,11 +598,7 @@ def uninstall_package(registry: Any, plugin_name: str, *, root: Path | None = No
             if target.is_dir():
                 remove_tree(target)
         else:
-            logger.warning(
-                "package path for '%s' escapes the plugin root; not deleting", plugin_name
-            )
+            logger.warning("package path for '%s' escapes the plugin root; not deleting", plugin_name)
     except Exception:
-        logger.warning(
-            "could not remove the package directory for '%s'", plugin_name, exc_info=True
-        )
+        logger.warning("could not remove the package directory for '%s'", plugin_name, exc_info=True)
     return removed

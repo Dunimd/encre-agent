@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 733 lines |
+| Size | 734 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [context.py](../../../harness/encre/loop/context.py) |
@@ -26,7 +26,7 @@ Do not import these across components: `_USER_PROFILE_SECTION_RE`, `_RECALL_CONT
 | Name | Value |
 |---|---|
 | `_USER_PROFILE_SECTION_RE` | `re.compile('\\n+## User Profile.*?(?=\\n+## \|\\Z)', re.DOTALL)` |
-| `_RECALL_PREAMBLE` | `'## Memory Context (automatic and partial)\n\nWhat follows was recalled for the current message -- it is not everything …` |
+| `_RECALL_PREAMBLE` | `'## Memory Context (automatic, partial)\nRecalled for this message; not exhaustive…` |
 
 ## Classes
 
@@ -66,7 +66,7 @@ Visibility: **PUBLIC** · Builds all context / prompt blocks injected into the s
 | `build_soul_prompt` | `def build_soul_prompt() -> str` |  | PUBLIC |
 | `build_device_context_prompt` | `def build_device_context_prompt() -> str` | Return the L1 device catalog block, or '' if disabled/unavailable. | PUBLIC |
 | `refresh_profile_in_system` | `def refresh_profile_in_system() -> None` |  | PUBLIC |
-| `build_profile_prompt` | `def build_profile_prompt(query: str) -> str` |  | PUBLIC |
+| `build_profile_prompt` | `def build_profile_prompt(query: str) -> str` | Relevant profile block; empty when no profile data matches (placeholder suppressed). | PUBLIC |
 | `build_rules_prompt` | `def build_rules_prompt() -> str` |  | PUBLIC |
 | `build_context_files_hint` | `def build_context_files_hint() -> str` | Point the agent at context files instead of injecting their contents. | PUBLIC |
 

@@ -21,20 +21,20 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Canonical native kernel entry point for the Encre harness.
+from __future__ import annotations
+
+__doc__ = """Canonical native kernel entry point for the Encre harness.
 
 This module is the *only* place inside the Python runtime that loads the
 compiled ``encre._native`` Rust extension and re-exports its symbols.  Harness
 and product code import from :mod:`encre.native_api` (or ``encre.pluginapi``
-for plugins); :mod:`encre.native` is a deprecated compatibility forwarder kept
-only for external callers.
+for plugins).
 
 If the compiled extension is missing, importing this module still succeeds:
 every symbol resolves to a stub that raises ``RuntimeError`` on call, and
 :func:`native_available` returns ``False``.
 """
 
-from __future__ import annotations
 
 try:
     import encre._native as _native
@@ -227,6 +227,8 @@ tool_ledger_query = _reexport("tool_ledger_query")
 tool_ledger_record = _reexport("tool_ledger_record")
 tool_ledger_snapshot = _reexport("tool_ledger_snapshot")
 write_file = _reexport("write_file")
+set_log_sink = _reexport("set_log_sink")
+set_log_level = _reexport("set_log_level")
 
 # Backward-compatible alias
 glob_pattern = glob
@@ -375,6 +377,8 @@ __all__ = [
     "sandbox_read_file",
     "sandbox_write_file",
     "search_codebase",
+    "set_log_level",
+    "set_log_sink",
     "simd_contains",
     "simd_find_all",
     "simd_memmem",

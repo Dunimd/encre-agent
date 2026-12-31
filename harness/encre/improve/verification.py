@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Verification gate and versioning for auto-generated skills.
+__doc__ = """Verification gate and versioning for auto-generated skills.
 
 The learning subsystem crystallises repeated tool-use patterns into skills.
 Before this module existed those skills were registered the instant they were
@@ -97,7 +97,16 @@ from pathlib import Path
 from typing import Any
 
 from encre.logging_config import get_logger
-from encre.storage.io import read_json, read_text, write_json, write_text
+from encre.storage.io import (
+    delete_stored,
+    key_exists,
+    read_json,
+    read_text,
+    rename_stored,
+    write_json,
+    write_text,
+)
+from encre.storage.keys import storage_key
 
 logger = get_logger("encre.improve.verification")
 
@@ -395,7 +404,9 @@ class SkillVerifier:
     ) -> None:
         self._agent = agent
         self._bus = bus
-        self._skills_dir = Path(skills_dir) if skills_dir is not None else self._default_skills_dir()
+        self._skills_dir = (
+            str(skills_dir) if skills_dir is not None else self._default_skills_dir()
+        )
         self._failure_stats = failure_stats
         self._tool_name_provider = tool_name_provider
         self._max_failure_rate = float(max_failure_rate)
@@ -414,8 +425,8 @@ class SkillVerifier:
         return self._get_bus()
 
     @property
-    def skills_dir(self) -> Path:
-        """Return the directory holding auto-generated artifacts."""
+    def skills_dir(self) -> str:
+        """Return the store prefix holding auto-generated artifacts."""
         return self._skills_dir
 
     def all_artifacts(self) -> list[SkillArtifact]:
@@ -776,17 +787,22 @@ class SkillVerifier:
         Returns:
             The number of files migrated.
         """
-        directory = self._skills_dir
-        if not directory.is_dir():
-            return 0
-
+        from encre.kernel.services import get_store
         from encre.skills.registry import parse_yaml_frontmatter
 
+        try:
+            entries = get_store().list(self._skills_dir)
+        except Exception:
+            return 0
+
         migrated = 0
-        for path in sorted(directory.glob("*.md")):
+        for entry in sorted(
+            (item for item in entries if not item.is_dir and item.name.endswith(".md")),
+            key=lambda item: item.name,
+        ):
             # Tolerant read: legacy plaintext files come back as-is, files the
             # verifier wrote encrypted are decrypted transparently.
-            content = read_text(path)
+            content = read_text(entry.key)
             if not content:
                 continue
             metadata, body = parse_yaml_frontmatter(content)
@@ -821,9 +837,9 @@ class SkillVerifier:
             # Rewrite the frontmatter in place so the registry loader skips it.
             # Encrypted at rest, like every other runtime-generated artifact.
             try:
-                write_text(path, self._render_md(artifact, SkillStatus.PROPOSED))
+                write_text(entry.key, self._render_md(artifact, SkillStatus.PROPOSED))
             except Exception:
-                logger.warning("Failed to rewrite legacy skill %s", path, exc_info=True)
+                logger.warning("Failed to rewrite legacy skill %s", entry.key, exc_info=True)
                 continue
 
             registry = self._skill_registry()
@@ -843,29 +859,28 @@ class SkillVerifier:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _default_skills_dir() -> Path:
-        """Return ``<data dir>/skills/auto_generated`` without creating it."""
-        from encre.config import get_data_dir
+    def _default_skills_dir() -> str:
+        """Return the logical key for auto-generated skills."""
+        return storage_key("skills", "auto_generated")
 
-        return get_data_dir("skills", "auto_generated", ensure=False)
+    def _join(self, *parts: str) -> str:
+        """Join a relative store key or preserve an explicit host path."""
+        if Path(self._skills_dir).is_absolute():
+            return str(Path(self._skills_dir).joinpath(*parts))
+        return storage_key(self._skills_dir, *parts)
 
-    def _store_path(self) -> Path:
-        """Return the path of the durable proposed-artifact store."""
-        return self._skills_dir / "proposed.json"
+    def _store_key(self) -> str:
+        """Return the logical key of the durable proposed-artifact store."""
+        return self._join("proposed.json")
 
     def _load_store(self) -> None:
-        """Load previously proposed artifacts from disk, tolerating corruption.
-
-        The store is encrypted at rest (see :meth:`_persist_locked`); the
-        tolerant read also keeps legacy plaintext stores readable so an old
-        build's data migrates transparently on the next persist.
-        """
-        path = self._store_path()
-        if not path.is_file():
+        """Load previously proposed artifacts from storage, tolerating corruption."""
+        key = self._store_key()
+        if not key_exists(key):
             return
-        data = read_json(path)
+        data = read_json(key)
         if data is None:
-            logger.warning("Could not read proposed skill store %s", path)
+            logger.warning("Could not read proposed skill store %s", key)
             return
         records = data.get("artifacts", []) if isinstance(data, dict) else []
         for item in records:
@@ -874,25 +889,21 @@ class SkillVerifier:
             try:
                 self._artifacts.append(SkillArtifact.from_dict(item))
             except (TypeError, ValueError):
-                logger.warning("Skipping malformed artifact record in %s", path)
+                logger.warning("Skipping malformed artifact record in %s", key)
 
     def _persist_locked(self) -> None:
         """Write the proposed store atomically, encrypted at rest.
 
         The store carries model-produced skill bodies and metadata, so it is
-        persisted as AES-256-GCM ciphertext through :mod:`encre.secure_io`.
-        Caller holds ``_lock``.
+        persisted as ciphertext through the active storage port.  Caller holds
+        ``_lock``.
         """
-        path = self._store_path()
+        key = self._store_key()
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
             payload = {"artifacts": [a.to_dict() for a in self._artifacts]}
-            # write_json encrypts before the atomic replace: an encryption
-            # failure raises before anything touches the disk, so no plaintext
-            # copy can land on storage.
-            write_json(path, payload)
+            write_json(key, payload)
         except Exception:
-            logger.warning("Failed to persist proposed skill store %s", path, exc_info=True)
+            logger.warning("Failed to persist proposed skill store %s", key, exc_info=True)
 
     def _find_duplicate(self, name: str, body: str) -> SkillArtifact | None:
         """Return an existing artifact with identical name and body, if any."""
@@ -986,6 +997,7 @@ class SkillVerifier:
 
     def _build_bundled_skill(self, artifact: SkillArtifact) -> Any:
         """Build a registered skill definition from an active artifact."""
+        from encre.skills.registry import render_prompt_template
         from encre.skills.types import BundledSkillDefinition, SkillContext, SkillSource
 
         body = artifact.body
@@ -994,15 +1006,7 @@ class SkillVerifier:
             args: str | None = None,
             ctx: dict[str, Any] | None = None,
         ) -> str:
-            resolved = body
-            if args is not None:
-                resolved = resolved.replace("{{args}}", args)
-                resolved = resolved.replace("{{arguments}}", args)
-                resolved = resolved.replace("{{user_input}}", args)
-            if ctx is not None:
-                for key, value in ctx.items():
-                    resolved = resolved.replace(f"{{{{{key}}}}}", str(value))
-            return resolved
+            return render_prompt_template(body, args, ctx)
 
         return BundledSkillDefinition(
             name=artifact.name,
@@ -1064,27 +1068,18 @@ class SkillVerifier:
         lines.extend(["---", "", artifact.body])
         return "\n".join(lines)
 
-    def _active_md_path(self, artifact: SkillArtifact) -> Path:
-        """Return the markdown path for an active artifact."""
-        return self._skills_dir / f"{artifact.name}.md"
+    def _active_md_key(self, artifact: SkillArtifact) -> str:
+        """Return the markdown store key for an active artifact."""
+        return self._join(f"{artifact.name}.md")
 
     def _write_active_md(self, artifact: SkillArtifact) -> None:
-        """Write the active markdown, replacing any disabled copy.
-
-        The markdown carries the model-generated skill body, so it is stored
-        encrypted at rest; the skill registry loader decrypts transparently
-        when it re-registers the skill on the next startup.
-        """
+        """Write the active markdown, replacing any disabled copy."""
         try:
-            self._skills_dir.mkdir(parents=True, exist_ok=True)
-            disabled = self._skills_dir / f"{artifact.name}.md.disabled"
-            if disabled.exists():
-                with contextlib.suppress(OSError):
-                    from encre.capabilities.fs import remove
-
-                    remove(disabled)
+            disabled = f"{self._active_md_key(artifact)}.disabled"
+            if key_exists(disabled):
+                delete_stored(disabled)
             write_text(
-                self._active_md_path(artifact),
+                self._active_md_key(artifact),
                 self._render_md(artifact, SkillStatus.ACTIVE),
             )
         except Exception:
@@ -1092,12 +1087,10 @@ class SkillVerifier:
 
     def _remove_active_md(self, artifact: SkillArtifact) -> None:
         """Rename an active markdown to ``.disabled`` so the loader ignores it."""
-        path = self._active_md_path(artifact)
-        if not path.is_file():
+        key = self._active_md_key(artifact)
+        if not key_exists(key):
             return
         try:
-            from encre.capabilities.fs import rename
-
-            rename(str(path), str(path.with_suffix(".md.disabled")))
+            rename_stored(key, f"{key}.disabled")
         except OSError:
-            logger.warning("Failed to disable skill markdown %s", path, exc_info=True)
+            logger.warning("Failed to disable skill markdown %s", key, exc_info=True)

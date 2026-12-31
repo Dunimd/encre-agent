@@ -29,7 +29,6 @@ from __future__ import annotations
 import base64
 
 
-import logging
 
 
 import secrets
@@ -46,6 +45,7 @@ from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 
+from encre.pluginapi.system import get_logger
 from .common import (
     ILINK_APP_ID,
     CHANNEL_VERSION,
@@ -53,7 +53,7 @@ from .common import (
     _WEIXIN_CDN_ALLOWLIST,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _pkcs7_pad(data: bytes, block_size: int = 16) -> bytes:

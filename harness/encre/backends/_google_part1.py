@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from collections.abc import AsyncGenerator
 from typing import Any
 import httpx
@@ -48,6 +49,7 @@ class _GoogleBackend_Part1:
         enable_thinking: bool = True,
         thinking_budget: int = -1,
         thinking_level: str = "",
+        extra_headers: dict[str, str] | None = None,
         **_kwargs: Any,
     ) -> None:
         """Initialise the Google backend.
@@ -56,9 +58,12 @@ class _GoogleBackend_Part1:
             api_key: Google AI Studio API key.  Required for authentication
                 via the ``key`` query parameter.
             base_url: Custom API base URL.  Defaults to
-                ``https://generativelanguage.googleapis.com/v1beta``.
+                ``https://generativelanguage.googleapis.com/v1beta``; a
+                version-less root is normalised with ``/v1beta`` so
+                Gemini-compatible relays work unchanged.
             model: Model name supplied by the caller.  Empty by default; no
                 built-in model is assumed.
+            extra_headers: User-configured headers merged into every request.
             enable_grounding: If True, enables Google Search grounding for
                 real-time information retrieval.
             enable_thinking: If True (default), enables the model's native
@@ -76,13 +81,20 @@ class _GoogleBackend_Part1:
             **_kwargs: Additional arguments (currently unused).
         """
         self.api_key = api_key
-        self.base_url = base_url.rstrip("/") or self.DEFAULT_BASE_URL
+        resolved_base = (base_url or "").strip().rstrip("/")
+        if not resolved_base:
+            resolved_base = self.DEFAULT_BASE_URL
+        elif not re.search(r"/v\d+(?:beta\d*|alpha\d*)?$", resolved_base):
+            resolved_base = f"{resolved_base}/v1beta"
+        self.base_url = resolved_base
+        self.extra_headers: dict[str, str] = dict(extra_headers or {})
         self.model = model
         self.enable_grounding = enable_grounding
         self.enable_thinking = enable_thinking
         self.thinking_budget = thinking_budget
         self.thinking_level = thinking_level
         self._client = httpx.AsyncClient(
+            headers=dict(self.extra_headers),
             timeout=httpx.Timeout(300.0, connect=30.0),
         )
         rc = _kwargs.get("retry_config")

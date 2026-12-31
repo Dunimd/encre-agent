@@ -28,7 +28,6 @@ Matrix room state, identity caching, history and moderation helpers.
 
 """
 
-import logging
 import os
 import time
 from dataclasses import dataclass
@@ -46,8 +45,9 @@ from mautrix.types import (
 
 
 from .common import _matrix_event_timestamp_seconds
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)

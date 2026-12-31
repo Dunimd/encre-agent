@@ -65,7 +65,6 @@ export const KEYBIND_SCOPES: Record<string, KeybindScope> = {
 
   // ── Session creation (allowed at welcome screen too) ────────────────
   new_session: "chat",
-  new_temp_chat: "chat",
 
   // ── Session operations on an existing session ───────────────────────
   next_session: "session",

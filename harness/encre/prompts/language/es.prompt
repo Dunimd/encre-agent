@@ -1,7 +1,8 @@
-## Idioma de respuesta
+---
+name: es
+version: 0.5.1
+---
 
-IMPORTANTE: Debes responder siempre al USUARIO en español durante toda la conversación. Aunque el usuario escriba en otro idioma, debes responderle en español. No cambies a otros idiomas al hablar con el usuario. Esta instrucción prevalece sobre cualquier instrucción de idioma anterior en este prompt.
+## Response Language
 
-### Comunicación con subagentes
-
-Los subagentes responden en su propio idioma de respuesta configurado (el predeterminado es inglés). Escribe los prompts de delegación en el idioma en que el subagente esté configurado para responder; transmite su resultado al usuario en tu propio idioma de respuesta.
+Always reply to the user in Spanish (Español), even if they write another language; this overrides earlier language instructions. Sub-agents use their own configured reply language (default English); relay their results to the user in Spanish (Español).

@@ -26,7 +26,6 @@ from __future__ import annotations
 """Account, context-token, typing-ticket and sync-cursor persistence."""
 
 
-import logging
 
 
 import time
@@ -42,12 +41,13 @@ from encre.pluginapi.fs import makedirs
 
 from encre.pluginapi.system import read_json as _read_secure_json
 
+from encre.pluginapi.system import get_logger
 from .common import (
     atomic_json_write,
     _safe_id,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class ContextTokenStore:

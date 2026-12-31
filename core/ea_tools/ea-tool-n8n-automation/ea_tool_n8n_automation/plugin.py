@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA n8n-automation tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA n8n-automation tool plugin.
 
 Registers the bundled n8n-automation tool. This is a system-default
 tool: it ships with the product and is always available, so users can
 automate workflows through n8n without an extra install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

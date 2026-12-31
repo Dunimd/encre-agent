@@ -16,13 +16,15 @@
 
 /* ── Main Body ───────────────────────────────────────────────────── */
 #main-body {
+  --main-body-gap: 4px;
   flex: 1;
   display: flex;
   flex-direction: row;
   overflow: clip;
   min-width: 0;
   min-height: 0;
-  gap: 4px;
+  gap: var(--main-body-gap);
+  transition: gap var(--transition-slow);
 }
 
 #main-content {
@@ -37,7 +39,10 @@
   background: var(--paper-primary);
   border-radius: var(--radius-md);
   position: relative;
-  transition: margin-inline-end var(--transition-slow);
+  /* Width follows the sidebar's flex width automatically. Content opacity is
+     sampled from the sidebar's live width every frame by SessionInner (no
+     independent opacity transition that a compositor could finish ahead of
+     the layout-driven width travel). */
 }
 
 #main-content-clip {
@@ -50,11 +55,44 @@
   position: relative;
 }
 
+/* Whole content-area loading surface (session resume in flight). Covers the
+   session bar, chat view, composer and summary panel with one centred ring. */
+#content-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--paper-primary);
+  border-radius: inherit;
+}
+#app.settings-mode #content-loading,
+#app.child-mode #content-loading,
+#app:has(#search-view:not(.hidden)) #content-loading,
+#app:has(#agents-view:not(.hidden)) #content-loading {
+  display: none !important;
+}
+
 #main-content-clip > .chat-view,
 #main-content-clip > #search-view,
 #main-content-clip > #agents-view,
 #main-content-clip > #settings-view {
   min-height: 0;
+}
+
+/* During / while the inner sidebar expands to fullscreen, pin #main-content
+   to its normal split width so its contents fade/slide out instead of
+   reflowing narrower into a squeezed layout mid-fade. Right-aligning the flex
+   row while pinned lets the sidebar expand leftward and pushes the pinned
+   main pane leftward in lockstep, clipped by #main-body's overflow:clip;
+   SessionInner removes the pin when motion ends. */
+#main-body:has(> #main-content.is-width-pinned) {
+  justify-content: flex-end;
+}
+#main-content.is-width-pinned {
+  flex: 0 0 auto;
+  width: var(--main-content-pin-w);
 }
 
 /* ── Session Bar ──────────────────────────────────────────────────── */
@@ -176,12 +214,19 @@
 }
 
 /* ── Session Inner Sidebar ────────────────────────────────────────── */
+/* One width-driven panel model for every state (open split, collapsed,
+   fullscreen): the flex item's own width is the single layout property that
+   moves the boundary with #main-content, so no separate margin/transform pair
+   can drift out of phase. Both fades are sampled from that live measured
+   width every frame by SessionInner (no independent opacity transition), so
+   fade and slide finish on the same frame in every direction. */
 #session-inner-sidebar {
+  --panel-content-opacity: 1;
+  --panel-border-w: 1px;
   width: var(--sidebar-w, 280px);
-  /* No min-width on purpose: a fixed px min-width would override the live
-     max-width below (min beats max in CSS) and let a dragged width exceed
-     half the content area on small windows. flex-shrink:0 already guards
-     the floor; max-width re-clamps to 1/2 on every window resize. */
+  min-width: 0;
+  /* No fixed px floor: max-width 50% must stay able to re-clamp on resize.
+     flex-shrink:0 keeps the explicit width in charge. */
   max-width: 50%;
   flex-shrink: 0;
   background: var(--paper-primary);
@@ -189,56 +234,245 @@
   flex-direction: column;
   overflow: clip;
   position: relative;
+  box-sizing: border-box;
+  border: var(--panel-border-w) solid var(--border);
   border-radius: var(--radius-md);
-  /* Motion is NOT the shared fold rule: this panel slides by TRANSFORM
-     (translateX) while #main-content yields via margin-inline-end — both
-     properties must glide on the SAME token for the two containers to move
-     in lockstep. The shared fold rule has no transform arm; leaving the
-     panel in it made the transform snap instantly while the margin glided —
-     collapse read as "the sidebar vanished, then the main panel slid over"
-     and expand as the panel stacking ON TOP of the content. */
-  transition: transform var(--transition-slow),
-              width var(--transition-slow),
-              min-width var(--transition-slow);
-  transform: translateX(0);
+  transition: width var(--transition-slow),
+              max-width var(--transition-slow),
+              border-width var(--transition-slow);
+}
+/* Resizing the session sidebar still works from its left-edge sash, but never
+   flashes the accent capsule over the panel edge on hover. */
+#session-inner-sidebar > .ea-resize-sash::after { display: none; }
+
+/* Content keeps its live computed baseline width (min(sidebar-w, 50% of
+   #main-body), published by SessionInner via --sidebar-base-w) while the
+   panel collapses to 0, so text never reflows/wraps mid-fade. Subtract the
+   panel's border-box border so the normal split state matches the content box
+   exactly (no 2px overflow/snap when crossing between split and fullscreen).
+   Opacity comes from --panel-content-opacity so the shared
+   `animateWidthPanelState` controller can drive it from the real measured
+   width each frame (same frame as the width travel). */
+#session-inner-sidebar > *:not(.ea-resize-sash):not(.si-float-btn) {
+  min-width: calc(var(--sidebar-base-w, var(--sidebar-w, 280px)) - 2 * var(--panel-border-w));
+  opacity: var(--panel-content-opacity, 1);
 }
 
-/* Inner sidebar content fades synced to the same slow duration as the
-   sidebar's own transform/width move, mirroring the app sidebar so collapse
-   and expand read as a perfect mirror (a fast fade made the two directions
-   feel different). Uses the slow token itself — the old control-base timing
-   (0.18s) let the content fade out ~100ms before the 0.28s slide finished,
-   reading as "content vanished, box kept sliding". */
-#session-inner-sidebar > * {
-  transition: var(--transition-slow);
-}
-#main-body.sidebar-hidden #session-inner-sidebar > * {
-  opacity: 0;
+/* Active width motion (open / close / enter-fullscreen / exit-fullscreen):
+   lock children to the motion's fixed content width and anchor their right
+   edge to the panel's fixed right edge. Per-frame motion only writes transform
+   and opacity — never width — so inner content never reflows/resizes mid-slide,
+   and right-aligned .tab-bar controls (+ and fullscreen button, whose
+   --panel-anim-shift stays 0) stay glued to the panel's right edge. */
+#session-inner-sidebar.is-width-motion > *:not(.ea-resize-sash):not(.si-float-btn) {
+  width: var(--panel-anim-w);
+  min-width: 0;
+  align-self: flex-end;
+  transform: translateX(var(--panel-anim-shift, 0px));
 }
 
-/* Session inner sidebar uses transform to hide instead of display:none */
+/* Session inner sidebar stays displayed and collapses via width instead of
+   display:none. Hidden state consumes zero layout space (width/border/gap 0)
+   so #main-content takes the full area without a compensation margin. */
 #session-inner-sidebar.hidden {
   display: flex !important;
 }
-
-/* Main content expands when session sidebar is hidden.
-   inline-end (not physical right) so the negative margin mirrors with
-   dir=rtl: the sidebar is always at the inline-end side of #main-content.
-
-   The reservation MUST be the panel's *rendered* width, not the raw
-   --sidebar-w: the panel is capped by `max-width: 50%` (above), so a
-   user-dragged width wider than half the content area is clamped there.
-   Reserving the unclamped value over-expanded #main-content past the
-   window, pushing every centred widget in the content area to the right
-   and clipping its right edge · worst at narrow windows (a 771px saved
-   width shifted the column 130px at the 1280px boot size). Same 50% base
-   as the panel's max-width, both resolving against #main-body. */
-#main-body.sidebar-hidden #main-content {
-  margin-inline-end: calc(-1 * min(var(--sidebar-w, 280px), 50%));
+#main-body.sidebar-hidden {
+  gap: 0;
+}
+#main-body.sidebar-hidden #session-inner-sidebar {
+  --panel-content-opacity: 0;
+  width: 0;
+  max-width: 0;
+  border-width: 0;
+  pointer-events: none;
 }
 
-#main-body.sidebar-hidden #session-inner-sidebar {
-  transform: translateX(100%);
+/* Inner-sidebar fullscreen: the same width/gap transition pushed all the way
+   across the content area. The sidebar's live measured width drives both
+   content fades in SessionInner, so the panel edge, main-content fade and
+   sidebar-content fade always share one real-time progress. */
+#main-body.inner-sidebar-fullscreen:not(.sidebar-hidden) {
+  gap: 0;
+}
+/* Fullscreen takeover hides the chat slot only while the chat view is the
+   active surface. Settings / search / agents / automation / market are also
+   hosted inside #main-content, so they must stay visible (SessionInner mirrors
+   core/scope.ts isChatContentVisible() onto #main-body.chat-view-active). */
+#main-body.inner-sidebar-fullscreen.chat-view-active:not(.sidebar-hidden) #main-content:not(.ea-floating-dock):not(.ea-floating-dock--closing) {
+  opacity: 0;
+  pointer-events: none;
+}
+/* Fullscreen is a chat-only takeover: while settings or another view owns the
+   content slot, yield the full width back to #main-content. */
+#main-body.inner-sidebar-fullscreen:not(.chat-view-active) #session-inner-sidebar {
+  display: none;
+}
+#main-body.inner-sidebar-fullscreen:not(.sidebar-hidden) #session-inner-sidebar {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+#main-body.inner-sidebar-fullscreen:not(.sidebar-hidden) #session-inner-sidebar > .ea-resize-sash {
+  display: none;
+}
+
+/* ── Floating dock ───────────────────────────────────────────────────
+   Reusable floating layer owned by `ui/floating-dock.ts`: lifts an existing
+   content element out of flow as a resizable overlay anchored to the bottom
+   of its positioned host on either inline side. Geometry is fed by the
+   controller through `--ea-float-*` custom properties; both resize edges
+   reuse the shared `.ea-resize-sash` / `bindResizeSash` system, and the
+   overlay enters/exits through the shared `.ea-pop` / `.ea-pop-exit`
+   scenes (same keyframes + motion tokens as every other floating surface). */
+.ea-floating-dock,
+.ea-floating-dock--closing {
+  position: absolute;
+  inset-inline-start: var(--ea-float-start, 12px);
+  inset-inline-end: auto;
+  bottom: var(--ea-float-bottom, 12px);
+  width: var(--ea-float-w, 420px);
+  height: var(--ea-float-h, 420px);
+  max-width: var(--ea-float-max-w, none);
+  max-height: var(--ea-float-max-h, none);
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  z-index: var(--ea-float-z, 11);
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--paper-primary);
+  box-shadow: var(--shadow-lg);
+  opacity: 1;
+  pointer-events: auto;
+}
+.ea-floating-dock[data-ea-float-side="end"],
+.ea-floating-dock--closing[data-ea-float-side="end"] {
+  inset-inline-start: auto;
+  inset-inline-end: var(--ea-float-end, 12px);
+}
+.ea-floating-dock--closing {
+  pointer-events: none;
+}
+.ea-floating-dock__sash {
+  display: none;
+}
+.ea-floating-dock > .ea-floating-dock__sash,
+.ea-floating-dock--closing > .ea-floating-dock__sash {
+  display: block;
+  position: absolute;
+  flex: none;
+  z-index: var(--z-raised);
+}
+/* Edge geometry is scoped under the dock root so it wins over the generic
+   `.ea-resize-sash` lane sizing regardless of stylesheet order. */
+.ea-floating-dock > .ea-floating-dock__sash.ea-floating-dock__sash--inline-end,
+.ea-floating-dock--closing > .ea-floating-dock__sash.ea-floating-dock__sash--inline-end {
+  inset-block: 0;
+  inset-inline-end: 0;
+  width: 8px;
+  height: auto;
+  cursor: col-resize;
+}
+/* End-docked panels mirror their width sash to the inline-start edge so the
+   free edge stays under the pointer while resizing. */
+.ea-floating-dock[data-ea-float-side="end"] > .ea-floating-dock__sash.ea-floating-dock__sash--inline-end,
+.ea-floating-dock--closing[data-ea-float-side="end"] > .ea-floating-dock__sash.ea-floating-dock__sash--inline-end {
+  inset-inline-end: auto;
+  inset-inline-start: 0;
+}
+.ea-floating-dock > .ea-floating-dock__sash.ea-floating-dock__sash--block-start,
+.ea-floating-dock--closing > .ea-floating-dock__sash.ea-floating-dock__sash--block-start {
+  inset-inline: 0;
+  top: 0;
+  width: auto;
+  height: 8px;
+  cursor: row-resize;
+}
+/* #main-content declares `position: relative` on its id; lift it into the
+   floating layer whenever the dock controller marks it open or closing. */
+#main-content.ea-floating-dock,
+#main-content.ea-floating-dock--closing {
+  position: absolute;
+}
+/* The floating conversation keeps its chrome minimal: the top-right action
+   group (context ring, summary toggle, sidebar toggle) and an already-open
+   summary panel are not shown over the overlay. */
+#main-content.ea-floating-dock .session-bar-actions,
+#main-content.ea-floating-dock--closing .session-bar-actions,
+#main-content.ea-floating-dock #summary-panel,
+#main-content.ea-floating-dock--closing #summary-panel {
+  display: none;
+}
+
+/* Launcher that floats at the bottom of the fullscreen inner sidebar;
+   overlay only, consumes no layout space. The round button is dragged
+   horizontally along the bottom edge and snaps to the matched inline side
+   (shared transition token, never a per-frame layout write). Visibility is
+   owned by the shared showAnimated / hideAnimated surface lifecycle:
+   `.ea-pop` plays the shared enter scene, `.closing` keeps it painted
+   through the shared exit scene. Horizontal positioning uses the independent
+   `translate` property so the shared `.ea-pop` keyframe's `transform` never
+   overrides the launcher's drag/snap offset. */
+.si-float-btn {
+  display: flex;
+  position: absolute;
+  inset-inline-start: var(--ea-float-launcher-inset, var(--space-3));
+  bottom: var(--space-3);
+  z-index: 12;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--paper-primary);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-md);
+  cursor: grab;
+  touch-action: none;
+  translate: calc(var(--ea-float-launcher-x, 0px) * var(--ea-float-launcher-dir, 1)) 0;
+  transition:
+    background-color var(--transition-base),
+    border-color var(--transition-base),
+    box-shadow var(--transition-base),
+    opacity var(--transition-base);
+}
+.si-float-btn.is-dragging {
+  cursor: grabbing;
+  transition: none;
+}
+.si-float-btn.is-snapping {
+  transition:
+    background-color var(--transition-base),
+    border-color var(--transition-base),
+    box-shadow var(--transition-base),
+    opacity var(--transition-base),
+    translate var(--motion-toggle);
+}
+.si-float-btn.is-repositioning {
+  transition: none;
+}
+.si-float-btn.closing {
+  display: flex !important;
+  animation: ea-motion-out var(--motion-exit) both;
+  pointer-events: none;
+}
+.si-float-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.si-float-btn[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.si-float-btn svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* ── Session Inner Tab Bar ────────────────────────────────────────── */
@@ -273,6 +507,10 @@
    inline-start keeps the button visually attached to the strip. */
 .tab-bar > .tab-add-btn {
   margin-inline-start: -16px;
+  margin-inline-end: 2px;
+}
+.tab-bar > .tab-fullscreen-btn {
+  margin-inline-start: 0;
   margin-inline-end: 6px;
 }
 
@@ -295,6 +533,7 @@
 /* Tab action buttons (terminal: shell, new, kill-all) · square */
 .tab-action-btn,
 .tab-add-btn,
+.tab-fullscreen-btn,
 .tab-action-btn--term {
   display: flex;
   align-items: center;
@@ -315,9 +554,11 @@
 }
 .tab-action-btn svg,
 .tab-add-btn svg,
+.tab-fullscreen-btn svg,
 .tab-action-btn--term svg,
 .tab-action-btn i,
 .tab-add-btn i,
+.tab-fullscreen-btn i,
 .tab-action-btn--term i {
   width: 14px !important;
   height: 14px !important;
@@ -325,6 +566,7 @@
 }
 .tab-action-btn:hover,
 .tab-add-btn:hover,
+.tab-fullscreen-btn:hover,
 .tab-action-btn--term:hover {
   background: var(--bg-hover);
   color: var(--text-primary);

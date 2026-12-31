@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Per-connection state isolation for the WebSocket transport.
+__doc__ = """Per-connection state isolation for the WebSocket transport.
 
 Every per-connection attribute lives on :class:`ConnectionState`, one object
 per socket, plus a :class:`ConnectionRegistry` that
@@ -51,11 +51,11 @@ plaintext frame.
 
 import asyncio
 import contextvars
-import logging
 from dataclasses import dataclass, field
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -87,6 +87,16 @@ class ConnectionState:
     )
     writer_task: asyncio.Task[Any] | None = None
     closed: bool = False
+    closed_event: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def mark_closed(self) -> None:
+        """Mark the connection closed and wake any producers waiting on the outbox.
+
+        Returns:
+            None.
+        """
+        self.closed = True
+        self.closed_event.set()
     # Recorded for diagnostics only; encryption is mandatory so this is always True.
     client_encrypted: bool = True
     protocol_version: int | None = None
@@ -201,7 +211,7 @@ class ConnectionRegistry:
         state = self._states.get(key)
         if state is None:
             logger.warning(
-                "[conn] no registered state for target socket; using placeholder"
+                "no registered state for target socket; using placeholder"
             )
             state = ConnectionState(ws=ws, ws_id=f"ws{key:x}")
             self._states[key] = state
@@ -298,7 +308,7 @@ class ConnectionRegistry:
             state = self._connections_state.current
             if state is self._connections_state._detached:
                 logger.warning(
-                    "[conn] writing %r outside any connection task; ignored", attr
+                    "writing %r outside any connection task; ignored", attr
                 )
                 return
             setattr(state, attr, value)

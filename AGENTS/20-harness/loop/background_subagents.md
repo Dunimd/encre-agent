@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 281 lines |
+| Size | 378 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [background_subagents.py](../../../harness/encre/loop/background_subagents.py) |
@@ -16,13 +16,16 @@
   loop's single `DelegationEngine` (`loop.delegation.spawn`) and returns
   immediately; it never starts a second task runner. It forwards
   `permission_mode`, `model_index` and merges caller-supplied `origin_metadata`
-  (e.g. peer role identity) over the `background` / `agent_name` defaults; the
-  `background: True` flag always stays set. The body from `delegation.spawn`
+  (e.g. peer role identity), but reserved `background: True` and normalized
+  `agent_name` always win over caller values so plugins cannot spoof them. The body from `delegation.spawn`
   through watcher-task creation runs under `guard.host_scope()` so both the
   delegated task and watcher/Wake handler execute with host policy rather than
   inheriting a calling plugin's guard scope.
 - A watcher task awaits the handle task (with optional timeout) and records the
   final status/content. Normal parent turn completion never cancels the handle.
+  If the parent loop is a Team Leader (`session.metadata.team_leader` with
+  `team_id`), settlement also calls `record_team_member(...)` so detached
+  member runs appear in the session's Team history (`team.json`).
 - When `delegation.spawn()` returns a handle already marked failed (for example
   the execution-store claim was denied), `spawn()` completes the status record
   immediately with `status="failed"` and appends `handle.error` (the raw launch
@@ -34,7 +37,15 @@
   after the last model call, `EncreLoop._run_owned` calls `after_turn()` during
   teardown and the pending notice wakes the session then.
 - When no product handler is installed, notices remain queued for the next
-  model call of the next turn.
+  model call of the next turn. If an async wake handler fails, its notice is
+  re-queued instead of being silently dropped.
+- `cancel_all()` cancels every still-running background handle through
+  `delegation.cancel_by_id` (idempotent), marks the records `cancelled`,
+  clears queued `_pending_notices`, and cancels scheduled wake tasks so stale
+  child completions cannot inject into or wake a cancelled parent.
+  `EncreLoop.cancel()` (loop/support.py) calls it, so terminating a Team
+  Leader takes its detached members down with it instead of orphaning them
+  (an orphan would run to completion and try to wake a cancelled parent).
 
 ## Exposed / public API
 
@@ -57,6 +68,8 @@
 | `content` | `str` | Final result text. | PUBLIC |
 | `error` | `str` | Failure detail when not completed. | PUBLIC |
 | `notice` | `str` | Formatted completion notice delivered to the parent. | PUBLIC |
+| `prompt` | `str` | Original assignment prompt (used for Team member recording). | PUBLIC |
+| `origin_metadata` | `dict[str, Any]` | Provenance passed to the delegation, merged with background flags. | PUBLIC |
 
 ### `BackgroundSubAgentManager`
 

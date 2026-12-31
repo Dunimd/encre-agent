@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""DeviceContextManager — orchestrates provider collection, caching, and
+__doc__ = """DeviceContextManager — orchestrates provider collection, caching, and
 catalog building for the L1 device context block.
 
 Usage::
@@ -72,9 +72,9 @@ class DeviceContextManager:
         # in settings applies to the running loop without rebuilding it.
         self._providers = self._resolve_providers()
 
-        from encre.config import get_data_dir
-        cache_dir = get_data_dir() / "device_context"
-        self._cache = DeviceContextCache(str(cache_dir / "cache.json"), ttl=ttl)
+        from encre.storage.keys import storage_key
+
+        self._cache = DeviceContextCache(storage_key("device_context", "cache.json"), ttl=ttl)
 
         self._cached_data: dict[str, dict[str, Any] | None] | None = None
         self._catalog: str = ""

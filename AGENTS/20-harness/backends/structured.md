@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 281 lines |
+| Size | 282 lines |
 | Tag | — |
 | `__all__` | StructuredOutputValidationError, build_response_format, canonical_json, extract_json_candidate, normalize_output_schema, schema_name, schema_system_instruction, validate_structured_text |
 | Source | [structured.py](../../../harness/encre/backends/structured.py) |

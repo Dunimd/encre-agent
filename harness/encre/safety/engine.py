@@ -1,3 +1,23 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
 
 
@@ -10,7 +30,6 @@ import fnmatch as fnmatch
 import json
 
 
-import logging
 
 
 import threading
@@ -40,14 +59,6 @@ from encre.safety.autosafety import EncreAutoSafetyClassifier  # noqa: F401
 from encre.safety.injection import screen_tool_output  # noqa: F401
 
 
-from encre.sandbox.container import EncreContainerSandbox
-
-
-from encre.sandbox.types import EnvConfig, FileProtectionConfig, NetworkConfig, NetworkPolicy, ResourceConfig, SandboxConfig, SeccompConfig, SeccompProfile
-from encre.sandbox.types import SandboxMode  # noqa: F401
-from encre.sandbox.types import SandboxResult  # noqa: F401
-
-
 from encre.contracts.decisions import PolicyDecision  # noqa: F401
 
 
@@ -64,14 +75,22 @@ from ._safety_rules_part import _primary_arg_text as _primary_arg_text  # noqa: 
 from ._safety_rules_part import _DANGER_SEVERITY_LEVEL as _DANGER_SEVERITY_LEVEL  # noqa: F401
 from ._safety_rules_part import _DANGER_SEVERITY_ORDER as _DANGER_SEVERITY_ORDER  # noqa: F401
 from ._safety_rules_part import _CAPABILITY_KEYS as _CAPABILITY_KEYS  # noqa: F401
+from ._safety_rules_part import analyze_shell_command as analyze_shell_command  # noqa: F401
+from ._safety_rules_part import contains_secret as contains_secret  # noqa: F401
+from ._safety_rules_part import host_allowed as host_allowed  # noqa: F401
+from ._safety_rules_part import mask_secrets as mask_secrets  # noqa: F401
+from ._safety_rules_part import redact_text as redact_text  # noqa: F401
 
 from ._safety_methods_part import _EncreSafetyMethodsMixin as _EncreSafetyMethodsMixin, _EncreSafetyOutputMixin as _EncreSafetyOutputMixin
+from encre.logging_config import get_logger
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 _DANGER_TABLE_LOADED = False
+_DANGER_TABLE_PUSHED_TEXT: str | None = None
+_DANGER_TABLE_LOCK = threading.Lock()
 
 
 _PROTECTED_DATA_DIRS: tuple[str, ...] = (
@@ -101,13 +120,13 @@ def _register_protected_paths() -> None:
         return
     _PROTECTED_PATHS_REGISTERED = True
     from encre import native_api as _native
-    from encre.paths import get_data_dir
+    from encre.storage.io import local_path
 
     for name in _PROTECTED_DATA_DIRS:
         try:
-            _native.permission_register_protected_path(
-                str(get_data_dir(name, ensure=False))
-            )
+            resolved = local_path(name)
+            if resolved is not None:
+                _native.permission_register_protected_path(str(resolved))
         except Exception:
             logger.debug("protected path registration failed: %s", name, exc_info=True)
     # Built-in plugins ship inside the harness and must never be modified by
@@ -265,18 +284,22 @@ class EncreSafetyEngine(_EncreSafetyMethodsMixin, _EncreSafetyOutputMixin):
        extension for the actual allow/deny/ask verdict, using an in-memory
        policy table and dangerous-command pattern list.
 
-    When sandbox mode is enabled the engine also spins up a container
-    (:class:`~encre.sandbox.container.EncreContainerSandbox`) for tools
-    that require OS isolation, and applies a :class:`~encre.ssrf.EncreSSRFGuard`
-    to outbound URLs to prevent server-side request forgery.
+    When sandbox mode is enabled the engine also compiles this session's
+    runtime guard policy (process-internal audit guard, activated only inside
+    :meth:`runtime_guard_scope`), and applies a
+    :class:`~encre.ssrf.EncreSSRFGuard` to outbound URLs to prevent
+    server-side request forgery.  OS-level confinement itself is applied by
+    the single Rust ``SandboxPolicy`` at spawn time
+    (``encre.capabilities.process.sandbox``, selected by ``SandboxPosture``);
+    there is no Python container sandbox.
 
     Attributes
     ----------
     config : EncreConfig
         Agent configuration; provides permission policies, sandbox settings,
         and sensitive-pattern lists.
-    sandbox : EncreContainerSandbox | None
-        Container sandbox instance when sandboxing is enabled, else ``None``.
+    _runtime_guard_policy : GuardPolicy | None
+        Runtime guard policy spec when sandboxing is enabled, else ``None``.
     _ssrf_guard : EncreSSRFGuard
         URL-validator that blocks requests to internal/metadata endpoints.
     """
@@ -285,7 +308,6 @@ class EncreSafetyEngine(_EncreSafetyMethodsMixin, _EncreSafetyOutputMixin):
         self,
         config: EncreConfig,
         sandbox_enabled: bool | None = None,
-        sandbox_config: SandboxConfig | None = None,
         workspace: str = "",
         auto_classifier: EncreAutoSafetyClassifier | None = None,
     ) -> None:
@@ -312,7 +334,14 @@ class EncreSafetyEngine(_EncreSafetyMethodsMixin, _EncreSafetyOutputMixin):
             table_text = f"{table_text}\n[universal]\n" + "\n".join(extra)
         if table_text.strip():
             from encre import native_api as _native
-            _native.permission_set_dangerous_patterns(table_text)
+            # The native dangerous-pattern table is process-wide and compiling
+            # it is expensive. Every resumed session constructs a new agent
+            # with the same table, so only push when the effective text changes.
+            global _DANGER_TABLE_PUSHED_TEXT
+            with _DANGER_TABLE_LOCK:
+                if table_text != _DANGER_TABLE_PUSHED_TEXT:
+                    _native.permission_set_dangerous_patterns(table_text)
+                    _DANGER_TABLE_PUSHED_TEXT = table_text
         # The engine push is authoritative (it folds the operator extras in), so
         # the lazy default load in _ensure_danger_table must not run after it.
         global _DANGER_TABLE_LOADED
@@ -323,47 +352,19 @@ class EncreSafetyEngine(_EncreSafetyMethodsMixin, _EncreSafetyOutputMixin):
         _register_protected_paths()
 
         # Honor the config-level sandbox switch when the caller does not
-        # pass an explicit override.  Note the sandbox instance itself is
-        # inert until ``mode`` is CONTAINER/HYBRID (see
-        # ``require_container_sandbox``), so a plain default config keeps
-        # host execution.
+        # pass an explicit override.  OS confinement itself is applied by the
+        # Rust ``SandboxPolicy`` at spawn time (capabilities.process.sandbox);
+        # the engine only compiles the in-process runtime guard policy spec.
         self.sandbox_enabled = (
             bool(sandbox_enabled) if sandbox_enabled is not None
             else bool(getattr(config, "sandbox_enabled", False))
         )
-        if self.sandbox_enabled and workspace:
-            # Build a comprehensive sandbox config from the EncreConfig
-            sc = sandbox_config or SandboxConfig()
-
-            # Inherit network policy from config if applicable
-            if sc.network.policy == NetworkPolicy.NONE and config.sandbox_enabled:
-                # Strict default: no network, read-only, capped resources
-                sc.network = NetworkConfig(policy=NetworkPolicy.NONE)
-                sc.file_protection = FileProtectionConfig(
-                    read_only_root=True,
-                    workspace_mode="rw",
-                    symlink_protection=True,
-                    mount_protection=True,
-                    no_suid=True,
-                )
-                sc.resource = ResourceConfig(
-                    memory_limit="512m",
-                    cpu_limit=1.0,
-                    pids_limit=64,
-                    no_new_privileges=True,
-                )
-                sc.seccomp = SeccompConfig(profile=SeccompProfile.UNPRIVILEGED)
-                sc.env = EnvConfig(inherit_env=False, env_vars={})
-                sc.disable_sudo = True
-                sc.disable_network_tooling = True
-                sc.disable_interactive = True
-
-            self.sandbox = EncreContainerSandbox(workspace, sc)
-            # Policy spec only: never mounted process-wide in __init__.
-            self._runtime_guard_policy = _runtime_guard_policy_for(workspace, sc)
-        else:
-            self.sandbox = None
-            self._runtime_guard_policy = None
+        # Policy spec only: never mounted process-wide in __init__.
+        self._runtime_guard_policy = (
+            _runtime_guard_policy_for(workspace, config)
+            if self.sandbox_enabled and workspace
+            else None
+        )
         self._ssrf_guard = EncreSSRFGuard()
         self._auto_classifier = auto_classifier
         # A classifier injected by the caller is authoritative and never
@@ -442,9 +443,9 @@ class EncreSafetyEngine(_EncreSafetyMethodsMixin, _EncreSafetyOutputMixin):
         if device_denied:
             return PermissionDeny(reason=device_denied)
 
-        firmiana_denied = self._check_firmiana_scope(tool_name)
-        if firmiana_denied:
-            return PermissionDeny(reason=firmiana_denied)
+        session_policy_denied = self._check_session_tool_policy(tool_name)
+        if session_policy_denied:
+            return PermissionDeny(reason=session_policy_denied)
 
         # Explicit ``deny`` rules (persistent config ``permissions.rules`` and
         # session-scoped rules) survive EVERY mode -- including ``bypass``,
@@ -582,9 +583,9 @@ class EncreSafetyEngine(_EncreSafetyMethodsMixin, _EncreSafetyOutputMixin):
         device_denied = self._check_device_permission(tool_name, tool_input)
         if device_denied:
             return PermissionDeny(reason=device_denied)
-        firmiana_denied = self._check_firmiana_scope(tool_name)
-        if firmiana_denied:
-            return PermissionDeny(reason=firmiana_denied)
+        session_policy_denied = self._check_session_tool_policy(tool_name)
+        if session_policy_denied:
+            return PermissionDeny(reason=session_policy_denied)
         decision = await self._engine_check(tool_name, tool_input)
         # Read-only calls no longer downgrade an approval request to allow:
         # a dangerous command smuggled into a read-only tool must still reach
@@ -603,44 +604,31 @@ class EncreSafetyEngine(_EncreSafetyMethodsMixin, _EncreSafetyOutputMixin):
 
             return device_tool_denial(tool_name, tool_input, getattr(self, "config", None))
         except Exception:
-            logger.debug("[safety] device permission check failed", exc_info=True)
+            logger.debug("device permission check failed", exc_info=True)
             return ""
 
-    def _check_firmiana_scope(self, tool_name: str) -> str:
-        """Enforce Firmiana's user-granted capability scopes per tool family."""
+    def _check_session_tool_policy(self, tool_name: str) -> str:
+        """Ask the host layer's session tool policy for a denial reason.
+
+        The base owns no product scope table: the host registers a
+        ``session.tool_policy`` provider on ``encre.contracts.host_hooks``
+        (session id + tool name -> reason or "").  With no provider the check
+        allows the call.
+        """
         try:
+            from encre.contracts.host_hooks import call_host_hook
             from encre.tools.runtime import get_session_id
 
-            from encre.improve.autonomy.bus import (
-                FIRMIANA_SESSION_ID,
-                get_firmiana_authority,
+            reason = call_host_hook(
+                "session.tool_policy",
+                str(get_session_id() or ""),
+                str(tool_name or ""),
+                default="",
             )
-
-            if get_session_id() != FIRMIANA_SESSION_ID:
-                return ""
-            authority = get_firmiana_authority()
-            name = str(tool_name or "").lower()
-            scope = ""
-            if "browser" in name:
-                scope = "browser"
-            elif any(token in name for token in ("computer", "desktop", "screen")):
-                scope = "computer"
-            elif name.startswith("file_") or name in {
-                "read_file",
-                "write_file",
-                "edit_file",
-            }:
-                scope = "files"
-            elif "memory" in name:
-                scope = "memory"
-            if scope and not authority.is_granted(scope):
-                return (
-                    f"Firmiana scope '{scope}' is not authorized for tool "
-                    f"'{tool_name}'; ask the user to grant it"
-                )
+            return str(reason or "")
         except Exception:
-            logger.debug("[safety] Firmiana scope check failed", exc_info=True)
-        return ""
+            logger.debug("session tool policy check failed", exc_info=True)
+            return ""
 
     def check_immune_path(self, tool_name: str, tool_input: dict[str, Any]) -> str | None:
         """Return an immune-path fragment the tool call would mutate, or None.

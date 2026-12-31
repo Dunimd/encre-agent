@@ -23,23 +23,23 @@
 
 from __future__ import annotations
 
-"""Relay capability descriptor (handshake payload).
+__doc__ = """Relay capability descriptor (handshake payload).
 
 The connector answers the handshake with one immutable capability profile --
 this descriptor -- which lets a single
-:class:`encre.gateway.relay.adapter.RelayAdapter` front Discord, Telegram,
+:class:`encre_agent.gateway.relay.adapter.RelayAdapter` front Discord, Telegram,
 Matrix, or any other vendor without knowing which one it is.  The gateway reads
 the descriptor to decide how to render, stream, chunk, and truncate output, and
 delegates every vendor-specific detail to the connector.
 
 Consumers of the fields:
 
-- :attr:`encre.gateway.relay.adapter.RelayAdapter.max_message_length` reads
+- :attr:`encre_agent.gateway.relay.adapter.RelayAdapter.max_message_length` reads
   :attr:`max_message_length`, which
-  :class:`encre.gateway.stream_consumer.GatewayStreamConsumer` and
-  :class:`encre.gateway.delivery.DeliveryRouter` consult before chunking or
+  :class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer` and
+  :class:`encre_agent.gateway.delivery.DeliveryRouter` consult before chunking or
   truncating an outbound payload.
-- :attr:`encre.gateway.relay.adapter.RelayAdapter.splits_long_messages` reads
+- :attr:`encre_agent.gateway.relay.adapter.RelayAdapter.splits_long_messages` reads
   :attr:`supports_edit`, because edit-based delta streaming is what makes
   self-chunking safe on the fronted platform.
 - ``markdown_dialect`` and ``len_unit`` tell the renderer which markup to emit
@@ -79,7 +79,7 @@ class CapabilityDescriptor:
     this object, and optional fields default rather than fail.
 
     Freeness: constructed once per connection during
-    :meth:`encre.gateway.relay.ws_transport.WebSocketRelayTransport.connect`
+    :meth:`encre_agent.gateway.relay.ws_transport.WebSocketRelayTransport.connect`
     and read-only afterwards, so no locking is needed.
 
     Attributes:

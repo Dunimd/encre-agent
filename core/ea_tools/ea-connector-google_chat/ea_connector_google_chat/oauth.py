@@ -106,7 +106,6 @@ Every one of those files is written encrypted, with owner-only file modes, by
 
 import argparse
 import json
-import logging
 import os
 import re
 import stat
@@ -123,13 +122,14 @@ from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build as build_service
+from encre.pluginapi.system import get_logger
 
 # Logger name is pinned to the in-tree module path so operator-side log filters
 # and grep aliases keep matching. `__name__` resolves to a namespaced plugin
 # module once the plugin loader imports this file, which would otherwise
 # silently break every downstream log monitor that greps for
 # `encre.gateway.platforms.google_chat`.
-logger = logging.getLogger("encre.gateway.platforms.google_chat_user_oauth")
+logger = get_logger(__name__)
 
 
 def _data_dir() -> Path:
@@ -294,7 +294,7 @@ def load_user_credentials(email: Optional[str] = None) -> Optional[Any]:
     token_info = read_json(token_path, default=None)
     if token_info is None:
         logger.warning(
-            "[google_chat_user_oauth] token at %s is unreadable",
+            "token at %s is unreadable",
             token_path,
         )
         return None
@@ -302,7 +302,7 @@ def load_user_credentials(email: Optional[str] = None) -> Optional[Any]:
         creds = Credentials.from_authorized_user_info(token_info)
     except Exception as exc:
         logger.warning(
-            "[google_chat_user_oauth] token at %s is corrupt: %s",
+            "token at %s is corrupt: %s",
             token_path,
             exc,
         )
@@ -316,7 +316,7 @@ def load_user_credentials(email: Optional[str] = None) -> Optional[Any]:
             creds.refresh(Request())
         except Exception as exc:
             logger.warning(
-                "[google_chat_user_oauth] token refresh failed (user should re-run /setup-files): %s",
+                "token refresh failed (user should re-run /setup-files): %s",
                 exc,
             )
             return None
@@ -350,7 +350,7 @@ def refresh_or_none(creds: Any, email: Optional[str] = None) -> Optional[Any]:
             return creds
         except Exception as exc:
             logger.warning(
-                "[google_chat_user_oauth] refresh failed: %s",
+                "refresh failed: %s",
                 exc,
             )
             return None
@@ -405,7 +405,7 @@ def _persist_credentials(creds: Any, token_path: Path) -> None:
         )
     except Exception:
         logger.debug(
-            "[google_chat_user_oauth] failed to persist credentials at %s",
+            "failed to persist credentials at %s",
             token_path,
             exc_info=True,
         )

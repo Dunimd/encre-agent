@@ -23,10 +23,10 @@
 
 from __future__ import annotations
 
-"""Gateway slash-command actions for IM adapters.
+__doc__ = """Gateway slash-command actions for IM adapters.
 
 The adapter base class detects leading-``/`` text and emits it through the
-hook registry as ``command:<name>`` (see :mod:`encre.gateway.platforms.base`).
+hook registry as ``command:<name>`` (see :mod:`encre_agent.gateway.platforms.base`).
 This module owns the *actions* behind those events: an extensible registry
 mapping canonical command names to async handlers, plus the built-in
 commands such as ``new`` and ``model``.
@@ -55,7 +55,6 @@ dict (``{"decision": "handled"}`` after it has replied itself) or ``None``
 to let the text fall through to the agent.
 """
 
-import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -66,8 +65,9 @@ from encre import EncreCommandRegistry, load_user_commands
 from encre.slash_commands import all_builtin_commands
 from encre.session_modes import SESSION_MODES
 from encre_agent.slash_commands import unified_command_defs
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.commands")
+logger = get_logger("encre_agent.gateway.commands")
 
 # Modes accepted by loop.set_mode; any other value clears the mode.
 _VALID_MODES = ("", "goal", "spec")
@@ -78,7 +78,7 @@ class CommandContext:
     """Everything a command handler needs to act and reply.
 
     Attributes:
-        runner: The :class:`~encre.gateway.run.GatewayRunner` owning the
+        runner: The :class:`~encre_agent.gateway.run.GatewayRunner` owning the
             session store and adapter instances; handlers reach live agent
             state through it.
         adapter: The adapter that received the command; used to send replies.
@@ -127,7 +127,7 @@ class GatewayCommandRegistry:
     later (plugins, user-defined command files). Reads are plain dict
     lookups, so no locking is required beyond the usual "do not register
     while dispatching" convention shared with
-    :class:`~encre.gateway.hooks.HookRegistry`.
+    :class:`~encre_agent.gateway.hooks.HookRegistry`.
     """
 
     def __init__(self) -> None:
@@ -191,7 +191,7 @@ def _resolve_custom_command(runner: Any, name: str, source: SessionSource | None
             session_id = store.get(source)
     if session_id:
         router = getattr(runner, "router", None)
-        info = router.session_manager.get_session(session_id) if router is not None else None
+        info = router.session_manager.get_live_session(session_id) if router is not None else None
         registry = getattr(getattr(info, "agent", None), "command_registry", None) if info is not None else None
     if registry is None:
         registry = load_user_commands(EncreCommandRegistry())
@@ -222,7 +222,7 @@ def _dispatch_custom_command(ctx: dict[str, Any], runner: Any, command: str) -> 
         return None
     body = custom.render_prompt(str(ctx.get("args", "")))
     if not body:
-        logger.debug("[commands] /%s is defined but has no prompt body", command)
+        logger.debug("/%s is defined but has no prompt body", command)
         return None
     return {"decision": "rewrite", "text": body}
 
@@ -234,7 +234,7 @@ async def dispatch_command(ctx: dict[str, Any], runner: Any, registry: GatewayCo
         ctx: The hook context dict built by the adapter base class
             (``command``, ``text``, ``args``, ``adapter``, and a ``source``
             snapshot when the event carried one).
-        runner: The :class:`~encre.gateway.run.GatewayRunner` the command
+        runner: The :class:`~encre_agent.gateway.run.GatewayRunner` the command
             belongs to.
         registry: The registry to resolve the command name against.
 
@@ -253,13 +253,13 @@ async def dispatch_command(ctx: dict[str, Any], runner: Any, registry: GatewayCo
     if not isinstance(raw_source, dict):
         # No conversation identity means there is nothing to act on; the safe
         # behaviour is degradation to a normal message, not an error.
-        logger.debug("[commands] /%s has no source snapshot, ignoring", command)
+        logger.debug("/%s has no source snapshot, ignoring", command)
         return None
     source = SessionSource.from_dict(raw_source)
     adapter_name = str(ctx.get("adapter", ""))
     adapter = runner.get_adapter(adapter_name)
     if adapter is None:
-        logger.warning("[commands] /%s from unknown adapter '%s', ignoring", command, adapter_name)
+        logger.warning("/%s from unknown adapter '%s', ignoring", command, adapter_name)
         return None
     cctx = CommandContext(
         runner=runner,
@@ -273,11 +273,11 @@ async def dispatch_command(ctx: dict[str, Any], runner: Any, registry: GatewayCo
     try:
         return await action.handler(cctx)
     except Exception as e:
-        logger.error("[commands] /%s handler failed: %s %s", command, type(e).__name__, e, exc_info=True)
+        logger.error("/%s handler failed: %s %s", command, type(e).__name__, e, exc_info=True)
         try:
             await adapter.send(source.chat_id, "⚠️ Command failed, please try again later.")
         except Exception as send_err:
-            logger.warning("[commands] Failed to send command error notice: %s", send_err)
+            logger.warning("Failed to send command error notice: %s", send_err)
         return {"decision": "handled"}
 
 
@@ -297,17 +297,12 @@ def _unified_definitions(runner: Any = None, source: SessionSource | None = None
         session_id = store.get(source) if store is not None else None
         if session_id:
             router = getattr(runner, "router", None)
-            info = router.session_manager.get_session(session_id) if router is not None else None
+            info = router.session_manager.get_live_session(session_id) if router is not None else None
             registry = getattr(getattr(info, "agent", None), "command_registry", None) if info is not None else None
     if registry is None:
         registry = load_user_commands(EncreCommandRegistry())
     unified_command_defs(registry)
     return registry.list_all()
-
-
-def init_def() -> Any:
-    """Return the unified ``init`` definition (prompt body lives in harness)."""
-    return next((c for c in all_builtin_commands() if c.name == "init"), None)
 
 
 async def _cmd_new(ctx: CommandContext) -> dict[str, Any]:
@@ -343,11 +338,11 @@ async def _cmd_new(ctx: CommandContext) -> dict[str, Any]:
             },
         )
     except Exception as e:
-        logger.warning("[commands] session:reset emit failed: %s", e)
+        logger.warning("session:reset emit failed: %s", e)
     try:
         await ctx.adapter.send(ctx.source.chat_id, "✅ New session started.")
     except Exception as send_err:
-        logger.warning("[commands] Failed to send /new confirmation: %s", send_err)
+        logger.warning("Failed to send /new confirmation: %s", send_err)
     return {"decision": "handled"}
 
 
@@ -391,7 +386,7 @@ async def _cmd_model(ctx: CommandContext) -> dict[str, Any]:
     try:
         model_ids = await _load_enabled_model_ids()
     except Exception as e:
-        logger.warning("[commands] Failed to load models for /model: %s", e)
+        logger.warning("Failed to load models for /model: %s", e)
         model_ids = []
         if not args:
             await ctx.adapter.send(ctx.source.chat_id, "⚠️ Unable to load the model list.")
@@ -441,7 +436,7 @@ def apply_session_mode(runner: Any, session_id: str, mode: str) -> bool:
     router = getattr(runner, "router", None)
     if router is None:
         return False
-    info = router.session_manager.get_session(session_id)
+    info = router.session_manager.get_live_session(session_id)
     agent = getattr(info, "agent", None) if info is not None else None
     if agent is None:
         return False
@@ -503,7 +498,7 @@ async def _cmd_clear(ctx: CommandContext) -> dict[str, Any]:
             },
         )
     except Exception as e:
-        logger.warning("[commands] session:reset emit failed: %s", e)
+        logger.warning("session:reset emit failed: %s", e)
     await ctx.adapter.send(ctx.source.chat_id, "🧹 Session cleared.")
     return {"decision": "handled"}
 
@@ -563,7 +558,7 @@ def _conversation_session_labels(runner: Any, ids: list[str]) -> dict[str, str]:
     for sid in ids:
         label = ""
         try:
-            info = manager.get_session(sid)
+            info = manager.get_live_session(sid)
             if info is not None:
                 label = str((info.metadata or {}).get("name") or "")
             if not label:
@@ -669,7 +664,7 @@ def _live_agent(runner: Any, ctx: CommandContext) -> tuple[str | None, Any]:
     manager = getattr(router, "session_manager", None) if router is not None else None
     if manager is None:
         return sid, None
-    info = manager.get_session(sid)
+    info = manager.get_live_session(sid)
     return sid, (getattr(info, "agent", None) if info is not None else None)
 
 
@@ -757,7 +752,7 @@ async def _cmd_compact(ctx: CommandContext) -> dict[str, Any]:
     sid = ctx.runner.session_store.get(ctx.source)
     router = getattr(ctx.runner, "router", None)
     manager = getattr(router, "session_manager", None) if router is not None else None
-    info = manager.get_session(sid) if manager is not None and sid else None
+    info = manager.get_live_session(sid) if manager is not None and sid else None
     if info is None:
         await ctx.adapter.send(
             ctx.source.chat_id,

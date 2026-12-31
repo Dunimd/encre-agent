@@ -42,11 +42,29 @@
  */
 
 import { t } from "../features/i18n.js";
-import { activeContentRoot } from "../core/scope.js";
+import { activeContentRoot, registerSurface, unregisterSurface } from "../core/scope.js";
 import { escapeAttr, escapeHtml } from "../core/text.js";
 import { lucideIcon } from "./primitives.js";
+import { docsLinkHtml } from "./icon-button.js";
 import { overlayGlyphSvg, appMarkHtml } from "./icons.js";
 import { validateFields, type FieldValidationRules } from "./form_validation.js";
+import { Dialog } from "./dialog.js";
+import { serializePanelEditorControls } from "./panel_editor.js";
+
+/** Show or clear the card-level inline error alert shared by every connector
+ *  and plugin auth surface.  One alert style for save failures, plugin status
+ *  load failures and link-open failures. */
+export function setConnectorAuthError(el: HTMLElement | null | undefined, message: string): void {
+  if (!el) return;
+  const text = message.trim();
+  if (!text) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = `<span class="connector-auth-error-icon">${lucideIcon("triangle-alert")}</span><span class="connector-auth-error-text">${escapeHtml(text)}</span>`;
+  el.hidden = false;
+}
 
 export interface ConnectorAuthPermission {
   /** Lucide icon name, drawn as the row glyph. */
@@ -85,11 +103,11 @@ export interface ConnectorAuthConfigStage {
   showSave?: boolean;
   /** Overrides the Save button label (e.g. "unbind" for a connected QR). */
   saveLabel?: string;
-  /** Danger styling for the Save button (e.g. the unbind action). */
-  saveDanger?: boolean;
   /** Called with the collected field values (and the config root so the
-   *  caller can read model-selection widgets that carry no field keys). */
-  onSave?: (values: Record<string, string>, root: HTMLElement) => void;
+   *  caller can read model-selection widgets that carry no field keys).
+   *  Return `false` or a rejected Promise to keep the surface open and show
+   *  the error inline; a resolved Promise/void flashes success and closes. */
+  onSave?: (values: Record<string, string>, root: HTMLElement) => void | boolean | Promise<void | boolean>;
   /** Optional second configuration page (e.g. model pool).  When set, page 1
    *  shows a Next button (validating its required fields first), page 2 shows
    *  Previous + Save, and neither page can be skipped manually. */
@@ -115,6 +133,10 @@ export interface ConnectorAuthSpec {
   permissions: ConnectorAuthPermission[];
   /** Privacy footer copy override. */
   privacy?: string;
+  /** Official documentation URL shown only on the config stage as the shared
+   *  `.docs-link` text link in the first field label row. Connectors pass
+   *  their adapter ui.docs; CLI plugins pass the manifest docs URL. */
+  docsUrl?: string;
   /** Mount host for the scoped overlay (defaults to `#main-content`, else
    *  `document.body`).  Never covers the whole app window. */
   host?: HTMLElement;
@@ -125,6 +147,15 @@ export interface ConnectorAuthSpec {
    *  the surface animates out first, then this callback opens the real
    *  config surface (used when stage 2 lives outside this shell). */
   onContinue?: () => void;
+  /** Preview-stage CTA label override (e.g. a retry action on load failure). */
+  ctaLabel?: string;
+  /** Preview-stage inline error message shown in the shared alert slot. */
+  previewError?: string;
+  /** Whether a credential/config already exists. Only CLI/plugin-login
+   *  surfaces pass this: the preview swaps its privacy footer for the
+   *  configured overwrite hint and changes the CTA to "Reconfigure"; the
+   *  config stage itself shows no status line. Connectors leave it unset. */
+  configured?: boolean;
   /** Mount directly in stage 2 (skip the preview): used when the connector
    *  is already configured, so "start configuring that" never flashes and the user
    *  lands straight in the edit surface. */
@@ -168,11 +199,12 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
     </div>
     <h2 class="connector-auth-title">${t("connector.connect")} ${spec.connectorName}</h2>
     <div class="connector-auth-slot" data-slot="preview">${permsBlock}</div>
+    <div class="connector-auth-error" role="alert" hidden></div>
     <div class="connector-auth-footer">
-      <button type="button" class="connector-auth-cta">${t("connector.cta")}</button>
+      <button type="button" class="connector-auth-cta">${escapeHtml(spec.ctaLabel || (spec.configured ? t("connector.reconfigure") : t("connector.cta")))}</button>
     </div>
     <div class="connector-auth-privacy">
-      <span>${spec.privacy ?? t("connector.privacy")}</span>
+      <span>${escapeHtml(spec.configured ? t("connector.configuredHint") : (spec.privacy ?? t("connector.privacy")))}</span>
     </div>`;
   overlay.appendChild(card);
 
@@ -181,6 +213,8 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
   const footer = card.querySelector<HTMLElement>(".connector-auth-footer")!;
   const ctaBtn = card.querySelector<HTMLButtonElement>(".connector-auth-cta")!;
   const privacyEl = card.querySelector<HTMLElement>(".connector-auth-privacy")!;
+  const errorEl = card.querySelector<HTMLElement>(".connector-auth-error")!;
+  if (spec.previewError) setConnectorAuthError(errorEl, spec.previewError);
 
   let stage: 1 | 2 = 1;
   let closed = false;
@@ -208,6 +242,7 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
     closed = true;
     overlay.classList.remove("open");
     document.removeEventListener("keydown", onKey, true);
+    unregisterSurface(overlay);
     window.setTimeout(() => {
       overlay.remove();
       then?.();
@@ -230,12 +265,13 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
   const enterStage2 = (): void => {
     stage = 2;
     card.classList.add("connector-auth-card--config");
-    // Config pages show the configuration directly: the preview's icon pair
-    // and "Connect <name>" headline belong to the entry surface only.
+    // Keep the icon pair ("tool icon -> flowing link -> Encre mark") visible
+    // on the config stage too — configured or not, it stays anchored in the
+    // same position — but hide the "Connect <name>" headline so the detail view
+    // goes straight from the icon row to the fields/values. No configured
+    // status line is shown here either.
     const titleEl = card.querySelector<HTMLElement>(".connector-auth-title");
     if (titleEl) titleEl.style.display = "none";
-    const iconsEl = card.querySelector<HTMLElement>(".connector-auth-icons");
-    if (iconsEl) iconsEl.style.display = "none";
     // Swap the permission slot for the real config surface.  When a second
     // page exists, both pages stay mounted so inputs/model selections survive
     // Previous/Next; only visibility and the footer change.
@@ -248,6 +284,11 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
         : config.html;
       slot.dataset.slot = "config";
       slot.dataset.configPage = "1";
+      // Docs link belongs to the config surface only, inline at the right edge
+      // of the first field's label row (same slot as the provider API-key link).
+      const firstLabel = slot.querySelector<HTMLElement>(".model-form-label");
+      const docsHtml = docsLinkHtml(spec.docsUrl || "");
+      if (firstLabel && docsHtml && !firstLabel.querySelector(".docs-link")) firstLabel.insertAdjacentHTML("beforeend", docsHtml);
     }
     // The privacy footer belongs to the ENTRY surface only ("entry screen"):
     // once the user is configuring, the "secure data guarantee" line is gone.
@@ -269,7 +310,31 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
     }
 
     let configPage: 1 | 2 = 1;
+    let dirtyBaseline = "";
+    let cancelConfirmOpen = false;
+    // Blocks the click that immediately follows a page switch: Next and Save
+    // share the right edge, so a rapid double-click must not fall through
+    // from advancing to committing (or hit another footer action).
+    let footerGuardUntil = 0;
+    const footerClickLocked = (): boolean => Date.now() < footerGuardUntil;
     const pageEls = Array.from(slot.querySelectorAll<HTMLElement>("[data-config-page]"));
+
+    const requestCancel = (): void => {
+      if (closed || cancelConfirmOpen) return;
+      // Any real edit — including clearing every model-pool option to empty —
+      // is dirty and must be confirmed before closing without saving.
+      if (dirtyBaseline && serializePanelEditorControls(slot) !== dirtyBaseline) {
+        cancelConfirmOpen = true;
+        void Dialog.confirm(t("connector.unsavedTitle"), t("connector.unsavedMessage"), {
+          primary: t("sessionInner.discardChanges"),
+        }).then((discard) => {
+          cancelConfirmOpen = false;
+          if (discard) dismiss();
+        });
+        return;
+      }
+      dismiss();
+    };
 
     const validateRequired = (scope: ParentNode = slot): boolean => {
       const result = validateFields(scope, {
@@ -284,25 +349,30 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
     };
 
     const bindFooterActions = (): void => {
-      const cancelBtn = footer.querySelector<HTMLButtonElement>(".connector-auth-cancel")!;
-      cancelBtn.addEventListener("click", () => {
-        if (!second || configPage === 1) {
-          dismiss();
-        } else {
-          showConfigPage(1);
-        }
+      // The destructive Unbind button also carries `.connector-auth-cancel` for
+      // shared styling, so target the neutral Cancel explicitly — otherwise
+      // querySelector binds the handler to the first (Unbind) button instead.
+      footer.querySelector<HTMLButtonElement>(".connector-auth-cancel:not(.connector-auth-unbind)")?.addEventListener("click", () => {
+        requestCancel();
+      });
+      footer.querySelector<HTMLButtonElement>(".connector-auth-prev")?.addEventListener("click", () => {
+        if (footerClickLocked()) return;
+        footerGuardUntil = Date.now() + 280;
+        showConfigPage(1);
       });
       footer.querySelector<HTMLButtonElement>(".connector-auth-next")?.addEventListener("click", () => {
+        if (footerClickLocked()) return;
         // Validate the page being left so hidden page-2 controls never block
         // advancing from page 1.
         const firstPage = pageEls.find((el) => el.dataset.configPage === "1") ?? slot;
         if (!validateRequired(firstPage)) return;
+        footerGuardUntil = Date.now() + 280;
         showConfigPage(2);
       });
       const saveBtn = footer.querySelector<HTMLButtonElement>(".connector-auth-save");
       if (saveBtn) {
         saveBtn.addEventListener("click", () => {
-          if (!config?.onSave) return;
+          if (footerClickLocked() || !config?.onSave || saveBtn.disabled) return;
           // Shared inline required-field validation (no native browser bubble).
           if (!validateRequired(slot)) return;
           // Collect values from the input fields the caller rendered (both
@@ -310,17 +380,44 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
           const values: Record<string, string> = {};
           slot.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input[data-connector-key], textarea[data-connector-key]")
             .forEach((el) => { values[el.dataset.connectorKey!] = el.value; });
-          config.onSave?.(values, slot);
-          // Save buttons are explicit commits. A successful config flashes the
-          // green-check success before closing (same as scan-connect); the
-          // danger unbind action is driven by its own confirm dialog, so it
-          // closes immediately instead of flashing success.
-          if (config.saveDanger) {
-            animatedExit();
-          } else {
+          setConnectorAuthError(errorEl, "");
+          const showError = (err: unknown): void => {
+            saveBtn.disabled = false;
+            saveBtn.classList.remove("is-busy");
+            setConnectorAuthError(errorEl, err instanceof Error && err.message
+              ? err.message
+              : t("connector.saveFailed"));
+          };
+          // Save buttons are explicit commits: a successful config flashes the
+          // green-check success before closing (same as scan-connect).
+          const finishSave = (): void => {
             showSaveSuccess();
             window.setTimeout(() => animatedExit(), CONNECTOR_SUCCESS_MS);
+          };
+          let result: void | boolean | Promise<void | boolean>;
+          try {
+            result = config.onSave?.(values, slot);
+          } catch (err) {
+            showError(err);
+            return;
           }
+          if (result && typeof (result as Promise<unknown>).then === "function") {
+            saveBtn.disabled = true;
+            saveBtn.classList.add("is-busy");
+            (result as Promise<void | boolean>).then((ok) => {
+              if (ok === false) {
+                showError(new Error(t("connector.saveFailed")));
+                return;
+              }
+              finishSave();
+            }, showError);
+            return;
+          }
+          if (result === false) {
+            showError(new Error(t("connector.saveFailed")));
+            return;
+          }
+          finishSave();
         });
       }
       footer.querySelector<HTMLButtonElement>(".connector-auth-unbind")?.addEventListener("click", () => {
@@ -331,25 +428,32 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
     };
 
     function renderConfigFooter(): void {
-      const onFirstPage = !second || configPage === 1;
-      const cancelLabel = !second || configPage === 1 ? t("connector.cancel") : t("connector.prev");
-      const cancelClass = `connector-auth-cancel${second && configPage === 2 ? " connector-auth-prev" : ""}`;
+      const cancelHtml = `<button type="button" class="connector-auth-cancel">${t("connector.cancel")}</button>`;
+      const prev = second && configPage === 2
+        ? `<button type="button" class="connector-auth-prev">${t("connector.prev")}</button>`
+        : "";
+      const next = second && configPage === 1
+        ? `<button type="button" class="connector-auth-next">${t("connector.next")}</button>`
+        : "";
+      const save = (!second || configPage === 2) && config?.showSave
+        ? `<button type="button" class="connector-auth-save">${config.saveLabel ?? t("connector.save")}</button>`
+        : "";
+      const unbind = config?.onUnbind
+        ? `<span class="connector-auth-footer-divider" aria-hidden="true"></span><button type="button" class="connector-auth-cancel connector-auth-unbind">${config.unbindLabel ?? ""}</button>`
+        : "";
       const onlyCancel = !second && !config?.showSave && !config?.onUnbind;
       footer.classList.toggle("connector-auth-footer--center", onlyCancel);
-      footer.classList.toggle("connector-auth-footer--split", !!second);
-      let primary = "";
-      if (second && configPage === 1) {
-        primary = `<button type="button" class="connector-auth-next">${t("connector.next")}</button>`;
-      } else if (config?.showSave) {
-        primary = `<button type="button" class="connector-auth-save${config.saveDanger ? " connector-auth-save--danger" : ""}">${config.saveLabel ?? t("connector.save")}</button>`;
+      footer.classList.toggle("connector-auth-footer--split", !onlyCancel);
+      if (onlyCancel) {
+        footer.innerHTML = cancelHtml;
+      } else {
+        // Standard dialog footer: dismissive Cancel anchored far left; the
+        // forward actions (Previous / Next / Save) right-aligned with the
+        // primary last in that group, and the destructive Unbind separated by
+        // a divider at the far right so it is never confused with a forward
+        // control.
+        footer.innerHTML = `<span class="connector-auth-footer-side">${cancelHtml}</span><span class="connector-auth-footer-side">${prev}${next}${save}${unbind}</span>`;
       }
-      const cancelHtml = `<button type="button" class="${cancelClass}">${cancelLabel}</button>`;
-      const unbind = onFirstPage && config?.onUnbind
-        ? `<button type="button" class="connector-auth-cancel connector-auth-unbind">${config.unbindLabel ?? ""}</button>`
-        : "";
-      footer.innerHTML = second
-        ? `<span class="connector-auth-footer-side">${cancelHtml}${unbind}</span>${primary}`
-        : `${cancelHtml}${unbind}${primary}`;
       bindFooterActions();
     }
 
@@ -384,7 +488,11 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
 
     showConfigPage(1);
     config?.onMount?.(slot);
-    if (config?.successOnMount) showSaveSuccess();
+    if (config?.successOnMount) {
+      showSaveSuccess();
+    } else if (config) {
+      dirtyBaseline = serializePanelEditorControls(slot);
+    }
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({ root: overlay });
     }
@@ -407,6 +515,24 @@ export function openConnectorAuth(spec: ConnectorAuthSpec): { close: () => void;
   // automation or market), else the supplied host, else the body.
   const host = spec.host ?? activeContentRoot();
   host.appendChild(overlay);
+  // Auth overlays are scoped to the surface that opened them: switching
+  // settings panels, plugins, or leaving the content view closes them through
+  // the same ephemeral-surface lifecycle as every other popup.
+  registerSurface(overlay, {
+    scope: "ephemeral",
+    parent: host,
+    onClose: () => {
+      if (closed) {
+        overlay.remove();
+        return;
+      }
+      closed = true;
+      document.removeEventListener("keydown", onKey, true);
+      overlay.remove();
+      // Let the owning config stage release any secondary resources (QR scan etc).
+      spec.onCancel?.();
+    },
+  });
   if (typeof (window as any).lucide !== "undefined") {
     (window as any).lucide.createIcons({ root: overlay });
   }

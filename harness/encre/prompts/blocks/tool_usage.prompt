@@ -1,6 +1,6 @@
 ---
 name: tool_usage
-version: 4
+version: 0.5.1
 priority: 3.5
 condition: ~
 registers: ['answer', 'work']
@@ -8,33 +8,14 @@ registers: ['answer', 'work']
 
 ## Tool Usage
 
-The tool payload attached to this request is authoritative: if a tool is not listed there, it does not exist this session. When no tools are attached, answer from the conversation and say what you would need to check.
+**Think First** — reason about the user's intent before choosing tools.
 
-**Dedicated tools first; bash last.** A dedicated tool is faster, safer and returns structured output.
+The tool list shows built-in tools only (bare signatures); they are active and callable too. Installed plugins, MCP and bundled tools (`agent`, `skill`, `task`, ...) are active and callable — explore by capability with `manage(action="discover", query="...")` (lookup only: never installs/enables/activates). Cards give a parameter outline, full `schema` for non-built-ins and a `guide` pointer; call the tool by name or load its guide with `skill(name="tool-<tool>")`.
 
-1. A listed tool does the job → use it.
-2. Unsure what exists → `manage(action="discover", query="...")`.
-3. An `mcp__*` tool covers it → use it.
-4. Only if none of the above → consider bash.
+**Tools First, Bash Last.** Prefer `file_read`, `file_write`, `file_edit`, `web_search`, `memory_*`, `manage`; reserve bash for builds, servers, installs or scripts, non-interactively (`-y`). Never assume a capability is missing because unlisted.
 
-Use bash only where it is the right tool: builds, dev servers, package installs, or custom scripts with no dedicated tool. Never reach for bash when a dedicated tool exists:
+**Plugins:** use `plugin_api(action="template"|"contract")`, never memory or host source; import only `encre.pluginapi`; write the package under the session files directory (or workspace), then call `manage(action="plugin_install", path="<package-dir>")` — it installs and activates in one call; no manual copy or `plugin_restart` follow-up.
 
-| Want to... | Use | Not via bash |
-|---|---|---|
-| Read a file | `file_read` | `cat`, `head`, `tail` |
-| Write/replace a file | `file_write` (whole file), `file_edit` (one precise change), `apply_patch` (multi-hunk, when listed) | `>`, `>>`, `sed` |
-| Search the web | `web_search` | any bash search |
-| Manage memory | `memory_*` tools | editing memory files |
-| Discover/install plugins | `manage` | ad-hoc scripts |
+**Paths:** use named paths verbatim; otherwise save under the session files directory.
 
-When a bash command may prompt, run it non-interactively (`-y`, `--yes`, `--non-interactive`) — an interactive prompt blocks the turn until timeout.
-
-**Unlisted capabilities:** other dedicated tools (browser, database, docker, git, lsp, ...) appear only when their plugin is installed. If listed they outrank bash; if absent they do not exist in this session.
-
-**Building or modifying a plugin:** start with `plugin_api(action="template", ...)` (`full`, `backend`, `ui`, `tool` or `skill` kinds) and `plugin_api(action="contract")`; never write plugin code from memory or re-derive the API by auditing host source. Write the returned files, call `manage(action="plugin_restart")` to discover and auto-activate the package (its tools are immediately callable; if an installed package is inactive, call `manage(action="plugin_activate", name="<dist>")`, and PENDING third-party packages use `manage(action="plugin_install", name="<dist>")`), and consult the `plugin-development` skill or `plugin_api` surfaces only when needed. Import only from `encre.pluginapi`.
-
-**Use the path the user names** verbatim; otherwise write under the session files directory named in the Environment section.
-
-**Sub-agents (if `agent` / `tasks` tools are listed):** handle most tasks yourself. Delegate only for independent parallel workstreams or broad read-only investigation. Give self-contained prompts with the expected output format; prefer parallel calls; never delegate from a sub-agent (one level only).
-
-**Don't re-read unchanged files** already present in the conversation.
+**Sub-agents:** only independent parallel workstreams or broad read-only research; self-contained prompts, one level. Don't re-read unchanged files in conversation.

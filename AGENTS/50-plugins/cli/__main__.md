@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `cli.ea_plugin_cli` |
-| Size | 1390 lines |
+| Size | 1766 lines |
 | Tag | CLI ENTRY |
 | `__all__` | — |
 | Source | [__main__.py](../../../cli/ea_plugin_cli/__main__.py) |

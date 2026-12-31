@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_web_artifacts_builder.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_web_artifacts_builder.
 
 Public entry point for the ``ea-tool-web-artifacts-builder`` plugin. The
 package init re-exports the ``create_plugin`` factory so the harness can
@@ -31,7 +33,6 @@ API of this package. Importing the package is intentionally cheap: it only pulls
 in the plugin manifest definition, never any artifact-building dependency.
 """
 
-from __future__ import annotations
 
 from ea_tool_web_artifacts_builder.plugin import create_plugin
 

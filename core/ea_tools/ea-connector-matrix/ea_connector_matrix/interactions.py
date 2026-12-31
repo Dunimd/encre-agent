@@ -28,7 +28,6 @@ Matrix interactive prompts backed by emoji reactions.
 
 """
 
-import logging
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
@@ -44,7 +43,9 @@ from encre_agent.gateway.platforms.connector_common import (
     truncate_text_preview,
 )
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 from .common import _MATRIX_MODEL_PICKER_REACTIONS, _MATRIX_CHOICE_PICKER_REACTIONS
 

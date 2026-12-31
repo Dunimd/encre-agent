@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 
 
-import logging
 
 
 import time
@@ -66,11 +65,12 @@ from .store import (
     ContextTokenStore,
     save_weixin_account,
 )
+from encre.pluginapi.system import get_logger
 from .api import (
     _api_get,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 async def qr_login(

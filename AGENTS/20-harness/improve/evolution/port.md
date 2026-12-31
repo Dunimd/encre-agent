@@ -6,12 +6,12 @@
 |---|---|
 | Package | `harness.encre.improve.evolution` |
 | Tag | — |
-| `__all__` | DefaultEvolutionPort, EvolutionWriteGate, FeedbackStrategy, MemoryDreamStrategy, ProbationLedger, SkillCrystallisationStrategy, StrategyBase, ToolExperienceStrategy |
+| `__all__` | DefaultEvolutionPort, EvolutionWriteGate, FeedbackStrategy, MemoryConsolidationStrategy, ProbationLedger, SkillCrystallisationStrategy, StrategyBase, ToolExperienceStrategy |
 | Source | [port.py](../../../../harness/encre/improve/evolution/port.py) |
 
 The turn engine talks only to this class (via `EncreLoop.evolution_port`). It adds no
 second memory and no second agent: strategies wrap the existing learner, feedback learner,
-learning engine and nightly consolidator.
+learning engine and periodic consolidator.
 
 ## Strategies
 
@@ -20,13 +20,13 @@ learning engine and nightly consolidator.
 | `ToolExperienceStrategy` | `tool_experience` | `EncreEvolutionLearner` (success / error / recovery correction) | `SelfEvolutionEngine` |
 | `FeedbackStrategy` | `feedback` | `EncreFeedbackLearner` (`CORRECTION` signals only) | `EncreAgent._bind_evolution_strategies` |
 | `SkillCrystallisationStrategy` | `skill_crystallisation` | `LearningEngine.analyze_run` on `TURN_END` | `EncreAgent._bind_evolution_strategies` |
-| `MemoryDreamStrategy` | `memory_dream` | `NightlyConsolidator.run_once` (dream) | `SelfEvolutionEngine` |
+| `MemoryConsolidationStrategy` | class | `class MemoryConsolidationStrategy(consolidator)` |
 
 `StrategyBase` supplies no-op defaults so each adapter overrides only its half.
 
 `SkillCrystallisationStrategy` resolves its default ledger as
 `<data>/memory/evolution/skill_candidates.json`: only the parent directory is
-created through `get_data_dir`, so an existing ledger file is read rather than
+addressed through a logical `storage_key` on `StorePort`, so an existing ledger file is read rather than
 passed to `mkdir`.
 
 ## Safety
@@ -55,7 +55,7 @@ passed to `mkdir`.
 | `ToolExperienceStrategy` | class | `class ToolExperienceStrategy(learner)` | Tool experience adapter | EXPOSED |
 | `FeedbackStrategy` | class | `class FeedbackStrategy(feedback)` | User-correction adapter | EXPOSED |
 | `SkillCrystallisationStrategy` | class | `class SkillCrystallisationStrategy(engine_getter, *, ledger_path=None)` | Turn-end skill crystallisation | EXPOSED |
-| `MemoryDreamStrategy` | class | `class MemoryDreamStrategy(consolidator, tool_host=None)` | Dream adapter | EXPOSED |
+| `MemoryConsolidationStrategy` | class | `class MemoryConsolidationStrategy(consolidator)` |
 | `EvolutionWriteGate` | class | `class EvolutionWriteGate(layers=None, *, memory_root=None, snapshot_root=None)` | Snapshot / restore / protect / review | EXPOSED |
 | `ProbationLedger` | class | `class ProbationLedger(path=None)` | Promise-keeping window | EXPOSED |
 | `DefaultEvolutionPort` | class | `class DefaultEvolutionPort(*, gate=None, ledger=None, competence=None)` | The one port implementation | EXPOSED |

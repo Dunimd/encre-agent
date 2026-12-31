@@ -12,7 +12,7 @@ market CLI, and an offline plugin registry.
 | PyO3 bindings | `native/crates/encre-py/` | Rust | Extension module `_native`; package `encre-py`, lib name `_native` |
 | Encre Agent Harness | `harness/encre/` | Python | Turn loop, agents, backends, tools, skills, plugins runtime, memory, modes, safety, sessions |
 | Encre Agent | `core/encre_agent/` | Python | WebSocket protocol, HTTP server, IM gateway, settings, scheduler glue, market catalog |
-| Bundled plugins | `core/ea_tools/` | Python | 206 standalone `ea-skill-*` / `ea-connector-*` / `ea-tool-*` / `ea-plugin-*` (core) packages |
+| Bundled plugins | `core/ea_tools/` | Python | 205 standalone `ea-skill-*` / `ea-connector-*` / `ea-tool-*` / `ea-plugin-*` (core) packages |
 | Encre Agent Desktop | `desktop/` | TypeScript/Electron | Main process, preload, renderer UI, tray, browser tabs, ESD child windows |
 | Plugin UI SDK | `sdk/` | TypeScript | Plugin-facing UI contract (`EA_UI_*`, slots, RPC names) |
 | Plugin market CLI | `cli/ea_plugin_cli/` | Python | `encre-plugin` init/sdk/build/verify/publish/catalog |
@@ -41,7 +41,7 @@ Desktop path: `desktop/main.ts` spawns the Python backend, connects to
 | Harness facade | `harness/encre/agent.py` -> `EncreAgent` |
 | Embedding SDK | `harness/encre/sdk.py` -> `EncreSDK` |
 | Backend factory | `harness/encre/backend.py` -> `create_backend()` |
-| Native bridge | `harness/encre/native_api.py` (sole native seam; `harness/encre/native.py` is a compat facade) |
+| Native bridge | `harness/encre/native_api.py` (sole native seam) |
 | Server | `core/encre_agent/server/app.py` -> `EncreServer`, `run_server()` |
 | Service wrapper | `core/encre_agent/server/service.py` -> `run_service()`, `main()` |
 | Desktop main | `desktop/main.ts` (`desktop/package.json` -> `dist/main.js`) |
@@ -55,9 +55,10 @@ There is **no** `python -m encre` module; run the server with
 ```powershell
 # Install Python deps (Python 3.11+)
 pip install -e core -e "harness[dev]" -e cli   # "core[all]" pulls every IM extra
-# Library-only install is core-only: `pip install encre-harness`.  PDF, OCR,
-# desktop automation, per-OS native extras and cloud backends are opt-in
-# (`[pdf,ocr,desktop,aws,windows,macos,linux]`, or `[all]`).
+# Runtime imports (PDF, AWS Bedrock, OpenTelemetry tracing, A2A server,
+# local models) ship in the main dependency set; only system-bound extras
+# (OCR, desktop automation, per-OS native bindings) are opt-in
+# (`[ocr,desktop,windows,macos,linux,anthropic,ollama,whisper,skills]`, or `[all]`).
 
 # Native extension (run inside native/)
 cargo build --release -p encre-py
@@ -96,7 +97,7 @@ d:/encre
 ├── harness/encre/          # Harness library (+ compiled _native.pyd)
 ├── harness/tests/          # Harness test suite
 ├── core/encre_agent/       # Gateway + server (regular package `encre_agent`)
-├── core/ea_tools/          # 206 bundled plugin packages
+├── core/ea_tools/          # 205 bundled plugin packages
 ├── backend/tests/          # Backend test suite
 ├── desktop/                # Electron client (main.ts, preload.ts, renderer/, scripts/)
 ├── sdk/                    # Plugin UI SDK (own package.json + build.mjs)
@@ -131,10 +132,12 @@ Python floor is **3.11** for every Python distribution (core, harness, CLI, regi
 
 ## Runtime data & config
 
-- Data root defaults to `data/`, overridable with `ENCRE_DATA_DIR`
-  (`harness/encre/paths.py` -> `get_data_dir()`). Sessions live under `sessions/`;
-  the memory graph lives under `memory/` (layers + details) and mirrors past
-  sessions as `episode` nodes; no database — state is JSON/JSONL files.
+- The product layer owns the physical data root (`core/encre_agent/paths.py`):
+  `~/.dunimd/encre` by default, overridable with `ENCRE_DATA_DIR` or
+  `set_data_root()`. Sessions live under `sessions/`; the memory graph lives
+  under `memory/` (layers + details) and mirrors past sessions as `episode`
+  nodes; no database — state is JSON/JSONL files. The harness addresses data
+  only by logical `storage_key` through `StorePort` / `encre.storage.io`.
 - `config.yaml` in the working directory holds gateway credentials and runtime
   settings (`core/encre_agent/gateway/config.py` -> `GatewayConfig`;
   `harness/encre/contracts/gateway.py` -> `PlatformConfig`;
@@ -142,7 +145,7 @@ Python floor is **3.11** for every Python distribution (core, harness, CLI, regi
 - Platform tokens can also come from env (e.g. `TELEGRAM_BOT_TOKEN`).
 - Desktop sets `ENCRE_DATA_DIR` and `PYTHONPATH` when spawning the backend.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - `core/cron/` was a stale duplicate scheduler provider and has been removed; scheduling lives in `core/encre_agent`/`harness` canonical paths.
 - Native bridge: `encre.native_api` additionally exports `pluginapi_bind` and the `pluginapi_dispatcher` singleton class from Rust (`encre-py`); the opaque-token facade dispatch has no Python fallback.

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Cryptographic layer for Encre: encrypt and decrypt every sensitive value.
+__doc__ = """Cryptographic layer for Encre: encrypt and decrypt every sensitive value.
 
 Architecture
 ============
@@ -357,7 +357,7 @@ def keyfile_path() -> pathlib.Path:
     resolved, for example inside a partially installed interpreter.
     """
     try:
-        from encre import get_data_dir
+        from encre_agent.paths import get_data_dir
 
         return get_data_dir("keys", ensure=False) / "keyfile"
     except Exception:  # pragma: no cover - defensive

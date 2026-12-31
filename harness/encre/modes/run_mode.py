@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Canonical run-mode axis (orthogonal to permission approval mode).
+from __future__ import annotations
+
+__doc__ = """Canonical run-mode axis (orthogonal to permission approval mode).
 
 Three independent axes exist and never share values:
 
@@ -39,7 +41,6 @@ with ``slash_command_mode`` callers, while ``RunMode.parse`` accepts both ``""``
 and ``"normal"``.
 """
 
-from __future__ import annotations
 
 from enum import Enum
 

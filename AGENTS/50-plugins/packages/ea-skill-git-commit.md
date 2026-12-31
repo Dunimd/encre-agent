@@ -24,4 +24,4 @@
 ## Requirements
 
 - External CLI: `git` (`requires_bins = ["git"]`).
-- Activation auto-installs it when missing via `bootstrap`: `winget install --id Git.Git --exact --silent --accept-package-agreements --accept-source-agreements` (win32), `brew install git` (darwin), `apt-get` / `dnf` / `pacman` (linux). Verify with `git --version`.
+- Activation and the shared CLI readiness gate bootstrap it when missing: `winget install --id Git.Git --exact --silent --accept-package-agreements --accept-source-agreements` (win32), `brew install git` (darwin), `apt-get` / `dnf` / `pacman` (linux).

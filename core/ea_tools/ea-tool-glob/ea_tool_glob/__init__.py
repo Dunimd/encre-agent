@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_glob.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_glob.
 
 Public entry point for the ``ea-tool-glob`` plugin. The package init re-exports
 the ``glob_tool`` object and the ``create_plugin`` factory so the harness can
@@ -31,7 +33,6 @@ package. Importing the package is intentionally cheap: it only pulls in the tool
 definition, never any filesystem dependency.
 """
 
-from __future__ import annotations
 
 from ea_tool_glob.tool import glob_tool
 from ea_tool_glob.plugin import create_plugin

@@ -1,4 +1,26 @@
-"""Memory and evolution SDK facade."""
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """Memory and evolution SDK facade."""
 
 from encre.pluginapi._resolver import install_facade
 
@@ -53,12 +75,12 @@ _EXPORTS = {
     'bridge_gateway_hooks': 'encre.improve.evolution.engine',
     'build_profile_system': ('@registered', 'profile'),
     'cfg_get': 'encre.config',
-    'data_root': 'encre.paths',
+    'data_root': ('@registered', 'system'),
     'decay_half_life_seconds': 'encre.memdir.layers',
     'emit_gateway_hook': 'encre.improve.evolution.engine',
-    'get_data_dir': 'encre.config',
+    'get_data_dir': ('@registered', 'system'),
     'get_env_value': 'encre.config',
-    'get_logger': 'encre.memdir.system',
+    'get_logger': 'encre.logging_config',
     'get_shared_evolution_engine': 'encre.improve.evolution.engine',
     'get_store': 'encre.memdir.system',
     'iter_due_commitments': 'encre.memdir._memdir_models',
@@ -74,7 +96,7 @@ _EXPORTS = {
     'provider_pool_key': 'encre.config',
     'retention_reference': 'encre.memdir.layers',
     'save_env_value': 'encre.config',
-    'set_data_root': 'encre.paths',
+    'set_data_root': ('@registered', 'system'),
 }
 __all__ = sorted(_EXPORTS)
 

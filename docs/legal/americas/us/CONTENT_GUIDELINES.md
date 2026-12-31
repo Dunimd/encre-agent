@@ -1,66 +1,142 @@
-# Dunimd Content Guidelines — United States
+# Encre Agent Content Guidelines — United States
 
-**Last updated: August 22, 2026**
+| | |
+|---|---|
+| **Last updated** | December 29, 2026 |
+| **Version** | 0.5.1 |
+| **Scope** | All users in the United States of Encre Agent and other Dunimd services, and all content submitted to or generated through them |
+| **Language** | English. This is the sole applicable version for U.S. users; no other language or regional version binds you. |
 
-**Scope:** These guidelines govern content and conduct on Dunimd services. This is the sole applicable version for U.S. users.
-
-> Related documents: [Privacy Notice](PRIVACY.md) · [Terms of Service](TERMS.md) · [User Agreement](USER_AGREEMENT.md) · [Minors' Privacy](MINORS_PRIVACY.md) · [Data Processing Overview](DATA_PROCESSING.md)
+> **Related documents:** [Privacy Notice](PRIVACY.md) · [Terms of Service](TERMS.md) · [User Agreement](USER_AGREEMENT.md) · [Minors' Privacy](MINORS_PRIVACY.md) · [Data Processing Overview](DATA_PROCESSING.md)
 
 ## Table of Contents
 
-1. [Architecture and Applicability](#1-architecture-and-applicability)
-2. [Prohibited Content](#2-prohibited-content)
-3. [AI-Specific Rules](#3-ai-specific-rules)
-4. [Reporting and Enforcement](#4-reporting-and-enforcement)
-5. [Changes](#5-changes)
+1. [Scope and application](#1-scope-and-application)
+2. [Prohibited content](#2-prohibited-content)
+3. [AI-generated content and disclosure](#3-ai-generated-content-and-disclosure)
+4. [Respectful use and community conduct](#4-respectful-use-and-community-conduct)
+5. [Intellectual property and third-party rights](#5-intellectual-property-and-third-party-rights)
+6. [Privacy and personal data](#6-privacy-and-personal-data)
+7. [Enforcement and appeals](#7-enforcement-and-appeals)
+8. [Reporting and safety](#8-reporting-and-safety)
+9. [Changes and contact](#9-changes-and-contact)
 
 ---
 
-## 1. Architecture and Applicability
+## 1. Scope and application
 
-1.1 Encre Agent is local-first: locally stored agents and prompts involve only you, and these guidelines apply when content is published, shared, or processed through optional services.
+1.1 These Content Guidelines apply to everyone who uses **Encre Agent** and the Dunimd services in the United States, and to all content you submit, upload, generate, share or distribute through them, including prompts, files, agent definitions, plugin content, images, audio, video and text.
 
-| Layer | Processing | Guidelines apply |
-|---|---|---|
-| Local agents on device | No server processing | Your responsibility |
-| Shared/published agents | Reviewed | Fully |
-| Cloud inference (PiscesLx) | Technical processing | Abuse prevention |
-| Chat-platform integrations | Platform rules also apply | Follow platform policies |
+1.2 They form part of the [User Agreement](USER_AGREEMENT.md) and the [Terms of Service](TERMS.md). Violations may lead to the enforcement actions in Section 7.
 
-1.2 For user-generated content we generally function as an interactive computer service under 47 U.S.C. § 230; for content we ourselves generate (AI outputs) we act as a content creator subject to ordinary legal standards.
+1.3 Because Encre Agent is local-first, much of your content never reaches Dunimd. These Guidelines nevertheless apply to your use of the services and to content you make available through cloud features, integrations or plugins. Where content is sent directly from your device to a third-party provider, that provider's policies also apply.
 
-## 2. Prohibited Content
+1.4 We apply these Guidelines consistently and without regard to the viewpoint of the content, except where the content falls within a prohibited category or the law requires differential treatment.
 
-Prohibited via shared or cloud services:
+## 2. Prohibited content
 
-- **Child sexual abuse material (CSAM):** strictly prohibited (18 U.S.C. §§ 2251 et seq.; TAKE IT DOWN Act for non-consensual intimate imagery of minors); reports go to NCMEC and law enforcement — no exceptions;
-- Non-consensual intimate imagery of any person;
-- Terrorist or violent extremist content and solicitation;
-- Credible threats, stalking, targeted harassment, doxxing;
-- Fraud, phishing, malware distribution, or violations of the Computer Fraud and Abuse Act (18 U.S.C. § 1030);
-- Infringement of copyrights, trademarks, or other IP (DMCA process in [Terms](TERMS.md) §6);
-- Content facilitating self-harm where exploitative, and other content violating applicable law.
+The following content and conduct are strictly prohibited on or through the services:
 
-## 3. AI-Specific Rules
+2.1 **Child sexual abuse material (CSAM).** Any depiction or exploitation of minors in a sexual context is absolutely prohibited. We report CSAM to the National Center for Missing & Exploited Children (NCMEC) and law enforcement as required by 18 U.S.C. § 2258A and related law. This prohibition has no exceptions.
 
-3.1 **Transparency:** synthetic media and AI-generated content must not be passed off as authentic human-created content where that would deceive; several state laws (e.g., Utah AI Policy Act; Texas TRAIGA effective January 1, 2026; Colorado AI Act since June 30, 2026) impose disclosure duties on consumer-facing AI interactions, which our integrations implement.
+2.2 **Illegal content and activity.** Content that violates federal, state or local law, including child sexual exploitation, human trafficking, terrorist content, incitement to violence, and violations of the Computer Fraud and Abuse Act.
 
-3.2 **No impersonation:** do not use AI to impersonate real people, officials, or brands deceptively.
+2.3 **Violence.** Graphic violence, gore, threats of violence, incitement to violence, or instructions for causing serious harm, except for legitimate educational, journalistic or artistic purposes with appropriate context.
 
-3.3 **Responsibility:** publishers of AI output own its consequences.
+2.4 **Harassment and hate.** Harassment, bullying, intimidation, stalking, or hate speech attacking people based on race, ethnicity, national origin, religion, sex, gender identity, sexual orientation, disability, age or other protected characteristic.
 
-## 4. Reporting and Enforcement
+2.5 **Sexual content.** Pornography, sexually explicit content, sexual exploitation, or sexual content involving minors or non-consenting adults. Non-consensual intimate imagery is prohibited.
 
-4.1 Report violations to **dunimd@outlook.com** with context; suspected CSAM triggers immediate escalation to NCMEC (report.cybertip.org).
+2.6 **Privacy violations and doxxing.** Publishing private personal information (such as home address, phone number, government identifiers or financial details) without consent, doxxing, or facilitating surveillance or stalking.
 
-4.2 Enforcement tiers: warning → feature restriction → content removal → account suspension/termination. Every measure may be appealed by replying to the notice.
+2.7 **Intellectual-property infringement.** Content that infringes copyright, trademark, trade secret, patent or other rights, including circumvention of technological protection measures or the DMCA.
 
-4.3 We preserve evidence and cooperate with lawful law-enforcement requests per applicable process.
+2.8 **Fraud, malware and hacking.** Phishing, scams, impersonation for fraudulent purposes, malware, ransomware, spyware, credential theft, unauthorised access, exploitation or hacking tools.
 
-## 5. Changes
+2.9 **Self-harm.** Content that encourages, instructs or glorifies suicide, self-harm or eating disorders. Support resources should be provided where appropriate.
 
-Changes to these guidelines are announced at least 30 days before taking effect.
+2.10 **Election misinformation and deceptive deepfakes.** False or misleading claims about the time, place, manner or outcome of elections; deceptive synthetic media of public figures or events intended to mislead.
+
+2.11 **Regulated goods and services.** Illegal sale or facilitation of drugs, weapons, firearms, explosives, counterfeit goods, or other regulated items.
+
+2.12 **Local-law additions.** Content prohibited by applicable state law, including state laws on intimate image abuse, online harassment, election integrity and consumer protection.
+
+## 3. AI-generated content and disclosure
+
+3.1 **Labelling.** You must clearly label AI-generated or AI-manipulated content (images, audio, video, text) when you share it, as required by applicable law and these Guidelines. Synthetic media intended to depict real people, events or statements must carry a clear disclosure.
+
+3.2 **Verification.** AI outputs are probabilistic and may be inaccurate. You are responsible for verifying facts and for not presenting outputs as verified truth in contexts where accuracy matters.
+
+3.3 **Real-person likeness and voice.** You may not generate or distribute realistic likenesses, voices or identifiable characteristics of real people without their consent, except for lawful parody or satire that is clearly labelled and does not deceive.
+
+3.4 **Impersonation.** Impersonating a person, organisation or public authority, or creating content that a reasonable viewer would mistake for authentic content from a real source, is prohibited.
+
+3.5 **Copyright in outputs.** AI outputs may reproduce or resemble protected works. You must not use outputs in ways that infringe third-party rights. We do not warrant that outputs are free of third-party claims.
+
+3.6 **No training without opt-in.** We do not use your content to train AI models without a separate, explicit opt-in.
+
+## 4. Respectful use and community conduct
+
+4.1 Treat others with respect. Do not use the services to demean, threaten or harass individuals or groups.
+
+4.2 Do not spam, flood, scrape or otherwise disrupt the services or other users. Respect rate limits and technical protections.
+
+4.3 Do not misrepresent your identity or affiliation, or manipulate platform features, ratings or reviews.
+
+4.4 Do not use the services to circumvent safety features, filters or access controls, or to assist others in doing so.
+
+4.5 When sharing content generated with the services, provide accurate context and avoid sensational or misleading framing.
+
+## 5. Intellectual property and third-party rights
+
+5.1 You must have the rights necessary to submit, upload or generate content. Do not upload copyrighted material you do not own or have permission to use.
+
+5.2 **DMCA notices.** If you believe content on our services infringes your copyright, send a notice to **dunimd@outlook.com** (subject "DMCA") including: identification of the work, the infringing material and its location, your contact details, a statement of good-faith belief, a statement under penalty of perjury that the information is accurate and you are authorised to act, and your physical or electronic signature. We will register a designated agent with the U.S. Copyright Office as required and process valid notices, including counter-notices.
+
+5.3 **Repeat infringers.** We may terminate access for users who repeatedly infringe.
+
+5.4 **Trademarks.** Do not use Dunimd, Encre Agent or third-party marks in a way that suggests endorsement or affiliation without permission.
+
+## 6. Privacy and personal data
+
+6.1 Do not share other people's personal information without consent, including names, addresses, phone numbers, government identifiers, financial details, health information or images.
+
+6.2 Do not use the services to process regulated data (such as health, financial or children's data) in violation of applicable law. If you use Encre Agent for regulated data, your compliance obligations remain yours.
+
+6.3 Local-first design means most content stays on your device. Do not upload sensitive personal data to cloud features unless you have the right to do so and have considered the risks.
+
+6.4 Our handling of personal information is described in the [Privacy Notice](PRIVACY.md). Minors' privacy is addressed in [Minors' Privacy](MINORS_PRIVACY.md).
+
+## 7. Enforcement and appeals
+
+7.1 **Graded enforcement.** Depending on severity and history, we may: (a) issue a warning; (b) restrict features or rate limits; (c) suspend access temporarily; (d) terminate access permanently. Serious violations, including CSAM, threats of violence or ongoing fraud, may result in immediate suspension without prior warning.
+
+7.2 **Emergency escalation.** Where content indicates an imminent risk to life, safety or a child, we may report it to law enforcement, NCMEC or emergency services and preserve relevant records as permitted by law.
+
+7.3 **Law enforcement.** We respond to valid legal process, including subpoenas and court orders, and cooperate with lawful investigations.
+
+7.4 **Appeals.** If we take action against your account or content, you may appeal by emailing dunimd@outlook.com with the subject "Appeal" within 30 days. Provide your account identifier and the reasons you believe the action was mistaken. We review appeals promptly and respond in writing. Where law provides a right to appeal to a regulator or court, that right is unaffected.
+
+7.5 **Restoration.** If an appeal succeeds, we restore the content or access where technically feasible.
+
+## 8. Reporting and safety
+
+8.1 **Report violations.** Email dunimd@outlook.com (subject "Report") with a description of the content or conduct, where it appears and any supporting information. We review reports promptly and confidentially.
+
+8.2 **Emergencies.** In an emergency, call **911** or contact local emergency services. Do not rely on us for emergency response.
+
+8.3 **Child safety.** Report CSAM to **NCMEC** via report.cybertip.org and to law enforcement. Report child-safety concerns on the services to dunimd@outlook.com with the subject "Minors".
+
+8.4 **Other channels.** You may also report consumer fraud to the **FTC** (ftc.gov) or your state attorney general.
+
+## 9. Changes and contact
+
+9.1 We may update these Guidelines. Material changes are notified at least **30 days** before they take effect by email, in-product notice or website notice, unless a shorter period is required by law. Continued use after the effective date constitutes acceptance to the extent permitted by law.
+
+9.2 Questions about these Guidelines: **dunimd@outlook.com** · https://dunimd.com.
+
+9.3 These Guidelines are not legal advice. Mandatory local law prevails over any inconsistent provision.
 
 ---
 
-*This document is provided for information only and does not constitute legal advice.*
+*This document forms part of and is read with the [Encre Agent User Agreement](USER_AGREEMENT.md). It is not legal advice. Mandatory local law prevails.*

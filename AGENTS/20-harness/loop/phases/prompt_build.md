@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop.phases` |
-| Size | 1123 lines |
+| Size | 1199 lines |
 | `__all__` | — |
 | Source | [prompt_build.py](../../../../harness/encre/loop/phases/prompt_build.py) |
 
@@ -25,5 +25,5 @@ existing imports keep working.
 
 | Symbol | Kind | Signature | Purpose |
 |---|---|---|---|
-| `PromptBuildMixin` | class | `class PromptBuildMixin` | Build the cached per-run system prompt. On the freeze turn only compiler-trusted blocks are baked into the system prompt; untrusted/retrieved blocks are injected as a labelled synthetic history message. Compiles ContextInputs with the active compaction boundary and persists the full ContextSnapshot under session metadata `context_snapshot`. Also records `finalize_history` compaction boundaries. |
-| `_tool_names` | function | `def _tool_names(payload: list[dict] \| None) -> list[str]` | Tool names reachable this turn, in payload order. |
+| `PromptBuildMixin` | class | `class PromptBuildMixin` | Build the cached per-run system prompt. On the freeze turn only `ContextTrust.SYSTEM` blocks (system-authored instruction frames such as Behavioral / Headless Override) are baked into the system prompt; all user-specific data (Soul, Profile, User Rules, Device Context), session frames (Response Register, Specialty, Mode, Team) and retrieved/tool blocks are injected as labelled synthetic `[SESSION CONTEXT]` / `[CONTEXT UPDATE]` messages. Compiles ContextInputs with the active compaction boundary and persists the full ContextSnapshot under session metadata `context_snapshot`. Also records `finalize_history` compaction boundaries. For root loops (`sub_agent_depth == 0`), initializes the session's persistent Team through `encre.team.runtime.ensure_team` before building the prompt and adds an optional non-mandatory `Session Team` background block. |
+| `_SYSTEM_CONTEXT_BLOCKS` | constant | `frozenset[str]` | Harness-supplied block names (Behavioral, Headless Override) allowed into the frozen system prompt; every other block goes through synthetic context messages. |

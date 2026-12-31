@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.improve.learning` |
-| Size | 277 lines |
+| Size | 291 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [engine.py](../../../../harness/encre/improve/learning/engine.py) |

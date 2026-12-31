@@ -7,7 +7,7 @@
 # The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
+# you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -23,90 +23,90 @@
 
 from __future__ import annotations
 
-"""Stop hook retry: hooks can block and retry the agent loop.
+__doc__ = """Stop hook execution: a blocking Stop hook re-enters the loop.
 
-Mirrors Claude Code's handleStopHooks() in query.ts.  When a stop hook
-returns a blocking result, the hook output is injected as a user message
-and the conversation continues instead of stopping.
+Mirrors Claude Code's ``handleStopHooks``: when the model tries to finish, the
+``on_turn_end`` hooks registered as Stop hooks run.  If one returns a block,
+its reason is injected as a synthetic user message and the turn loop runs
+another model round; the block count is bounded so a misbehaving hook cannot
+trap the session forever.
 """
 
-import logging
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from encre.logging_config import get_logger
 
-# Maximum number of consecutive stop hook blocks before forcing exit
+logger = get_logger(__name__)
+
 MAX_STOP_HOOK_BLOCKS = 5
 
+__all__ = ["MAX_STOP_HOOK_BLOCKS", "run_stop_hooks"]
 
-async def execute_stop_hooks(
+
+async def run_stop_hooks(
     hook_system: Any,
     response_text: str,
     tool_count: int,
     turn_count: int,
-) -> list[dict[str, Any]]:
-    """Execute stop hooks and return blocking messages if any.
+    *,
+    block_count: int = 0,
+    max_blocks: int = MAX_STOP_HOOK_BLOCKS,
+) -> tuple[list[dict[str, Any]], int]:
+    """Run Stop hooks and return blocking messages plus the updated count.
+
+    Args:
+        hook_system: The loop's :class:`~encre.hooks.system.EncreHookSystem`.
+        response_text: The assistant text that is about to finish the turn.
+        tool_count: Number of tool results prepared in this turn.
+        turn_count: Current turn number (fed to hook payloads).
+        block_count: How many times a Stop hook has already blocked this run.
+        max_blocks: Hard cap; once reached, hooks are no longer consulted.
 
     Returns:
-        A list of blocking messages to inject into the conversation.
-        Empty list means no blocking — the turn can end normally.
+        ``(messages, block_count)``.  ``messages`` is non-empty only when a
+        hook blocked: each entry is a message dict ready for the session.  When
+        the cap is hit, ``messages`` is empty and the turn finishes normally.
     """
-    if hook_system is None:
-        return []
-
+    if hook_system is None or block_count >= max_blocks:
+        return [], block_count
+    emit_stop = getattr(hook_system, "emit_stop", None)
+    if not callable(emit_stop):
+        return [], block_count
     try:
-        results = await hook_system.emit_stop(
+        results = await emit_stop(
             response_text=response_text,
             tool_count=tool_count,
             turn_count=turn_count,
         )
-    except Exception as e:
-        logger.warning("[stop_hook] emit_stop failed: %s", e)
-        return []
+    except Exception as exc:
+        logger.warning("emit_stop failed: %s", exc)
+        return [], block_count
 
-    if not results:
-        return []
-
-    blocking: list[dict[str, Any]] = []
-    for result in results:
+    messages: list[dict[str, Any]] = []
+    for result in results or []:
         if not isinstance(result, dict):
             continue
-        if result.get("action") == "block":
-            message = result.get("message", "")
-            if message:
-                blocking.append(
-                    {
-                        "role": "user",
-                        "content": f"[Hook output]\n{message}",
-                    }
-                )
-                logger.info(
-                    "[stop_hook] blocking — injecting hook output turn=%d",
-                    turn_count,
-                )
-
-    return blocking
-
-
-def should_block_stop(
-    hook_results: list[dict[str, Any]],
-    block_count: int,
-    *,
-    max_blocks: int = MAX_STOP_HOOK_BLOCKS,
-) -> bool:
-    """Return True if the stop should be blocked by hooks.
-
-    *block_count* is incremented each time a hook blocks.  If it exceeds
-    *max_blocks*, the block is overridden to prevent infinite loops.
-    """
-    if not hook_results:
-        return False
-    if block_count >= max_blocks:
-        logger.warning(
-            "[stop_hook] max blocks (%d) exceeded — forcing exit", max_blocks
-        )
-        return False
-    return any(
-        isinstance(r, dict) and r.get("action") == "block"
-        for r in hook_results
+        blocked = result.get("block") is True or result.get("action") == "block"
+        if not blocked:
+            continue
+        reason = str(
+            result.get("block_reason") or result.get("message") or ""
+        ).strip()
+        if reason:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": f"[Hook output]\n{reason}",
+                    "is_synthetic": True,
+                }
+            )
+    if not messages:
+        return [], block_count
+    new_count = block_count + 1
+    logger.info(
+        "blocking finish turn=%d block=%d/%d",
+        turn_count,
+        new_count,
+        max_blocks,
     )
+    return messages, new_count

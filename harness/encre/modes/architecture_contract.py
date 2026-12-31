@@ -23,20 +23,19 @@
 
 from __future__ import annotations
 
-"""Architecture contract artifacts (PLAN.md / ARCHITECTURE.md) for delivery.
+__doc__ = """Architecture contract artifacts (ARCHITECTURE.md) for delivery.
 
-The workspace-mode flagship (architect / planner on top of general mode)
-needs more than ephemeral advisor guidance: the design decisions a planner
-or architect sub-agent produces must be persisted as a *living contract*
-in the workspace and re-injected into the agent's context on every turn so
-the coder stays anchored to the agreed architecture instead of drifting.
+The workspace-mode core (architect on top of general mode) needs more
+than ephemeral advisor guidance: the design decisions the architect sub-agent
+produces must be persisted as a *living contract* in the workspace and
+re-injected into the agent's context on every turn so the coder stays
+anchored to the agreed architecture instead of drifting.
 
 Files written by :func:`save_architecture_contract` live under
 ``<workspace>/.encre/contracts/`` and are loaded by
 :func:`load_architecture_contract` into the system prompt each turn.
 
-Canonical location: ``encre.modes.architecture_contract`` (moved from top-level
-``encre.contract`` to avoid confusion with ``encre.contracts``).
+Canonical location: ``encre.modes.architecture_contract``.
 """
 
 import os
@@ -56,7 +55,6 @@ __all__ = [
 _CONTRACT_DIR_REL = os.path.join(".encre", "contracts")
 # Order matters: later roles override earlier ones for the same sub-area.
 _ROLE_FILES: tuple[tuple[str, str], ...] = (
-    ("planner", "PLAN.md"),
     ("architect", "ARCHITECTURE.md"),
 )
 
@@ -81,11 +79,11 @@ def save_architecture_contract(
     content: str,
     parent_task: str = "",
 ) -> str | None:
-    """Persist a planner/architect sub-agent's output as a contract artifact.
+    """Persist an architect sub-agent's output as a contract artifact.
 
-    Writes ``<workspace>/.encre/contracts/PLAN.md`` for planner and
-    ``ARCHITECTURE.md`` for architect.  Returns the written file path, or
-    ``None`` when no workspace is configured or the content is empty.
+    Writes ``<workspace>/.encre/contracts/ARCHITECTURE.md`` for the architect
+    role. Returns the written file path, or ``None`` when the role is unknown,
+    no workspace is configured, or the content is empty.
 
     The artifact is capped to avoid bloating the per-turn context; a
     truncated marker is appended so downstream readers know the contract
@@ -102,11 +100,12 @@ def save_architecture_contract(
     from encre.sandbox.guard import host_scope
 
     with host_scope():
-        rel = _ROLE_FILES[0][1]  # default PLAN.md
-        for role_name, rel_file in _ROLE_FILES:
-            if role_name == role:
-                rel = rel_file
-                break
+        rel = next(
+            (rel_file for role_name, rel_file in _ROLE_FILES if role_name == role.lower()),
+            "",
+        )
+        if not rel:
+            return None
 
         if len(content) > _MAX_CONTRACT_CHARS:
             content = content[:_MAX_CONTRACT_CHARS] + "\n\n[TRUNCATED: contract is a digest of a longer sub-agent output]"
@@ -128,9 +127,9 @@ def save_architecture_contract(
 def load_architecture_contract(workspace: str) -> str:
     """Return the persisted architecture contract blocks for the workspace.
 
-    Loads ``PLAN.md`` and ``ARCHITECTURE.md`` (when present) and returns a
-    single markdown block ready to be appended to the system prompt.  Returns
-    ``""`` when no workspace or no contract file exists.
+    Loads ``ARCHITECTURE.md`` (when present) and returns a single markdown
+    block ready to be appended to the system prompt.  Returns ``""`` when no
+    workspace or no contract file exists.
     """
     if not workspace or not os.path.isdir(workspace):
         return ""
@@ -146,7 +145,7 @@ def load_architecture_contract(workspace: str) -> str:
         return ""
     return (
         "## Architecture Contract (binding)\n"
-        "The following design decisions were agreed with the architect / planner "
+        "The following design decisions were agreed with the architect "
         "role and are BINDING for implementation. Follow them. If a requirement "
         "conflicts with this contract, update the contract first and note the "
         "change rather than silently deviating.\n\n"

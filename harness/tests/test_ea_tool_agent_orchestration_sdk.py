@@ -21,9 +21,11 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """SDK-only orchestration checks for the bundled ``ea-tool-agent`` plugin.
 
-The merged ``agent`` tool drives workflow (DAG) and team (swarm) modes through
+The merged ``agent`` tool drives workflow (DAG) and team modes through
 the SDK delegation entry (``encre.pluginapi.orchestration.submit_delegation``),
 fences recursion via ``get_sub_agent_depth``, and emits renderer-vocabulary
 task dividers built by ``create_sub_agent_task_divider`` -- without touching
@@ -31,7 +33,6 @@ host loop internals. The package is split across sibling modules under
 ``ea_tool_agent/``; every module must stay SDK-only.
 """
 
-from __future__ import annotations
 
 import asyncio
 import json
@@ -75,7 +76,18 @@ class _FakeDelegation:
 
 class _FakeLoop:
     def __init__(self, handler, *, depth: int = 0) -> None:
-        self.config = types.SimpleNamespace(sub_agents=[], workspace="")
+        self.config = types.SimpleNamespace(
+            sub_agents=[
+                types.SimpleNamespace(
+                    name="general",
+                    tool_policy="all",
+                    system_prompt="",
+                    permission_mode="",
+                    model_index=None,
+                )
+            ],
+            workspace="",
+        )
         self.session = types.SimpleNamespace(id="sess-parent")
         self.sub_agent_depth = depth
         self._sys_prompt_cache = None
@@ -108,7 +120,6 @@ def test_agent_tool_exposes_merged_modes_only() -> None:
     assert mode_enum == [
         "sync",
         "async",
-        "background",
         "isolated",
         "workflow",
         "team",
@@ -141,6 +152,7 @@ def test_agent_tool_definition_stays_compact_and_points_to_guide() -> None:
         "isolated",
         "timeout_seconds",
         "tasks",
+        "workflow_id",
     }
 
 
@@ -240,55 +252,46 @@ def test_orchestration_modes_validate_depth_session_and_goal() -> None:
     assert calls == []
 
 
-def test_team_mode_forwards_sdk_delegation_and_emits_task_events() -> None:
-    constants, delegation, _plugin, _tool = _load_agent()
-    events: list[dict] = []
+def test_team_mode_uses_persistent_sdk_team_and_formats_result(monkeypatch) -> None:
+    _constants, delegation, _plugin, _tool = _load_agent()
+    import ea_tool_agent.workflow.team as team_flow
 
-    async def handler(request: DelegationRequest) -> dict:
-        await request.progress_callback([{"role": "assistant", "content": "team stream"}])
+    captured: list[dict] = []
+
+    async def fake_run_team_task(prompt: str, *, leader_role: str = "", timeout_seconds: float = 0.0, **kwargs) -> dict:
+        captured.append({"prompt": prompt, "leader_role": leader_role, "timeout_seconds": timeout_seconds})
         return {
             "content": "team done",
             "messages": [{"role": "assistant", "content": "team body"}],
-            "session_id": "sub-team",
-            "references": [],
-            "handoff": None,
+            "leader_session_id": "leader-sess",
+            "team_id": "team_abc123",
+            "leader_role": leader_role or "general",
+            "members": [
+                {"role": "coder", "status": "completed", "result": "member ok"},
+            ],
+            "elapsed": 1.5,
         }
 
-    async def progress(payload: list[dict]) -> None:
-        events.extend(payload)
-
-    loop = _FakeLoop(handler)
+    monkeypatch.setattr(team_flow, "run_team_task", fake_run_team_task)
+    loop = _FakeLoop(lambda req: None)
     res = _run(
         loop,
         lambda: delegation.execute_agent(
             prompt="Do the thing",
             mode="team",
+            agent_name="architect",
             timeout_seconds=30,
-            progress_callback=progress,
         ),
     )
 
-    assert len(loop.delegation.requests) == 1
-    req = loop.delegation.requests[0]
-    assert req.origin_metadata["surface"] == "agent"
-    assert req.origin_metadata["workflow_mode"] == "team"
-    assert req.origin_metadata["agent_name"]
-    assert req.origin_metadata["role"].startswith(req.origin_metadata["agent_name"])
-    assert req.max_turns == constants.NODE_MAX_TURNS
-
+    assert captured == [{"prompt": "Do the thing", "leader_role": "architect", "timeout_seconds": 30}]
+    assert len(loop.delegation.requests) == 0
     assert "Workflow Result (team mode)" in res["content"]
-    assert "team done" in res["content"]
-    dividers = [m for m in res["messages"] if m.get("mode") == "task_divider"]
-    assert len(dividers) == 1 and dividers[0]["task_index"] == 0
-    assert dividers[0]["task_status"] == "done"
-
-    typed = [m for m in events if isinstance(m, dict) and m.get("type") in ("workflow_started", "workflow_task", "workflow_completed")]
-    types_ = [m["type"] for m in typed]
-    assert "workflow_started" in types_
-    assert "workflow_completed" in types_
-    task_events = [m for m in typed if m["type"] == "workflow_task"]
-    assert [e["status"] for e in task_events] == ["started", "completed"]
-    assert task_events[0]["role"] == "general"
+    assert "> team done" in res["content"]
+    assert "[Team Leader · architect] team done" in res["content"]
+    assert "[coder] member ok" in res["content"]
+    assert res["team_id"] == "team_abc123"
+    assert res["session_id"] == "leader-sess"
 
 
 def test_failed_sync_delegation_surfaces_error_instead_of_empty_content() -> None:

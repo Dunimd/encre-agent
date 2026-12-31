@@ -167,13 +167,14 @@ export function hideContextMenu(menu: HTMLElement): void {
 // their own background, so a background painted on the target would never
 // show; (2) the in-place row reconcilers (Session.render → patchRow) rewrite
 // the whole `class` attribute, which would wipe a class-based highlight
-// while the menu was still open. The overlay tracks the target's box every
-// frame — the list can scroll or stream underneath it — and disappears the
-// moment the target leaves the DOM or the menu closes.
+// while the menu was still open. The overlay tracks the target's box on
+// scroll/resize events (rAF-coalesced, no idle per-frame loop) and disappears
+// the moment the target leaves the DOM or the menu closes.
 
 let _overlayEl: HTMLElement | null = null;
 let _targetEl: HTMLElement | null = null;
 let _followRaf = 0;
+let _targetListenersOn = false;
 let _radius = "";
 
 function ensureOverlay(): HTMLElement {
@@ -217,7 +218,25 @@ function paintOverlay(): void {
 function followTarget(): void {
   _followRaf = 0;
   paintOverlay();
-  if (_targetEl && _targetEl.isConnected) _followRaf = requestAnimationFrame(followTarget);
+}
+
+function scheduleOverlayPaint(): void {
+  if (!_targetEl) return;
+  if (!_followRaf) _followRaf = requestAnimationFrame(followTarget);
+}
+
+function attachTargetListeners(): void {
+  if (_targetListenersOn) return;
+  _targetListenersOn = true;
+  window.addEventListener("scroll", scheduleOverlayPaint, { capture: true, passive: true });
+  window.addEventListener("resize", scheduleOverlayPaint, { passive: true });
+}
+
+function detachTargetListeners(): void {
+  if (!_targetListenersOn) return;
+  _targetListenersOn = false;
+  window.removeEventListener("scroll", scheduleOverlayPaint, true);
+  window.removeEventListener("resize", scheduleOverlayPaint);
 }
 
 /**
@@ -434,7 +453,7 @@ export function setContextTarget(target: HTMLElement | null | undefined): void {
   // read computed styles per frame.
   _radius = getComputedStyle(_targetEl).borderRadius || "";
   paintOverlay();
-  if (!_followRaf) _followRaf = requestAnimationFrame(followTarget);
+  attachTargetListeners();
 }
 
 /** Remove the target highlight and stop tracking the target. */
@@ -445,6 +464,7 @@ export function clearContextTargets(): void {
     cancelAnimationFrame(_followRaf);
     _followRaf = 0;
   }
+  detachTargetListeners();
   _overlayEl?.classList.remove("visible");
   // Defensive sweep: remove any stray `.context-target` class still present on
   // an element, so no stale highlight can survive alongside the overlay.

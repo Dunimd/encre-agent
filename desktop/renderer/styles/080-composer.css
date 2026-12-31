@@ -408,8 +408,25 @@ body.composer-ready.session-view .input-wrapper {
   background: color-mix(in srgb, var(--text-primary) 7%, transparent);
 }
 
+/* Unavailable commands stay visible for discoverability but cannot run in
+   the current runtime state (e.g. /stop while idle, /approve without a
+   pending permission prompt). */
+.mention-dropdown-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+  color: var(--text-muted);
+}
+
+.mention-dropdown-item:disabled:hover {
+  background: transparent;
+}
+
+.mention-dropdown-item:disabled .lucide {
+  color: inherit;
+}
+
 /* More panel rows use an immediate hover fill.  Transitioning the background
-   while the floating glass surface refreshes on pointer movement made the
+   while the old floating surface refreshed on pointer movement made the
    highlight appear to keep re-triggering/flickering under the cursor. */
 #mention-dropdown .mention-dropdown-item {
   transition: none;
@@ -445,11 +462,11 @@ body.composer-ready.session-view .input-wrapper {
 }
 
 .mention-icon-goal {
-  color: #3b82f6;
+  color: var(--mode-goal-accent);
 }
 
 .mention-icon-spec {
-  color: #8b5cf6;
+  color: var(--mode-spec-accent);
 }
 
 .mention-dropdown-item[data-kind="command"] .lucide {
@@ -464,7 +481,7 @@ body.composer-ready.session-view .input-wrapper {
 
 .mention-dropdown-item.mention-active,
 .mention-dropdown-item.mention-active:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  background: var(--accent-light);
   color: var(--text-primary);
 }
 
@@ -510,7 +527,7 @@ body.composer-ready.session-view .input-wrapper {
 }
 
 /* Shared chip surface: every composer/transcript chip (mode, slash command,
-   resource, attachment) uses this one glass recipe, sized to the composer's
+   resource, attachment) uses this one material recipe, sized to the composer's
    normal text line so a chip never pushes the row or the surrounding text
    down. */
 .mode-chip,
@@ -527,8 +544,8 @@ body.composer-ready.session-view .input-wrapper {
   border: 1px solid color-mix(in srgb, var(--chip-accent) 24%, var(--border-light));
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--chip-accent) 8%, var(--glass-tint));
-  -webkit-backdrop-filter: blur(var(--glass-blur-overlay)) saturate(var(--glass-saturate));
-  backdrop-filter: blur(var(--glass-blur-overlay)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   color: var(--text-primary);
   font-size: 12.5px;
   font-weight: 600;
@@ -563,8 +580,8 @@ body.composer-ready.session-view .input-wrapper {
   color: var(--chip-accent);
 }
 
-/* Attachment chips: full file name, CSS-ellipsized to a sane width so
-   long names truncate instead of overflowing the composer row. */
+/* Attachment chips: long names truncate with an ellipsis (expected); normal
+   names must render every glyph intact, including descenders like "g". */
 .mode-chip[data-attach] {
   max-width: 220px;
 }
@@ -628,7 +645,7 @@ body.composer-ready.session-view .input-wrapper {
   transition: var(--transition-control);
 }
 
-/* Legacy bubble attachment/mode badges reuse the shared `.mode-chip` glass
+/* Bubble attachment/mode badges reuse the shared `.mode-chip` material
    surface; only their truncation + secondary summary need extra rules. */
 .mode-card {
   max-width: 220px;
@@ -645,6 +662,10 @@ body.composer-ready.session-view .input-wrapper {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* The chip pins line-height to 1; with overflow:hidden that cropped glyph
+     descenders ("g", "y", "p") inside attachment chips. Give the label its
+     own normal line box so the full glyph height fits inside the 22px chip. */
+  line-height: 1.35;
   color: inherit;
 }
 
@@ -704,7 +725,7 @@ body.composer-ready.session-view .input-wrapper {
 
 /* In-box drop hint: the ONLY file drop feedback.  Centred inside the composer
    itself so the instruction sits exactly where the files will land; nothing
-   is shown when the drag hovers the content area.  Sits above the glass plate
+   is shown when the drag hovers the content area.  Sits above the material plate
    (z-index 6). */
 .composer-drop-inline {
   position: absolute;

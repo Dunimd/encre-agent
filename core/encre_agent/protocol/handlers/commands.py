@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Slash-command execution over the WebSocket protocol.
+__doc__ = """Slash-command execution over the WebSocket protocol.
 
 Every endpoint consumes the same slash-command catalogue.  This domain mixin
 turns one :class:`ClientSlashCommand` frame into the real server action --
@@ -37,7 +37,6 @@ Public API:
 
 import asyncio
 import contextlib
-import logging
 from typing import Any
 
 from encre_agent.server.protocol import (
@@ -58,8 +57,9 @@ from encre.execution import (
     session_execution_id,
 )
 from encre.session_modes import SESSION_MODES
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 _ALIASES = {"compress": "compact"}
 
@@ -239,14 +239,14 @@ class CommandHandlers:
                         f"{window // 1000}k tokens ({len(ctx_msgs)} messages)"
                     )
                 except Exception:
-                    logger.debug("[slash] status context failed", exc_info=True)
+                    logger.debug("status context failed", exc_info=True)
                 ws_path = str((session.metadata or {}).get("workspace", "") or "")
                 lines.append(f"Workspace: {ws_path or '-'}")
                 await self._slash_result(ws, name, True, "\n".join(lines), info.session_id)
                 return
 
             if name == "help":
-                info = self._manager.get_session(self._current_session_id or "")
+                info = self._manager.get_live_session(self._current_session_id or "")
                 registry = getattr(getattr(info, "agent", None), "command_registry", None)
                 lines = ["Available commands:"]
                 for definition in unified_command_defs(registry):
@@ -261,7 +261,7 @@ class CommandHandlers:
 
             if name == "stop":
                 sid = msg.session_id or self._current_session_id or ""
-                info = self._manager.get_session(sid) if sid else None
+                info = self._manager.get_live_session(sid) if sid else None
                 live = bool(info is not None) and (
                     self._manager.is_execution_live(sid)
                     or info.state == SessionState.AWAITING_APPROVAL
@@ -281,7 +281,7 @@ class CommandHandlers:
                     await self._slash_result(ws, name, False, "Usage: /steer <instruction>")
                     return
                 sid = msg.session_id or self._current_session_id or ""
-                info = self._manager.get_session(sid) if sid else None
+                info = self._manager.get_live_session(sid) if sid else None
                 loop = getattr(getattr(info, "agent", None), "loop", None) if info else None
                 if loop is None or getattr(loop, "_steer_queue", None) is None:
                     await self._slash_result(
@@ -294,7 +294,7 @@ class CommandHandlers:
 
             if name in ("approve", "deny"):
                 sid = msg.session_id or self._current_session_id or ""
-                info = self._manager.get_session(sid) if sid else None
+                info = self._manager.get_live_session(sid) if sid else None
                 agent = getattr(info, "agent", None) if info else None
                 loop = getattr(agent, "loop", None) if agent else None
                 if loop is None or not getattr(loop, "permission_pending", False):
@@ -319,7 +319,7 @@ class CommandHandlers:
 
             if name == "compact":
                 sid = msg.session_id or self._current_session_id or ""
-                info = self._manager.get_session(sid) if sid else None
+                info = self._manager.get_live_session(sid) if sid else None
                 if info is None:
                     await self._slash_result(
                         ws, name, False, "No loaded session to compact yet; send a message first.",
@@ -337,13 +337,19 @@ class CommandHandlers:
                 if loop is None:
                     await self._slash_result(ws, name, False, "Nothing to compact.", sid)
                     return
-                from encre.session import compact_notice_anchor
+                from encre.session import compact_notice_anchor, compact_notice_position
 
                 before = info.agent.session.get_context_messages()
                 if not before:
                     await self._slash_result(ws, name, False, "Nothing to compact.", sid)
                     return
                 notice_id, anchor_id = compact_notice_anchor(before)
+                _compact_anchor = {
+                    "notice_id": notice_id,
+                    "anchor_id": anchor_id,
+                    "anchor_message_id": "",
+                    "anchor_segment_index": -1,
+                }
 
                 async def _push_state() -> None:
                     state_mgr = getattr(loop, "state_manager", None)
@@ -369,13 +375,28 @@ class CommandHandlers:
                 async def _on_compact_start(nid: str, aid: str) -> None:
                     # Called by force_compact only AFTER the loop entered its
                     # real COMPACTING state: notify the frontend at that point.
+                    anchor_message_id, anchor_segment_index = compact_notice_position(
+                        info.agent.session.messages, aid,
+                    )
+                    _compact_anchor.update({
+                        "notice_id": nid,
+                        "anchor_id": aid,
+                        "anchor_message_id": anchor_message_id,
+                        "anchor_segment_index": int(anchor_segment_index),
+                    })
                     info.metadata["compact_starting"] = {
-                        "notice_id": nid, "anchor_id": aid, "session_id": sid,
+                        "notice_id": nid,
+                        "anchor_id": aid,
+                        "anchor_message_id": anchor_message_id,
+                        "anchor_segment_index": int(anchor_segment_index),
+                        "session_id": sid,
                     }
                     await self._send(
                         ws, "compact_starting",
                         notice_id=nid,
                         anchor_id=aid,
+                        anchor_message_id=anchor_message_id,
+                        anchor_segment_index=int(anchor_segment_index),
                         session_id=sid,
                     )
                     await _push_state()
@@ -398,7 +419,7 @@ class CommandHandlers:
                                 kind="session_compact",
                                 payload={"session_id": sid},
                             )
-                        except ExecutionConflict as exc:
+                        except ExecutionConflict:
                             final_status = ExecutionStatus.FAILED
                             await self._slash_result(
                                 ws, name, False,
@@ -418,7 +439,7 @@ class CommandHandlers:
                             await self._send(
                                 ws, "compact_failed",
                                 reason="nothing_to_compact",
-                                notice_id=notice_id,
+                                notice_id=_compact_anchor["notice_id"],
                                 session_id=sid,
                             )
                             await self._slash_result(
@@ -430,7 +451,7 @@ class CommandHandlers:
                         try:
                             self._manager._schedule_save(info)
                         except Exception:
-                            logger.debug("[slash] compact save failed", exc_info=True)
+                            logger.debug("compact save failed", exc_info=True)
                         # One source of truth: the compact notice shows the same
                         # total context occupancy the gauge displays (fixed
                         # system/tools/skills overhead + message segment), not
@@ -449,8 +470,10 @@ class CommandHandlers:
                             new_count=result["new_count"],
                             old_tokens=total_before,
                             new_tokens=total_after,
-                            notice_id=notice_id,
-                            anchor_id=anchor_id,
+                            notice_id=_compact_anchor["notice_id"],
+                            anchor_id=_compact_anchor["anchor_id"],
+                            anchor_message_id=_compact_anchor["anchor_message_id"],
+                            anchor_segment_index=_compact_anchor["anchor_segment_index"],
                             session_id=sid,
                         )
                         await _push_state()
@@ -458,7 +481,7 @@ class CommandHandlers:
                             if usage_payload:
                                 await self._send(ws, "context_usage", **usage_payload)
                         except Exception:
-                            logger.debug("[slash] compact context_usage failed", exc_info=True)
+                            logger.debug("compact context_usage failed", exc_info=True)
                         await self._slash_result(
                             ws, name, True,
                             f"Context compacted: {total_before // 1000}k -> "
@@ -468,12 +491,12 @@ class CommandHandlers:
                         )
                     except Exception as exc:
                         final_status = ExecutionStatus.FAILED
-                        logger.error("[slash] /%s failed: %s", name, exc, exc_info=True)
+                        logger.error("/%s failed: %s", name, exc, exc_info=True)
                         with contextlib.suppress(Exception):
                             await self._send(
                                 ws, "compact_failed",
                                 reason=str(exc),
-                                notice_id=notice_id,
+                                notice_id=_compact_anchor["notice_id"],
                                 session_id=sid,
                             )
                         with contextlib.suppress(Exception):
@@ -495,8 +518,7 @@ class CommandHandlers:
                 if tasks is None:
                     tasks = set()
                     self._compact_tasks = tasks
-                tasks.add(task)
-                task.add_done_callback(tasks.discard)
+                self._track_task(task, tasks)
                 return
 
             if name == "init":
@@ -512,5 +534,5 @@ class CommandHandlers:
 
             await self._slash_result(ws, name, False, f"Unknown command: /{name}")
         except Exception as exc:
-            logger.error("[slash] /%s failed: %s", name, exc, exc_info=True)
+            logger.error("/%s failed: %s", name, exc, exc_info=True)
             await self._slash_result(ws, name, False, f"Command failed: {exc}")

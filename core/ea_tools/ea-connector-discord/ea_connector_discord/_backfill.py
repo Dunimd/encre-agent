@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Durable missed-message recovery and response ledger for Discord.
 """
 
-from __future__ import annotations
 
 import asyncio
 import datetime as dt
@@ -166,7 +167,7 @@ class DiscordBackfillMixin:
         task = self._spawn_task(self._run_missed_message_backfill(), name="discord-missed-backfill")
         self._missed_message_backfill_task = task
         if task is None:
-            logger.error("[%s] No running event loop to start missed-message backfill", self.name)
+            logger.error("No running event loop to start missed-message backfill", self.name)
             return None
         runner = getattr(self, "gateway_runner", None)
         if runner is not None and getattr(runner, "_startup_restore_in_progress", False):
@@ -196,7 +197,7 @@ class DiscordBackfillMixin:
         )
         if not ledger_ok:
             logger.error(
-                "[%s] Missed-message recovery aborted: durable ledger unavailable",
+                "Missed-message recovery aborted: durable ledger unavailable",
                 self.name,
             )
             return
@@ -205,7 +206,7 @@ class DiscordBackfillMixin:
             channels,
         )
         if not channels:
-            logger.info("[%s] Missed-message backfill enabled but no channels configured", self.name)
+            logger.info("Missed-message backfill enabled but no channels configured", self.name)
             await asyncio.to_thread(
                 self._record_recovery_scan_complete,
                 scan_id,
@@ -234,7 +235,7 @@ class DiscordBackfillMixin:
                     continue
                 missed += 1
                 logger.info(
-                    "[%s] Backfilling missed Discord message %s in channel %s",
+                    '%s Backfilling missed Discord message %s in channel %s',
                     self.name,
                     getattr(message, "id", "unknown"),
                     getattr(getattr(message, "channel", None), "id", "unknown"),
@@ -263,7 +264,7 @@ class DiscordBackfillMixin:
                 dispatched=dispatched,
             )
             logger.info(
-                "[%s] Missed-message backfill complete: scanned=%d missed=%d dispatched=%d",
+                '%s Missed-message backfill complete: scanned=%d missed=%d dispatched=%d',
                 self.name,
                 scanned,
                 missed,
@@ -289,7 +290,7 @@ class DiscordBackfillMixin:
                 dispatched=dispatched,
                 error=str(exc),
             )
-            logger.warning("[%s] Missed-message backfill failed: %s", self.name, exc, exc_info=True)
+            logger.warning('%s Missed-message backfill failed: %s', self.name, exc, exc_info=True)
 
     async def _dispatch_recovered_message(self, message: Any) -> bool:
         """Run one recovered message through the live Discord ingress gates.
@@ -376,10 +377,10 @@ class DiscordBackfillMixin:
                     try:
                         channel = await self._client.fetch_channel(int(channel_id))
                     except Exception as exc:
-                        logger.debug("[%s] Cannot fetch backfill channel %s: %s", self.name, channel_id, exc)
+                        logger.debug('%s Cannot fetch backfill channel %s: %s', self.name, channel_id, exc)
                         continue
                 if _is_obfuscated_channel(channel):
-                    logger.debug("[%s] Skipping obfuscated backfill channel %s", self.name, channel_id)
+                    logger.debug('%s Skipping obfuscated backfill channel %s', self.name, channel_id)
                     continue
                 candidate_channels.append(channel)
 
@@ -450,7 +451,7 @@ class DiscordBackfillMixin:
                 for message in reversed(messages):
                     yield message
             except Exception as exc:
-                logger.debug("[%s] Cannot read history for %s: %s", self.name, channel_key, exc)
+                logger.debug('%s Cannot read history for %s: %s', self.name, channel_key, exc)
 
         child_threads = list(getattr(channel, "threads", []) or [])
         archived_threads = getattr(channel, "archived_threads", None)
@@ -459,7 +460,7 @@ class DiscordBackfillMixin:
                 async for thread in archived_threads(limit=limit):
                     child_threads.append(thread)
             except Exception as exc:
-                logger.debug("[%s] Cannot list archived threads for %s: %s", self.name, channel_key, exc)
+                logger.debug('%s Cannot list archived threads for %s: %s', self.name, channel_key, exc)
 
         for thread in child_threads:
             thread_key = str(getattr(thread, "id", ""))

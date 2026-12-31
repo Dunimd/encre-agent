@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Encre Agent tool system package.
+from __future__ import annotations
+
+__doc__ = """Encre Agent tool system package.
 
 This module is the public entry point for the Encre Agent tool system,
 providing access to the core abstractions used throughout the harness:
@@ -50,12 +52,29 @@ Typical usage::
     result = await tool.execute(input={"command": "ls -la"})
 """
 
-from __future__ import annotations
+
+from typing import Any
 
 from encre.tools.base import EncreTool
 from encre.tools.registry import ToolRegistry
 
+
+def ensure_session_team(parent_session_id: str, workspace: str = "") -> dict[str, Any]:
+    """Ensure the session's single Team record exists (idempotent)."""
+    from encre.team.runtime import ensure_team
+
+    return ensure_team(parent_session_id, workspace)
+
+
+def record_session_team_member(**kwargs: Any) -> Any:
+    """Persist a detached child sub-agent on its parent Team record."""
+    from encre.team.runtime import record_team_member
+
+    return record_team_member(**kwargs)
+
 __all__ = [
     "EncreTool",
     "ToolRegistry",
+    "ensure_session_team",
+    "record_session_team_member",
 ]

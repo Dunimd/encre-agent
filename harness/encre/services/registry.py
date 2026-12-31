@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Capability seams for the agent loop.
+__doc__ = """Capability seams for the agent loop.
 
 A *seam* is a named capability with one interface, one built-in provider and
 any number of consumers.  The registry owns the provider table; consumers hold
@@ -72,12 +72,12 @@ class ServiceRegistry:
         if builtin:
             self._builtin.add(key)
         if previous is not None and previous is not provider:
-            logger.info("[services] replaced provider %r", key)
+            logger.info("replaced provider %r", key)
             for listener in tuple(self._listeners):
                 try:
                     listener(key, provider)
                 except Exception:
-                    logger.debug("[services] listener for %r failed", key, exc_info=True)
+                    logger.debug("listener for %r failed", key, exc_info=True)
         return provider
 
     def resolve(self, name: str, default: Any = None) -> Any:

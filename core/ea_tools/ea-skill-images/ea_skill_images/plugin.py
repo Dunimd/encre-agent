@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA images skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA images skill plugin.
 
 This plugin registers the ``images`` skill with the Encre Agent plugin system.
 The skill works with the ``image``, ``file_read`` and ``terminal`` tools to
@@ -30,7 +32,6 @@ visually, so the agent can handle image files without a dedicated graphics
 pipeline.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

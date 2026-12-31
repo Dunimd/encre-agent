@@ -27,7 +27,7 @@ from __future__ import annotations
 import base64
 import json
 from typing import Any
-from encre.utils.types import BatchListResponse, BatchObject, BatchRequest, EmbeddingResponse, EmbeddingResult, FileListResponse, FileObject, FineTuneEvent, FineTuneHyperparameters, FineTuneJob, FineTuneJobList, ModerationCategory, ModerationResponse, ModerationResult, ProviderFileContent, RealtimeSession, RealtimeSessionConfig, ResponseObject
+from encre.utils.types import BatchListResponse, BatchObject, BatchRequest, DecisionResponse, EmbeddingResponse, EmbeddingResult, FileListResponse, FileObject, FineTuneEvent, FineTuneHyperparameters, FineTuneJob, FineTuneJobList, ModerationCategory, ModerationResponse, ModerationResult, ProviderFileContent, RealtimeSession, RealtimeSessionConfig, RerankResponse, RerankResult, ResponseObject, VideoGenerationResponse, VideoResult
 from typing import TYPE_CHECKING
 
 from ._multimodal_common import _LOG as _LOG
@@ -40,8 +40,18 @@ if TYPE_CHECKING:
     from .multimodal import _parse_fine_tune_job as _parse_fine_tune_job
     from .multimodal import _parse_response_object as _parse_response_object
 
+from ._multimodal_part6 import (
+    _build_openai_decision_payload as _build_openai_decision_payload,
+    _build_systemone_payload as _build_systemone_payload,
+    _normalize_decisions as _normalize_decisions,
+    _parse_decision_response as _parse_decision_response,
+    _parse_video_object as _parse_video_object,
+)
+
 
 class _MultimodalMixin_Part5:
+    decision_dialect = "openai"
+
     async def create_embeddings(
         self,
         input: str | list[str],
@@ -52,7 +62,7 @@ class _MultimodalMixin_Part5:
         extra_params: dict[str, Any] | None = None,
     ) -> EmbeddingResponse:
         """Generate embedding vectors using the OpenAI embeddings endpoint."""
-        resolved_model = model or self.model
+        resolved_model = self._resolve_media_model(model, ("embed",), "text-embedding-3-small")
         if not resolved_model:
             raise ValueError("embeddings require an explicit model id")
         payload: dict[str, Any] = {
@@ -67,7 +77,9 @@ class _MultimodalMixin_Part5:
         if extra_params:
             payload.update(extra_params)
 
-        data = await self._post_json_async("/embeddings", payload)
+        data = await self._post_json_async(
+            self._endpoint_path("embeddings", "/embeddings"), payload
+        )
         results: list[EmbeddingResult] = []
         for item in data.get("data", []) if isinstance(data, dict) else []:
             emb_raw = item.get("embedding", [])
@@ -106,7 +118,7 @@ class _MultimodalMixin_Part5:
         extra_params: dict[str, Any] | None = None,
     ) -> ModerationResponse:
         """Classify input text via the OpenAI moderation endpoint."""
-        resolved_model = model or self.model
+        resolved_model = self._resolve_media_model(model, ("moderation",), "omni-moderation-latest")
         if not resolved_model:
             raise ValueError("moderation requires an explicit model id")
         payload: dict[str, Any] = {
@@ -116,7 +128,9 @@ class _MultimodalMixin_Part5:
         if extra_params:
             payload.update(extra_params)
 
-        data = await self._post_json_async("/moderations", payload)
+        data = await self._post_json_async(
+            self._endpoint_path("moderation", "/moderations"), payload
+        )
         results: list[ModerationResult] = []
         for item in data.get("results", []) if isinstance(data, dict) else []:
             cats = item.get("categories", {}) or {}
@@ -502,6 +516,206 @@ class _MultimodalMixin_Part5:
         except json.JSONDecodeError:
             return True
         return bool(payload.get("deleted", True)) if isinstance(payload, dict) else True
+
+    async def generate_video(
+        self,
+        prompt: str,
+        model: str | None = None,
+        image_b64: str | None = None,
+        image_mime_type: str = "image/png",
+        size: str | None = None,
+        seconds: int | None = None,
+        extra_params: dict[str, Any] | None = None,
+    ) -> VideoGenerationResponse:
+        """Start a video generation job using the configured video transport."""
+        resolved_model = self._resolve_media_model(model, ("sora",), "sora-2")
+        if not resolved_model:
+            raise ValueError("video generation requires an explicit model id")
+        path = self._endpoint_path("video_generation", "/videos")
+        if self._video_request_transport() == "json":
+            payload: dict[str, Any] = {
+                "model": resolved_model,
+                "prompt": prompt,
+            }
+            if image_b64:
+                payload["image_url"] = (
+                    f"data:{image_mime_type};base64,{image_b64}"
+                )
+            if size:
+                payload["size"] = size
+            if seconds is not None:
+                payload["seconds"] = int(seconds)
+            if extra_params:
+                payload.update(extra_params)
+            data = await self._post_json_async(path, payload)
+            return _parse_video_object(data, provider=self.provider_name())
+        form: dict[str, Any] = {
+            "model": resolved_model,
+            "prompt": prompt,
+        }
+        if size:
+            form["size"] = size
+        if seconds is not None:
+            form["seconds"] = str(seconds)
+        if extra_params:
+            for key, value in extra_params.items():
+                form[key] = str(value)
+        files: dict[str, Any] = {}
+        if image_b64:
+            files["input_reference"] = (
+                "reference.png",
+                _b64_to_bytes(image_b64),
+                image_mime_type,
+            )
+        if files:
+            data = await self._post_multipart_async(path, form, files)
+        else:
+            data = await self._post_multipart_async(path, form)
+        return _parse_video_object(data, provider=self.provider_name())
+
+    async def retrieve_video(
+        self,
+        video_id: str,
+        model: str | None = None,
+        download: bool = True,
+        extra_params: dict[str, Any] | None = None,
+    ) -> VideoGenerationResponse:
+        """Poll an OpenAI Videos API job and download finished content."""
+        retrieve_path = self._endpoint_path(
+            "video_retrieve", "/videos/{id}"
+        ).format(id=video_id)
+        data = await self._get_json_async(retrieve_path)
+        result = _parse_video_object(data, provider=self.provider_name())
+        if not result.model and model:
+            result.model = model
+        if download and result.status == "completed" and not result.data:
+            client = self._get_client()
+            headers = self._build_headers()
+            content_path = self._endpoint_path(
+                "video_content", "/videos/{id}/content"
+            ).format(id=video_id)
+            url = f"{self._multimodal_base()}{content_path}"
+            response = await client.get(url, headers=headers, follow_redirects=True)
+            if response.status_code < 400 and response.content:
+                mime = response.headers.get("content-type", "video/mp4").split(";")[0]
+                result.data.append(
+                    VideoResult(
+                        b64_data=base64.b64encode(response.content).decode("ascii"),
+                        mime_type=mime or "video/mp4",
+                        model=result.model,
+                    )
+                )
+        if extra_params and not result.metadata:
+            result.metadata = dict(extra_params)
+        return result
+
+    async def rerank(
+        self,
+        query: str,
+        documents: list[str],
+        model: str | None = None,
+        top_n: int | None = None,
+        extra_params: dict[str, Any] | None = None,
+    ) -> RerankResponse:
+        """Rerank documents using an OpenAI-compatible rerank endpoint."""
+        resolved_model = model or self.model
+        payload: dict[str, Any] = {
+            "query": query,
+            "documents": documents,
+        }
+        if resolved_model:
+            payload["model"] = resolved_model
+        if top_n is not None:
+            payload["top_n"] = top_n
+        if extra_params:
+            payload.update(extra_params)
+        data = await self._post_json_async(
+            self._endpoint_path("rerank", "/rerank"), payload
+        )
+        results: list[RerankResult] = []
+        raw_results = data.get("results", []) if isinstance(data, dict) else []
+        for item in raw_results:
+            if not isinstance(item, dict):
+                continue
+            index = int(item.get("index", 0))
+            score = item.get("relevance_score", item.get("score", 0.0))
+            try:
+                score_value = float(score)
+            except (TypeError, ValueError):
+                score_value = 0.0
+            document = item.get("document", "")
+            if not document and 0 <= index < len(documents):
+                document = documents[index]
+            if isinstance(document, dict):
+                document = document.get("text", "")
+            results.append(
+                RerankResult(
+                    index=index,
+                    score=score_value,
+                    document=str(document),
+                )
+            )
+        results.sort(key=lambda r: r.score, reverse=True)
+        if top_n is not None:
+            results = results[:top_n]
+        return RerankResponse(
+            model=resolved_model,
+            provider=self.provider_name(),
+            results=results,
+            usage=data.get("usage", {}) if isinstance(data, dict) else {},
+        )
+
+    async def create_decision(
+        self,
+        state: str,
+        questions: list[dict[str, Any]],
+        model: str | None = None,
+        images: list[str] | None = None,
+        keep_alive: Any = None,
+        extra_params: dict[str, Any] | None = None,
+    ) -> DecisionResponse:
+        """Evaluate typed decision questions using the configured dialect.
+
+        ``decision_dialect="openai"`` posts to ``/decisions`` using the
+        OpenAI Decisions API shape; ``"systemone"`` posts to ``/systemone``
+        using the System One shape (Ollama, llama.cpp).  Every question is
+        normalised from the tool-level types ``predicate``, ``choice`` and
+        ``score``.
+        """
+        dialect = getattr(self, "decision_dialect", "openai") or "openai"
+        if dialect == "systemone":
+            resolved_model = model or self.model
+        else:
+            resolved_model = self._resolve_media_model(model, ("decision", "luna"), "gpt-6-luna")
+        if not resolved_model:
+            raise ValueError("decision models require an explicit model id")
+        normalized = _normalize_decisions(questions)
+        if dialect == "systemone":
+            payload = _build_systemone_payload(
+                resolved_model,
+                state,
+                normalized,
+                images=images,
+                keep_alive=keep_alive,
+                extra_params=extra_params,
+            )
+            path = getattr(self, "decision_path", "") or "/systemone"
+            data = await self._post_json_async(path, payload)
+        else:
+            payload = _build_openai_decision_payload(
+                resolved_model,
+                state,
+                normalized,
+                images=images,
+                extra_params=extra_params,
+            )
+            path = getattr(self, "decision_path", "") or "/decisions"
+            data = await self._post_json_async(path, payload)
+        return _parse_decision_response(
+            data,
+            model=resolved_model,
+            provider=self.provider_name(),
+        )
 
     async def create_realtime_session(
         self,

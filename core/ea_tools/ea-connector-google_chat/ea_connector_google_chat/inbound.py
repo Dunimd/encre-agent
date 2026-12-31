@@ -160,21 +160,21 @@ class _GoogleChatInboundMixin:
         try:
             envelope = json.loads(message.data.decode("utf-8"))
         except Exception:
-            logger.exception("[GoogleChat] Could not parse Pub/Sub envelope")
+            logger.exception("Could not parse Pub/Sub envelope")
             message.ack()
             return
 
         attrs = dict(getattr(message, "attributes", {}) or {})
         ce_type = attrs.get("ce-type") or ""
         logger.debug(
-            "[GoogleChat] Envelope keys=%s, ce-type=%s",
+            "Envelope keys=%s, ce-type=%s",
             list(envelope.keys()),
             ce_type,
         )
         if os.getenv("GOOGLE_CHAT_DEBUG_RAW"):
             # Dangerous flag: the dump contains message text and sender
             # emails, so the dump is always redacted and gated at DEBUG.
-            logger.debug("[GoogleChat] RAW envelope (redacted): %s", _redact_sensitive(json.dumps(envelope))[:2000])
+            logger.debug("RAW envelope (redacted): %s", _redact_sensitive(json.dumps(envelope))[:2000])
 
         try:
             chat_block = envelope.get("chat") or {}
@@ -183,11 +183,11 @@ class _GoogleChatInboundMixin:
             # --- Native Chat API space-lifecycle / interaction events ---
             if native_type in {"ADDED_TO_SPACE", "REMOVED_FROM_SPACE"}:
                 space = envelope.get("space") or {}
-                logger.info("[GoogleChat] %s %s", native_type, space.get("name", "?"))
+                logger.info("%s %s", native_type, space.get("name", "?"))
                 message.ack()
                 return
             if native_type == "CARD_CLICKED":
-                logger.info("[GoogleChat] Card/widget event ack'd (v2 feature, deferred)")
+                logger.info("Card/widget event ack'd (v2 feature, deferred)")
                 message.ack()
                 return
 
@@ -204,15 +204,15 @@ class _GoogleChatInboundMixin:
                         if name:
                             self._bot_user_id = name
                             self._save_cached_bot_id(name)
-                    logger.info("[GoogleChat] ADDED_TO_SPACE %s", space.get("name", "?"))
+                    logger.info("ADDED_TO_SPACE %s", space.get("name", "?"))
                 else:
-                    logger.info("[GoogleChat] REMOVED_FROM_SPACE %s", space.get("name", "?"))
+                    logger.info("REMOVED_FROM_SPACE %s", space.get("name", "?"))
                 message.ack()
                 return
 
             # --- Card / widget click events (v2 follow-up) ---
             if "widget" in ce_type or "card" in ce_type.lower():
-                logger.info("[GoogleChat] Card/widget event ack'd (v2 feature, deferred)")
+                logger.info("Card/widget event ack'd (v2 feature, deferred)")
                 message.ack()
                 return
 
@@ -220,7 +220,7 @@ class _GoogleChatInboundMixin:
             extracted = self._extract_message_payload(envelope, ce_type)
             if extracted is None:
                 logger.debug(
-                    "[GoogleChat] Envelope did not match a known message format; ce-type=%s, keys=%s", ce_type, list(envelope.keys())
+                    "Envelope did not match a known message format; ce-type=%s, keys=%s", ce_type, list(envelope.keys())
                 )
                 message.ack()
                 return
@@ -239,7 +239,7 @@ class _GoogleChatInboundMixin:
             msg_name = msg.get("name") or ""
             space_name = str(space.get("name") or "")
             if msg_name and self._dedup.is_duplicate(space_name, msg_name):
-                logger.debug("[GoogleChat] Dedup drop for %s", msg_name)
+                logger.debug("Dedup drop for %s", msg_name)
                 message.ack()
                 return
 
@@ -260,7 +260,7 @@ class _GoogleChatInboundMixin:
                 return
             message.ack()
         except Exception:
-            logger.exception("[GoogleChat] Error in _on_pubsub_message")
+            logger.exception("Error in _on_pubsub_message")
             try:
                 message.ack()
             except Exception:
@@ -320,7 +320,7 @@ class _GoogleChatInboundMixin:
             claims = _verify_google_id_token(token, self._http_events_audience)
         except Exception as exc:
             logger.warning(
-                "[GoogleChat] HTTP event bearer verification failed: %s",
+                "HTTP event bearer verification failed: %s",
                 _redact_sensitive(str(exc)),
             )
             return False, "invalid_google_bearer"
@@ -358,7 +358,7 @@ class _GoogleChatInboundMixin:
 
             await self.handle_message(event)
         except Exception:
-            logger.exception("[GoogleChat] _dispatch_message failed")
+            logger.exception("_dispatch_message failed")
 
     async def _build_message_event(self, msg: Dict[str, Any], envelope: Dict[str, Any]) -> Optional[MessageEvent]:
         """Parse a Chat API message into an Encre MessageEvent."""
@@ -366,7 +366,7 @@ class _GoogleChatInboundMixin:
         space = _normalize_space(space, msg)
         space_name = space.get("name") or ""  # "spaces/XXX"
         if not space_name:
-            logger.warning("[GoogleChat] Dropping inbound message without a space resource name")
+            logger.warning("Dropping inbound message without a space resource name")
             return None
         space_type = (space.get("type") or space.get("spaceType") or "").upper()
         thread = msg.get("thread") or {}
@@ -403,7 +403,7 @@ class _GoogleChatInboundMixin:
             try:
                 local_path, mime = await self._download_attachment(att)
             except Exception:
-                logger.exception("[GoogleChat] attachment download failed")
+                logger.exception("attachment download failed")
                 continue
             if not local_path:
                 continue

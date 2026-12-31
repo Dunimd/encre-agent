@@ -21,17 +21,18 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_agent.workflow
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_agent.workflow
 
 Orchestration modes of the ``agent`` tool.
 
-``run_workflow_goal`` dispatches ``mode="workflow"`` to the DAG executor
-(:mod:`ea_tool_agent.workflow.light`) and ``mode="team"`` to the swarm session
-(:mod:`ea_tool_agent.workflow.team`). Both share the live-transcript tracker
-in :mod:`ea_tool_agent.workflow.progress`.
+``run_workflow_goal`` dispatches ``mode="workflow"`` to the one-shot DAG
+executor (:mod:`ea_tool_agent.workflow.light`) and ``mode="team"`` to the
+session's persistent Team Leader (:mod:`ea_tool_agent.workflow.team`). Both
+share the live-transcript tracker in :mod:`ea_tool_agent.workflow.progress`.
 """
 
-from __future__ import annotations
 
 from typing import Any
 
@@ -39,7 +40,7 @@ from encre.pluginapi.system import get_logger
 
 from ea_tool_agent.workflow.light import run_light_workflow
 from ea_tool_agent.workflow.progress import WorkflowProgress
-from ea_tool_agent.workflow.team import run_team_workflow
+from ea_tool_agent.workflow.team import run_team_session
 
 logger = get_logger(__name__)
 
@@ -49,19 +50,15 @@ async def run_workflow_goal(
     mode: str,
     timeout_seconds: float,
     progress_callback: Any,
+    agent_name: str = "",
+    workflow_id: str = "",
 ) -> dict[str, Any]:
-    """Execute a complex goal as a coordinated multi-agent workflow.
-
-    ``mode="workflow"`` plans a task DAG and executes dependency-aware nodes;
-    ``mode="team"`` runs the goal through the swarm session. Depth, session
-    availability and the goal string are validated by the caller before this
-    runs.
-    """
-    logger.info("[agent] mode=%s goal=%s", mode, goal[:200])
+    """Execute a goal through the one-shot workflow DAG or the persistent team."""
+    logger.info("mode=%s goal=%s", mode, goal[:200])
     tracker = WorkflowProgress(progress_callback)
     if mode == "team":
-        return await run_team_workflow(goal, timeout_seconds, tracker)
-    return await run_light_workflow(goal, timeout_seconds, tracker)
+        return await run_team_session(goal, timeout_seconds, tracker, leader_role=agent_name)
+    return await run_light_workflow(goal, timeout_seconds, tracker, workflow_id=workflow_id)
 
 
 __all__ = ["run_workflow_goal"]

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_chart.tool
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_chart.tool
 
 Tool assembly for the ``ea-tool-chart`` plugin.
 
@@ -37,7 +39,6 @@ in :mod:`ea_tool_chart._shared`.
 ``Agg`` backend so headless workers never require an X11/Wayland display.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

@@ -31,7 +31,7 @@
  * shortcuts). Also exposes `syncFirstNavActive` for sidebar nav state.
  */
 
-import { getState, setActiveWorkspace, setWorkspaceMode, subscribe, removeArchivedSessionById, clearMessages, setSessionId, setSessionState, getTraySessions, setSessionsList } from "../core/state.js";
+import { getState, setActiveWorkspace, setWorkspaceMode, subscribe, removeArchivedSessionById, markSessionDeleted, clearMessages, setSessionId, setSessionState, getChannelSessions, setSessionsList } from "../core/state.js";
 import { send } from "../core/ws.js";
 import { setRequestedSessionId } from "../core/stream.js";
 import { t, LOCALES } from "../features/i18n.js";
@@ -50,7 +50,7 @@ import { runRenderPhase } from "../core/render_scheduler.js";
 import { createPanelEditorGuard, type PanelEditorGuard } from "../ui/panel_editor.js";
 import { activeContentRoot, registerSurface, unregisterSurface } from "../core/scope.js";
 import { workspaceIconHtml } from "../chat/session-projection.js";
-import { bindTargetModelSelection, readTargetModelSelection, readTargetModelSelectionEnabled, renderTargetModelSelection } from "../settings/model-selection.js";
+import { bindTargetModelSelection, readTargetModelSelection, readTargetModelSelectionEnabled, renderTargetModelSelection, resolveTargetModelSelectionEnabled } from "../settings/model-selection.js";
 import type { WorkspaceEntry, WorkspaceConfig, SessionEntryData } from "../core/types.js";
 import { TransitionGate } from "../core/transition_gate.js";
 
@@ -223,7 +223,7 @@ export class Workspace {
     // in later "inserted into position" instead of everything showing at
     // once.  The authoritative response replaces this in one step; identical
     // content is deduped by the list signature, so no second render.
-    setSessionsList(getTraySessions().workspace);
+    setSessionsList(getChannelSessions("workspace"), "workspace");
 
     this.syncFirstNavActive();
     this.onModeChange?.();
@@ -248,7 +248,7 @@ export class Workspace {
     // kept fresh by per-mutation broadcasts), so there is nothing to refill.
     // Seed the cached normal sessions right away instead of
     // keeping the workspace's rows until the close_workspace round-trip lands.
-    setSessionsList(getTraySessions().normal);
+    setSessionsList(getChannelSessions("normal"), "normal");
     this.syncFirstNavActive();
     // Symmetric to enterWorkspaceMode(): drop the outgoing workspace session's
     // messages so its conversation cannot linger while normal mode is re-entered.
@@ -835,7 +835,7 @@ export class WorkspaceManager {
     // The enable toggle is persisted separately from the picked model ids so
     // that switching it on (even before any model is picked) survives the
     // round-trip re-render instead of snapping back to off.
-    const savedEnabled = cached?.models_enabled === true || (cached?.models_enabled == null && savedSelected.length > 0);
+    const savedEnabled = resolveTargetModelSelectionEnabled(cached?.models_enabled, savedSelected);
     // Prefer the user's in-progress edits over the saved values when the view
     // is being re-rendered underneath them.
     const selected = prior ? prior.models : savedSelected;
@@ -1223,23 +1223,10 @@ export class WorkspaceManager {
     // is deferred until after the save so Cancel stays a true no-op.
     const pendingIcon = container.querySelector<HTMLElement>("#wsmgr-icon-preview")?.dataset.pendingIcon || "";
     const on = readTargetModelSelectionEnabled(container, w.id);
+    // An enabled pool with nothing selected is a valid explicit empty pool:
+    // it saves as enabled + [] and the workspace refuses runs until a model
+    // is added.  Never silently turn the pool off or clear its switch here.
     const selected = readTargetModelSelection(container, w.id);
-    // An enabled pool with nothing selected would leave every session in this
-    // workspace without a usable model.  Ask for a pick; if the user still
-    // wants to save, the pool is switched back off instead of saved empty.
-    let poolEnabled = on;
-    if (on && selected.length === 0) {
-      const closePool = await Dialog.confirm(
-        t("workspace.modelPoolEmptyTitle"),
-        t("workspace.modelPoolEmpty"),
-        {
-          primary: t("workspace.modelPoolCloseAndSave"),
-          secondary: t("workspace.modelPoolPickModel"),
-        },
-      );
-      if (!closePool) return false;
-      poolEnabled = false;
-    }
     const systemPrompt = container.querySelector<HTMLTextAreaElement>("#wsmgr-system-prompt")?.value.trim() || "";
     // The pickers' current choices live on their own DOM (option list for the
     // plain dropdown, the trigger for the permission picker).
@@ -1255,8 +1242,8 @@ export class WorkspaceManager {
       // Only used when this save registers a brand-new workspace.
       name: newName,
       config: {
-        models: selected.length ? selected : null,
-        models_enabled: poolEnabled ? true : false,
+        models: selected,
+        models_enabled: on,
         system_prompt: systemPrompt || null,
         permission_mode: permission === "inherit" ? null : permission,
         language: language === "inherit" ? null : language,
@@ -1387,8 +1374,9 @@ export class WorkspaceManager {
     const s = getState().archivedSessions.find((x) => x.session_id === sid);
     const name = s?.name || s?.preview || sid.slice(0, 8);
     if (!(await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name })))) return;
-    // Optimistically drop the row from the archive view.
+    // Optimistically drop the row from the archive view and every sidebar cache.
     removeArchivedSessionById(sid);
+    markSessionDeleted(sid);
     // If the deleted session is the one currently being viewed, leave it
     // properly (teardown + fold the right panel) before clearing state.
     if (getState().sessionId === sid) {

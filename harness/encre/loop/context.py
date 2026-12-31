@@ -32,6 +32,7 @@ from encre.capabilities.document_manager import EncreLibraryManager
 from encre.config import EncreConfig
 from encre.git.repo import EncreGitRepo
 from encre.logging_config import get_logger
+from encre.utils.msg_shape import is_synthetic_user_message
 
 logger = get_logger(__name__)
 
@@ -382,9 +383,8 @@ class ContextBuilder:
     def build_architecture_contract(self) -> str:
         """Return the persisted architecture contract blocks for the workspace.
 
-        Loads ``.encre/contracts/PLAN.md`` and ``ARCHITECTURE.md`` (when
-        present) and returns a single markdown block ready to be appended to
-        the system prompt.  Cached on the newest contract file mtime so a new
+        Loads ``.encre/contracts/ARCHITECTURE.md`` (when present) and returns a
+        single markdown block ready to be appended to the system prompt.  Cached on the newest contract file mtime so a new
         contract written mid-session is picked up on the next turn.
         """
         from encre.modes.architecture_contract import latest_contract_mtime, load_architecture_contract
@@ -405,24 +405,24 @@ class ContextBuilder:
     # ── Document context ─────────────────────────────────────────────
 
     def build_document_context(self) -> str:
-        from encre.config import get_data_dir
+        from encre.kernel.services import get_store
+        from encre.storage.keys import storage_key
 
         try:
-            data_dir = str(get_data_dir())
-            index_path = os.path.join(data_dir, "documents", "index.json")
-            try:
-                st = os.stat(index_path)
-                cache_key = f"{data_dir}:{st.st_mtime_ns}:{st.st_size}"
-            except OSError:
-                cache_key = data_dir
-            cache_key = ("document", cache_key)
+            store = get_store()
+            prefix = ""
+            info = store.object_info(storage_key("documents", "index.json"))
+            cache_key = (
+                "document",
+                f"{id(store)}:{getattr(info, 'mtime', 0.0)}:{getattr(info, 'size', 0)}",
+            )
             cached = self._prompt_cache.get(cache_key)
             if cached is not PromptCache.MISS:
                 return cached
 
-            if self._document_manager is None or self._document_manager_data_dir != data_dir:
-                self._document_manager = EncreLibraryManager(data_dir)
-                self._document_manager_data_dir = data_dir
+            if self._document_manager is None or self._document_manager_data_dir != prefix:
+                self._document_manager = EncreLibraryManager(prefix)
+                self._document_manager_data_dir = prefix
             else:
                 self._document_manager._load()
             prompt = self._document_manager.build_context()
@@ -520,9 +520,8 @@ class ContextBuilder:
             return _frame_recall(
                 "## Memory Check\n"
                 "No stored memory matched this turn. Before answering about a "
-                "specific person, project, event, or date, call `memory_search` "
-                "(then `memory_read` for the full entry). Do not claim you "
-                "cannot remember something without searching first."
+                "specific person, project, event or date, call `memory_search` "
+                "(then `memory_read`) first."
             )
 
         lines.append("## Relevant Memories")
@@ -590,7 +589,7 @@ class ContextBuilder:
         try:
             return block() or ""
         except Exception:
-            logger.debug("[context] stable profile render failed", exc_info=True)
+            logger.debug("stable profile render failed", exc_info=True)
             return ""
 
     # ── Soul prompt ──────────────────────────────────────────────────
@@ -641,7 +640,7 @@ class ContextBuilder:
         try:
             query = ""
             for m in reversed(self._session.messages):
-                if m.get("role") == "user":
+                if m.get("role") == "user" and not is_synthetic_user_message(m):
                     query = m.get("content", "")
                     break
             fresh = self.profile_system.build_relevant_prompt(query=query, threshold=0.0)
@@ -663,6 +662,8 @@ class ContextBuilder:
         if cached is not PromptCache.MISS:
             return cached
         prompt = self.profile_system.build_relevant_prompt(query=query, threshold=0.0)
+        if "No relevant profile data" in prompt:
+            prompt = ""
         self._prompt_cache.set(cache_key, prompt)
         return prompt
 
@@ -710,13 +711,13 @@ class ContextBuilder:
                     found.append((name, os.path.abspath(path)))
         session_id = getattr(self._session, "id", "") or ""
         if session_id:
-            from encre.config import get_data_dir
+            from encre.storage.io import local_path
+            from encre.storage.keys import storage_key
 
-            files_dir = get_data_dir() / "sessions" / session_id / "files"
             for name in ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md"):
-                path = files_dir / name
-                if path.is_file():
-                    found.append((name, str(path.resolve())))
+                resolved = local_path(storage_key("sessions", session_id, "files", name))
+                if resolved is not None and resolved.is_file():
+                    found.append((name, str(resolved.resolve())))
         if not found:
             return ""
         lines = [

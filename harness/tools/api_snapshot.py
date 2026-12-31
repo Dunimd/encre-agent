@@ -20,6 +20,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Public-API snapshot gate for the harness.
 
 The top-level ``encre`` namespace is the compatibility contract for products
@@ -36,7 +38,6 @@ Only the harness distribution (``encre-harness``, the sole owner of the
 user code.
 """
 
-from __future__ import annotations
 
 import argparse
 import importlib

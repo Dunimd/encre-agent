@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Flat overlay over the general (UI) settings, shaped as a single dict.
+__doc__ = """Flat overlay over the general (UI) settings, shaped as a single dict.
 
 The general settings are exposed as one flat ``dict[str, Any]`` mapping, the
 shape shared by the desktop settings panel and the gateway. This package has
@@ -38,7 +38,7 @@ assigns one home per key and this module is only a shape-compatible facade
 above that rule.
 
 This is the UI-facing end of the settings path. The desktop renderer and
-:class:`encre.gateway.run.GatewayRunner` call :func:`load_settings` /
+:class:`encre_agent.gateway.run.GatewayRunner` call :func:`load_settings` /
 :func:`save_settings` and never touch a filesystem path, while the
 server-side config handlers use :mod:`encre.config_store` directly for
 typed, group-aware access.

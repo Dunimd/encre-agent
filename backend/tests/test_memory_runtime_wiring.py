@@ -97,9 +97,9 @@ def _fresh_shared_evolution():
     Tests each redirect ``ENCRE_DATA_DIR``, so a leaked singleton would make a
     later test read the previous test's data root.
     """
-    from encre.improve.autonomy import bus as bus_module
     from encre.improve.autonomy import governor as governor_module
     from encre.improve.evolution import engine as engine_module
+    from encre_agent.firmiana import bus as bus_module
 
     def _reset() -> None:
         engine_module._shared_engine = None

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Compaction mechanics helpers for :class:`CompactEngine`.
+from __future__ import annotations
+
+__doc__ = """Compaction mechanics helpers for :class:`CompactEngine`.
 
 A pure leaf: it imports no engine symbols, so the dependency arrow stays
 one-way (``engine -> _compaction``).  Owns the module-level machinery the
@@ -30,7 +32,6 @@ validation, tool-group sanitisation, the active-archive builder, the
 token-budget fallback, and the shared regexes / section reminders they use.
 """
 
-from __future__ import annotations
 
 import re
 from typing import Any
@@ -354,6 +355,24 @@ async def _generate_summary(
     # the main-loop requests.
     request_messages = _sanitize_tool_groups(request_messages)
 
+    # Provider-native compaction: when the provider can summarise server-side
+    # (Anthropic compact_20260112 requires >= 50k input tokens), prefer it and
+    # fall back to the local summary call if it returns nothing.
+    if not extra_instruction:
+        try:
+            native = getattr(backend, "native_compact", None)
+            if callable(native) and count_message_tokens(request_messages) >= 50_000:
+                native_summary = await native(
+                    request_messages,
+                    max_tokens=max(512, min(COMPACT_MAX_OUTPUT_TOKENS, int(max_tokens))),
+                )
+                if native_summary and str(native_summary).strip():
+                    cleaned = _ANALYSIS_BLOCK_RE.sub("", str(native_summary)).strip()
+                    if cleaned:
+                        return cleaned
+        except Exception as exc:
+            logger.debug("native compaction skipped: %s", exc)
+
     gateway = ModelGateway(backend)
     async for event in gateway.stream(
         messages=request_messages,
@@ -452,7 +471,7 @@ async def _segmented_rescue(
                 )
         except Exception as exc:
             logger.warning(
-                "[segmented_rescue] segment %d failed: %s", seg_idx + 1, exc,
+                "segment %d failed: %s", seg_idx + 1, exc,
             )
             continue
 

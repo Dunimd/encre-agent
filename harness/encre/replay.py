@@ -17,8 +17,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from __future__ import annotations
 
-"""Session replay player.
+__doc__ = """Session replay player.
 
 Reads a session's encrypted telemetry JSONL log, decrypts each line, and
 exposes a cursor-based interface for scrubbing through the recorded event
@@ -42,7 +43,6 @@ from a second private state file.
 
 import argparse
 import json
-import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -85,15 +85,17 @@ class ReplayPlayer:
 
     @staticmethod
     def _default_telemetry_dir() -> str:
-        # Telemetry belongs with the rest of the session data.  The old
-        # ``~/.encre/telemetry`` split meant replay read a directory that
-        # backups never contained, and that ``purge_session`` never cleaned.
-        from encre.paths import get_data_dir
-
-        return str(get_data_dir("telemetry", ensure=False))
+        # Telemetry belongs with the rest of the session data; the host store
+        # maps the logical ``telemetry`` namespace to its concrete location.
+        return "telemetry"
 
     def _jsonl_path(self) -> str:
-        return os.path.join(self._telemetry_dir, f"{self.session_id}.jsonl")
+        from encre.storage.keys import storage_key
+
+        base = Path(self._telemetry_dir)
+        if base.is_absolute():
+            return str(base / f"{self.session_id}.jsonl")
+        return storage_key(self._telemetry_dir, f"{self.session_id}.jsonl")
 
     def _load(self) -> None:
         path = self._jsonl_path()
@@ -252,15 +254,15 @@ class ReplayResult:
         }
 
 
-def _ledger_path(session_id: str) -> Path:
-    """Resolve the session's state ledger (``<data_dir>/telemetry/events/<id>.jsonl``).
+def _ledger_path(session_id: str) -> str:
+    """Resolve the session's state ledger logical key.
 
-    This is the same path :meth:`encre.loop.wiring._LoopWiringMixin.
+    This is the same key :meth:`encre.loop.wiring._LoopWiringMixin.
     _event_ledger_path` resolves for the loop's ``EventSourcedBus``.
     """
-    from encre.config import get_data_dir
+    from encre.storage.keys import storage_key
 
-    return get_data_dir("telemetry", "events") / f"{session_id or 'global'}.jsonl"
+    return storage_key("telemetry", "events", f"{session_id or 'global'}.jsonl")
 
 
 def _iso(ts: Any) -> str:

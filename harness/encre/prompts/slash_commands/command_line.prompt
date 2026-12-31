@@ -1,1 +1,6 @@
-- /{{cmd_name}}: {{title}}{{description_suffix}}
+---
+name: command_line
+version: 0.5.1
+---
+
+Available commands (run `/help` for details): /{{cmd_name}}{{description_suffix}}

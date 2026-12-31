@@ -22,7 +22,7 @@
 
 from __future__ import annotations
 
-"""Encoding-neutral byte handling for subprocess / shell output.
+__doc__ = """Encoding-neutral byte handling for subprocess / shell output.
 
 Windows shells (cmd.exe / powershell) and locale-driven external programs
 exchange text in the **system ANSI code page** — GBK (936) on zh-CN, Shift_JIS

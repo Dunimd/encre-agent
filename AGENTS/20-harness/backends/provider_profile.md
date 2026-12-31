@@ -38,7 +38,7 @@ configuration.  Fields a vendor does not document stay at their empty default.
 | `base_url` | `str` | `""` | Official endpoint; empty when unverified. |
 | `docs` | `str` | `""` | Official documentation URL for re-verification. |
 | `auth` | `str` | `api_key` | `api_key` / `none` / `aws_iam` / `github_oauth`. |
-| `include_stream_usage` | `bool` | `False` | Send `stream_options.include_usage`. |
+| `include_stream_usage` | `bool` | `True` | Send `stream_options.include_usage` on OpenAI-chat streams (set False for endpoints that reject the field; the chat path also retries once without it). |
 | `normalize_openai_url` | `bool` | `False` | Apply the `/v1` normalization. |
 | `multimodal_kinds` | `tuple[str, ...]` | `("image",)` | Documented input kinds. |
 | `thinking_mode` | `str` | `none` | `none` / `envelope` / `envelope_force_on` / `envelope_effort` / `enable` / `enable_true_only` / `reasoning` / `effort`. |
@@ -53,7 +53,11 @@ configuration.  Fields a vendor does not document stay at their empty default.
 | `request_extra` | `tuple[tuple[str, Any], ...]` | `()` | Extra body fields (future extension point). |
 | `supports_thinking` | `bool` | `True` | Thinking capability flag. |
 | `supports_prompt_caching` | `bool` | `False` | Prompt caching capability flag. |
-| `capabilities` | `tuple[tuple[str, bool], ...]` | `()` | Per-method overrides (image gen, embeddings, ...). |
+| `capabilities` | `tuple[tuple[str, bool], ...]` | `()` | Per-method overrides (image gen, embeddings, audio, video, rerank, moderation, files, batch, fine-tune, responses, realtime, decisions). |
+| `decision_dialect` | `str` | `"openai"` | Decisions payload dialect (`openai` or `systemone`). |
+| `decision_path` | `str` | `""` | Optional decisions endpoint path override. |
+| `endpoint_paths` | `tuple[tuple[str, str], ...]` | `()` | Per-operation endpoint path overrides (`video_generation`, `video_retrieve`, image/audio, rerank, ...). |
+| `video_transport` | `str` | `"multipart"` | Video creation request encoding (`multipart` or `json`). |
 
 ## `ProfileBackend` behaviour
 
@@ -66,6 +70,10 @@ configuration.  Fields a vendor does not document stay at their empty default.
   (> 0) → base default.
 - `finalize_history()` runs only when `keep_tool_reasoning` is set.
 - Capability methods consult `capabilities`, then the base implementation.
+- `supports_thinking()` requires both the flag and a non-`none` `thinking_mode`
+  envelope; a profile that emits no wire parameter never advertises thinking.
+- `_endpoint_path()` / `_video_request_transport()` resolve profile overrides;
+  paths may also be absolute URLs.
 
 ## Visibility
 
@@ -112,3 +120,11 @@ configuration.  Fields a vendor does not document stay at their empty default.
 | Member | Signature | Purpose |
 |---|---|---|
 | `finalize_history` | `def finalize_history(messages: list[dict[str, Any]], session: Any=None) -> list[dict[str, Any]] \| None` | Finalize assistant reasoning once at the tool-loop boundary. |
+
+## Extended capability routing
+
+- `ProviderProfile.decision_dialect` defaults to `"openai"`; `ProfileBackend` stores it as
+  `decision_dialect` and the decisions implementation dispatches `/decisions` vs `/systemone`.
+- `ProfileBackend` routes `supports_audio_transcription`, `supports_audio_translation`,
+  `supports_text_to_speech`, `supports_video_generation`, `supports_rerank`, and
+  `supports_decisions` through `_capability()`.

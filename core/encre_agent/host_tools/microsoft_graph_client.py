@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Thin Microsoft Graph REST client.
+__doc__ = """Thin Microsoft Graph REST client.
 
 Wraps the Graph v1.0 endpoint with bearer-token injection from a pluggable
 token provider (see :mod:`tools.microsoft_graph_auth`).  Only the JSON verbs
@@ -35,12 +35,12 @@ clients cannot be shared across tasks once their connection pool is closed.
 Callers that need a persistent client should supply a custom ``transport``.
 """
 
-import logging
 from typing import Any
 
 import httpx
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 

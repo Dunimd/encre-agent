@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Device capability: hardware context plus the device_* builtin tools.
+__doc__ = """Device capability: hardware context plus the device_* builtin tools.
 
 Consolidated from the former top-level ``device_context`` package and
 the ``tools/builtin/device_*.py`` tool modules (Task 7.3 of the

@@ -30,7 +30,6 @@ import asyncio
 
 import json
 
-import logging
 
 
 import os
@@ -70,8 +69,9 @@ from .common import (
     QQCloseError,
 )
 from .transport import _QQTransportMixin
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _QQConnectionMixin(_QQTransportMixin):
@@ -119,7 +119,7 @@ class _QQConnectionMixin(_QQTransportMixin):
         if not self._app_id or not self._client_secret:
             message = "QQ startup failed: QQ_APP_ID and QQ_CLIENT_SECRET are required"
             self._set_fatal_error("qq_missing_credentials", message, retryable=True)
-            logger.warning("[%s] %s", self._log_tag, message)
+            logger.warning('%s %s', self._log_tag, message)
             return False
 
         try:
@@ -134,7 +134,7 @@ class _QQConnectionMixin(_QQTransportMixin):
 
             # Step 2: Resolve the WebSocket gateway URL from the REST API.
             gateway_url = await self._get_gateway_url()
-            logger.info("[%s] Gateway URL: %s", self._log_tag, gateway_url)
+            logger.info('%s Gateway URL: %s', self._log_tag, gateway_url)
 
             # Step 3: Open the persistent WebSocket connection.
             await self._open_ws(gateway_url)
@@ -150,12 +150,12 @@ class _QQConnectionMixin(_QQTransportMixin):
             self._listen_task = asyncio.create_task(self._listen_loop())
             self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
             self._mark_connected()
-            logger.info("[%s] Connected", self._log_tag)
+            logger.info("Connected", self._log_tag)
             return True
         except Exception as exc:
             message = f"QQ startup failed: {exc}"
             self._set_fatal_error("qq_connect_error", message, retryable=True)
-            logger.error("[%s] %s", self._log_tag, message, exc_info=True)
+            logger.error('%s %s', self._log_tag, message, exc_info=True)
             await self._cleanup()
             return False
 
@@ -185,7 +185,7 @@ class _QQConnectionMixin(_QQTransportMixin):
             self._heartbeat_task = None
 
         await self._cleanup()
-        logger.info("[%s] Disconnected", self._log_tag)
+        logger.info("Disconnected", self._log_tag)
 
     async def _cleanup(self) -> None:
         """Close the WebSocket, HTTP session, and HTTP client.
@@ -253,7 +253,7 @@ class _QQConnectionMixin(_QQTransportMixin):
             timeout=CONNECT_TIMEOUT_SECONDS,
             proxy=ws_proxy,
         )
-        logger.info("[%s] WebSocket connected to %s", self._log_tag, gateway_url)
+        logger.info('%s WebSocket connected to %s', self._log_tag, gateway_url)
 
     async def _listen_loop(self) -> None:
         """Read WebSocket events and reconnect on errors.
@@ -304,7 +304,7 @@ class _QQConnectionMixin(_QQTransportMixin):
 
                 code = exc.code
                 logger.warning(
-                    "[%s] WebSocket closed: code=%s reason=%s",
+                    '%s WebSocket closed: code=%s reason=%s',
                     self._log_tag,
                     code,
                     exc.reason,
@@ -315,14 +315,14 @@ class _QQConnectionMixin(_QQTransportMixin):
                 if duration < QUICK_DISCONNECT_THRESHOLD and connect_time > 0:
                     quick_disconnect_count += 1
                     logger.info(
-                        "[%s] Quick disconnect (%.1fs), count: %d",
+                        '%s Quick disconnect (%.1fs), count: %d',
                         self._log_tag,
                         duration,
                         quick_disconnect_count,
                     )
                     if quick_disconnect_count >= MAX_QUICK_DISCONNECT_COUNT:
                         logger.error(
-                            "[%s] Too many quick disconnects. Check: 1) AppID/Secret correct 2) Bot permissions on QQ Open Platform",
+                            "Too many quick disconnects. Check: 1) AppID/Secret correct 2) Bot permissions on QQ Open Platform",
                             self._log_tag,
                         )
                         self._set_fatal_error(
@@ -361,14 +361,14 @@ class _QQConnectionMixin(_QQTransportMixin):
                         4915: "banned",
                     }
                     desc = fatal_descriptions.get(code, f"fatal error (code={code})")
-                    logger.error("[%s] Bot is %s. Check QQ Open Platform.", self._log_tag, desc)
+                    logger.error('%s Bot is %s. Check QQ Open Platform.', self._log_tag, desc)
                     self._set_fatal_error(f"qq_{desc}", f"Bot is {desc}", retryable=False)
                     return
 
                 # Rate limited -- wait and attempt reconnect with backoff.
                 if code == 4008:
                     logger.info(
-                        "[%s] Rate limited (4008), waiting %ds",
+                        '%s Rate limited (4008), waiting %ds',
                         self._log_tag,
                         RATE_LIMIT_DELAY,
                     )
@@ -390,7 +390,7 @@ class _QQConnectionMixin(_QQTransportMixin):
                 # Token invalid -> clear cached token so _ensure_token() refreshes.
                 if code == 4004:
                     logger.info(
-                        "[%s] Invalid token (4004), will refresh and reconnect",
+                        "Invalid token (4004), will refresh and reconnect",
                         self._log_tag,
                     )
                     self._access_token = None
@@ -418,7 +418,7 @@ class _QQConnectionMixin(_QQTransportMixin):
                     4913,
                 }:
                     logger.info(
-                        "[%s] Session error (%d), clearing session for re-identify",
+                        '%s Session error (%d), clearing session for re-identify',
                         self._log_tag,
                         code,
                     )
@@ -431,7 +431,7 @@ class _QQConnectionMixin(_QQTransportMixin):
                 else:
                     backoff_idx += 1
                     if backoff_idx >= MAX_RECONNECT_ATTEMPTS:
-                        logger.error("[%s] Max reconnect attempts reached (QQCloseError)", self._log_tag)
+                        logger.error("Max reconnect attempts reached (QQCloseError)", self._log_tag)
                         self._set_fatal_error(
                             "qq_reconnect_exhausted",
                             "QQ Bot reconnect attempts exhausted",
@@ -442,12 +442,12 @@ class _QQConnectionMixin(_QQTransportMixin):
             except Exception as exc:
                 if not self._running:
                     return
-                logger.warning("[%s] WebSocket error: %s", self._log_tag, exc)
+                logger.warning('%s WebSocket error: %s', self._log_tag, exc)
                 self._mark_transport_disconnected()
                 self._fail_pending("Connection interrupted")
 
                 if backoff_idx >= MAX_RECONNECT_ATTEMPTS:
-                    logger.error("[%s] Max reconnect attempts reached", self._log_tag)
+                    logger.error("Max reconnect attempts reached", self._log_tag)
                     self._set_fatal_error(
                         "qq_reconnect_exhausted",
                         "QQ Bot reconnect attempts exhausted",
@@ -465,7 +465,7 @@ class _QQConnectionMixin(_QQTransportMixin):
         """Attempt to reconnect the WebSocket. Returns True on success."""
         delay = table_backoff(RECONNECT_BACKOFF, backoff_idx)
         logger.info(
-            "[%s] Reconnecting in %ds (attempt %d)...",
+            '%s Reconnecting in %ds (attempt %d)...',
             self._log_tag,
             delay,
             backoff_idx + 1,
@@ -478,10 +478,10 @@ class _QQConnectionMixin(_QQTransportMixin):
             gateway_url = await self._get_gateway_url()
             await self._open_ws(gateway_url)
             self._mark_connected()
-            logger.info("[%s] Reconnected", self._log_tag)
+            logger.info("Reconnected", self._log_tag)
             return True
         except Exception as exc:
-            logger.warning("[%s] Reconnect failed: %s", self._log_tag, exc)
+            logger.warning('%s Reconnect failed: %s', self._log_tag, exc)
             return False
 
     async def _read_events(self) -> None:
@@ -545,7 +545,7 @@ class _QQConnectionMixin(_QQTransportMixin):
                     # d should be the latest sequence number received, or null
                     await self._ws.send_json({"op": 1, "d": self._last_seq})
                 except Exception as exc:
-                    logger.debug("[%s] Heartbeat failed: %s", self._log_tag, exc)
+                    logger.debug('%s Heartbeat failed: %s', self._log_tag, exc)
         except asyncio.CancelledError:
             pass
 
@@ -578,11 +578,11 @@ class _QQConnectionMixin(_QQTransportMixin):
         try:
             if self._ws and not self._ws.closed:
                 await self._ws.send_json(identify_payload)
-                logger.info("[%s] Identify sent", self._log_tag)
+                logger.info("Identify sent", self._log_tag)
             else:
-                logger.warning("[%s] Cannot send Identify: WebSocket not connected", self._log_tag)
+                logger.warning("Cannot send Identify: WebSocket not connected", self._log_tag)
         except Exception as exc:
-            logger.error("[%s] Failed to send Identify: %s", self._log_tag, exc)
+            logger.error('%s Failed to send Identify: %s', self._log_tag, exc)
 
     async def _send_resume(self) -> None:
         """Send op 6 Resume to re-authenticate after a reconnection.
@@ -602,15 +602,15 @@ class _QQConnectionMixin(_QQTransportMixin):
             if self._ws and not self._ws.closed:
                 await self._ws.send_json(resume_payload)
                 logger.info(
-                    "[%s] Resume sent (session_id=%s, seq=%s)",
+                    '%s Resume sent (session_id=%s, seq=%s)',
                     self._log_tag,
                     self._session_id,
                     self._last_seq,
                 )
             else:
-                logger.warning("[%s] Cannot send Resume: WebSocket not connected", self._log_tag)
+                logger.warning("Cannot send Resume: WebSocket not connected", self._log_tag)
         except Exception as exc:
-            logger.error("[%s] Failed to send Resume: %s", self._log_tag, exc)
+            logger.error('%s Failed to send Resume: %s', self._log_tag, exc)
             # If resume fails, clear session and fall back to identify on next Hello
             self._session_id = None
             self._last_seq = None
@@ -653,7 +653,7 @@ class _QQConnectionMixin(_QQTransportMixin):
             # Send heartbeats at 80% of the server interval to stay safe.
             self._heartbeat_interval = interval_ms / 1000.0 * 0.8
             logger.debug(
-                "[%s] Hello received, heartbeat_interval=%dms (sending every %.1fs)",
+                '%s Hello received, heartbeat_interval=%dms (sending every %.1fs)',
                 self._log_tag,
                 interval_ms,
                 self._heartbeat_interval,
@@ -671,7 +671,7 @@ class _QQConnectionMixin(_QQTransportMixin):
             if t == "READY":
                 self._handle_ready(d)
             elif t == "RESUMED":
-                logger.info("[%s] Session resumed", self._log_tag)
+                logger.info("Session resumed", self._log_tag)
             elif t in {
                 "C2C_MESSAGE_CREATE",
                 "GROUP_AT_MESSAGE_CREATE",
@@ -685,7 +685,7 @@ class _QQConnectionMixin(_QQTransportMixin):
                 # Interaction events (button clicks) are handled asynchronously.
                 self._spawn_task(self._on_interaction(d), name="qqbot-interaction")
             else:
-                logger.debug("[%s] Unhandled dispatch: %s", self._log_tag, t)
+                logger.debug('%s Unhandled dispatch: %s', self._log_tag, t)
             return
 
         # op 11 = Heartbeat ACK -- server confirms our heartbeat was received.
@@ -696,7 +696,7 @@ class _QQConnectionMixin(_QQTransportMixin):
         # load-balancing, maintenance). Close the WS so _read_events raises
         # and the outer loop triggers a reconnect with Resume.
         if op == 7:
-            logger.info("[%s] Server requested reconnect (op 7)", self._log_tag)
+            logger.info("Server requested reconnect (op 7)", self._log_tag)
             if self._ws and not self._ws.closed:
                 self._spawn_task(self._ws.close(), name="qqbot-ws-close")
             return
@@ -707,24 +707,24 @@ class _QQConnectionMixin(_QQTransportMixin):
             resumable = bool(d) if d is not None else False
             if not resumable:
                 logger.info(
-                    "[%s] Invalid session (op 9, not resumable), clearing session",
+                    "Invalid session (op 9, not resumable), clearing session",
                     self._log_tag,
                 )
                 self._session_id = None
                 self._last_seq = None
             else:
-                logger.info("[%s] Invalid session (op 9, resumable)", self._log_tag)
+                logger.info("Invalid session (op 9, resumable)", self._log_tag)
             if self._ws and not self._ws.closed:
                 self._spawn_task(self._ws.close(), name="qqbot-ws-close")
             return
 
-        logger.debug("[%s] Unknown op: %s", self._log_tag, op)
+        logger.debug('%s Unknown op: %s', self._log_tag, op)
 
     def _handle_ready(self, d: Any) -> None:
         """Handle the READY event -- store session_id for resume."""
         if isinstance(d, dict):
             self._session_id = d.get("session_id")
-            logger.info("[%s] Ready, session_id=%s", self._log_tag, self._session_id)
+            logger.info('%s Ready, session_id=%s', self._log_tag, self._session_id)
 
     @staticmethod
     def _parse_json(raw: Any) -> Optional[Dict[str, Any]]:
@@ -743,6 +743,6 @@ class _QQConnectionMixin(_QQTransportMixin):
         try:
             payload = json.loads(raw)
         except Exception:
-            logger.warning("[QQBot] Failed to parse JSON: %r", raw)
+            logger.warning("Failed to parse JSON: %r", raw)
             return None
         return payload if isinstance(payload, dict) else None

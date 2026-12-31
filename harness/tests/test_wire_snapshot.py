@@ -18,6 +18,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Wire-protocol snapshot gate (C4 stability).
 
 Pins the frame vocabulary projected by ``events/wire.py`` — the single
@@ -27,7 +29,6 @@ consumers receive; this test turns that change from silent drift into a
 reviewed diff.  When the vocabulary legitimately changes, update
 ``_SNAPSHOT`` and bump ``WIRE_PROTOCOL_VERSION`` in the same change.
 """
-from __future__ import annotations
 
 import ast
 import re
@@ -37,7 +38,7 @@ from encre.events.wire import WIRE_PROTOCOL_VERSION
 
 WIRE_PATH = Path(__file__).resolve().parents[1] / "encre" / "events" / "wire.py"
 
-#: Frozen frame vocabulary at WIRE_PROTOCOL_VERSION 1.
+#: Frozen frame vocabulary at WIRE_PROTOCOL_VERSION 2.
 _SNAPSHOT = frozenset({
     "artifacts_update",
     "assistant_boundary",
@@ -48,7 +49,6 @@ _SNAPSHOT = frozenset({
     "engine_install_request",
     "error",
     "finish",
-    "model_switch",
     "permission_request",
     "plan_update",
     "question_request",

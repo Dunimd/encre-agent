@@ -49,6 +49,8 @@ import { SEARCH_ENGINES, getDefaultSearchEngine } from "../features/browser.js";
 import { searchSettingsNavItems, SEARCH_FILTER_META, SETTINGS_NAV_ITEMS } from "../features/search.js";
 import { setSearchFilter } from "../core/state.js";
 import { dataArrived } from "../core/data-load.js";
+import { COMPACT_CHANGE_EVENT, COMPACT_SUBPAGE_EVENT } from "../core/compact.js";
+import { syncSidebarNavActive } from "./lifecycle.js";
 
 /**
  * Wires every panel DOM listener / state subscription owned by the Settings
@@ -62,6 +64,8 @@ export function initSettingsDomEvents(this: any): void {
       const panel = target.getAttribute("data-panel") as PanelId;
       if (panel) this.switchPanel(panel);
     });
+    window.addEventListener(COMPACT_CHANGE_EVENT, () => syncSidebarNavActive.call(this));
+    window.addEventListener(COMPACT_SUBPAGE_EVENT, () => syncSidebarNavActive.call(this));
 
     // Close any open dropdowns when clicking outside
     document.addEventListener("click", (e) => {

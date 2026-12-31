@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Public backend factory facade.
+__doc__ = """Public backend factory facade.
 
 The former hard-coded ``backend_map`` dispatch lived here; it is now
 driven by :class:`~encre.backends.adapter_registry.AdapterRegistry` --
@@ -119,6 +119,46 @@ def _apply_protocol(backend: BaseBackend, protocol: str) -> None:
         setter(protocol)
 
 
+# Product capability node -> backend support predicate.  Applied after
+# construction so the provider's verified capability selection gates every
+# media/decision entry point at runtime (plugins still go through the backend
+# methods, which call these predicates before issuing requests).
+_CAPABILITY_METHODS: dict[str, str] = {
+    "images_generation": "supports_image_generation",
+    "images_edit": "supports_image_edit",
+    "images_variation": "supports_image_variation",
+    "video_generation": "supports_video_generation",
+    "audio_transcription": "supports_audio_transcription",
+    "audio_translation": "supports_audio_translation",
+    "text_to_speech": "supports_text_to_speech",
+    "embeddings": "supports_embeddings",
+    "moderation": "supports_moderation",
+    "rerank": "supports_rerank",
+    "files": "supports_files",
+    "decisions": "supports_decisions",
+}
+
+
+def _apply_capability_overrides(backend: Any, capabilities: Any) -> None:
+    """Gate backend capabilities from the active model's verified selection.
+
+    ``capabilities is None`` keeps the unconfigured/legacy protocol defaults;
+    a dict (including an empty one) is authoritative: only nodes explicitly
+    marked ``"supported"`` stay enabled.  Vision gating also empties the
+    declared multimodal input kinds so message builders stop attaching images.
+    """
+    if capabilities is None or not isinstance(capabilities, dict):
+        return
+    for node, method in _CAPABILITY_METHODS.items():
+        allowed = str(capabilities.get(node, "")).lower() == "supported"
+        setattr(backend, method, lambda _allowed=allowed: _allowed)
+    vision = str(capabilities.get("multimodal_input", "")).lower() == "supported"
+    if hasattr(backend, "supports_vision_input"):
+        setattr(backend, "supports_vision_input", lambda: vision)
+    if not vision:
+        backend.multimodal_input_kinds = frozenset()
+
+
 def create_backend(type: str, **kwargs: Any) -> BaseBackend | None:
     """Construct the backend for ``type`` through the adapter registry.
 
@@ -142,6 +182,10 @@ def create_backend(type: str, **kwargs: Any) -> BaseBackend | None:
 
     explicit_window: int = kwargs.pop("context_window", 0) or 0
     protocol: str = str(kwargs.pop("protocol", "") or "")
+    # None = legacy/unconfigured provider (keep protocol defaults). A dict
+    # (even empty) is the provider's verified capability selection and gates
+    # the corresponding supports_* methods at runtime.
+    capabilities = kwargs.pop("capabilities", None)
     sampling = (
         kwargs.pop("temperature", None),
         kwargs.pop("top_p", None),
@@ -149,7 +193,10 @@ def create_backend(type: str, **kwargs: Any) -> BaseBackend | None:
     )
     config = BackendConfig(backend_type=type, kwargs=kwargs)
     backend = default_registry.resolve(config)
+    if backend is None:
+        return None
     _override_context_window(backend, explicit_window)
     _apply_protocol(backend, protocol)
+    _apply_capability_overrides(backend, capabilities)
     _apply_sampling_overrides(backend, *sampling)
     return backend

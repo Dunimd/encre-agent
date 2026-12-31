@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin manifest and factory for the ``ea-tool-glob`` system-default tool.
+from __future__ import annotations
+
+__doc__ = """Plugin manifest and factory for the ``ea-tool-glob`` system-default tool.
 
 This module registers the ``glob`` tool, a bundled system-default capability
 shipped with Encre Agent that resolves filesystem glob patterns. Unlike skill
@@ -34,7 +36,6 @@ distribution so the offline plugin market leaves it untouched while still
 listing it as active.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 from ea_tool_glob.tool import glob_tool

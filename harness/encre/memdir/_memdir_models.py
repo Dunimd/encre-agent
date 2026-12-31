@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Data models for the Encre Agent Harness memory layer store.
+from __future__ import annotations
+
+__doc__ = """Data models for the Encre Agent Harness memory layer store.
 
 A pure leaf: it imports nothing from :mod:`encre.memdir.layers`, so the
 dependency arrow stays one-way (``layers -> _memdir_models``).  Owns the
@@ -32,7 +34,6 @@ and ``LinkRelation`` taxonomies (with legacy-name canonicalisation), the
 the ``_as_float``/``_as_int`` coercion primitives they share.
 """
 
-from __future__ import annotations
 
 import time
 import uuid

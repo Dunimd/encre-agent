@@ -21,22 +21,23 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 DAG (Directed Acyclic Graph) workflow orchestration.
 
 Provides :class:`DagExecutor` that takes a :class:`TaskTree` (from
-``encre.swarm.planner``) and executes its nodes in dependency order,
+``encre.dag.planner``) and executes its nodes in dependency order,
 running independent tasks in parallel and handling failures with
 configurable retry and skip policies.
 
 Orchestration boundary (see ``encre.loop.runner``): the DAG engine schedules
 nodes; it never runs an agent loop itself.  Each node's work is delegated to
-the caller-supplied runner (the swarm session's ``delegate`` callable, which
+the caller-supplied runner (the parent loop's ``delegate`` callable, which
 is the parent loop's public delegation entry on the single ``EncreLoop``),
 or to plain callables for non-agent nodes.
 """
 
-from __future__ import annotations
 
 from encre.dag.executor import DagExecutionResult, DagExecutor, NodeResult
 

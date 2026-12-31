@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Shared SSE (Server-Sent Events) streaming backend for OpenAI-compatible APIs.
 
 This module provides :class:`OpenAISSEBackend`, a reusable base class that
@@ -60,7 +60,6 @@ of the streaming setting.
 """
 
 import json
-import logging
 import time
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -153,7 +152,7 @@ class OpenAISSEBackend(
 
     protocol_default: str = OPENAI_PROTOCOL_CHAT
 
-    _include_stream_usage: bool = False
+    _include_stream_usage: bool = True
 
 
 _REEXPORTED_IMPORTS = (
@@ -176,7 +175,6 @@ _REEXPORTED_IMPORTS = (
     format_connection_error,
     httpx,
     json,
-    logging,
     normalize_usage,
     retry_with_backoff,
     time,

@@ -23,12 +23,12 @@
 
 from __future__ import annotations
 
-"""Skills domain handlers: enable, install, uninstall, update.
+__doc__ = """Skills domain handlers: enable, install, uninstall, update.
 
 Owns the client-message domain for the user-skill lifecycle: turning skills
 on and off, installing a skill from markdown or a zip, uninstalling one, and
 re-saving its contents. :class:`SkillsHandlers` is mixed into
-:class:`encre.transport.ws.EncreWSHandler` and backs the ``ClientUpdateSkills``
+:class:`encre_agent.transport.ws.EncreWSHandler` and backs the ``ClientUpdateSkills``
 / ``ClientInstallSkill`` / ``ClientUninstallSkill`` / ``ClientUpdateSkill``
 entries of that handler's ``_DISPATCH`` table.
 
@@ -63,7 +63,6 @@ import asyncio
 import base64
 import contextlib
 import io
-import logging
 import os
 import re
 from encre.capabilities.fs import remove_tree, write_text
@@ -71,6 +70,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from encre.plugins.guard import run_plugin_operation
+from encre.logging_config import get_logger
 from encre_agent.server.protocol import (
     ClientGetSkillDetail,
     ClientGetSkillFile,
@@ -80,7 +81,7 @@ from encre_agent.server.protocol import (
     ClientUpdateSkills,
 )
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 
 def _resolve_skill(registry: Any, name: str) -> Any:
@@ -104,6 +105,7 @@ def _resolve_skill(registry: Any, name: str) -> Any:
         if str(candidate).strip().lower().replace("_", "-") == norm:
             return skill
     return None
+
 
 #: Upper bound on a single skill file the reader will load into one frame.
 #: The desktop reader is not a general file browser; a document beyond this
@@ -317,7 +319,7 @@ def _active_plugin_skill_names(agent: Any) -> set[str] | None:
 class SkillsHandlers:
     """Skill lifecycle handlers backed by the user plugin pipeline.
 
-    Mixed into :class:`encre.transport.ws.EncreWSHandler`; carries no state of
+    Mixed into :class:`encre_agent.transport.ws.EncreWSHandler`; carries no state of
     its own and reads ``_manager``, ``_persist_config``, ``_tasks`` and
     ``_send`` from the composed handler.
 
@@ -343,7 +345,7 @@ class SkillsHandlers:
 
     Args:
         None. Inherits ``__init__`` from
-        :class:`~encre.protocol.handlers.base.HandlerBase` through the composed
+        :class:`~encre_agent.protocol.handlers.base.HandlerBase` through the composed
         handler.
     """
 
@@ -356,7 +358,7 @@ class SkillsHandlers:
         the skills live skill plugins provide.
 
         Args:
-            info: The :class:`~encre.server.session_manager.SessionInfo` whose
+            info: The :class:`~encre_agent.server.session_manager.SessionInfo` whose
                 agent owns the skill registry to list.
 
         Returns:
@@ -381,11 +383,14 @@ class SkillsHandlers:
             # a plugin installed/enabled after startup appears on the very next
             # catalogue build instead of waiting for a process restart.
             from encre.kernel.services import shared_skill_registry_raw
+
             if registry is shared_skill_registry_raw():
                 from encre import shared_skill_registry
+
                 registry = await asyncio.to_thread(shared_skill_registry)
             elif not registry.list_all():
                 from encre import shared_skill_registry
+
                 await asyncio.to_thread(shared_skill_registry)
             # Skills are plugin contributions: list only skills declared by an
             # installed, enabled and activated skill plugin. Legacy hand-written
@@ -431,8 +436,8 @@ class SkillsHandlers:
                     except Exception:
                         entry["body"] = ""
                 results.append(entry)
-        except Exception as e:
-            logger.error(f"_build_skills_list failed: {e}")
+        except Exception:
+            logger.exception("_build_skills_list failed")
         return results
 
     # ==== Zip install helpers (archive unpacking) ==========================
@@ -500,8 +505,7 @@ class SkillsHandlers:
         info.agent.config.enabled_skills = list(msg.enabled_skills)
         self._persist_config(info)
         available = await self._build_skills_list(info)
-        await self._send(ws, "skills_updated",
-                enabled_skills=msg.enabled_skills, available_skills=available)
+        await self._send(ws, "skills_updated", enabled_skills=msg.enabled_skills, available_skills=available)
 
     async def _h_get_skill_detail(self, ws: Any, msg: ClientGetSkillDetail) -> None:
         """Answer with one skill's own description and ``SKILL.md`` body.
@@ -512,7 +516,7 @@ class SkillsHandlers:
         by name instead. The text returned is the skill's own, unedited: the
         market renders it and never writes a summary of its own.
 
-        Handles :class:`encre.server.protocol.ClientGetSkillDetail`; replies
+        Handles :class:`encre_agent.server.protocol.ClientGetSkillDetail`; replies
         ``skill_detail`` carrying ``name`` and either the fields or an
         ``error`` when the registry knows no such skill.
         """
@@ -547,7 +551,7 @@ class SkillsHandlers:
                 body=body,
             )
         except Exception as e:
-            logger.error(f"[get_skill_detail] failed: {e}")
+            logger.exception("skill detail failed")
             await self._send(ws, "skill_detail", name=name, error=str(e))
 
     async def _h_get_skill_file(self, ws: Any, msg: ClientGetSkillFile) -> None:
@@ -596,9 +600,8 @@ class SkillsHandlers:
             # reports the exact file the reader received.
             await self._send(ws, "skill_file", **{"name": name, "path": rel, **result})
         except Exception as e:
-            logger.error(f"[get_skill_file] failed: {e}")
-            await self._send(ws, "skill_file", name=name, path=rel,
-                             content="", error=str(e))
+            logger.exception("skill file read failed")
+            await self._send(ws, "skill_file", name=name, path=rel, content="", error=str(e))
 
     async def _h_install_skill(self, ws: Any, msg: ClientInstallSkill) -> None:
         """Install or replace a skill *as a plugin* through the unified pipeline.
@@ -646,17 +649,14 @@ class SkillsHandlers:
             elif self._looks_like_base64_zip(content):
                 archive = base64.b64decode(content.strip())
             if archive is None:
-                spec = skill_spec(
-                    msg.name, f"Skill plugin: {msg.name}", content, source="user")
-                result = install_package(registry, spec)
+                spec = skill_spec(msg.name, f"Skill plugin: {msg.name}", content, source="user")
+                result = await run_plugin_operation("skill plugin installation", install_package, registry, spec)
             else:
                 from encre.capabilities.fs import temp_dir
 
                 tmpdir = temp_dir(prefix="encre_skill_")
                 try:
-                    with zipfile.ZipFile(
-                        archive if isinstance(archive, str) else io.BytesIO(archive)
-                    ) as zf:
+                    with zipfile.ZipFile(archive if isinstance(archive, str) else io.BytesIO(archive)) as zf:
                         zf.extractall(tmpdir)
                     root = _find_skill_root(tmpdir)
                     if root is None:
@@ -669,7 +669,7 @@ class SkillsHandlers:
                         source="user",
                     )
                     spec.source_dir = Path(root)
-                    result = install_package(registry, spec)
+                    result = await run_plugin_operation("skill plugin installation", install_package, registry, spec)
                 finally:
                     remove_tree(tmpdir, ignore_errors=True)
             if not result.ok:
@@ -680,27 +680,23 @@ class SkillsHandlers:
             available = await self._build_skills_list(info)
             await self._send(ws, "skill_installed", name=msg.name, available_skills=available)
         except Exception as e:
-            logger.error(f"Skill install failed: {e}")
+            logger.exception("skill install failed")
             await self._send(ws, "skill_install_error", name=msg.name, message=str(e))
 
     @staticmethod
     def _find_skill_plugin(registry: Any, skill_name: str) -> tuple[str, Any] | None:
         """Resolve the installed plugin package that provides *skill_name*.
 
-        Scans every registered manifest's ``provides_skills`` declaration
-        (generated skill packages are standard EA Python packages named
-        ``ea-skill-<name>``).  Returns ``(plugin_name, manifest)`` or
-        ``None`` when no package provides the skill.
+        Delegates to the single shared manifest resolver in
+        :mod:`encre.plugins.cli_readiness` (same mapping the CLI gate uses),
+        preserving the explicit registry the handler already holds.
         """
-        wanted = str(skill_name).strip().lower().replace("_", "-")
-        for manifest in registry.list_all():
-            provided = [
-                str(s).strip().lower().replace("_", "-")
-                for s in (getattr(manifest, "provides_skills", None) or [])
-            ]
-            if wanted in provided:
-                return str(manifest.name), manifest
-        return None
+        from encre.plugins.cli_readiness import manifest_for_skill
+
+        manifest = manifest_for_skill(skill_name, registry=registry)
+        if manifest is None:
+            return None
+        return str(manifest.name), manifest
 
     async def _h_uninstall_skill(self, ws: Any, msg: ClientUninstallSkill) -> None:
         """Uninstall a skill through the unified plugin pipeline.
@@ -734,24 +730,22 @@ class SkillsHandlers:
             # unified plugin pipeline.
             found = self._find_skill_plugin(registry, skill_name)
             if found is None:
-                await self._send(ws, "error",
-                                 message=f"Skill '{skill_name}' is not installed as a plugin")
+                logger.warning("skill not installed as plugin: %s", skill_name)
+                await self._send_error(ws, "not_found", f"Skill '{skill_name}' is not installed as a plugin")
                 return
             plugin_name, _manifest = found
-            if not uninstall_package(registry, plugin_name):
-                await self._send(ws, "error",
-                                 message=f"Failed to uninstall plugin '{plugin_name}'")
+            if not await run_plugin_operation("skill plugin uninstall", uninstall_package, registry, plugin_name):
+                logger.warning("failed to uninstall plugin: %s", plugin_name)
+                await self._send_error(ws, "uninstall_error", f"Failed to uninstall plugin '{plugin_name}'")
                 return
-            logger.info("[uninstall_skill] removed plugin package %s", plugin_name)
+            logger.info("removed plugin package %s", plugin_name)
             info.agent.reload_plugins()
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()
             available = await self._build_skills_list(info)
-            await self._send(ws, "skill_uninstalled", name=skill_name,
-                             available_skills=available)
+            await self._send(ws, "skill_uninstalled", name=skill_name, available_skills=available)
         except Exception as e:
-            logger.error(f"Skill uninstall failed: {e}")
-            await self._send(ws, "error", message=f"Failed to uninstall skill: {e}")
+            await self._send_internal_error(ws, e, operation="uninstall_skill")
 
     async def _h_update_skill(self, ws: Any, msg: ClientUpdateSkill) -> None:
         """Overwrite an existing skill's ``SKILL.md``.
@@ -788,24 +782,28 @@ class SkillsHandlers:
             # rewritten in place within that package directory.
             found = self._find_skill_plugin(registry, msg.name)
             if found is None:
-                await self._send(ws, "skill_install_error", name=msg.name,
-                                 message=f"Skill '{msg.name}' is not installed as a plugin")
+                await self._send(ws, "skill_install_error", name=msg.name, message=f"Skill '{msg.name}' is not installed as a plugin")
                 return
             plugin_name, manifest = found
             pkg_dir = Path(str(getattr(manifest, "pkg_dir", "") or ""))
             skill_files = sorted(pkg_dir.glob("*/skills/*/SKILL.md"))
             if not skill_files:
-                await self._send(ws, "skill_install_error", name=msg.name,
-                                 message=f"Skill '{msg.name}' has no SKILL.md in plugin '{plugin_name}'")
+                await self._send(
+                    ws, "skill_install_error", name=msg.name, message=f"Skill '{msg.name}' has no SKILL.md in plugin '{plugin_name}'"
+                )
                 return
             write_text(skill_files[0], msg.content, encoding="utf-8")
             # Package contents changed: drop the digest baseline so the next
             # verification re-baselines the updated package.
             forget_integrity(plugin_name)
+
             # Re-run discovery so the package re-reads its SKILL.md, then
             # re-sync the skills injected into the live agent.
-            registry.reload_plugin(plugin_name)
-            registry.discover_all()
+            def _reload_skill_plugin() -> None:
+                registry.reload_plugin(plugin_name)
+                registry.discover_all()
+
+            await run_plugin_operation("skill plugin update", _reload_skill_plugin)
             info.agent.reload_plugins()
             await self.broadcast_plugin_changed(registry.snapshot_states())
             await self.broadcast_plugin_ui_sync()

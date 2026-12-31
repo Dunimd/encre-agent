@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 294 lines |
+| Size | 271 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [manifest_cache.py](../../../harness/encre/plugins/manifest_cache.py) |
@@ -18,7 +18,6 @@
 | `put_cached_pyproject` | function | `def put_cached_pyproject(path: Path, data: dict[str, Any]) -> None` | Store a parsed pyproject.toml result in the in-memory cache. | PUBLIC |
 | `parse_pyproject_cached` | function | `def parse_pyproject_cached(path: Path) -> dict[str, Any]` | Parse a pyproject.toml with in-memory disk-cache fallback. | PUBLIC |
 | `flush` | function | `def flush() -> None` | Flush the in-memory cache to disk. | PUBLIC |
-| `prune_cache` | function | `def prune_cache(valid_paths: set[Path]) -> int` | Remove cache entries for paths not in *valid_paths*. | PUBLIC |
 | `invalidate_cached_pyproject` | function | `def invalidate_cached_pyproject(path: Path) -> None` | Drop the cache entry for *path* so the next parse re-reads the file. | PUBLIC |
 | `clear_cache` | function | `def clear_cache() -> None` | Delete the cache file and reset the in-memory cache. | PUBLIC |
 
@@ -46,6 +45,5 @@ Do not import these across components: `_CACHE_FILENAME`, `_COMPACT_THRESHOLD`, 
 | `put_cached_pyproject` | `def put_cached_pyproject(path: Path, data: dict[str, Any]) -> None` | Store a parsed pyproject.toml result in the in-memory cache. | PUBLIC |
 | `parse_pyproject_cached` | `def parse_pyproject_cached(path: Path) -> dict[str, Any]` | Parse a pyproject.toml with in-memory disk-cache fallback. | PUBLIC |
 | `flush` | `def flush() -> None` | Flush the in-memory cache to disk. | PUBLIC |
-| `prune_cache` | `def prune_cache(valid_paths: set[Path]) -> int` | Remove cache entries for paths not in *valid_paths*. | PUBLIC |
 | `invalidate_cached_pyproject` | `def invalidate_cached_pyproject(path: Path) -> None` | Drop the cache entry for *path* so the next parse re-reads the file. | PUBLIC |
 | `clear_cache` | `def clear_cache() -> None` | Delete the cache file and reset the in-memory cache. | PUBLIC |

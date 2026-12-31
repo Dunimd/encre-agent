@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 496 lines |
+| Size | 567 lines |
 | Source | [chat_tool_display.ts](../../../../desktop/renderer/src/chat/chat_tool_display.ts) |
 
 ## Exports
@@ -11,6 +11,7 @@
 |---|---|---|---|
 | `compactText` | function | `export function compactText(value: unknown, max = 88): string {` | PUBLIC |
 | `toolFilePath` | function | `export function toolFilePath(tc: ToolCallState): string {` | PUBLIC |
+| `toolFileLinkTarget` | function | `export function toolFileLinkTarget(tc: ToolCallState): string {` | PUBLIC — full path for clickable file-read summary strips (`card="item"`, `result="file"`) |
 | `compactPath` | function | `export function compactPath(p: string, max = 88): string {` | PUBLIC |
 | `extractJsonSummary` | function | `export function extractJsonSummary(result: string): string \| null {` | PUBLIC |
 | `toolRunningPercent` | function | `export function toolRunningPercent(tc: ToolCallState): string {` | PUBLIC |
@@ -31,7 +32,10 @@
 
 ## INTERNAL — non-exported functions
 
-`toolTargetUrl`, `parsedArguments`
+`toolTargetUrl`, `parsedArguments`, `normalizeDisplayPath`, `displayPathKey`, `displayFilePath`
+
+
+File tool summaries (`result="file"`) display a relative path when the target is inside the active workspace in work mode, or inside the current session files directory in other modes; targets outside that root keep the full path (and clickable read links still carry the full path via `toolFileLinkTarget`). The file summary is derived from the call arguments before any result-state branch, so collapsed/compacted results never blank it.
 
 
 `isOrchestrationToolCall(tc)` identifies an `agent` call whose mode is `workflow` or `team`; those calls stay ordinary agent strips in the transcript and route their detail to the sidebar.

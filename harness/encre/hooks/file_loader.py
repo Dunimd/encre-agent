@@ -22,7 +22,7 @@
 
 from __future__ import annotations
 
-"""Encre hook system: YAML / JSON loader.
+__doc__ = """Encre hook system: YAML / JSON loader.
 
 Turns user-authored hook files (``.encre/hooks.yaml``, ``.claude/settings.json``)
 into registered handlers on an :class:`~encre.hooks.system.EncreHookSystem`.
@@ -38,7 +38,6 @@ Claude Code hook configs unchanged.
 import asyncio
 import contextlib
 import json
-import logging
 import os
 import re
 import shlex
@@ -49,9 +48,10 @@ from typing import Any
 from encre.capabilities._encoding import decode_bytes
 from encre.capabilities.process import create_subprocess_exec
 from encre.hooks.system import EncreHookSystem
-from encre.hooks.types import HookEventType, HookResult
+from encre.hooks.types import USER_HOOK_EVENTS, HookEventType, HookResult
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 # Default timeout in milliseconds for a single hook invocation.  Matches
@@ -79,34 +79,31 @@ _CLAUDE_TO_ENCRE_EVENT: dict[str, str] = {
     "TaskCompleted": "post_sub_agent",
 }
 
-# Mirrors ``EncreHookSystem._ALL_EVENTS`` but kept as a local tuple so
-# we can validate the event name without reaching into a private
-# attribute on the system class.
-_KNOWN_EVENTS: tuple[str, ...] = (
-    "pre_tool_exec",
-    "post_tool_exec",
-    "on_tool_progress",
-    "pre_bash",
-    "on_session_start",
-    "on_session_end",
-    "on_checkpoint",
-    "on_turn_start",
-    "on_turn_end",
-    "pre_model_request",
-    "post_model_response",
-    "on_permission_request",
-    "on_permission_response",
-    "on_error",
-    "on_backend_error",
-    "on_rate_limit",
-    "pre_compact",
-    "post_compact",
-    "pre_sub_agent",
-    "post_sub_agent",
-    "on_goal_progress",
-    "on_file_change",
-    "on_telemetry",
+# Reverse direction: the canonical Claude Code event name sent on stdin to an
+# external hook command.  Internal-only events keep their Encre name so a
+# script can still branch on them.
+_ENCRE_TO_CLAUDE_EVENT: dict[str, str] = {
+    _enc: _claude for _claude, _enc in _CLAUDE_TO_ENCRE_EVENT.items()
+}
+_ENCRE_TO_CLAUDE_EVENT.update(
+    {
+        "pre_bash": "PreToolUse",
+        "pre_model_request": "EncrePreModelRequest",
+        "post_model_response": "EncrePostModelResponse",
+        "on_checkpoint": "EncreCheckpoint",
+        "on_tool_progress": "EncreToolProgress",
+        "on_permission_response": "EncrePermissionResponse",
+        "on_error": "EncreError",
+        "on_backend_error": "EncreBackendError",
+        "on_rate_limit": "EncreRateLimit",
+        "on_goal_progress": "EncreGoalProgress",
+        "on_file_change": "EncreFileChange",
+        "on_user_message_persisted": "EncreUserMessagePersisted",
+        "on_telemetry": "EncreTelemetry",
+    }
 )
+
+_KNOWN_EVENTS: tuple[str, ...] = USER_HOOK_EVENTS
 
 
 @dataclass(frozen=True)
@@ -168,11 +165,8 @@ def _decode_entry(
 
 
 def _load_yaml(path: str) -> dict[str, Any] | None:
-    try:
-        import yaml
-    except ImportError:
-        logger.warning("PyYAML not available; skipping hook file %s", path)
-        return None
+    import yaml
+
     try:
         with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f)
@@ -245,7 +239,126 @@ def _sanitized_hook_env() -> dict[str, str]:
     }
 
 
-async def _run_command_entry(entry: HookEntry, context: dict[str, Any]) -> HookResult:
+_RESERVED_PAYLOAD_KEYS = frozenset(
+    {"session_id", "transcript_path", "cwd", "permission_mode", "hook_event_name"}
+)
+
+
+def _build_hook_payload(
+    event_type: str,
+    name: str,
+    context: dict[str, Any],
+    runtime: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Render the Claude Code-compatible stdin payload for one hook event.
+
+    External hook commands written for Claude Code / Codex read a documented
+    JSON object on stdin (``hook_event_name``, ``tool_name``, ``tool_input``,
+    ``session_id``, ``cwd``...).  This translates Encre's dispatch arguments
+    into that vocabulary; internal-only fields remain accessible as
+    top-level keys so nothing is lost.
+    """
+    payload: dict[str, Any] = {
+        "session_id": "",
+        "transcript_path": "",
+        "cwd": os.getcwd(),
+        "permission_mode": "",
+    }
+    if isinstance(runtime, dict):
+        for key in ("session_id", "transcript_path", "cwd", "permission_mode"):
+            value = runtime.get(key)
+            if value:
+                payload[key] = value
+    payload["hook_event_name"] = _ENCRE_TO_CLAUDE_EVENT.get(
+        event_type, event_type
+    )
+
+    ctx = context if isinstance(context, dict) else {}
+    if event_type == "pre_tool_exec":
+        payload["tool_name"] = name
+        payload["tool_input"] = ctx
+    elif event_type == "pre_bash":
+        payload["tool_name"] = "bash"
+        payload["tool_input"] = {"command": str(ctx.get("command", ""))}
+    elif event_type == "post_tool_exec":
+        payload["tool_name"] = name
+        payload["tool_input"] = ctx.get("input", {})
+        payload["tool_response"] = ctx.get("output", "")
+    elif event_type == "on_permission_request":
+        payload["tool_name"] = name
+        payload["tool_input"] = ctx.get("input", {})
+        if ctx.get("reason") is not None:
+            payload["reason"] = ctx.get("reason")
+    else:
+        for key, value in ctx.items():
+            if key not in _RESERVED_PAYLOAD_KEYS:
+                payload.setdefault(key, value)
+        if event_type == "on_turn_end":
+            payload.setdefault("stop_hook_active", False)
+    return payload
+
+
+def _parse_hook_output(parsed: dict[str, Any], event_type: str) -> HookResult:
+    """Translate hook stdout JSON (Claude Code schema) into a ``HookResult``.
+
+    Accepts both the current ``hookSpecificOutput`` envelope and the legacy
+    top-level fields, plus the ``decision: block/approve`` shape.  ``block``
+    and ``permissionDecision: deny`` both veto; ``updatedInput`` rewrites the
+    tool input; ``additionalContext`` becomes injected extra context.
+    """
+    result: HookResult = {}
+    specific = parsed.get("hookSpecificOutput")
+    specific = specific if isinstance(specific, dict) else {}
+
+    if parsed.get("block") is True:
+        result["block"] = True
+        result["block_reason"] = str(
+            parsed.get("reason")
+            or parsed.get("block_reason")
+            or f"Blocked by hook: {event_type}"
+        )
+
+    raw_decision = (
+        specific.get("permissionDecision")
+        or parsed.get("permissionDecision")
+        or parsed.get("decision")
+    )
+    decision = str(raw_decision).strip().lower() if raw_decision is not None else ""
+    if decision in ("allow", "approve"):
+        result.setdefault("block", False)
+    elif decision in ("deny", "block"):
+        result["block"] = True
+        result["block_reason"] = str(
+            specific.get("permissionDecisionReason")
+            or parsed.get("reason")
+            or parsed.get("block_reason")
+            or f"Blocked by hook: {event_type}"
+        )
+    elif decision == "ask":
+        result["block"] = False
+
+    updated = specific.get("updatedInput")
+    if not isinstance(updated, dict):
+        updated = parsed.get("updatedInput")
+    if isinstance(updated, dict):
+        result["modified_input"] = updated
+
+    extra = (
+        specific.get("additionalContext")
+        or parsed.get("additionalContext")
+        or parsed.get("extra_context")
+    )
+    if extra:
+        result["extra_context"] = str(extra)
+    return result
+
+
+async def _run_command_entry(
+    entry: HookEntry,
+    context: dict[str, Any],
+    runtime: dict[str, Any] | None = None,
+    name: str = "",
+) -> HookResult:
     """Execute a single command-style hook and translate its output.
 
     Honours the Claude Code exit-code contract:
@@ -253,9 +366,14 @@ async def _run_command_entry(entry: HookEntry, context: dict[str, Any]) -> HookR
       * ``0`` with JSON stdout       => structured decision
       * ``2``                       => block (stderr becomes reason)
       * other                       => log and treat as non-blocking
+
+    The stdin payload is the standard hook JSON (see
+    :func:`_build_hook_payload`), so a Claude Code / Codex hook command works
+    unchanged.
     """
+    payload_obj = _build_hook_payload(entry.event_type, name, context, runtime)
     try:
-        payload = json.dumps(context, ensure_ascii=False)
+        payload = json.dumps(payload_obj, ensure_ascii=False)
     except (TypeError, ValueError):
         payload = json.dumps({"_unserializable": repr(context)})
 
@@ -325,30 +443,10 @@ async def _run_command_entry(entry: HookEntry, context: dict[str, Any]) -> HookR
         return {"extra_context": out}
     if not isinstance(parsed, dict):
         return {}
-
-    result: HookResult = {}
-    if parsed.get("block") is True:
-        result["block"] = True
-        result["block_reason"] = str(
-            parsed.get("reason")
-            or parsed.get("block_reason")
-            or f"Blocked by hook: {entry.event_type}"
-        )
-    decision = parsed.get("permissionDecision") or parsed.get("decision")
-    if decision in ("allow", "deny", "ask"):
-        result["block"] = decision == "deny"
-        if decision == "deny":
-            result["block_reason"] = str(
-                parsed.get("reason") or f"Denied by hook: {entry.event_type}"
-            )
-    if isinstance(parsed.get("updatedInput"), dict):
-        result["modified_input"] = parsed["updatedInput"]
-    if parsed.get("extra_context"):
-        result["extra_context"] = str(parsed["extra_context"])
-    return result
+    return _parse_hook_output(parsed, entry.event_type)
 
 
-def _make_handler(entry: HookEntry):
+def _make_handler(entry: HookEntry, hook_system: EncreHookSystem | None = None):
     async def _handler(
         tool_name: str, context: dict[str, Any], _state: dict[str, Any] | None
     ) -> HookResult:
@@ -358,7 +456,8 @@ def _make_handler(entry: HookEntry):
         # match everything.
         if entry.event_type in ("pre_tool_exec", "post_tool_exec") and not entry.matches(tool_name):
             return {}
-        return await _run_command_entry(entry, context)
+        runtime = hook_system.runtime_context() if hook_system is not None else None
+        return await _run_command_entry(entry, context, runtime, tool_name)
 
     _handler.__name__ = f"_hook_{entry.event_type}_{id(entry)}"
     return _handler
@@ -377,7 +476,7 @@ def _register_entries(hook_system: EncreHookSystem, entries: list[HookEntry]) ->
         try:
             hook_system.register_handler(
                 entry.event_type,
-                _make_handler(entry),
+                _make_handler(entry, hook_system),
                 metadata=metadata,
             )
             registered += 1

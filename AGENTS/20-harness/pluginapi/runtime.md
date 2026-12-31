@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 77 lines |
+| Size | 149 lines |
 | Tag | FROZEN PLUGIN API |
 | `__all__` | 43 names (dynamic: `sorted(_EXPORTS)`) |
 | Source | [runtime.py](../../../harness/encre/pluginapi/runtime.py) |
@@ -14,8 +14,10 @@
 
 `install_facade(globals(), _EXPORTS, __all__)` registers lazy resolvers for every name in
 `_EXPORTS`; `encre.pluginapi.<name>` is the only surface plugins may import. Each entry maps
-a public name to the module that actually defines it (harness module `encre.*` or product
-module `encre_agent.*`).
+a public name to a harness module `encre.*`, a facade-local helper, or the `@registered`
+`runtime` source group. The product layer registers its runtime bridge modules
+through the base contract with `register_host_sources("runtime", (...))`; no product module
+path lives in this facade and the product never imports the SDK.
 
 ## Exports
 
@@ -60,10 +62,10 @@ module `encre_agent.*`).
 | `set_scheduler` | `encre.tools.runtime` |
 | `set_search_engine_url` | `encre.tools.runtime` |
 | `set_search_manager` | `encre.tools.runtime` |
-| `ensure` | `encre.pluginapi.runtime (defined here)` |
-| `ensure_and_bind` | `encre.pluginapi.runtime (defined here)` |
-| `feature_missing` | `encre.pluginapi.runtime (defined here)` |
-| `register_env_passthrough` | `encre.pluginapi.runtime (defined here)` |
+| `ensure` | `@registered` group `runtime` |
+| `ensure_and_bind` | `@registered` group `runtime` |
+| `feature_missing` | `@registered` group `runtime` |
+| `register_env_passthrough` | `@registered` group `runtime` |
 
 ## Notes
 

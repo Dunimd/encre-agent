@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Prompt testing and validation framework.
+from __future__ import annotations
+
+__doc__ = """Prompt testing and validation framework.
 
 Provides tools to version, test, and validate prompt templates so that
 changes can be quantified rather than made "by feel".
@@ -43,7 +45,6 @@ Usage::
     # results.passed, results.failed, results.errors
 """
 
-from __future__ import annotations
 
 import hashlib
 import time
@@ -51,7 +52,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from encre.logging_config import get_logger
-from encre.prompts.loader import PromptLoader
+from encre.prompts.loader import PROMPT_VERSION, PromptLoader
 
 logger = get_logger("encre.prompts.tester")
 
@@ -145,16 +146,16 @@ class PromptTestSuite:
                 ok = case.fn(loader)
                 if ok:
                     results.passed.append(case.name)
-                    logger.info("[prompt-test] PASS: %s", case.name)
+                    logger.info("PASS: %s", case.name)
                 else:
                     results.failed.append((case.name, "returned False"))
-                    logger.warning("[prompt-test] FAIL: %s", case.name)
+                    logger.warning("FAIL: %s", case.name)
             except AssertionError as e:
                 results.failed.append((case.name, str(e) or "assertion failed"))
-                logger.warning("[prompt-test] FAIL: %s — %s", case.name, e)
+                logger.warning("FAIL: %s — %s", case.name, e)
             except Exception as e:
                 results.errors.append((case.name, f"{type(e).__name__}: {e}"))
-                logger.error("[prompt-test] ERROR: %s — %s", case.name, e)
+                logger.error("ERROR: %s — %s", case.name, e)
         return results
 
     def list_cases(self) -> list[PromptTestCase]:
@@ -273,8 +274,11 @@ _KNOWN_VARIABLE_PROVIDERS: dict[str, tuple[str, str]] = {
     "command_name": ("prompts/system.py:288", "Active command name"),
     "environment_lines": ("prompts/system.py:_environment_block", "Workspace / launch-directory / git-repo lines, composed per mode"),
     "date": ("prompts/system.py:415", "Current date string"),
+    "date_format": ("prompts/blocks.py:557", "Configured preferred date format"),
     "details": ("prompts/system.py:397", "OS version details"),
     "device_context": ("loop_context.py:409", "Device context catalog"),
+    "time_format": ("prompts/blocks.py:558", "Configured preferred time format"),
+    "timezone": ("prompts/blocks.py:556", "Configured timezone name"),
     "execution_context": ("loop/phases/prompt.py:378", "Headless vs interactive rules scope annotation"),
     "files_root": ("prompts/system.py:370", "Session files directory"),
     "guidance": ("permission/<mode>.prompt content", "Permission-mode guidance body"),
@@ -299,9 +303,9 @@ _KNOWN_VARIABLE_PROVIDERS: dict[str, tuple[str, str]] = {
     "description": ("goal/runtime", "Goal description"),
     "success_criteria": ("goal/runtime", "Goal success criteria"),
     "max_attempts": ("goal/runtime", "Max goal attempts"),
-    # swarm/ category
-    "goal": ("swarm/runtime", "Swarm goal"),
-    "context": ("swarm/runtime", "Swarm context"),
+    # workflow/ category
+    "goal": ("workflow/runtime", "Workflow goal"),
+    "context": ("workflow/runtime", "Workflow context"),
     # autosafety/ category
     "tool_name": ("autosafety/runtime", "Safety evaluation tool name"),
     "args_str": ("autosafety/runtime", "Safety evaluation tool arguments"),
@@ -614,13 +618,14 @@ def _test_skills_output(loader: PromptLoader) -> bool:
     return True
 
 
-@_suite.register("all_frontmatter_files_have_version", "every .prompt file with frontmatter must have a version field")
+@_suite.register("all_frontmatter_files_have_version", "every .prompt frontmatter version must equal the global PROMPT_VERSION")
 def _test_frontmatter_version(loader: PromptLoader) -> bool:
     import os
     import re
 
     root = loader.root
     missing: list[str] = []
+    mismatched: list[str] = []
     for dirpath, _dirnames, filenames in os.walk(root):
         for fn in filenames:
             if not fn.endswith(".prompt"):
@@ -630,10 +635,14 @@ def _test_frontmatter_version(loader: PromptLoader) -> bool:
                 content = f.read()
             if not content.startswith("---"):
                 continue
-            if not re.search(r"^version:\s*\d+", content, re.MULTILINE):
-                rel = os.path.relpath(path, root)
+            m = re.search(r"^version:\s*(\S+)", content, re.MULTILINE)
+            rel = os.path.relpath(path, root)
+            if not m:
                 missing.append(rel)
+            elif m.group(1).strip().strip("'\"") != PROMPT_VERSION:
+                mismatched.append(f"{rel}={m.group(1)}")
     assert not missing, f"Files without version in frontmatter: {missing}"
+    assert not mismatched, f"Version differs from {PROMPT_VERSION}: {mismatched}"
     return True
 
 

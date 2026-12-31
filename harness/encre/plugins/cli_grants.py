@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Resolve the sandbox grants for a CLI command owned by a plugin.
+from __future__ import annotations
+
+__doc__ = """Resolve the sandbox grants for a CLI command owned by a plugin.
 
 A CLI-backed plugin declares its external executable in ``requires_bins`` and
 the executable's real capabilities under ``resources``.  When the terminal
@@ -33,14 +35,16 @@ token is its consent to run the external binary.  A matching manifest without
 off or naming a program outside its whitelist also fails closed.
 """
 
-from __future__ import annotations
 
 from dataclasses import dataclass, field
 import re
 from typing import Any
 
+from encre.logging_config import get_logger
 from encre.plugins.auth import auth_env
 from encre.plugins.options import filter_resource_grants, option_enabled
+
+logger = get_logger(__name__)
 
 _WIN_SUFFIXES = (".exe", ".cmd", ".bat", ".com")
 
@@ -144,8 +148,8 @@ def resolve_cli_grants(command: str) -> CliGrantDecision | None:
             try:
                 if registry.is_plugin_disabled(manifest.name):
                     continue
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("plugin disabled check failed: %s", exc)
         owner = manifest
         break
     if owner is None:

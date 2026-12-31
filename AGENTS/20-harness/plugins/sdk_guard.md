@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 385 lines |
+| Size | 368 lines |
 | Tag | — |
-| `__all__` | FORBIDDEN_ATTRS, FORBIDDEN_CALLS, FORBIDDEN_FROM_OS, FORBIDDEN_MODULES, INTERNAL_PACKAGES, SDK_PACKAGE, PluginRejected, SdkViolation, enforce, is_bundled_skill_cli_script, scan_bundled_skill_scripts, scan_source, scan_tree, summarise |
+| `__all__` | FORBIDDEN_ATTRS, FORBIDDEN_CALLS, FORBIDDEN_FROM_OS, FORBIDDEN_MODULES, SDK_PACKAGE, PluginRejected, SdkViolation, enforce, is_bundled_skill_cli_script, register_internal_packages, scan_bundled_skill_scripts, scan_source, scan_tree, summarise |
 | Source | [sdk_guard.py](../../../harness/encre/plugins/sdk_guard.py) |
 
 ## Exposed / public API
@@ -63,8 +63,9 @@ Visibility: **INTERNAL** · Stateful AST walker tracking import aliases and scop
 | `enforce` | `def enforce(path: str \| os.PathLike[str], *, strict: bool=True, plugin: str='') -> list[SdkViolation]` | Check a plugin before it is loaded. | PUBLIC |
 | `summarise` | `def summarise(violations: Iterable[SdkViolation]) -> dict[str, int]` | Count violations per rule (used by the arch gate report). | PUBLIC |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Path-based `/skills/` exemptions are gone: third-party plugin trees under `skills/` are scanned with the full strict rules (`scan_tree(..., include_skills=True)` never flips to standalone; `enforce` has no directory special case). Bundled `ea-skill-*` / `ea-tool-*` CLI helpers use the explicit, narrowly-scoped `scan_bundled_skill_scripts` / `is_bundled_skill_cli_script` API only.
 - Relative imports (`from . import subprocess`, `from .os import system`, relative internal packages) are handled by `_visit_relative_import_from` and report `raw-module` / `internal-import` under strict rules while still tracking aliases.
-- The stateful AST visitor moved to `encre.plugins._sdk_guard_analyzer._Analyzer` (imported here); rule tables remain in `_sdk_guard_ast.py`. Public behavior and exports are unchanged apart from the renamed bundled-skill helpers.
+- The stateful AST visitor moved to `encre.plugins._sdk_guard_analyzer._Analyzer` (imported here); rule tables remain in `_sdk_guard_ast.py`. `is_bundled_skill_cli_script(path, root)` now requires an explicit bundle root instead of resolving a product checkout path.
+- Internal package blocking is host-registered: the base guards `encre` implicitly and the product layer calls `register_internal_packages(("encre_agent",))` while loading, so the harness names no product package. `INTERNAL_PACKAGES` was removed.

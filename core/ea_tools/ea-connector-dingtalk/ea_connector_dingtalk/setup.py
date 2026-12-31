@@ -25,12 +25,12 @@ from __future__ import annotations
 
 """Registry glue, interactive setup and standalone sender for DingTalk."""
 
-import logging
 import os
 
 import httpx
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 async def _standalone_send(

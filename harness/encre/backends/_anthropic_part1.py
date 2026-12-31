@@ -25,6 +25,7 @@ from __future__ import annotations
 
 
 from collections.abc import AsyncGenerator
+import re
 from typing import Any
 import httpx
 from encre.backends.auth import AuthManager
@@ -46,6 +47,7 @@ class _AnthropicBackend_Part1:
     def __init__(
         self,
         api_key: str = "",
+        base_url: str = "",
         model: str = "",
         thinking_budget_tokens: int = 16000,
         thinking_mode: str = "enabled",
@@ -61,6 +63,9 @@ class _AnthropicBackend_Part1:
         Args:
             api_key: Anthropic API key.  Required for authentication via the
                 ``x-api-key`` header.
+            base_url: API root.  Defaults to ``https://api.anthropic.com/v1``;
+                a missing version suffix (or a pasted ``/messages`` endpoint)
+                is normalised so Anthropic-compatible relays work unchanged.
             model: Model name supplied by the caller.  Empty by default; no
                 built-in model is assumed.
             thinking_budget_tokens: Token budget for extended thinking when
@@ -88,6 +93,13 @@ class _AnthropicBackend_Part1:
                 custom :class:`RetryConfig`.
         """
         self.api_key = api_key
+        resolved_base = (base_url or "").strip().rstrip("/")
+        resolved_base = resolved_base.removesuffix("/messages").rstrip("/")
+        if not resolved_base:
+            resolved_base = "https://api.anthropic.com/v1"
+        elif not re.search(r"/v\d+$", resolved_base):
+            resolved_base = f"{resolved_base}/v1"
+        self.base_url = resolved_base
         self.model = model
         self.thinking_budget_tokens = thinking_budget_tokens
         self.thinking_mode = thinking_mode
@@ -123,7 +135,7 @@ class _AnthropicBackend_Part1:
         # per-request too, so user values win over the built-in ones.
         self.extra_headers: dict[str, str] = dict(extra_headers or {})
         self._client = httpx.AsyncClient(
-            base_url="https://api.anthropic.com/v1",
+            base_url=resolved_base,
             headers={
                 "x-api-key": self.auth_manager.api_key if self.auth_manager else self.api_key,
                 "anthropic-version": "2023-06-01",
@@ -196,7 +208,7 @@ class _AnthropicBackend_Part1:
                     messages = attach_cache_edits(messages, _pending, _pinned)
                     _cache_edits_beta = True
             except Exception:
-                logger.debug("[cache_edits] attach failed", exc_info=True)
+                logger.debug("attach failed", exc_info=True)
 
         # Extract system messages: the Messages API requires them in the
         # ``system`` parameter, not inside ``messages`` (which would 400).
@@ -340,6 +352,15 @@ class _AnthropicBackend_Part1:
                         # cache this request (billed at a write premium).
                         _cache_read = msg_usage.get("cache_read_input_tokens", 0) or 0
                         _cache_creation = msg_usage.get("cache_creation_input_tokens", 0) or 0
+                        if not _cache_creation:
+                            creation = msg_usage.get("cache_creation")
+                            if isinstance(creation, dict):
+                                _cache_creation = int(
+                                    creation.get("cache_creation_input_tokens", 0) or 0
+                                ) or (
+                                    int(creation.get("ephemeral_5m_input_tokens", 0) or 0)
+                                    + int(creation.get("ephemeral_1h_input_tokens", 0) or 0)
+                                )
                         # Mark every registered tool_result as "sent to API" so
                         # the next turn's deletion candidates are eligible.
                         # This is safe to do here because message_start fires
@@ -430,7 +451,19 @@ class _AnthropicBackend_Part1:
                         else:
                             finish_reason = stop_reason or "stop"
                         msg_usage = data.get("usage", {})
-                        _output_tokens = msg_usage.get("output_tokens", 0)
+                        if msg_usage.get("input_tokens"):
+                            _input_tokens = int(msg_usage["input_tokens"] or 0)
+                        _output_tokens = msg_usage.get("output_tokens", _output_tokens)
+                        if msg_usage.get("cache_read_input_tokens"):
+                            _cache_read = max(
+                                _cache_read,
+                                int(msg_usage["cache_read_input_tokens"] or 0),
+                            )
+                        if msg_usage.get("cache_creation_input_tokens"):
+                            _cache_creation = max(
+                                _cache_creation,
+                                int(msg_usage["cache_creation_input_tokens"] or 0),
+                            )
                         _cache_deleted = msg_usage.get("cache_deleted_input_tokens", 0)
 
                     elif event_type == "error":
@@ -438,7 +471,7 @@ class _AnthropicBackend_Part1:
                         # the error and keep consuming until it ends.
                         error_data = data.get("error", {})
                         err_msg = error_data.get("message", str(data))
-                        logger.error(f"Anthropic stream error: {err_msg}")
+                        logger.error('Anthropic stream error: %s', err_msg)
                         events.append(create_backend_error(err_msg))
                     return events
 
@@ -456,7 +489,10 @@ class _AnthropicBackend_Part1:
                             _raw_usage["cache_creation_input_tokens"] = _cache_creation
                         if _cache_deleted:
                             _raw_usage["cache_deleted_input_tokens"] = _cache_deleted
-                        _usage = normalize_usage(_raw_usage)
+                        # Anthropic's ``input_tokens`` excludes the cache
+                        # figures; tell the normalizer so
+                        # ``input_tokens_total`` covers the whole prompt.
+                        _usage = normalize_usage(_raw_usage, input_excludes_cache=True)
                     return [create_backend_finish(finish_reason, usage=_usage)]
 
                 # Consume via the shared SSE driver: the paired "event:"/
@@ -475,12 +511,90 @@ class _AnthropicBackend_Part1:
                     yield event
 
         except Exception as e:
-            logger.error(f"Anthropic backend request failed: {e}", extra={"model": self.model})
+            logger.error('Anthropic backend request failed: %s', e, extra={'model': self.model})
             yield create_backend_error(str(e))
 
     def supports_tool_calling(self) -> bool:
         """All Claude models support native tool calling via the tool_use API."""
         return True
+
+    async def native_compact(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        max_tokens: int = 4096,
+    ) -> str | None:
+        """Summarise *messages* using Anthropic server-side compaction.
+
+        Sends a non-streaming Messages request with the
+        ``compact_20260112`` context-management edit and
+        ``pause_after_compaction`` so the response carries only the
+        server-generated compaction block.  Returns its summary text, or
+        ``None`` on any non-200/parse failure (the caller falls back to the
+        local summary call).
+        """
+        if not messages:
+            return None
+        system_blocks: list[dict[str, Any]] = []
+        non_system: list[dict[str, Any]] = []
+        for msg in messages:
+            if msg.get("role") != "system":
+                non_system.append(msg)
+                continue
+            content = msg.get("content", "")
+            if isinstance(content, str):
+                if content:
+                    system_blocks.append({"type": "text", "text": content})
+            elif isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        system_blocks.append(dict(block))
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": self._normalize_media_blocks(self._project_messages(non_system)),
+            "max_tokens": max(1024, int(max_tokens)),
+            "stream": False,
+            "context_management": {
+                "edits": [{
+                    "type": "compact_20260112",
+                    "trigger": {"type": "input_tokens", "value": 50000},
+                    "pause_after_compaction": True,
+                }]
+            },
+        }
+        if system_blocks:
+            merged = "\n\n".join(b.get("text", "") for b in system_blocks)
+            if merged:
+                body["system"] = merged
+        headers: dict[str, str] = {"anthropic-beta": "compact-2026-01-12"}
+        if self.auth_manager is not None:
+            headers["x-api-key"] = self.auth_manager.api_key
+        elif self.api_key:
+            headers["x-api-key"] = self.api_key
+        if self.extra_headers:
+            headers.update(self.extra_headers)
+        try:
+            resp = await self._client.post("/messages", json=body, headers=headers)
+            if resp.status_code != 200:
+                logger.info(
+                    "anthropic native compaction unavailable (%s)",
+                    resp.status_code,
+                )
+                return None
+            data = resp.json()
+        except Exception as exc:
+            logger.debug("anthropic native compaction failed: %s", exc)
+            return None
+        blocks = data.get("content") if isinstance(data, dict) else None
+        if not isinstance(blocks, list):
+            return None
+        parts = [
+            str(block.get("content", ""))
+            for block in blocks
+            if isinstance(block, dict) and block.get("type") == "compaction"
+        ]
+        summary = "\n\n".join(p.strip() for p in parts if p.strip())
+        return summary or None
 
     def _build_thinking_param(self, max_tokens: int) -> dict[str, Any] | None:
         """Return the Anthropic extended-thinking parameter, or ``None``.
@@ -565,21 +679,3 @@ class _AnthropicBackend_Part1:
 
     def supports_vision_input(self) -> bool:
         return True
-
-    async def delete_file(
-        self,
-        file_id: str,
-    ) -> bool:
-        """Delete an Anthropic file by id."""
-        response = await self._client.delete(f"/files/{file_id}")
-        return not response.status_code >= 400
-
-    async def retrieve_batch(
-        self,
-        batch_id: str,
-    ):
-        """Fetch the current state of an Anthropic Messages Batch."""
-        response = await self._client.get(f"/messages/batches/{batch_id}")
-        response.raise_for_status()
-        data = response.json() if response.content else {}
-        return _parse_anthropic_batch(data, provider="anthropic")

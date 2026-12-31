@@ -1,3 +1,25 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
 """Anti-drift gate: sdk/backend/pluginapi.pyi is an exact mirror of runtime pluginapi.
 
 A plugin author trusting the stubs must never hit:
@@ -8,7 +30,6 @@ A plugin author trusting the stubs must never hit:
 * stale stubs shipped in sdk/dist/backend/.
 """
 
-from __future__ import annotations
 
 import ast
 import inspect
@@ -30,6 +51,8 @@ def _parse_pyi() -> ast.Module:
 
 
 def test_pyi_toplevel_exports_exactly_match_pluginapi_all() -> None:
+    import encre_agent.gateway  # noqa: F401 - registers product gateway host sources
+    import encre_agent.profile  # noqa: F401 - registers product profile host sources
     tree = _parse_pyi()
     subfacades = set(SUBFACADE_NAMES)
     public_defs: set[str] = set()

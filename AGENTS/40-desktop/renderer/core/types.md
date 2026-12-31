@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 3590 lines |
+| Size | 3950 lines |
 | Source | [types.ts](../../../../desktop/renderer/src/core/types.ts) |
 
 ## Exports
@@ -10,6 +10,7 @@
 | Symbol | Kind | Declaration | Visibility |
 |---|---|---|---|
 | `ServerEvent` | type | `export type ServerEvent =` | PUBLIC |
+| `ServerPluginAuthRequired` | interface | `export interface ServerPluginAuthRequired {` | PUBLIC |
 | `QaNotification` | interface | `export interface QaNotification {` | PUBLIC |
 | `QueuedPromptItem` | interface | `export interface QueuedPromptItem {` | PUBLIC |
 | `QueuedSubmitsEvent` | interface | `export interface QueuedSubmitsEvent {` | PUBLIC |
@@ -41,6 +42,7 @@
 | `ConfiguredEvent` | interface | `export interface ConfiguredEvent {` | PUBLIC |
 | `TelemetryEvent` | interface | `export interface TelemetryEvent {` | PUBLIC |
 | `TelemetryData` | interface | `export interface TelemetryData {` | PUBLIC |
+| `UsageStatsDailyEntry` | interface | `export interface UsageStatsDailyEntry {` | PUBLIC |
 | `UsageStatsSessionEntry` | interface | `export interface UsageStatsSessionEntry {` | PUBLIC |
 | `UsageStatsData` | interface | `export interface UsageStatsData {` | PUBLIC |
 | `UsageStatsEvent` | interface | `export interface UsageStatsEvent {` | PUBLIC |
@@ -96,8 +98,14 @@
 | `ClientListAllSessions` | interface | `export interface ClientListAllSessions {` | PUBLIC |
 | `ClientNewSession` | interface | `export interface ClientNewSession {` | PUBLIC |
 | `ClientGetConfig` | interface | `export interface ClientGetConfig {` | PUBLIC |
+| `ClientDeleteSshHost` | interface | `export interface ClientDeleteSshHost {` | PUBLIC |
 | `ClientGetGatewayStatus` | interface | `export interface ClientGetGatewayStatus {` | PUBLIC |
 | `ClientGetSessionFilesDir` | interface | `export interface ClientGetSessionFilesDir {` | PUBLIC |
+| `ClientGetTeam` | interface | `export interface ClientGetTeam {` | PUBLIC |
+| `ClientGetAgentTasks` | interface | `export interface ClientGetAgentTasks {` | PUBLIC |
+| `AgentTasksEvent` | interface | `export interface AgentTasksEvent {` | PUBLIC |
+| `AgentTaskAgent` | interface | `export interface AgentTaskAgent {` | PUBLIC |
+| `AgentTaskItem` | interface | `export interface AgentTaskItem {` | PUBLIC |
 | `ClientUpdateProviders` | interface | `export interface ClientUpdateProviders {` | PUBLIC |
 | `ClientSetActiveModel` | interface | `export interface ClientSetActiveModel {` | PUBLIC |
 | `ClientDeleteModel` | interface | `export interface ClientDeleteModel {` | PUBLIC |
@@ -168,6 +176,9 @@
 | `ConfigData` | interface | `export interface ConfigData {` | PUBLIC |
 | `ConfigPatch` | interface | `export interface ConfigPatch {` | PUBLIC |
 | `SessionFilesDirEvent` | interface | `export interface SessionFilesDirEvent {` | PUBLIC |
+| `TeamRecord` | interface | `export interface TeamRecord {` | PUBLIC |
+| `TeamRecordMember` | interface | `export interface TeamRecordMember {` | PUBLIC |
+| `TeamStateEvent` | interface | `export interface TeamStateEvent {` | PUBLIC |
 | `ModelsUpdated` | interface | `export interface ModelsUpdated {` | PUBLIC |
 | `ModelsFetched` | interface | `export interface ModelsFetched {` | PUBLIC |
 | `ModelValidated` | interface | `export interface ModelValidated {` | PUBLIC |
@@ -267,6 +278,7 @@
 | `WorkflowState` | interface | `export interface WorkflowState {` | PUBLIC |
 | `QueuedPrompt` | interface | `export interface QueuedPrompt {` | PUBLIC |
 | `TokenUsage` | interface | `export interface TokenUsage {` | PUBLIC |
+| `TurnTokenUsage` | interface | `export interface TurnTokenUsage extends TokenUsage {` | PUBLIC |
 | `ArtifactItem` | interface | `export interface ArtifactItem {` | PUBLIC |
 | `ReferenceItem` | interface | `export interface ReferenceItem {` | PUBLIC |
 | `GatewayAdapterInfo` | interface | `export interface GatewayAdapterInfo {` | PUBLIC |
@@ -317,12 +329,10 @@
 | `SystemMessageEvent` | interface | `export interface SystemMessageEvent {` | PUBLIC |
 | `CompactStartingInfo` | interface | `export interface CompactStartingInfo {` | PUBLIC |
 | `CompactNoticeInfo` | interface | `export interface CompactNoticeInfo {` | PUBLIC |
-| `ModelSwitchInfo` | interface | `export interface ModelSwitchInfo {` | PUBLIC |
 | `RetryNoticeEvent` | interface | `export interface RetryNoticeEvent {` | PUBLIC |
 | `CompactStartingEvent` | interface | `export interface CompactStartingEvent {` | PUBLIC |
 | `CompactFailedEvent` | interface | `export interface CompactFailedEvent {` | PUBLIC |
 | `CompactEvent` | interface | `export interface CompactEvent {` | PUBLIC |
-| `ModelSwitchEvent` | interface | `export interface ModelSwitchEvent {` | PUBLIC |
 | `RetryNoticeInfo` | interface | `export interface RetryNoticeInfo {` | PUBLIC |
 | `CompactInfo` | interface | `export interface CompactInfo {` | PUBLIC |
 | `SystemMessageInfo` | interface | `export interface SystemMessageInfo {` | PUBLIC |
@@ -374,3 +384,16 @@ surface, e.g. the market panel's `items()`.
 ## Plugin option snapshot type
 
 - `PluginStateEntry` carries optional `options?: Record<string, Record<string, boolean>>` (kind → key → enabled), matching `PluginRegistry.snapshot_states`.
+- `PluginStateEntry` also carries optional `auth?: PluginAuthDeclaration` and `auth_status?: PluginAuthStatus` mirroring the registry snapshot's declared auth contract and masked live state (`PluginAuthFieldStatus` never includes a saved secret value, only `has_value`).
+- Plugin auth wire types: client `ClientPluginAuthGet { name, refresh? }` / `ClientPluginAuthSave { name, values }` / `ClientPluginAuthClear { name }`; server `ServerPluginAuthLoaded` / `ServerPluginAuthSaved` / `ServerPluginAuthCleared` (`name`, `status`) and `ServerPluginAuthError` (`name`, `message`). All are members of `ClientMessage` / `ServerMessage`.
+
+## Compaction placement fields
+
+`Message` notice records carry optional `anchorId`, `anchorMessageId`, and `anchorSegmentIndex`; `CompactStartingInfo` / `CompactStartingEvent` carry the same intra-message fields; `ToolCallState.resultMessageId` stores the persisted tool-result message id so a tool-anchored notice resolves inside its assistant message. All fields are optional/default-safe so restored legacy sessions and events keep working.
+
+## Custom provider helper
+
+`isCustomProviderBackend(backendType)` returns true for `openai_compatible`,
+`anthropic_compatible`, and `google_compatible`; `ProviderEntry` exposes the matching
+`custom?: boolean` catalog flag. Settings, model selector, pool dialog and provider
+dialog all use this single helper for user-defined name / duplicate checks.

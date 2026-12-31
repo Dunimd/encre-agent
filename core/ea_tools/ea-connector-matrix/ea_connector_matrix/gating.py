@@ -28,12 +28,12 @@ Matrix inbound access control and mention/thread gating.
 
 """
 
-import logging
 import os
 from typing import Optional
+from encre.pluginapi.system import get_logger
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _MatrixGatingMixin:

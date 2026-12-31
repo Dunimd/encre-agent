@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Browser automation primitives for Encre Agent.
+from __future__ import annotations
+
+__doc__ = """Browser automation primitives for Encre Agent.
 
 This package owns the Chrome DevTools Protocol browser surface used by the
 ``browser`` tool plugin: the session handle, its tab/input/element mixins
@@ -40,7 +42,6 @@ The package re-exports the browser session primitives so callers can import
 them from ``encre.computer`` directly.
 """
 
-from __future__ import annotations
 
 from encre.computer.browser import BrowserState, BrowserViewport, EncreBrowserSession
 

@@ -38,13 +38,13 @@ import type { TimelineItem, BranchSwitcherGroup, ToolTimelineMode } from "./time
 import { scheduleRender, scheduleBranch, runRenderPhase, cancelScheduledRender, runScheduledRenderNow, RENDER_PRIORITY } from "../core/render_scheduler.js";
 import { guardHtml, reportUiFault } from "../core/ui_boundary.js";
 import { getState, setSubAgentView, isEnabled, toolCallMatchesId, getMutationRev, viewScrollKey } from "../core/state.js";
+import { getSessionLoadPhase } from "../core/stream.js";
 import { t, getLocale } from "../features/i18n.js";
 import { EALoader } from "../features/ealoader.js";
 import { emptyState, emptyStateWithSub, lucideIcon } from "../ui/primitives.js";
-import { renderSubAgentOrchestrationImpl } from "./chat_review_cards.js";
 import { renderMarkdown, escapeHtml } from "./chat_markdown.js";
 import { stripToolResultEnvelopes } from "../core/tool_result_display.js";
-import { getToolSummary, getToolInlineSummary, getToolBodyText, createLucideIcons, saveVideoPlayback, restoreVideoPlayback } from "./chat_tool_display.js";
+import { getToolSummary, getToolInlineSummary, getToolBodyText, toolFileLinkTarget, createLucideIcons, saveVideoPlayback, restoreVideoPlayback } from "./chat_tool_display.js";
 import { metaFor } from "./tool_meta.js";
 import { buildTimeline, buildRenderKey, buildSubAgentTimeline, resolveSubAgentTaskIndex, selectSubAgentTaskMessages, normalizeToolTimelineMode } from "./timeline.js";
 import { playEnterAnim, setRunningMotion } from "../core/motion.js";
@@ -217,6 +217,10 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       this.liveLoader = null;
     }
     const state = getState();
+    // Only an uncached, unanswered resume blanks the tape behind the app-level
+    // #content-loading overlay. Cached sessions and just-loaded transcripts
+    // (`refreshing`) render normally; the overlay itself is owned by App.syncContentLoading.
+    const transcriptLoading = !state.subAgentView && getSessionLoadPhase(state.sessionId) === "loading";
     // One animation gate for the whole app: while a turn is streaming the
     // `streaming` class on <html> pauses the chat's decorative loops (CSS
     // side). Cheap: the class only flips on an actual running↔idle change.
@@ -278,12 +282,10 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       const orchestrationMode = subTc.name === "agent"
         ? String((subTc.params as Record<string, unknown> | undefined)?.mode || "").toLowerCase()
         : "";
-      // Workflow / team sub-agents have their own compact orchestration
-      // interface inside the breadcrumb page: the same status icon, mode label,
-      // goal, progress bar and one-line task rows as the live card. Never dump
-      // the raw workflow result / merged transcript into the page.
+      // Workflow / team breadcrumb view is intentionally empty while the
+      // team suite is being rebuilt from scratch.
       if (orchestrationMode === "workflow" || orchestrationMode === "team") {
-        this.ml.innerHTML = renderSubAgentOrchestrationImpl(subTc, isStreaming);
+        this.ml.innerHTML = "";
         createLucideIcons(this.ml);
         this._updateStatusBar(false);
         this.autoScroll();
@@ -340,34 +342,35 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       this.autoScroll();
       return;
     }
+     if (transcriptLoading) {
+       // The incoming session's transcript has not landed yet. Never keep
+       // the outgoing conversation (or any stale/cached notice) painted
+       // meanwhile — it would be read as this session's own transcript (e.g.
+       // an ordinary chat repainted with Firmiana's messenger skin). The
+       // app-level #content-loading overlay already covers the whole content
+       // area with the unified ring; this only clears the stale transcript
+       // behind it.
+       this.ml.innerHTML = "";
+       this.renderedKey = "";
+       this.renderedItemCount = 0;
+       this.incrementalSigs.clear();
+       this.itemEls.clear();
+       this.assistantHtmlCache.clear();
+       this.toggleWelcome(false);
+       this.syncScrollButton();
+       return;
+     }
      const msgs = state.messages;
      if (msgs.length === 0) {
-       // Keep the previous session's content visible only while the new
-       // session's transcript is still inbound (a mid-swap tick); avoids a
-       // welcome-screen flash between sessions. Once the swap is confirmed
-       // empty, clear for real — otherwise the outgoing transcript would stay
-       // painted forever on an empty session.
-       // Only an explicit "new chat" may clear the tape and raise the welcome
-       // screen. A session switch also reports zero messages until its
-       // transcript lands, and clearing there flashed the new-chat screen (and
-       // collapsed the composer) between two sessions.
-       if (this.ml.children.length > 0 && !this.expectNewChat) {
-         this.syncScrollButton();
-         return;
-       }
-       this.expectNewChat = false;
-       // The welcome screen is toggled HERE, after the swap guard: showing it
-       // on the mid-swap tick collapsed the composer (and any width rule keyed
-       // on it) while the outgoing transcript was still painted.
        this.toggleWelcome(true);
        this.ml.innerHTML = "";
        this.renderedKey = "";
+       this.renderedItemCount = 0;
        this.syncScrollButton();
        return;
      } else {
        this.toggleWelcome(false);
      }
-     this._pendingSessionSwap = false;
     // Timeline/key cache keyed on the state mutation stamp: a render tick
     // scheduled by a NON-message event (config_data, sessions_list, workspaces
     // refresh, telemetry, ...) reuses the previously built timeline instead of
@@ -415,7 +418,27 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
         if (tailOk) {
           this.autoScroll();
         } else {
-          this.fullRender(timeline, msgs);
+          // History backfill prepends older pages above the painted tail. When
+          // the old structural key is an exact suffix of the new one, only the
+          // new head items need DOM nodes — existing turns/markdown/video stay
+          // untouched (same incremental idea as the plugin market grid).
+          let prepended = false;
+          if (
+            this.renderedKey !== ""
+            && this._lastRenderedSessionId === state.sessionId
+            && key.length > this.renderedKey.length
+            && key.endsWith(this.renderedKey)
+          ) {
+            const boundary = timeline.length - this.renderedItemCount;
+            if (
+              boundary > 0
+              && boundary < timeline.length
+              && buildRenderKey(timeline.slice(boundary)) === this.renderedKey
+            ) {
+              prepended = this.prependTimelineHistory(timeline, boundary, msgs);
+            }
+          }
+          if (!prepended) this.fullRender(timeline, msgs);
         }
       });
       this.renderedKey = key;
@@ -622,7 +645,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
    *   the live subAgentView/__parentSessionId flags decide - the normal
    *   chat behaviour.
    */
-  export function buildTimelineHTMLImpl(this: Chat, timeline: TimelineItem[], allMsgs?: Message[], treatAsSubAgent = false): string {
+  export function buildTimelineHTMLImpl(this: Chat, timeline: TimelineItem[], allMsgs?: Message[], treatAsSubAgent = false, deferAllMarkdown = false): string {
     let html = "";
     let turnMid = ""; // buffered items inside current turn
     /** False while a turn holds only empty assistant blocks (resurrected
@@ -630,8 +653,13 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
      *  `.assistant-actions` row — that row is the blank band users see on
      *  rolled-back sessions. */
     let turnHasVisible = false;
+    /** True once the buffered turn holds a standalone/assistant item (not only
+     *  inline compaction strips). Used only to preserve the old separation of
+     *  leading system notices from the first assistant header. */
+    let turnHasNonCompact = false;
     let turnActions = false;
     let turnMessageId = "";
+    let turnHasError = false;
     let turnRetry = false;
     let turnBranchSwitcher = false;
     let turnBranchSwitcherGroup: BranchSwitcherGroup | undefined;
@@ -640,8 +668,10 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     // as markdown on the first pass and defer only older history, so the
     // visible text never reformats (raw → markdown) a moment after paint.
     const tailAssistantIds = new Set<string>();
-    for (let i = timeline.length - 1; i >= 0 && tailAssistantIds.size < 6; i--) {
-      if (timeline[i].kind === "assistant_text") tailAssistantIds.add(timeline[i].id);
+    if (!deferAllMarkdown) {
+      for (let i = timeline.length - 1; i >= 0 && tailAssistantIds.size < 6; i--) {
+        if (timeline[i].kind === "assistant_text") tailAssistantIds.add(timeline[i].id);
+      }
     }
     // The newest assistant block of a LIVE run is still being written even if
     // its message flag says otherwise (Firmiana flushes blocks into an already
@@ -649,7 +679,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     // deferred raw-text path, otherwise headings/lists stream as literal `##`
     // markup until the next full render.
     let liveTailAssistantId = "";
-    if (getState().running) {
+    if (!deferAllMarkdown && getState().running) {
       for (let i = timeline.length - 1; i >= 0; i--) {
         if (timeline[i].kind === "assistant_text") {
           liveTailAssistantId = timeline[i].id;
@@ -739,6 +769,17 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
         html += `<button class="btn-icon btn-icon--msg assistant-copy-btn" data-tooltip="${t("chat.copy")}">
           ${lucideIcon("copy")}
         </button>`;
+        if (turnHasError) {
+          const _errMsg = turnMessageId
+            ? getState().messages.find((m) => m.id === turnMessageId)
+            : undefined;
+          const _errSid = _errMsg?.serverId || "";
+          if (_errSid) {
+            html += `<button class="btn-icon btn-icon--msg msg-delete-error-btn btn-icon--danger" data-message-id="${escapeHtml(_errSid)}" data-tooltip="${t("chat.delete")}">
+              ${lucideIcon("trash-2")}
+            </button>`;
+          }
+        }
         if (turnRetry) {
           html += `<button class="btn-icon btn-icon--msg assistant-retry-btn" data-tooltip="${t("chat.retry")}">
             ${lucideIcon("refresh-cw")}
@@ -762,8 +803,10 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       html += `</div>`;
       turnMid = "";
       turnHasVisible = false;
+      turnHasNonCompact = false;
       turnActions = false;
       turnMessageId = "";
+      turnHasError = false;
       turnRetry = false;
       turnBranchSwitcher = false;
       turnBranchSwitcherGroup = undefined;
@@ -773,16 +816,26 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     for (let i = 0; i < timeline.length; i++) {
       const item = timeline[i];
 
-      if (item.kind === "compact" || (item.kind === "user" && !inSubAgent)
-        || item.kind === "compact_notice" || item.kind === "model_switch" || item.kind === "compact_starting") {
+      if (item.kind === "user" && !inSubAgent) {
+        // Only a real user message opens a new round.
         closeTurn.call(_this);
         html += renderItemSafe(item);
+      } else if (item.kind === "compact") {
+        // Compaction is an in-turn event: keep it inside the owning turn so
+        // the continuation after it shares the same header and action row.
+        turnHasVisible = true;
+        turnMid += renderItemSafe(item);
       } else if (item.kind === "ai_header") {
-        closeTurn.call(_this);
-        turnHasVisible = true; // timestamp header occupies layout
+        // A header opens the assistant section of the current round. Compact
+        // strips buffered before it (pre-model compaction) belong to the same
+        // turn, so only a preceding standalone block closes here.
+        if (turnHasNonCompact) closeTurn.call(_this);
+        turnHasVisible = true;
+        turnHasNonCompact = true;
         turnMid += renderItemSafe(item);
       } else {
         // thinking / assistant_text / tool / status cards all belong to the current turn
+        turnHasNonCompact = true;
         if ((item as any).showBranchSwitcher) {
           turnBranchSwitcher = true;
           turnBranchSwitcherGroup = (item as any).branchSwitcher;
@@ -805,6 +858,14 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
               turnRetry = true;
             }
           }
+        }
+        if (item.kind === "error_card" || (item as any).hasError) {
+          // A failed turn still gets the action row even when the backend did
+          // not mark it as the transcript tail, so its delete action is
+          // always reachable and can remove the broken assistant message.
+          turnActions = true;
+          turnHasError = true;
+          turnMessageId = String((item as any).messageId || turnMessageId);
         }
         // Mirror renderAssistantTextImpl's `empty` condition EXACTLY (it hides
         // any block whose content trims empty, regardless of streaming/error
@@ -962,7 +1023,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       const last = timeline[timeline.length - 1];
       if (!last || last.kind !== "tool_timeline") return false;
       const node = this.ml.querySelector(`.tool-timeline[data-id="${last.id}"]`) as HTMLElement | null;
-      const body = node ? (node.querySelector(":scope > .strip-body") as HTMLElement | null) : null;
+      const body = node ? (node.querySelector(":scope > .tool-timeline-body") as HTMLElement | null) : null;
       if (!node || !body || body.children.length === last.items.length) return false;
       // A live segment is open; the user is watching the step that just ran.
       if (!last.finished) this.expandedItems.add(last.id);
@@ -1045,6 +1106,94 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
     }
     indexNodes(appended);
     seedItemSigs(timeline.slice(prevCount));
+    return true;
+  }
+
+  /**
+   * History fast path: prepend only the newly arrived older timeline head
+   * (`timeline.slice(0, boundary)`) in front of the already-painted turns.
+   * Existing DOM nodes keep their state (markdown, expanded cards, media
+   * playback, scroll); only the new page is rendered, hydrated and indexed.
+   * The viewport anchor is preserved by adding the inserted height to
+   * scrollTop, which keeps both a scrolled-up reader and a bottom-pinned view
+   * visually stable while history grows above.
+   */
+  export function prependTimelineHistoryImpl(
+    this: Chat,
+    timeline: TimelineItem[],
+    boundary: number,
+    allMsgs?: Message[],
+  ): boolean {
+    const head = timeline.slice(0, boundary);
+    if (head.length === 0 || !this.ml) return false;
+    const st = getState();
+    this.applyAutoExpand(head, isEnabled(st.settings.auto_expand), st.running);
+    let html = "";
+    try {
+      html = buildTimelineHTMLImpl.call(this, head, allMsgs, false, true);
+    } catch (e) {
+      reportUiFault("render:chat", "build-prepend-html", e);
+      return false;
+    }
+    if (!html.trim()) return false;
+    const tmp = document.createElement("template");
+    tmp.innerHTML = html;
+    const nodes = Array.from(tmp.content.children) as HTMLElement[];
+    if (nodes.length === 0) return false;
+
+    const container = this.container;
+    const prevHeight = container.scrollHeight;
+    const prevTop = container.scrollTop;
+    // Full-timeline user ordinals for the existing suffix shift by the number
+    // of real user bubbles in the prepended head; update their attributes so
+    // actions/scroll markers keep addressing the same (now later) turns.
+    const newUserCount = head.reduce((n, item) => n + (item.kind === "user" ? 1 : 0), 0);
+    if (newUserCount > 0) {
+      this.ml.querySelectorAll<HTMLElement>(".user-item[data-user-idx]").forEach((el) => {
+        const cur = Number(el.getAttribute("data-user-idx"));
+        if (Number.isFinite(cur)) el.setAttribute("data-user-idx", String(cur + newUserCount));
+      });
+    }
+    const firstExisting = this.ml.firstChild;
+    const fragment = document.createDocumentFragment();
+    for (const node of nodes) fragment.appendChild(node);
+    this.ml.insertBefore(fragment, firstExisting);
+
+    for (const node of nodes) {
+      createLucideIcons(node);
+      runRenderPhase("media", "chat-prepend", () => window.__initMediaCards?.(node));
+      runRenderPhase("scroll", "chat-prepend-pin", () => pinBodyTails(node));
+    }
+    // Index and seed signatures only for the new head; existing nodes stay.
+    const indexRoot = (root: HTMLElement): void => {
+      if (root.dataset.id) this.itemEls.set(root.dataset.id, root);
+      root.querySelectorAll<HTMLElement>("[data-id]").forEach((el) => {
+        const id = el.dataset.id;
+        if (id) this.itemEls.set(id, el);
+      });
+    };
+    for (const node of nodes) indexRoot(node);
+    const activeThinkingId = this.activeThinkingId(timeline, st.running);
+    for (const item of flattenTimelineItems(head)) {
+      if (item.kind === "thinking") {
+        this.incrementalSigs.set(
+          item.id,
+          `${item.id}|${item.text.length}|${item.id === activeThinkingId ? 1 : 0}|${this.expandedItems.has(item.id) ? 1 : 0}`,
+        );
+      } else if (item.kind === "tool") {
+        const tc = item.tc;
+        const subs = tc.subAgentMessages;
+        const subSig = subs && subs.length
+          ? `${subs.length}:${subs[subs.length - 1]?.content?.length ?? 0}`
+          : "0";
+        this.incrementalSigs.set(
+          item.id,
+          `${item.id}|${tc.status}|${(tc.result || "").length}|${tc.isError ? 1 : 0}|${this.expandedItems.has(item.id) ? 1 : 0}|${subSig}|${String(tc.params?.arguments || "").length}`,
+        );
+      }
+    }
+    const delta = container.scrollHeight - prevHeight;
+    if (delta) container.scrollTop = prevTop + delta;
     return true;
   }
 
@@ -1419,6 +1568,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
           if (wantExpanded && !isExpanded) {
             el.classList.add("expanded");
             this.expandedItems.add(item.id);
+            if (bodyEl) pinBodyTail(bodyEl);
           } else if (!wantExpanded && isExpanded) {
             el.classList.remove("expanded");
             this.expandedItems.delete(item.id);
@@ -1467,8 +1617,19 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       if (summaryEl) {
         const isExpandable = el.classList.contains("strip-item") || el.classList.contains("terminal-card");
         const newSummary = isExpandable ? getToolSummary(toolItem.tc) : getToolInlineSummary(toolItem.tc);
-        if (summaryEl.textContent !== newSummary) {
-          summaryEl.textContent = newSummary;
+        const link = isExpandable ? "" : toolFileLinkTarget(toolItem.tc);
+        const wantLink = !!link && !!newSummary;
+        const currentLink = el.getAttribute("data-file-path") || "";
+        if (summaryEl.textContent !== newSummary || currentLink !== (wantLink ? link : "")) {
+          if (wantLink) {
+            summaryEl.innerHTML = `<a class="tool-file-link" href="${escapeHtml(link)}" title="${escapeHtml(link)}">${escapeHtml(newSummary)}</a>`;
+            el.setAttribute("data-file-path", link);
+            el.classList.add("tool-item--file-link");
+          } else {
+            summaryEl.textContent = newSummary;
+            el.removeAttribute("data-file-path");
+            el.classList.remove("tool-item--file-link");
+          }
         }
       }
 
@@ -1476,7 +1637,7 @@ import { playEnterAnim, setRunningMotion } from "../core/motion.js";
       //    both when tc.result first arrives (tool_result patches the card, and
       //    streamed progress appends) because result presence is not part of
       //    the render key.
-      const bodySlot = el.querySelector(".strip-body-slot, .terminal-body-slot") as HTMLElement | null;
+      const bodySlot = el.querySelector(":scope > .strip-body-slot, :scope > .terminal-body-slot") as HTMLElement | null;
       if (bodySlot) {
         const hasBody = !!toolItem.tc.result;
         const cur = bodySlot.getAttribute("data-has-body") === "1";

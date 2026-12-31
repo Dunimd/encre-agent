@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_agent.workflow.light
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_agent.workflow.light
 
 Workflow mode of the ``agent`` tool: decompose the goal into a dependency-aware
 DAG through the shared ``EncreTaskPlanner`` and execute it over
@@ -30,7 +32,6 @@ Every node runs through the SDK delegation entry and carries a peer role
 identity so it joins the host's peer-dialogue channel.
 """
 
-from __future__ import annotations
 
 import asyncio
 import uuid
@@ -60,12 +61,13 @@ async def run_light_workflow(
     goal: str,
     timeout_seconds: float,
     tracker: WorkflowProgress,
+    workflow_id: str = "",
 ) -> dict[str, Any]:
     """Execute ``goal`` as a dependency-aware DAG of sub-agent nodes."""
     planner = EncreTaskPlanner()
     tree = planner.plan(goal)
 
-    workflow_id = f"wf_{uuid.uuid4().hex[:10]}"
+    workflow_id = workflow_id or f"wf_{uuid.uuid4().hex[:10]}"
     all_messages: list[dict[str, Any]] = []
 
     await tracker.emit(
@@ -170,7 +172,7 @@ async def run_light_workflow(
 
     def _status_lines(title: str, subtitle: str = "") -> str:
         """Format the per-node status summary with [x]/[!]/[>] icons."""
-        lines = [f"## {title}", ""]
+        lines = [f"## {title}", "", f"Workflow ID: `{workflow_id}` (pass as workflow_id to resume unfinished nodes).", ""]
         if subtitle:
             lines += [subtitle, ""]
         for _nid, node in tree.nodes.items():
@@ -187,12 +189,16 @@ async def run_light_workflow(
     overall_timeout = timeout_seconds if timeout_seconds > 0 else DEFAULT_LIGHT_TIMEOUT_SECONDS
     try:
         await asyncio.wait_for(
-            executor.run(tree, context={}, progress_cb=_on_progress),
+            executor.run(
+                tree,
+                context={"workflow_id": workflow_id},
+                progress_cb=_on_progress,
+            ),
             timeout=overall_timeout,
         )
     except asyncio.TimeoutError:
         executor.cancel()
-        logger.warning("[agent] workflow timed out after %.0fs", overall_timeout)
+        logger.warning("workflow timed out after %.0fs", overall_timeout)
         await tracker.emit(
             [
                 {
@@ -217,7 +223,7 @@ async def run_light_workflow(
         }
     except asyncio.CancelledError:
         logger.info(
-            "[agent] workflow interrupted by user; %d nodes had started",
+            "workflow interrupted by user; %d nodes had started",
             len(tracker.node_meta),
         )
         return {
@@ -229,7 +235,7 @@ async def run_light_workflow(
         }
     except Exception as exc:
         executor.cancel()
-        logger.exception("[agent] workflow execution failed")
+        logger.exception("workflow execution failed")
         return {
             "content": (f"Workflow failed: {exc}\n\n{_status_lines(f'Partial status: {tree.goal}')}"),
             "messages": tracker.merged_messages() or all_messages,

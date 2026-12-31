@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Example: automating interaction with a static HTML file via a ``file://`` URL.
+from __future__ import annotations
+
+__doc__ = """Example: automating interaction with a static HTML file via a ``file://`` URL.
 
 Loads a local HTML file directly (no dev server required), fills a form and
 submits it, capturing before/after screenshots. Demonstrates the ``file://``
@@ -29,7 +31,6 @@ pattern for testing static pages with Playwright. This is a reference example
 for the ``webapp-testing`` skill.
 """
 
-from __future__ import annotations
 
 from playwright.sync_api import sync_playwright
 import os

@@ -30,7 +30,6 @@ import asyncio
 import base64
 
 
-import logging
 
 
 import aiohttp
@@ -56,12 +55,13 @@ from .store import (
     _load_sync_buf,
     _save_sync_buf,
 )
+from encre.pluginapi.system import get_logger
 from .api import (
     _api_get,
     _get_updates,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _WeixinConnectionMixin:
@@ -232,17 +232,17 @@ class _WeixinConnectionMixin:
         if not check_weixin_requirements():
             message = "Weixin startup failed: aiohttp and cryptography are required"
             self._set_fatal_error("weixin_missing_dependency", message, retryable=False)
-            logger.warning("[%s] %s", self.name, message)
+            logger.warning('%s %s', self.name, message)
             return False
         if not self._token:
             message = "Weixin startup failed: WEIXIN_TOKEN is required"
             self._set_fatal_error("weixin_missing_token", message, retryable=False)
-            logger.warning("[%s] %s", self.name, message)
+            logger.warning('%s %s', self.name, message)
             return False
         if not self._account_id:
             message = "Weixin startup failed: WEIXIN_ACCOUNT_ID is required"
             self._set_fatal_error("weixin_missing_account", message, retryable=False)
-            logger.warning("[%s] %s", self.name, message)
+            logger.warning('%s %s', self.name, message)
             return False
 
         self._poll_session = aiohttp.ClientSession(trust_env=True, connector=_make_ssl_connector())
@@ -256,15 +256,10 @@ class _WeixinConnectionMixin:
         self._poll_task = asyncio.create_task(self._poll_loop(), name="weixin-poll")
         self._mark_connected()
         _LIVE_ADAPTERS[self._token] = self
-        logger.info("[%s] Connected account=%s base=%s", self.name, _safe_id(self._account_id), self._base_url)
+        logger.info('%s Connected account=%s base=%s', self.name, _safe_id(self._account_id), self._base_url)
         if self._group_policy != "disabled":
             logger.warning(
-                "[%s] WEIXIN_GROUP_POLICY=%s is set, but QR-login connects an iLink bot "
-                "identity (e.g. ...@im.bot) which typically cannot be invited into ordinary "
-                "WeChat groups. iLink usually does not deliver ordinary-group events for "
-                "these accounts, so group messages may never reach Encre regardless of this "
-                "policy. If group delivery doesn't work, the limitation is on the iLink side, "
-                "not in Encre.",
+                "%s WEIXIN_GROUP_POLICY=%s is set, but QR-login connects an iLink bot identity (e.g. ...@im.bot) which typically cannot be invited into ordinary WeChat groups. iLink usually does not deliver ordinary-group events for these accounts, so group messages may never reach Encre regardless of this policy. If group delivery doesn't work, the limitation is on the iLink side, not in Encre.",
                 self.name,
                 self._group_policy,
             )
@@ -302,7 +297,7 @@ class _WeixinConnectionMixin:
             await self._send_session.close()
         self._send_session = None
         self._mark_disconnected()
-        logger.info("[%s] Disconnected", self.name)
+        logger.info("Disconnected", self.name)
 
     async def _poll_loop(self) -> None:
         """Drive the ``getupdates`` long-poll for the adapter's lifetime.
@@ -351,7 +346,7 @@ class _WeixinConnectionMixin:
                         or errcode == SESSION_EXPIRED_ERRCODE
                         or _is_stale_session_ret(ret, errcode, response.get("errmsg"))
                     ):
-                        logger.error("[%s] Session expired; a new QR login is required", self.name)
+                        logger.error("Session expired; a new QR login is required", self.name)
                         self._set_fatal_error(
                             "weixin_session_expired",
                             "Weixin session expired — re-scan the QR code to log in again",
@@ -363,7 +358,7 @@ class _WeixinConnectionMixin:
                         return
                     consecutive_failures += 1
                     logger.warning(
-                        "[%s] getUpdates failed ret=%s errcode=%s errmsg=%s (%d/%d)",
+                        '%s getUpdates failed ret=%s errcode=%s errmsg=%s (%d/%d)',
                         self.name,
                         ret,
                         errcode,
@@ -388,7 +383,7 @@ class _WeixinConnectionMixin:
                 break
             except Exception as exc:
                 consecutive_failures += 1
-                logger.error("[%s] poll error (%d/%d): %s", self.name, consecutive_failures, MAX_CONSECUTIVE_FAILURES, exc)
+                logger.error('%s poll error (%d/%d): %s', self.name, consecutive_failures, MAX_CONSECUTIVE_FAILURES, exc)
                 await asyncio.sleep(BACKOFF_DELAY_SECONDS if consecutive_failures >= MAX_CONSECUTIVE_FAILURES else RETRY_DELAY_SECONDS)
                 if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                     consecutive_failures = 0

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Persisted EA discovery snapshot with lazy plugin shells.
+from __future__ import annotations
+
+__doc__ = """Persisted EA discovery snapshot with lazy plugin shells.
 
 Startup used to import every EA package (hundreds of modules) just to learn
 its manifest, tool schemas and tool UI metadata.  This module records that
@@ -40,7 +42,6 @@ incompatible cache simply falls back to importing, and every entry is
 stamped so any change to the package's pyproject/entry module invalidates it.
 """
 
-from __future__ import annotations
 
 import asyncio
 import hashlib
@@ -630,8 +631,9 @@ class LazyEaPlugin(EncrePlugin):
                         from encre.sandbox import guard as _guard
 
                         pkg_dir = Path(getattr(self._pkg, "pkg_dir", "")).resolve()
-                        install_root = ea_scan.ea_tools_root().resolve()
-                        inside_install = pkg_dir.parent == install_root
+                        install_root = ea_scan.ea_tools_root()
+                        install_root = install_root.resolve() if install_root is not None else None
+                        inside_install = install_root is not None and pkg_dir.parent == install_root
                         trusted = inside_install and ea_scan.is_trusted_ea_package(
                             pkg_dir, str(getattr(self._pkg, "tier", "") or "")
                         )

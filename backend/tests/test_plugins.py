@@ -21,6 +21,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Tests for the plugin subsystem, from the manifest model up to the registry.
 
 The plugin stack is exercised layer by layer. The ``PluginManifest`` data model
@@ -33,7 +35,6 @@ installed on this machine, and the enable/disable ledger adoption that
 decision implies.
 """
 
-from __future__ import annotations
 
 from encre.plugins.registry import PluginRegistry
 from encre.plugins.types import EncrePlugin, PluginManifest, PluginSource, PluginState

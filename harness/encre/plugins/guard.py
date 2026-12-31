@@ -17,10 +17,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Plugin isolation helpers: call third-party code without letting it kill the app.
+from __future__ import annotations
+
+__doc__ = """Plugin isolation helpers: call third-party code without letting it kill the app.
 
 Every surface where plugin-provided code touches the host goes through one of
-the three wrappers in this module.  A hostile or buggy plugin may:
+the three wrappers in this module.  Host-side plugin lifecycle calls are also
+bounded here through the single ``plugin_operation_timeout()`` /
+``run_plugin_operation()`` pair so a wedged install, discovery, activation,
+reload or uninstall fails with a timeout instead of running forever.
 
 * raise anything at all -- including ``BaseException`` subclasses such as
   ``SystemExit`` (a plugin calling ``sys.exit()`` must not terminate the host);
@@ -36,15 +41,70 @@ True hard isolation for untrusted code is the process transport (see
 :mod:`encre.plugins.transport`), which these helpers do not replace.
 """
 
-from __future__ import annotations
 
 import asyncio
+import inspect
+import os
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal
 
 from encre.logging_config import get_logger
 
 logger = get_logger("encre.plugins.guard")
+
+#: Environment override for the bounded plugin lifecycle deadline (seconds).
+PLUGIN_OP_TIMEOUT_ENV = "ENCRE_PLUGIN_OP_TIMEOUT"
+_DEFAULT_PLUGIN_OP_TIMEOUT_S = 180.0
+
+
+def plugin_operation_timeout() -> float:
+    """Deadline in seconds for one plugin lifecycle operation.
+
+    Defaults to 180s and accepts a positive float from
+    ``ENCRE_PLUGIN_OP_TIMEOUT``.  Every host-side plugin lifecycle operation
+    (discovery, install, activation, restart, uninstall, ...) reads this one
+    source so the whole plugin system shares one timeout policy.
+    """
+    raw = os.environ.get(PLUGIN_OP_TIMEOUT_ENV, "").strip()
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            return _DEFAULT_PLUGIN_OP_TIMEOUT_S
+        if value > 0:
+            return value
+    return _DEFAULT_PLUGIN_OP_TIMEOUT_S
+
+
+async def run_plugin_operation(
+    label: str,
+    operation: Callable[..., Any],
+    *args: Any,
+    timeout: float | None = None,
+    **kwargs: Any,
+) -> Any:
+    """Run one plugin lifecycle call with the shared bounded deadline.
+
+    Synchronous callables run in ``asyncio.to_thread``; coroutine functions
+    and callables returning an awaitable are awaited on the current loop.  A
+    timeout raises ``TimeoutError(f"{label} timed out after ...")`` so callers
+    can surface one clear failure instead of hanging.
+    """
+    limit = plugin_operation_timeout() if timeout is None else timeout
+
+    async def _invoke() -> Any:
+        if inspect.iscoroutinefunction(operation):
+            return await operation(*args, **kwargs)
+        value = await asyncio.to_thread(operation, *args, **kwargs)
+        if inspect.isawaitable(value):
+            return await value
+        return value
+
+    try:
+        return await asyncio.wait_for(_invoke(), timeout=limit)
+    except TimeoutError:
+        raise TimeoutError(f"{label} timed out after {limit:g}s") from None
+
 
 #: Exceptions that must always propagate.  ``CancelledError`` is a
 #: ``BaseException`` since 3.8, so a plain ``except BaseException`` would
@@ -86,9 +146,7 @@ def absorb(
     except FATAL:
         raise
     except BaseException as exc:
-        (logger.warning if log == "warning" else logger.debug)(
-            "%s failed: %s", context, exc, exc_info=True
-        )
+        (logger.warning if log == "warning" else logger.debug)("%s failed: %s", context, exc, exc_info=True)
         return _default(default)
 
 

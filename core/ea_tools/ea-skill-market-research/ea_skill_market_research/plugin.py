@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA market-research skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA market-research skill plugin.
 
 This plugin registers the ``market-research`` skill with the Encre Agent plugin
 system. The skill conducts market research — sizing segments, profiling
@@ -29,7 +31,6 @@ competitors and synthesising findings — so the agent can produce an
 evidence-backed market overview with clear assumptions.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

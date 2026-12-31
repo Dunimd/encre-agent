@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Shared token estimation using native Rust tokenizer, tiktoken, or fallback."""
-
 from __future__ import annotations
+
+__doc__ = """Shared token estimation using native Rust tokenizer, tiktoken, or fallback."""
+
 
 import importlib.util
 import json
@@ -342,6 +343,38 @@ def count_message_tokens(
     while len(_MESSAGE_TOKEN_CACHE) > _MESSAGE_TOKEN_CACHE_MAX:
         _MESSAGE_TOKEN_CACHE.popitem(last=False)
     return total
+
+
+def count_conversation_tokens(
+    messages: list[dict[str, Any]] | None,
+    model: str = "",
+) -> int:
+    """Count the conversation tokens of a context list, excluding the system prompt.
+
+    The frozen system prompt is persisted as a ``role="system"`` entry inside
+    the session message list, but it is accounted for separately everywhere the
+    request size is computed: over the wire (OpenAI Responses ``instructions``,
+    Anthropic top-level ``system``) and in the usage breakdown
+    (``system_prompt_tokens``).  Counting the raw message list therefore
+    included the whole system prompt twice.  Every "messages" figure (usage
+    gauge, compaction trigger, context budget) must go through this function
+    when the system prompt is added alongside it.
+
+    Args:
+        messages: Session/model message dicts (may include the system message).
+        model: Model name for the shared token estimator.
+
+    Returns:
+        Token count of every non-system message; 0 when none remain.
+    """
+    return count_message_tokens(
+        [
+            m
+            for m in (messages or [])
+            if isinstance(m, dict) and str(m.get("role", "")) != "system"
+        ],
+        model,
+    )
 
 
 def _fallback_message_tokens(msg: dict[str, Any], model: str) -> int:

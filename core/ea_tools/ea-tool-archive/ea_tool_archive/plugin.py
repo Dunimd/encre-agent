@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_archive.plugin
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_archive.plugin
 
 Plugin manifest and factory for the ``ea-tool-archive`` system-default plugin.
 
@@ -31,7 +33,6 @@ each packaged plugin directory and calling it to obtain an opaque
 advertises it as a bundled, system-default plugin.
 """
 
-from __future__ import annotations
 
 from pathlib import Path
 

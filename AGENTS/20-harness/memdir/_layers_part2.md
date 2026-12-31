@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.memdir` |
-| Size | 594 lines |
+| Size | 619 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_layers_part2.py](../../../harness/encre/memdir/_layers_part2.py) |

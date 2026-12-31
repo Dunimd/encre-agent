@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Per-plugin capability allow/disallow switches, persisted on disk.
+from __future__ import annotations
+
+__doc__ = """Per-plugin capability allow/disallow switches, persisted on disk.
 
 The plugin detail page flips one row at a time (surface / resource / ui /
 connector / mcp / agent / rule / hook / backend / context / memory / tool)
@@ -36,13 +38,12 @@ are persisted, so re-enabling drops the row and an untouched plugin keeps a
 tiny file.
 """
 
-from __future__ import annotations
 
 import threading
-from pathlib import Path
 from typing import Any
 
-from encre.paths import get_data_dir
+from encre.storage.io import write_json
+from encre.storage.keys import storage_key
 
 _OPTIONS_LOCK = threading.RLock()
 _CACHE: dict[str, Any] = {"path": "", "mtime_ns": -1, "data": {}}
@@ -67,47 +68,39 @@ OPTION_KINDS = frozenset(
 )
 
 
-def options_path() -> Path:
-    """Return the persisted options document path."""
-    return get_data_dir("plugins", "state", "options.json", ensure=False)
+def options_path() -> str:
+    """Return the logical key of the persisted options document."""
+    return storage_key("plugins", "state", "options.json")
 
 
 def _load() -> dict[str, Any]:
+    from encre.kernel.services import get_store
+
     path = options_path()
-    try:
-        mtime = path.stat().st_mtime_ns
-    except OSError:
-        mtime = -1
-    empty = not path.exists()
-    if _CACHE["path"] == str(path) and _CACHE["mtime_ns"] == mtime and (empty or _CACHE["data"]):
+    info = get_store().object_info(path)
+    mtime = info.mtime if info is not None else -1.0
+    empty = info is None
+    if _CACHE["path"] == path and _CACHE["mtime_ns"] == mtime and (empty or _CACHE["data"]):
         return _CACHE["data"]
     data: dict[str, Any] = {}
     if not empty:
-        try:
-            import json
+        from encre.storage.io import read_json
 
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                data = raw
-        except Exception:
-            data = {}
-    _CACHE.update(path=str(path), mtime_ns=mtime, data=data)
+        raw = read_json(path, default=None)
+        if isinstance(raw, dict):
+            data = raw
+    _CACHE.update(path=path, mtime_ns=mtime, data=data)
     return data
 
 
 def _save(data: dict[str, Any]) -> None:
-    import json
+    from encre.kernel.services import get_store
 
     path = options_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
-    try:
-        mtime = path.stat().st_mtime_ns
-    except OSError:
-        mtime = -1
-    _CACHE.update(path=str(path), mtime_ns=mtime, data=data)
+    write_json(path, data)
+    info = get_store().object_info(path)
+    mtime = info.mtime if info is not None else -1.0
+    _CACHE.update(path=path, mtime_ns=mtime, data=data)
 
 
 def _clean(value: Any) -> str:

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Configuration object that wires together the evolution subsystems.
+__doc__ = """Configuration object that wires together the evolution subsystems.
 
 :class:`EvolutionConfig` is a plain dataclass holding the learner,
 optimizer, reflex loop and metacognition components plus boolean flags that
@@ -57,15 +57,16 @@ class EvolutionConfig:
     @classmethod
     def create_default(cls) -> EvolutionConfig:
         """Build a fully-enabled config with components wired to disk storage."""
-        from encre.config import get_data_dir
         from encre.improve.evolution.learner import EncreEvolutionLearner
         from encre.improve.evolution.meta import EncreMetaCognition
         from encre.improve.evolution.optimizer import EncreStrategyOptimizer
         from encre.improve.evolution.reflex import EncreReflexLoop
         from encre.improve.evolution.reviewer import BackgroundReviewer
+        from encre.storage.keys import storage_key
 
+        learner_path = storage_key("memory", "evolution", "state.json")
         return cls(
-            learner=EncreEvolutionLearner(storage_path=str(get_data_dir() / "memory" / "evolution" / "state.json")),
+            learner=EncreEvolutionLearner(storage_path=learner_path),
             optimizer=EncreStrategyOptimizer(),
             reflex=EncreReflexLoop(enabled=True),
             meta=EncreMetaCognition(),
@@ -75,14 +76,14 @@ class EvolutionConfig:
     @classmethod
     def create_disabled(cls) -> EvolutionConfig:
         """Build a config where every evolution component is disabled."""
-        from encre.config import get_data_dir
         from encre.improve.evolution.learner import EncreEvolutionLearner
         from encre.improve.evolution.meta import EncreMetaCognition
         from encre.improve.evolution.optimizer import EncreStrategyOptimizer
         from encre.improve.evolution.reflex import EncreReflexLoop
+        from encre.storage.keys import storage_key
 
         return cls(
-            learner=EncreEvolutionLearner(storage_path=str(get_data_dir() / "memory" / "evolution" / "state.json")),
+            learner=EncreEvolutionLearner(storage_path=storage_key("memory", "evolution", "state.json")),
             optimizer=EncreStrategyOptimizer(),
             reflex=EncreReflexLoop(enabled=False),
             meta=EncreMetaCognition(),

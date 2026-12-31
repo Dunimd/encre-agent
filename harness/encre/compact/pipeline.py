@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Unified context-compression pipeline.
+from __future__ import annotations
+
+__doc__ = """Unified context-compression pipeline.
 
 Runs before every API call in the agent loop.  The ORDER matters:
 
@@ -32,9 +34,10 @@ Runs before every API call in the agent loop.  The ORDER matters:
    must never run first: the summariser needs the raw tool outputs and
    full history to produce a faithful summary.
 2. **Preventive cleanup** -- only when no compaction is needed: the tool
-   result budget, deterministic context collapse and microcompact.  These
-   keep the request lean early, and because they only trim outputs older
-   than the recent window, nothing the model still needs is affected.
+   result budget, image offload, superseded-summary collapse and pressure-gated
+   microcompact.  These keep the request lean early, and because they only
+   trim outputs older than the recent window, nothing the model still needs is
+   affected.
 
 Each stage feeds its transformed message list into the next, so the
 effects actually reach the API call.  Evidence markers contributed by the
@@ -42,8 +45,9 @@ loop (verification evidence, plan state) can be passed via
 ``protected_texts`` and survive the deterministic stages verbatim.
 """
 
-from __future__ import annotations
 
+import copy
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -215,6 +219,20 @@ class CompactionPipeline:
             report.messages = messages
             return report
 
+        # Stage 0.5: image offload (older image blocks become text stubs)
+        if getattr(config, "enable_image_offload", True):
+            s, messages = self._stage_image_offload(messages, est_tokens)
+            report.add_stage(s)
+            if s.did_work:
+                est_tokens = s.tokens_after
+
+        # Stage 0.6: session memory compact (collapse superseded summaries)
+        if getattr(config, "enable_session_memory_compact", True):
+            s, messages = self._stage_session_memory(messages, est_tokens)
+            report.add_stage(s)
+            if s.did_work:
+                est_tokens = s.tokens_after
+
         # Stage 1: tool result budget
         if getattr(config, "enable_tool_result_budget", True):
             s, messages = await self._stage_budget(messages, config, est_tokens)
@@ -222,14 +240,7 @@ class CompactionPipeline:
             if s.did_work and s.tokens_after < est_tokens:
                 est_tokens = s.tokens_after
 
-        # Stage 2: context collapse (deterministic, LLM-free)
-        if getattr(config, "enable_context_collapse", True):
-            s, messages = self._stage_collapse(messages, est_tokens)
-            report.add_stage(s)
-            if s.did_work:
-                est_tokens = s.tokens_after
-
-        # Stage 3: microcompact (only past the high-water mark)
+        # Stage 2: microcompact (only past the high-water mark)
         s, messages = await self._stage_microcompact(
             messages, window, est_tokens, protected_texts=protected_texts,
         )
@@ -239,6 +250,83 @@ class CompactionPipeline:
 
         report.messages = messages
         return report
+
+    def _stage_image_offload(
+        self,
+        messages: list[dict[str, Any]],
+        est_tokens: int,
+    ) -> tuple[StageResult, list[dict[str, Any]]]:
+        """Replace older image blocks with text stubs (keep the latest two)."""
+        new_msgs, offloaded = offload_old_images(messages, keep_recent=2)
+        if offloaded <= 0:
+            return (
+                StageResult(
+                    name="image_offload",
+                    msgs_before=len(messages),
+                    msgs_after=len(messages),
+                    tokens_before=est_tokens,
+                    tokens_after=est_tokens,
+                    did_work=False,
+                ),
+                messages,
+            )
+        new_tokens = _count_tokens(new_msgs)
+        return (
+            StageResult(
+                name="image_offload",
+                msgs_before=len(messages),
+                msgs_after=len(new_msgs),
+                tokens_before=est_tokens,
+                tokens_after=new_tokens,
+                did_work=True,
+                detail=f"offloaded {offloaded} image block(s)",
+            ),
+            new_msgs,
+        )
+
+    def _stage_session_memory(
+        self,
+        messages: list[dict[str, Any]],
+        est_tokens: int,
+    ) -> tuple[StageResult, list[dict[str, Any]]]:
+        """Collapse superseded compaction summaries to the latest one."""
+        summary_indices = [
+            idx
+            for idx, message in enumerate(messages)
+            if isinstance(message, dict) and message.get("is_compact_summary")
+        ]
+        if len(summary_indices) <= 1:
+            return (
+                StageResult(
+                    name="session_memory",
+                    msgs_before=len(messages),
+                    msgs_after=len(messages),
+                    tokens_before=est_tokens,
+                    tokens_after=est_tokens,
+                    did_work=False,
+                ),
+                messages,
+            )
+        latest = summary_indices[-1]
+        dropped = len(summary_indices) - 1
+        new_msgs = [
+            message
+            for idx, message in enumerate(messages)
+            if idx == latest or idx not in summary_indices
+        ]
+        new_tokens = _count_tokens(new_msgs)
+        return (
+            StageResult(
+                name="session_memory",
+                msgs_before=len(messages),
+                msgs_after=len(new_msgs),
+                tokens_before=est_tokens,
+                tokens_after=new_tokens,
+                did_work=True,
+                detail=f"collapsed {dropped} superseded summary message(s)",
+            ),
+            new_msgs,
+        )
 
     async def _stage_budget(
         self,
@@ -268,55 +356,6 @@ class CompactionPipeline:
             ),
             new_msgs,
         )
-
-    def _stage_collapse(
-        self,
-        messages: list[dict[str, Any]],
-        est_tokens: int,
-    ) -> tuple[StageResult, list[dict[str, Any]]]:
-        try:
-            from encre.loop.turn_state.collapse import collapse_old_tool_outputs, count_collapsed
-
-            # Count only results stubbed by THIS pass.  ``count_collapsed``
-            # also sees the stubs an earlier pass installed (the flags ride
-            # along in the stored view), so a plain count would report work on
-            # every iteration: the loop would then re-install an identical
-            # context view and emit a compaction marker for each assistant
-            # step of the turn.
-            already = count_collapsed(messages)
-            collapsed = collapse_old_tool_outputs(messages)
-            n_col = count_collapsed(collapsed) - already
-            if n_col > 0:
-                new_tokens = _count_tokens(collapsed)
-                return (
-                    StageResult(
-                        name="context_collapse",
-                        msgs_before=len(messages),
-                        msgs_after=len(collapsed),
-                        tokens_before=est_tokens,
-                        tokens_after=new_tokens,
-                        did_work=True,
-                        detail=f"stubbed {n_col} old tool outputs",
-                    ),
-                    collapsed,
-                )
-            return (
-                StageResult(
-                    name="context_collapse",
-                    msgs_before=len(messages),
-                    msgs_after=len(messages),
-                    tokens_before=est_tokens,
-                    tokens_after=est_tokens,
-                    did_work=False,
-                ),
-                messages,
-            )
-        except Exception as exc:
-            logger.warning("[pipeline] context_collapse failed: %s", exc)
-            return (
-                StageResult(name="context_collapse", did_work=False, detail=f"error: {exc}"),
-                messages,
-            )
 
     async def _stage_microcompact(
         self,
@@ -386,7 +425,126 @@ class CompactionPipeline:
         return self._compact_engine
 
 
+@dataclass
+class UsageAnchor:
+    """Ground-truth input-token anchor with local estimate calibration."""
+
+    actual_tokens: int = 0
+    estimated_tokens: int = 0
+    recorded_at: float = 0.0
+    model: str = ""
+    valid: bool = False
+
+    def record(
+        self,
+        *,
+        actual_tokens: int,
+        estimated_tokens: int,
+        model: str = "",
+    ) -> dict[str, Any]:
+        """Record provider ground truth paired with the matching estimate."""
+        self.actual_tokens = max(0, int(actual_tokens or 0))
+        self.estimated_tokens = max(0, int(estimated_tokens or 0))
+        self.model = model or ""
+        self.recorded_at = time.time()
+        self.valid = self.actual_tokens > 0
+        return self.to_dict()
+
+    def reset(self, *, reason: str = "") -> None:
+        """Invalidate the anchor after a context-changing operation."""
+        self.actual_tokens = 0
+        self.estimated_tokens = 0
+        self.model = ""
+        self.recorded_at = 0.0
+        self.valid = False
+        self.last_reset_reason = reason
+
+    def calibrate(self, estimated_tokens: int) -> int:
+        """Calibrate a fresh local estimate against the anchor when valid."""
+        estimate = max(0, int(estimated_tokens or 0))
+        if not self.valid:
+            return estimate
+        return max(0, self.actual_tokens + (estimate - self.estimated_tokens))
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-native snapshot for persistence and telemetry."""
+        return {
+            "valid": self.valid,
+            "actual_tokens": self.actual_tokens,
+            "estimated_tokens": self.estimated_tokens,
+            "model": self.model,
+            "recorded_at": self.recorded_at,
+            "delta": (
+                self.actual_tokens - self.estimated_tokens if self.valid else 0
+            ),
+        }
+
+
 def _count_tokens(messages: list[dict[str, Any]]) -> int:
     from encre.utils.tokens import count_message_tokens
 
     return count_message_tokens(messages or [])
+
+
+_IMAGE_BLOCK_TYPES = frozenset({"image", "image_url", "input_image"})
+_STUB_TEXT = "[image offloaded to save context]"
+
+
+def _iter_image_slots(messages: list[dict[str, Any]]) -> list[tuple[int, str, int]]:
+    slots: list[tuple[int, str, int]] = []
+    for msg_index, message in enumerate(messages):
+        content = message.get("content")
+        if isinstance(content, list):
+            for block_index, block in enumerate(content):
+                if (
+                    isinstance(block, dict)
+                    and str(block.get("type", "")) in _IMAGE_BLOCK_TYPES
+                ):
+                    slots.append((msg_index, "content", block_index))
+        images = message.get("images")
+        if isinstance(images, list):
+            for image_index in range(len(images)):
+                slots.append((msg_index, "images", image_index))
+    return slots
+
+
+def offload_old_images(
+    messages: list[dict[str, Any]],
+    *,
+    keep_recent: int = 2,
+) -> tuple[list[dict[str, Any]], int]:
+    """Replace older image blocks with text stubs, returning a new list."""
+    slots = _iter_image_slots(messages)
+    if len(slots) <= max(0, keep_recent):
+        return messages, 0
+    cutoff = len(slots) - max(0, keep_recent)
+    offload_set = set(slots[:cutoff])
+    result = copy.deepcopy(messages)
+    dropped_by_message: dict[int, int] = {}
+    for msg_index, kind, slot_index in offload_set:
+        message = result[msg_index]
+        if kind == "content":
+            content = message.get("content")
+            if isinstance(content, list) and slot_index < len(content):
+                content[slot_index] = {"type": "text", "text": _STUB_TEXT}
+        elif kind == "images":
+            images = message.get("images")
+            if isinstance(images, list) and slot_index < len(images):
+                images[slot_index] = None
+                dropped_by_message[msg_index] = dropped_by_message.get(msg_index, 0) + 1
+    for msg_index, dropped in dropped_by_message.items():
+        message = result[msg_index]
+        images = message.get("images")
+        if isinstance(images, list):
+            kept = [img for img in images if img is not None]
+            if kept:
+                message["images"] = kept
+            else:
+                message.pop("images", None)
+        note = f"[{dropped} image(s) {_STUB_TEXT.strip('[]')}]"
+        content = message.get("content")
+        if isinstance(content, str):
+            message["content"] = (content + "\n" + note) if content else note
+        elif isinstance(content, list):
+            content.append({"type": "text", "text": note})
+    return result, cutoff

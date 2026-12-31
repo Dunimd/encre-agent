@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA web_fetch tool.
+from __future__ import annotations
+
+__doc__ = """EA web_fetch tool.
 
 Fetches a single URL and returns its content as plain text, markdown, or
 raw HTML.  Uses the Exa crawler (with JS rendering) as the primary path and
@@ -31,7 +33,6 @@ every agent needs offline (terminal, file read/write/edit, web search); this
 tool lives in the deferred plugin zone and is discovered via ``manage(discover)``.
 """
 
-from __future__ import annotations
 
 from typing import Any
 from urllib.parse import urljoin

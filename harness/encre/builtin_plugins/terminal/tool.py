@@ -24,15 +24,10 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import fnmatch
-import functools
-import os
-import re
-import shutil
 from typing import Any
 
-from encre.pluginapi.encoding import decode_bytes
+from encre.pluginapi import ensure_cli_ready_for_plugin, resolve_cli_grants
+from encre.pluginapi.fs import is_dir
 from encre.pluginapi.git_policy import (
     apply_branch_prefix,
     force_push_violation,
@@ -42,249 +37,124 @@ from encre.pluginapi.process import (
     BackgroundShellManager,
     TerminalSessionManager,
     default_shell_name,
+    discover_shells,
     get_session_files_dir,
+    list_processes,
+    resolve_shell,
+    run_oneshot,
+    terminate_process_tree,
 )
-from encre.pluginapi.runtime import (  # noqa: F401
-    current_workspace,
-    get_progress_emitter,
-    get_workspace,
-    resolve_loop,
+from encre.pluginapi.runtime import (
     clear_bash_abort_event,
-    get_bash_abort_event,
     get_loop_cancel_event,
+    get_network_policy,
+    get_progress_emitter,
     get_session_id,
+    get_workspace,
+    record_permission_decision,
     set_bash_abort_event,
+)
+from encre.pluginapi.system import (
+    analyze_bash_command,
+    analyze_shell_command,
+    host_allowed,
+    mask_secrets,
 )
 from encre.pluginapi.tools import build_tool, dumps
 from encre.pluginapi.ui import TERMINAL_LABELS, ui_dict
 
+from .output import _decode, _envelope
+
 _DEFAULT_MAX_CHARS = 30_000
-_BINARY_PROBE = 1024
-_BINARY_THRESHOLD = 0.30
-
-# `auto` resolves to the platform's recommended default shell.  These are
-# recommendations only -- the model can always pass an explicit `terminal`
-# to switch.  If the default binary is missing, the fallback chain picks the
-# first available shell (so "if it does not exist, use another one").
-# Windows: its Rust one-shot shell is cmd.exe, not PowerShell.
-# Ordered availability fallbacks per shell type.  The first binary found on
-# PATH wins; plain "cmd" on POSIX resolves to nothing and keeps the literal.
-_SHELL_FALLBACKS: dict[str, tuple[str, ...]] = {
-    "powershell": ("powershell", "pwsh", "cmd"),
-    "pwsh": ("pwsh", "powershell", "cmd"),
-    "cmd": ("cmd",),
-    "zsh": ("zsh", "bash", "sh"),
-    "bash": ("bash", "zsh", "sh"),
-    "sh": ("sh", "bash"),
-}
-
-# Interpreter-style terminals have no meaningful fallback: if the interpreter
-# is missing we surface the error instead of silently running a different one.
-_NO_FALLBACK = frozenset({"python", "node", "irb", "julia", "lua", "php", "R"})
 
 
-@functools.cache
-def _shell_available(name: str) -> bool:
-    """Return True if *name* resolves to an executable on PATH."""
-    return shutil.which(name) is not None
-
-
-def _resolve_terminal(terminal: str) -> str:
-    """Map ``auto`` and unavailable shells onto a concrete, usable shell.
-
-    ``auto`` -> ``default_shell_name()`` (the process capability backend's
-    platform default) -> first available entry of its fallback chain.
-    Explicit non-``auto`` terminals only fall back when a chain exists for
-    them; interpreter terminals are returned as-is.
-    """
-    if terminal == "auto":
-        terminal = default_shell_name()
-    if terminal in _NO_FALLBACK or terminal not in _SHELL_FALLBACKS:
-        return terminal
-    for cand in _SHELL_FALLBACKS[terminal]:
-        if _shell_available(cand):
-            return cand
-    return terminal
-
-
-def _decode(value: Any) -> tuple[str, dict]:
-    if value is None:
-        return "", {"encoding": "utf-8", "binary": False, "output_bytes": 0}
-    raw = value.encode("utf-8", errors="replace") if isinstance(value, str) else bytes(value)
-    n = len(raw)
-    if n == 0:
-        return "", {"encoding": "utf-8", "binary": False, "output_bytes": 0}
-    sample = raw[:_BINARY_PROBE]
-    non_print = sum(1 for b in sample if b < 0x09 or (0x0E <= b <= 0x1F) or b == 0x7F)
-    return decode_bytes(raw), {"encoding": "utf-8", "binary": (non_print / max(1, len(sample))) > _BINARY_THRESHOLD, "output_bytes": n}
-
-
-def _trunc(text: str, limit: int) -> tuple[str, bool, int]:
-    if limit <= 0 or len(text) <= limit:
-        return text, False, 0
-    return text[:limit] + f"\n...(truncated, {len(text) - limit} chars omitted)", True, len(text) - limit
-
-
-def _envelope(
-    cmd: str,
-    stdout: str,
-    stderr: str,
-    exit_code: int,
-    cwd: str | None,
-    elapsed_ms: int,
-    sm: dict,
-    em: dict,
-    max_chars: int,
-    interrupted: bool = False,
-    timed_out: bool = False,
-    isolation: str | None = None,
-) -> str:
-    sc, st, ss = _trunc(stdout, max_chars)
-    ec, et, es = _trunc(stderr, max_chars)
-    ok = exit_code == 0 and not timed_out
-    if interrupted:
-        summary = "command interrupted by user stop"
-    elif timed_out:
-        summary = f"command timed out after {elapsed_ms} ms and its shell was terminated"
-    else:
-        summary = "command succeeded" if ok else f"command exited with code {exit_code}"
-    if st or et:
-        summary += f" (output truncated: {ss + es} chars omitted)"
-    if sm.get("binary") or em.get("binary"):
-        summary += " [binary detected]"
-    payload = {
-        "success": ok,
-        "exit_code": exit_code,
-        "command": cmd,
-        "cwd": cwd or "",
-        "elapsed_ms": elapsed_ms,
-        "stdout": sc,
-        "stderr": ec,
-        "stdout_truncated": st,
-        "stderr_truncated": et,
-        "stdout_bytes": sm.get("output_bytes", 0),
-        "stderr_bytes": em.get("output_bytes", 0),
-        "stdout_binary": sm.get("binary", False),
-        "stderr_binary": em.get("binary", False),
-        "interrupted": interrupted,
-        "timed_out": timed_out,
-        "summary": summary,
-    }
-    if isolation is not None:
-        # Truthful isolation reporting: "none" means no OS confinement was
-        # available on this execution path.
-        payload["isolation"] = isolation
-    return dumps(payload)
+def _terminal_probe_summary() -> tuple[str, str]:
+    """Return the host-probed terminal list and current default shell."""
+    try:
+        shells = discover_shells()
+        names = ", ".join(
+            str(shell.get("name") or shell.get("id") or "")
+            for shell in shells
+            if shell.get("name") or shell.get("id")
+        )
+        default = default_shell_name() or "none"
+    except Exception:
+        names, default = "", "unavailable"
+    return names or "none detected", default
 
 
 # --- Outbound network policy gate (permissions.network) --------------------
 
-# Network-capable client verbs and the tail of the command they may carry
-# targets in; the scan stops at shell separators so tokens of subsequent
-# commands are not mistaken for targets of the client.
-_NETWORK_CLIENT_RE = re.compile(r"(?i)\b(curl|wget|ping|nc|ncat|netcat|telnet|ssh|scp|sftp|ftp)\b\s+([^\n;|&]*)")
-_NETWORK_URL_HOST_RE = re.compile(r"(?i)\bhttps?://([A-Za-z0-9._-]+)")
-_HOST_LIKE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_SCHEME_RE = re.compile(r"(?i)^[a-z][a-z0-9+.\-]*://")
 
-
-def _clean_host(token: str) -> str:
-    """Extract a bare hostname from a URL / userinfo / port bearing token."""
-    tok = token.strip("\"'")
-    tok = _SCHEME_RE.sub("", tok)
-    tok = tok.rsplit("@", 1)[-1].split("/")[0]
-    tok = tok[1:].split("]", 1)[0] if tok.startswith("[") else tok.split(":", 1)[0]
-    tok = tok.strip(".").lower()
-    return tok if tok and _HOST_LIKE_RE.match(tok) else ""
-
-
-def _extract_network_hosts(command: str) -> list[str]:
-    """Best-effort extraction of target domains from a network command."""
-    hosts: list[str] = []
-    for m in _NETWORK_URL_HOST_RE.finditer(command):
-        host = _clean_host(m.group(1))
-        if host:
-            hosts.append(host)
-    for m in _NETWORK_CLIENT_RE.finditer(command):
-        for tok in m.group(2).split():
-            if tok.startswith("-"):
-                continue
-            host = _clean_host(tok)
-            if host:
-                hosts.append(host)
-    return hosts
-
-
-def _host_allowed(host: str, allowlist: list[str]) -> bool:
-    """Match *host* against the allowlist (exact or fnmatch wildcard)."""
-    return any(fnmatch.fnmatchcase(host, pat) for pat in allowlist)
-
-
-def _network_policy_violation(command: str) -> str:
+def _network_policy_violation(command: str, terminal: str = "auto") -> str:
     """Return a rejection message when *command* violates the network policy.
 
-    Reads ``permissions.network`` through the active loop's config.  An
-    empty return means the command may proceed (mode ``allow``, no network
-    features detected, or every target domain allowlisted).  In allowlist
-    mode a network-capable command whose targets cannot be parsed fails
-    closed.
+    Uses the shared safety-engine shell parser and network detector, so the
+    terminal gate and permission layer cannot disagree.  Unparseable,
+    obfuscated (substitution/encoded invocation) and target-less network
+    commands fail closed outside ``allow`` mode.
     """
-    loop = resolve_loop()
-    config = getattr(loop, "config", None) if loop is not None else None
-    if config is None or not hasattr(config, "get_network_policy"):
-        return ""
-    try:
-        mode, allowlist = config.get_network_policy()
-    except Exception:
-        return ""
+    mode, allowlist = get_network_policy()
     if mode == "allow":
         return ""
-    # Reuse the safety engine's network-feature detection so this gate and
-    # the permission layer agree on what counts as network access.
-    from encre.pluginapi.system import analyze_bash_command
 
-    if not analyze_bash_command(command).contains_network_access:
+    analysis = analyze_shell_command(command, terminal)
+    if not analyze_bash_command(command).contains_network_access and not analysis["has_network"]:
         return ""
-    hosts = _extract_network_hosts(command)
+    if not analysis["ok"]:
+        return "blocked by network policy: shell command could not be parsed safely"
     if mode == "deny":
-        detail = f"targets: {sorted(set(hosts))}" if hosts else "network-capable command"
+        hosts = sorted(set(analysis["hosts"]))
+        detail = f"targets: {hosts}" if hosts else "network-capable command"
         return f"blocked by network policy (mode=deny): {detail}"
-    blocked = sorted({h for h in hosts if not _host_allowed(h, allowlist)})
+    if analysis["obfuscated"]:
+        return (
+            "blocked by network policy (mode=allowlist): shell command uses "
+            "substitution or encoded invocation that cannot be allowlisted"
+        )
+    hosts = analysis["hosts"]
+    blocked = sorted({h for h in hosts if not host_allowed(h, allowlist)})
     if hosts and not blocked:
         return ""
-    detail = f"domains not in allowlist: {blocked}" if blocked else "network targets could not be parsed for the allowlist check"
+    detail = (
+        f"domains not in allowlist: {blocked}"
+        if blocked
+        else "network targets could not be parsed for the allowlist check"
+    )
     return f"blocked by network policy (mode=allowlist): {detail}"
 
 
 def _record_network_block(reason: str) -> None:
     """Write the interception into the telemetry permission channel."""
-    loop = resolve_loop()
-    telemetry = getattr(loop, "telemetry", None) if loop is not None else None
-    if telemetry is None:
-        return
-    # Never crash tool execution on telemetry failure.
-    with contextlib.suppress(Exception):
-        telemetry.record_permission_decision(
-            tool_name="bash",
-            effect="deny",
-            source="network_policy",
-            matched_rule=f"network_blocked: {reason[:200]}",
-        )
+    record_permission_decision(
+        tool_name="bash",
+        effect="deny",
+        source="network_policy",
+        matched_rule=f"network_blocked: {reason[:200]}",
+    )
 
 
 def _record_git_block(reason: str) -> None:
     """Write a Git-policy interception into the telemetry permission channel."""
-    loop = resolve_loop()
-    telemetry = getattr(loop, "telemetry", None) if loop is not None else None
-    if telemetry is None:
-        return
-    with contextlib.suppress(Exception):
-        telemetry.record_permission_decision(
-            tool_name="bash",
-            effect="deny",
-            source="git_policy",
-            matched_rule=f"git_blocked: {reason[:200]}",
-        )
+    record_permission_decision(
+        tool_name="bash",
+        effect="deny",
+        source="git_policy",
+        matched_rule=f"git_blocked: {reason[:200]}",
+    )
+
+
+def _plugin_blocked_result(command: str, decision: Any) -> str:
+    """Serialized grant refusal shared by the pre- and post-gate checks."""
+    return dumps(
+        {
+            "success": False,
+            "error": decision.reason,
+            "command": command,
+            "plugin": decision.plugin,
+            "summary": "blocked by plugin permissions",
+        },
+    )
 
 
 def _default_shell_cwd(session_id: str) -> str:
@@ -298,7 +168,7 @@ def _default_shell_cwd(session_id: str) -> str:
     ``cwd`` always wins.
     """
     ws = str(get_workspace() or "").strip()
-    if ws and os.path.isdir(ws):
+    if ws and is_dir(ws):
         return ws
     try:
         return str(get_session_files_dir(session_id))
@@ -311,9 +181,23 @@ async def _bash_execute(**kwargs: Any) -> str:
     if not command:
         return dumps({"success": False, "error": "command is required", "summary": "no command"})
 
+    # `auto` uses the host-probed default shell; explicit values are accepted
+    # only when the base capability probes them on this machine.
+    requested = str(kwargs.get("terminal", "auto")).strip().lower() or "auto"
+    terminal = resolve_shell(requested)
+    if not terminal:
+        available, _default = _terminal_probe_summary()
+        return dumps(
+            {
+                "success": False,
+                "error": f"terminal {requested!r} is not available; available now: {available}",
+                "summary": "terminal unavailable",
+            },
+        )
+
     # Network policy gate: refuse the command before any shell is spawned
     # when permissions.network forbids its targets.
-    violation = _network_policy_violation(command)
+    violation = _network_policy_violation(command, terminal)
     if violation:
         _record_network_block(f"{violation}; command: {command[:200]}")
         return dumps(
@@ -337,31 +221,41 @@ async def _bash_execute(**kwargs: Any) -> str:
     # Namespace newly created branches under the configured prefix.
     command = apply_branch_prefix(command, branch_prefix)
 
-    # `auto` -> platform default shell (PowerShell on Windows, zsh on macOS,
-    # bash on Linux) with availability fallbacks; the model may always pass
-    # an explicit terminal to switch.
-    terminal = _resolve_terminal(str(kwargs.get("terminal", "auto")).lower())
     cwd = str(kwargs.get("cwd") or "").strip() or _default_shell_cwd(get_session_id()) or None
     timeout = min(max(1, int(kwargs.get("timeout", 120))), 600)
     max_chars = min(max(0, int(kwargs.get("max_output_chars", _DEFAULT_MAX_CHARS))), 10_000_000)
+    # Per-call posture written exclusively by the permission gate after an
+    # approved ``sandbox_permissions`` escalation (never taken from model args).
+    posture = str(kwargs.get("sandbox_posture") or "").strip() or None
 
     # A CLI owned by an installed plugin (``requires_bins``) runs under that
     # plugin's effective resource grants — the Rust sandbox enforces network,
     # extra file roots and secret-env allow-list from the manifest, and a
     # disabled ``process_spawn`` refuses the command before it starts.
-    from encre.plugins.cli_grants import resolve_cli_grants
-
     decision = resolve_cli_grants(command)
     if decision is not None and not decision.allowed:
-        return dumps(
-            {
-                "success": False,
-                "error": decision.reason,
-                "command": command,
-                "plugin": decision.plugin,
-                "summary": "blocked by plugin permissions",
-            },
-        )
+        return _plugin_blocked_result(command, decision)
+    if decision is not None:
+        readiness = await ensure_cli_ready_for_plugin(decision.plugin)
+        if readiness is not None and not readiness.ready:
+            return dumps(
+                {
+                    "success": False,
+                    "error": readiness.message or f"plugin '{decision.plugin}' CLI is not ready",
+                    "command": command,
+                    "plugin": decision.plugin,
+                    "code": f"cli_{readiness.stage or 'not_ready'}_required",
+                    "readiness": readiness.public_payload(),
+                    "summary": "CLI plugin not ready",
+                },
+            )
+        if readiness is not None:
+            # Recompute after a completed login so newly materialised auth env
+            # (token-based plugins) reaches the spawned command; permissions
+            # may also have changed while waiting.
+            decision = resolve_cli_grants(command)
+            if decision is not None and not decision.allowed:
+                return _plugin_blocked_result(command, decision)
     grants = decision.grants if decision is not None else None
     env = decision.env if decision is not None and decision.env else None
 
@@ -370,7 +264,8 @@ async def _bash_execute(**kwargs: Any) -> str:
         try:
             rec = await mgr.spawn(
                 command, cwd=cwd, terminal=terminal, workspace=get_workspace(),
-                grants=grants, env=env,
+                grants=grants, env=env, session_id=get_session_id(),
+                posture=posture,
             )
         except Exception as exc:
             return dumps({"success": False, "error": f"spawn failed: {exc}", "summary": "background spawn failed"})
@@ -379,7 +274,7 @@ async def _bash_execute(**kwargs: Any) -> str:
                 "success": True,
                 "id": rec.id,
                 "running": True,
-                "command": rec.command,
+                "command": mask_secrets(rec.command),
                 "cwd": rec.cwd,
                 "started_at": rec.started_at,
                 "terminal": terminal,
@@ -421,6 +316,7 @@ async def _bash_execute(**kwargs: Any) -> str:
             workspace=get_workspace(),
             grants=grants,
             env=env,
+            posture=posture,
         )
     except asyncio.CancelledError:
         # The turn is being aborted: the manager already killed the shell
@@ -434,8 +330,6 @@ async def _bash_execute(**kwargs: Any) -> str:
         # whole process tree down), so user Stop keeps working; the response
         # reports isolation="none" truthfully since no OS confinement is
         # applied on this path.
-        from encre.pluginapi.process import run_oneshot
-
         try:
             shot = await run_oneshot(
                 command,
@@ -497,23 +391,18 @@ async def _bash_execute(**kwargs: Any) -> str:
     )
 
 
+_AVAILABLE_TERMINALS, _DEFAULT_TERMINAL = _terminal_probe_summary()
+
 terminal_tool = build_tool(
     name="bash",
     description=(
-        "Execute a shell command in a terminal. "
-        "Prefer dedicated tools first (file_read, file_edit, web_search, grep, glob, etc.). "
-        "Use bash for builds, installs, custom scripts. "
-        "terminal='auto' (default) is the platform's recommended shell -- PowerShell on "
-        "Windows, zsh on macOS, bash on Linux -- with automatic fallback if that binary "
-        "is missing (powershell->pwsh->cmd, zsh<->bash->sh). This default is a "
-        "recommendation, not a constraint: pass an explicit terminal (bash/powershell/"
-        "pwsh/cmd/zsh/sh/python/node) to switch whenever the task needs a different "
-        "shell; specific terminals run in persistent sessions that preserve cwd/env "
-        "across calls. "
-        "Permission gate: dangerous commands require user confirmation (allow/deny/ask "
-        "policy). The user can stop a running command; stopped commands return whatever "
-        "output already streamed, flagged interrupted=true. "
-        "Returns JSON: {success, exit_code, stdout, stderr, elapsed_ms, summary}."
+        "Execute a shell command. Prefer dedicated file/search tools first. "
+        f"terminal='auto' uses the host-discovered default ({_DEFAULT_TERMINAL}); "
+        f"available now: {_AVAILABLE_TERMINALS}. "
+        "Supports cwd, timeout, run_in_background, max_output_chars; returns JSON "
+        "{success, exit_code, stdout, stderr, elapsed_ms, summary}. If a confined "
+        "command is denied for lack of permissions, retry once with "
+        "sandbox_permissions='require_escalated' and a justification to ask the user."
     ),
     input_schema={
         "type": "object",
@@ -521,11 +410,11 @@ terminal_tool = build_tool(
             "command": {"type": "string", "description": "Shell command (required)."},
             "terminal": {
                 "type": "string",
-                "description": "Terminal to use (optional, default "
-                "'auto' = platform default: PowerShell on Windows, zsh on macOS, bash on "
-                "Linux, with automatic fallback if missing). Explicit values: bash, "
-                "powershell, pwsh, cmd, zsh, sh, python, node -- pass one to switch shells "
-                "when the task needs it.",
+                "description": (
+                    "Terminal to use (optional, default 'auto' = host-discovered default: "
+                    f"{_DEFAULT_TERMINAL}). Available on this system now: "
+                    f"{_AVAILABLE_TERMINALS}. Pass one of the probed names to switch terminals."
+                ),
             },
             "timeout": {"type": "integer", "description": "Timeout seconds (default 120, max 600)."},
             "cwd": {
@@ -536,6 +425,20 @@ terminal_tool = build_tool(
             },
             "run_in_background": {"type": "boolean", "description": "Run in background and return a shell id for bash_output (optional)."},
             "max_output_chars": {"type": "integer", "description": "Output truncation threshold (default 30000)."},
+            "sandbox_permissions": {
+                "type": "string",
+                "enum": ["require_escalated"],
+                "description": (
+                    "Optional. Pass \"require_escalated\" to ask the user to run this one "
+                    "command without OS sandbox confinement (danger-full-access). Only "
+                    "after a confined command was denied for lack of permissions; "
+                    "requires justification. Approval is per call and never persists."
+                ),
+            },
+            "justification": {
+                "type": "string",
+                "description": "Short reason shown to the user when requesting sandbox_permissions escalation.",
+            },
         },
         "required": ["command"],
     },
@@ -565,6 +468,17 @@ terminal_tool = build_tool(
 # ---------------------------------------------------------------------------
 
 
+def _mask_snapshot(value: Any) -> Any:
+    """Redact credentials recursively from background-shell snapshots."""
+    if isinstance(value, str):
+        return mask_secrets(value)
+    if isinstance(value, dict):
+        return {key: _mask_snapshot(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_mask_snapshot(item) for item in value]
+    return value
+
+
 async def _bash_output_execute(**kwargs: Any) -> str:
     """Read new output from a backgrounded shell started via bash."""
     shell_id = str(kwargs.get("id", "")).strip()
@@ -585,15 +499,15 @@ async def _bash_output_execute(**kwargs: Any) -> str:
             if "error" in snap:
                 return f"Error: {snap['error']}"
             if snap["stdout"] or snap["stderr"] or not snap["running"]:
-                return dumps(snap)
+                return dumps(_mask_snapshot(snap))
             if asyncio.get_running_loop().time() >= deadline:
-                return dumps(snap)
+                return dumps(_mask_snapshot(snap))
             await asyncio.sleep(0.15)
 
     snap = mgr.read_new_output(shell_id)
     if "error" in snap:
         return f"Error: {snap['error']}"
-    return dumps(snap)
+    return dumps(_mask_snapshot(snap))
 
 
 async def _bash_kill_execute(**kwargs: Any) -> str:
@@ -605,32 +519,21 @@ async def _bash_kill_execute(**kwargs: Any) -> str:
     result = await BackgroundShellManager.instance().kill(shell_id, force=force)
     if "error" in result:
         return f"Error: {result['error']}"
-    return dumps(result)
+    return dumps(_mask_snapshot(result))
 
 
 async def _bash_list_execute(**_kwargs: Any) -> str:
     """List all backgrounded shells tracked in this session."""
     shells = BackgroundShellManager.instance().list_shells()
-    return dumps(shells)
+    return dumps(_mask_snapshot(shells))
 
 
 bash_output_tool = build_tool(
     name="bash_output",
     description=(
-        "Read new output from a backgrounded shell started via bash with "
-        "run_in_background=true. Returns only bytes accumulated since the "
-        "last read for that shell id; call repeatedly to stream progress. "
-        "With wait=true, blocks up to wait_seconds for new output or for "
-        "the shell to exit. "
-        "WHEN to use: streaming progress from long-running builds, tests, or "
-        "dev servers started in the background. "
-        "WHEN NOT to use: for foreground commands (they return directly); "
-        "for one-shot commands (use bash without run_in_background). "
-        "TIP: Use wait=true for long-running builds/tests so you do not have "
-        "to poll repeatedly. "
-        "PITFALLS: polling in a tight loop with wait=false returns empty and "
-        "burns tokens; output is incremental -- once read, it is not returned "
-        "again on the next call."
+        "Read new output from a background shell started with bash "
+        "(run_in_background=true). Wait=true blocks up to wait_seconds "
+        "(default 5, max 60) for new output or shell exit; output is incremental."
     ),
     input_schema={
         "type": "object",
@@ -662,18 +565,8 @@ bash_output_tool = build_tool(
 bash_kill_tool = build_tool(
     name="bash_kill",
     description=(
-        "Stop a backgrounded shell started via bash(run_in_background=true). "
-        "By default sends SIGTERM (or terminate on Windows). Pass force=true "
-        "to escalate to SIGKILL / hard-terminate after a short grace period. "
-        "WHEN to use: dev servers, watchers, or long-running builds that "
-        "no longer need to run. "
-        "WHEN NOT to use: for foreground commands (they block until done); "
-        "for system services (use the service manager); for Docker containers "
-        "(use docker stop); for arbitrary system processes (use process_kill). "
-        "TIP: Try force=false first for a clean shutdown; escalate to "
-        "force=true only if the shell ignores SIGTERM. "
-        "PITFALLS: force=true skips cleanup hooks and may leave temp files "
-        "behind; on Windows, child processes may survive a non-force kill."
+        "Stop a background shell started with bash(run_in_background=true) by "
+        "shell id. Graceful terminate first; force=true escalates to kill."
     ),
     input_schema={
         "type": "object",
@@ -702,16 +595,8 @@ bash_kill_tool = build_tool(
 bash_list_tool = build_tool(
     name="bash_list",
     description=(
-        "List all backgrounded shells (running and exited) tracked in this "
-        "session. Returns ids, commands, running flags, and exit codes. "
-        "WHEN to use: before calling bash_output or bash_kill when you forgot "
-        "the shell id; to check whether a background process is still running. "
-        "WHEN NOT to use: for foreground commands (they return directly); "
-        "for system-wide process listing (use process_list). "
-        "TIP: Call this first if you lost track of which background shells "
-        "are active. "
-        "PITFALLS: exited shells remain in the list until the session ends; "
-        "shell ids are session-scoped and not portable across sessions."
+        "List background shells tracked in this session with ids, commands, "
+        "running flags and exit codes. Use process_list for system processes."
     ),
     input_schema={
         "type": "object",
@@ -728,56 +613,8 @@ bash_list_tool = build_tool(
 
 
 # ---------------------------------------------------------------------------
-# System-wide process management (fills the gap bash_io used to delegate to
-# raw shell commands like tasklist / ps).
+# System-wide process management
 # ---------------------------------------------------------------------------
-
-_PROTECTED_PIDS = frozenset({0, 1, 4})
-
-
-def _process_kill_sync(pid: int, force: bool) -> dict[str, Any]:
-    """Terminate a process tree via psutil; returns a result dict."""
-    import os
-
-    import psutil
-
-    if pid in _PROTECTED_PIDS or pid == os.getpid():
-        return {"error": f"refusing to kill protected or own process (pid {pid})"}
-    try:
-        proc = psutil.Process(pid)
-    except psutil.NoSuchProcess:
-        return {"error": f"no such process: {pid}"}
-    except psutil.AccessDenied:
-        return {"error": f"access denied for pid {pid}"}
-    try:
-        name = proc.name()
-        children = proc.children(recursive=True)
-    except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
-        return {"error": str(exc)}
-    killed: list[int] = []
-    targets = [*children, proc]
-    # Graceful pass first (SIGTERM / terminate), then escalate when asked.
-    for target in targets:
-        try:
-            target.terminate()
-            killed.append(target.pid)
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-    _, alive = psutil.wait_procs(targets, timeout=3)
-    if alive and force:
-        for target in alive:
-            try:
-                target.kill()
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
-        _, alive = psutil.wait_procs(targets, timeout=2)
-    return {
-        "pid": pid,
-        "name": name,
-        "signalled": killed,
-        "forced": force,
-        "survived": [target.pid for target in alive],
-    }
 
 
 async def _process_kill_execute(**kwargs: Any) -> str:
@@ -789,10 +626,7 @@ async def _process_kill_execute(**kwargs: Any) -> str:
     if pid <= 0:
         return "Error: pid is required"
     force = bool(kwargs.get("force", False))
-    result = await asyncio.get_running_loop().run_in_executor(
-        None,
-        functools.partial(_process_kill_sync, pid, force),
-    )
+    result = await asyncio.to_thread(terminate_process_tree, pid, force)
     if "error" in result:
         return f"Error: {result['error']}"
     return dumps(result)
@@ -800,52 +634,27 @@ async def _process_kill_execute(**kwargs: Any) -> str:
 
 async def _process_list_execute(**kwargs: Any) -> str:
     """List system processes, sorted by memory usage by default."""
-    import psutil
-
     name_filter = str(kwargs.get("filter", "") or "").strip().lower()
     try:
         limit = max(1, min(200, int(kwargs.get("limit", 50))))
     except (TypeError, ValueError):
         limit = 50
     sort_key = str(kwargs.get("sort", "memory") or "memory").lower()
-
-    rows = []
-    for proc in psutil.process_iter(["pid", "ppid", "name", "status", "memory_percent"]):
-        info = proc.info
-        name = str(info.get("name") or "")
-        if name_filter and name_filter not in name.lower():
-            continue
-        rows.append(
-            {
-                "pid": info.get("pid"),
-                "ppid": info.get("ppid"),
-                "name": name,
-                "status": info.get("status"),
-                "memory_percent": round(float(info.get("memory_percent") or 0.0), 2),
-            }
-        )
-    keymap = {
-        "memory": lambda r: (-r["memory_percent"], r["pid"]),
-        "name": lambda r: (r["name"].lower(), r["pid"]),
-        "pid": lambda r: (r["pid"],),
-    }
-    rows.sort(key=keymap.get(sort_key, keymap["memory"]))
-    return dumps({"count": len(rows), "processes": rows[:limit]})
+    result = await asyncio.to_thread(
+        list_processes,
+        name_filter=name_filter,
+        limit=limit,
+        sort=sort_key,
+    )
+    return dumps(result)
 
 
 process_list_tool = build_tool(
     name="process_list",
     description=(
-        "List running system processes with pid, parent pid, name, status, "
-        "and memory usage. Sorted by memory usage by default. "
-        "WHEN to use: finding a pid before process_kill; checking whether an "
-        "app or service is actually running; investigating resource usage. "
-        "WHEN NOT to use: for shells started via bash(run_in_background=true) "
-        "in this session (use bash_list, which knows their ids). "
-        "TIP: Pass filter to narrow by name substring (e.g. 'python') instead "
-        "of scanning a long list. "
-        "PITFALLS: the list is a snapshot; system-protected entries may hide "
-        "their details; memory_percent is relative to total physical memory."
+        "List system processes (pid, ppid, name, status, memory_percent). "
+        "Supports filter (name substring), limit (default 50, max 200), "
+        "sort (memory|name|pid)."
     ),
     input_schema={
         "type": "object",
@@ -878,18 +687,9 @@ process_list_tool = build_tool(
 process_kill_tool = build_tool(
     name="process_kill",
     description=(
-        "Terminate a system process by pid, including its child processes. "
-        "Sends SIGTERM (terminate) first with a 3s grace period; pass "
-        "force=true to escalate to SIGKILL for survivors. "
-        "WHEN to use: stopping a stuck app, a leaked daemon, or a process "
-        "found via process_list. "
-        "WHEN NOT to use: for background shells started via bash (use "
-        "bash_kill, which also cleans up session bookkeeping); for system "
-        "services (use the service manager); for this agent's own processes."
-        "TIP: Run process_list first to confirm the pid and name. "
-        "PITFALLS: killing a parent takes down its children; protected pids "
-        "(0/1/4) and the agent itself are refused; unsaved state in the "
-        "target is lost."
+        "Terminate a system process by pid including its child processes. "
+        "Graceful first; force=true escalates for survivors. Protected pids "
+        "and the agent's own processes are refused."
     ),
     input_schema={
         "type": "object",

@@ -1,0 +1,494 @@
+{
+  "count": 122,
+  "prompts": {
+    "harness/encre/prompts/autosafety/safety_classifier.prompt": {
+      "bytes": 1057,
+      "sha256": "0238f81ecdb0060e0d21482f698da6420ac76b61665bff1b8722763fba1c89d2"
+    },
+    "harness/encre/prompts/autosafety/safety_context_eval.prompt": {
+      "bytes": 1426,
+      "sha256": "3189ff5358a4fbc287f90e68f42998a1f21a48dd637ce9a40ab27226d24c611b"
+    },
+    "harness/encre/prompts/autosafety/safety_eval.prompt": {
+      "bytes": 202,
+      "sha256": "35cabb150ac8c8f67cfe9ac7192b0935376d5fc28ff4201623c544a4ff9b9e5b"
+    },
+    "harness/encre/prompts/blocks/cache_boundary.prompt": {
+      "bytes": 97,
+      "sha256": "84aaaa6220a0251fe47475e9b1a56ac67a2c56fec9f3ef374cdae5cb61d849d3"
+    },
+    "harness/encre/prompts/blocks/command_instructions.prompt": {
+      "bytes": 415,
+      "sha256": "2bed642bdb11e5bce7b8db2c8ffba17e477b6cb1d2a41aaa271cf8061aa1fbc8"
+    },
+    "harness/encre/prompts/blocks/connected_adapters.prompt": {
+      "bytes": 426,
+      "sha256": "229dee0b62a304a9556f3155e69435bc5ed092ae199f8bfa7dd01344931a204f"
+    },
+    "harness/encre/prompts/blocks/datetime.prompt": {
+      "bytes": 333,
+      "sha256": "8a25a907beea3b6f524642bb9e5fa0627b2b8cd6dbd12ff68693268b3177ce1d"
+    },
+    "harness/encre/prompts/blocks/device_context.prompt": {
+      "bytes": 63,
+      "sha256": "15bc4a7941f1a154fade9ce3e301265f37add2bd9d054f091135527b8a8c9ac3"
+    },
+    "harness/encre/prompts/blocks/environment.prompt": {
+      "bytes": 171,
+      "sha256": "58154529b3be9cae0bff4b716a493d08c4ac144635af3a0a3bf7c38dcb8897f4"
+    },
+    "harness/encre/prompts/blocks/general_mode.prompt": {
+      "bytes": 439,
+      "sha256": "6357cb848d95a78a29befc3d6c356e3f3669d6dd7a69136994d2a703b00b6796"
+    },
+    "harness/encre/prompts/blocks/identity.prompt": {
+      "bytes": 1257,
+      "sha256": "f18d9bae782f08b9d7c251f1552a90eb88f94e103494fc9ed752c7a50e5cc556"
+    },
+    "harness/encre/prompts/blocks/mandatory_constraints.prompt": {
+      "bytes": 1212,
+      "sha256": "1c4e989165d82e23e3f439540b0bda7b6c2d175d2b44047bd3b0699ac7d190cd"
+    },
+    "harness/encre/prompts/blocks/memory_discipline.prompt": {
+      "bytes": 580,
+      "sha256": "3bd3c2ecd5c9865689c1172b1c7d1bf5310f34d751f59b39bdec21994be7ad81"
+    },
+    "harness/encre/prompts/blocks/no_tools.prompt": {
+      "bytes": 96,
+      "sha256": "e65792cc29685fc0d1da0b849b41db80dcca93f941a1038f482eca20e415009e"
+    },
+    "harness/encre/prompts/blocks/output_format.prompt": {
+      "bytes": 638,
+      "sha256": "d5d08b206678bdc4e7b3d69a456093e28351082e7058e88983c895e97ce65ddc"
+    },
+    "harness/encre/prompts/blocks/peer_dialogue.prompt": {
+      "bytes": 2168,
+      "sha256": "fe2506be59d6939deeaf610aac49e9cfebf9b129918aadef81db15a48cfe7019"
+    },
+    "harness/encre/prompts/blocks/platform_bluebubbles.prompt": {
+      "bytes": 444,
+      "sha256": "aa7ef35e99d21ab88bcb1b89bf9efd42d77568239398578848106057ff3caa0b"
+    },
+    "harness/encre/prompts/blocks/platform_default.prompt": {
+      "bytes": 163,
+      "sha256": "dee2544b9624724690fa84046e12cd987efe633001907d376f434380e4199ccb"
+    },
+    "harness/encre/prompts/blocks/platform_dingtalk.prompt": {
+      "bytes": 413,
+      "sha256": "1e426f7a557e1015dde676174ca916f31ae71323a8ceae196fbc9eeab4b1f44a"
+    },
+    "harness/encre/prompts/blocks/platform_discord.prompt": {
+      "bytes": 496,
+      "sha256": "c247a667e8c232ecda8c5b9c411bdd9fc06ae9ccabb1b907c3165b4dd90ece3e"
+    },
+    "harness/encre/prompts/blocks/platform_email.prompt": {
+      "bytes": 439,
+      "sha256": "c1b7cb113828311d1a3df5be796ca30ebe18f3961d67fdb6ea8cb007d718778a"
+    },
+    "harness/encre/prompts/blocks/platform_feishu.prompt": {
+      "bytes": 383,
+      "sha256": "ba519d36b3caee2b342b709010fe2cfe11a0733b23e3acd9df0a30d3342469e5"
+    },
+    "harness/encre/prompts/blocks/platform_homeassistant.prompt": {
+      "bytes": 410,
+      "sha256": "4b909ecec0b047f5d294d9e04aecd9cf4661a9da2f242a38ac2f2879702cf2fe"
+    },
+    "harness/encre/prompts/blocks/platform_matrix.prompt": {
+      "bytes": 415,
+      "sha256": "3470bab8e3f87e2d2bbdd4e8ccceb081b439838c118b4d764dbef6a6050590b9"
+    },
+    "harness/encre/prompts/blocks/platform_msgraph.prompt": {
+      "bytes": 373,
+      "sha256": "70ced97a56a4523c211ab383f91aba85652444afbc8af1f0f7bb311e4fa7f4b9"
+    },
+    "harness/encre/prompts/blocks/platform_qqbot.prompt": {
+      "bytes": 464,
+      "sha256": "8281298d06caaab3d1e9ec66321a100db1767fb02a193d44754568e2be8074ac"
+    },
+    "harness/encre/prompts/blocks/platform_signal.prompt": {
+      "bytes": 371,
+      "sha256": "e58914f75e68efc827d1dc37a22fcc59f8434ba5bb4a5eb530744b71648668e7"
+    },
+    "harness/encre/prompts/blocks/platform_slack.prompt": {
+      "bytes": 447,
+      "sha256": "76e8f5a38eaba27cb6f279443920aff827e449985ed3a4e8e07858d69d182540"
+    },
+    "harness/encre/prompts/blocks/platform_sms.prompt": {
+      "bytes": 345,
+      "sha256": "019eafdbfd9578c41bb8c429d6ca94244d159753432132fa672b120f26065d35"
+    },
+    "harness/encre/prompts/blocks/platform_telegram.prompt": {
+      "bytes": 539,
+      "sha256": "38e160758d9c470ab96725f3b93bf080b47f51f1c10ac095a4a6c9a61c580271"
+    },
+    "harness/encre/prompts/blocks/platform_webhook.prompt": {
+      "bytes": 383,
+      "sha256": "f75ab945fab72ca0f67c82327c6150ac592cc06fcb506fdecf67c351f9115e37"
+    },
+    "harness/encre/prompts/blocks/platform_wecom.prompt": {
+      "bytes": 427,
+      "sha256": "56fa6375409ef1912a2d65d15239d5b4de59403926295aaf6fd966d0ce4c7d19"
+    },
+    "harness/encre/prompts/blocks/platform_weixin.prompt": {
+      "bytes": 441,
+      "sha256": "94976cfec88fc00985e45f7ec3ecd5fdb8541721db68bdb7195a33f386af6fec"
+    },
+    "harness/encre/prompts/blocks/platform_whatsapp.prompt": {
+      "bytes": 389,
+      "sha256": "3083a0f228205770437f52b8a0502d3502728e97fd83a1d3140da9e8a2bfa9a4"
+    },
+    "harness/encre/prompts/blocks/post_execution_validation.prompt": {
+      "bytes": 443,
+      "sha256": "60d2285be027e8737998a4de7bdf35aba4cc8c08deb0be853f12441b103cb056"
+    },
+    "harness/encre/prompts/blocks/references.prompt": {
+      "bytes": 604,
+      "sha256": "c75a7fc04d402e7fef99efadcff3644dcffab051661afb98f265a0f6a575641c"
+    },
+    "harness/encre/prompts/blocks/register_answer.prompt": {
+      "bytes": 1019,
+      "sha256": "1efe5beda2fca655ea0148eda3f6bdc28770afdfc950de7411b10c9d7bc6b389"
+    },
+    "harness/encre/prompts/blocks/register_chat.prompt": {
+      "bytes": 756,
+      "sha256": "de01d93b5019f075908a48f4cc264c7412ceda2471238a54910d2dff355f342a"
+    },
+    "harness/encre/prompts/blocks/register_work.prompt": {
+      "bytes": 884,
+      "sha256": "6388289f941ffa8a8a1cb3585915f5fc7f480ee05bfb535b0ae1b64769b19c5b"
+    },
+    "harness/encre/prompts/blocks/router_mode.prompt": {
+      "bytes": 1077,
+      "sha256": "29f46c2affa067bcef5151cd254cfc4661527f980fa55f255b4be7a49c70c6ea"
+    },
+    "harness/encre/prompts/blocks/rules.prompt": {
+      "bytes": 726,
+      "sha256": "0349767186984559f8c948d5599f07f4bfc8704b4a98fb1fde5124d7ad374de4"
+    },
+    "harness/encre/prompts/blocks/safety.prompt": {
+      "bytes": 1137,
+      "sha256": "dbad896dede463d2916d1f2a6e157f7e4a16ae1b11337c123acead5afcb68eba"
+    },
+    "harness/encre/prompts/blocks/slim_output_format.prompt": {
+      "bytes": 577,
+      "sha256": "edd382cafd761efb378582c432c86dc654d441cb76313afa531d14a4ea786e41"
+    },
+    "harness/encre/prompts/blocks/slim_tool_execution.prompt": {
+      "bytes": 1199,
+      "sha256": "082366bb8a58b6cb0d684b7dc9b54e0476bc08aabbbf95167694979099cdb141"
+    },
+    "harness/encre/prompts/blocks/specialty_coding.prompt": {
+      "bytes": 1263,
+      "sha256": "1d7beefcebff0c3d856ae40a99a618e2191f9a9ace07bfd4d6c50e81a3cdfbd0"
+    },
+    "harness/encre/prompts/blocks/specialty_data.prompt": {
+      "bytes": 1225,
+      "sha256": "07703aef3f403a6f5b815b8a508aa42937a2955ccd623bafd207fc359f523ef4"
+    },
+    "harness/encre/prompts/blocks/specialty_general.prompt": {
+      "bytes": 356,
+      "sha256": "acbf4eb1f669ed385f04dd1538cb530d3267920e8bdaf3b92f39507da5ae11ab"
+    },
+    "harness/encre/prompts/blocks/specialty_research.prompt": {
+      "bytes": 1185,
+      "sha256": "e0339fa3f48a511b9a3808cdd66ce90d47a265a535d5c56868df4f0cd69dda02"
+    },
+    "harness/encre/prompts/blocks/sub_agent_enforcement.prompt": {
+      "bytes": 3318,
+      "sha256": "fa12831967b9ab42371172596abc30798f10ac18ba79b90886fa2e7b755bf40c"
+    },
+    "harness/encre/prompts/blocks/task_completion.prompt": {
+      "bytes": 745,
+      "sha256": "90cf33bb9a932c2a5b3eee4a6f94056cbb8a689e4ce5be97d9ac7a5911731c02"
+    },
+    "harness/encre/prompts/blocks/task_management.prompt": {
+      "bytes": 243,
+      "sha256": "29b3274192b8cbbc25730e6e42a39240209a02377643d24639a739e2afb450ad"
+    },
+    "harness/encre/prompts/blocks/tool_execution.prompt": {
+      "bytes": 855,
+      "sha256": "26646f8fbb9e8f32790810649f1b390f1b49f07994c1b556d3251f0f2b35b24f"
+    },
+    "harness/encre/prompts/blocks/tool_instructions.prompt": {
+      "bytes": 518,
+      "sha256": "baab88383c430e83dc4fd7601591d29f43d8123d9f57d2e5fc91c73dc3c9161e"
+    },
+    "harness/encre/prompts/blocks/tool_usage.prompt": {
+      "bytes": 1506,
+      "sha256": "1962fa77abc207a0167ad0830d54f2e8157b4375d137c11a53ce5908255eecbe"
+    },
+    "harness/encre/prompts/blocks/workspace_mode.prompt": {
+      "bytes": 1159,
+      "sha256": "94b78d62ac7a8b7e0b2dba5d7f3bdab8bfb72fe9e35be7b45fa5f18febbf62f9"
+    },
+    "harness/encre/prompts/compact/summarize.prompt": {
+      "bytes": 300,
+      "sha256": "598e62fef342a2e8183ee0ed0273058d0d7aff7057917f92cc7a44b68745647f"
+    },
+    "harness/encre/prompts/environment/shell_linux.prompt": {
+      "bytes": 868,
+      "sha256": "1b857acced8791aa0ce32ccf55114bc8360375be726c7df4b317fbcc3acfa63a"
+    },
+    "harness/encre/prompts/environment/shell_macos.prompt": {
+      "bytes": 969,
+      "sha256": "f323ce6aed38fd15dd26bf29026a00c2ff3fc092abd7caf744ba3a3ef8dc60cd"
+    },
+    "harness/encre/prompts/environment/shell_windows.prompt": {
+      "bytes": 703,
+      "sha256": "0994bc40ec08d55218237b1b928ea707124f325573c4b03993f0945c7327b36b"
+    },
+    "harness/encre/prompts/evolution/environment_awareness_apps.prompt": {
+      "bytes": 224,
+      "sha256": "17757e890413bd252050b0d460abd8d5fd7f7b94012d88dfd7bd16cc2dfb5e6a"
+    },
+    "harness/encre/prompts/evolution/environment_awareness_files.prompt": {
+      "bytes": 224,
+      "sha256": "fc0331928ee254badd69de5495a0cdb6edc9e5ca5b92b7a1ce8af7f9d1929881"
+    },
+    "harness/encre/prompts/evolution/environment_awareness_off.prompt": {
+      "bytes": 192,
+      "sha256": "f4cb027fedd439e5a1d579cef0f68724250d29c18c8b868b3185459c27251536"
+    },
+    "harness/encre/prompts/evolution/observed_environment.prompt": {
+      "bytes": 117,
+      "sha256": "395c1146c6cf61fa942b776a0615b42994f34b6c660e348c1c2bf5e930ca5d0d"
+    },
+    "harness/encre/prompts/evolution/observed_style.prompt": {
+      "bytes": 184,
+      "sha256": "b33e9450aa98d6f282632d797c65875a1a4acf066e711fc69608696033536b15"
+    },
+    "harness/encre/prompts/evolution/self_run_commitment.prompt": {
+      "bytes": 285,
+      "sha256": "738a8bb1af92614d0dda0e1e2ee6c395c64d2335af31ee57685c6528b9cd50f7"
+    },
+    "harness/encre/prompts/evolution/self_run_explore.prompt": {
+      "bytes": 549,
+      "sha256": "5c0535be9cc2baa417fd1a22bab1b6a60527e33564a90a5ae7e0687790597607"
+    },
+    "harness/encre/prompts/evolution/self_run_memory.prompt": {
+      "bytes": 796,
+      "sha256": "118059b58ae3af57da62e0ed6fe51667ea91044a358ced452e184602ce5a5a71"
+    },
+    "harness/encre/prompts/evolution/stable_profile.prompt": {
+      "bytes": 227,
+      "sha256": "0d450f315efb07a7b0fa65ae4864874ed08796d5128a06724e70fb019b91285e"
+    },
+    "harness/encre/prompts/evolution/task_decomposer.prompt": {
+      "bytes": 762,
+      "sha256": "91bfd1da7c9d2ae8720e966ade5a8d52f16cadc4052ed34da0ae2ae9d360247d"
+    },
+    "harness/encre/prompts/goal/goal_evaluator.prompt": {
+      "bytes": 910,
+      "sha256": "f904f5cd8f3b8cc7e54a6228abf3baeff14a3f3aeab87903937b64361489d2ca"
+    },
+    "harness/encre/prompts/goal/goal_prompt.prompt": {
+      "bytes": 463,
+      "sha256": "175a73f1e0164962b4b7aa4fa275fb1159582b31f4dc2d84b1169e576d8352a2"
+    },
+    "harness/encre/prompts/init.prompt": {
+      "bytes": 6546,
+      "sha256": "157d018ce7ae24d1654aed4a4f1638cedf8d61742222bcb297f200e5de3b6ad2"
+    },
+    "harness/encre/prompts/language/ar.prompt": {
+      "bytes": 321,
+      "sha256": "84cc74845aabacca11ce6d546968186b3f40a7793bdc3a3ae11bfc3c30066995"
+    },
+    "harness/encre/prompts/language/de.prompt": {
+      "bytes": 307,
+      "sha256": "4ebb104b74c7ab29ca2198499da996415404d1329ce13a9931655af02e1e2b23"
+    },
+    "harness/encre/prompts/language/en.prompt": {
+      "bytes": 289,
+      "sha256": "656dd09a4f56e4a80dbde3ba2031e9b6ccc0b01e181e528375b24f19716477fd"
+    },
+    "harness/encre/prompts/language/es.prompt": {
+      "bytes": 311,
+      "sha256": "34b867f5ded47d5415453ae726180bfb821d758da7b7620b4bd805660a403c55"
+    },
+    "harness/encre/prompts/language/he.prompt": {
+      "bytes": 313,
+      "sha256": "432316a7f50ab716d26466334cf85a33857f034b597bca97fd723d9512eccf74"
+    },
+    "harness/encre/prompts/language/ja.prompt": {
+      "bytes": 315,
+      "sha256": "02f52a20ed09e2cc4e131dab63efdf6b2545b1c3e21a36e1bd6c718c9c008a21"
+    },
+    "harness/encre/prompts/language/ko.prompt": {
+      "bytes": 311,
+      "sha256": "6246583aba505430cfd2f2b7d40c8d7781b942b80bcbbcaddcb0025aaab471b0"
+    },
+    "harness/encre/prompts/language/pt.prompt": {
+      "bytes": 321,
+      "sha256": "edcdb20ae2146b97c296f74d3f8939ddf39d4e8e1b3df0d9808c7ff23050f629"
+    },
+    "harness/encre/prompts/language/tr.prompt": {
+      "bytes": 311,
+      "sha256": "d66980e5e6cbeffe8c6b6c561949c03ebb73c74cc99b0d5a6ecb0c9ebc5bd6ef"
+    },
+    "harness/encre/prompts/language/zh-Hant.prompt": {
+      "bytes": 324,
+      "sha256": "778b5cd043bbd2f49f1752db7ac2a34761ef5614612573e5dc2a0d3c5007aaaa"
+    },
+    "harness/encre/prompts/language/zh.prompt": {
+      "bytes": 319,
+      "sha256": "64d56b05b1143ddf33fa8feeb94e1830d26e030c375bea386f1151653cccd91b"
+    },
+    "harness/encre/prompts/memdir/memory_scorer.prompt": {
+      "bytes": 529,
+      "sha256": "a69ffb29a84e18d07ad23caaa198e69d58ff419c0b501f2c1eea162db53be365"
+    },
+    "harness/encre/prompts/modes/automation.prompt": {
+      "bytes": 306,
+      "sha256": "46d381b002a525a0de57d18137709159deaa3af79f575ff6ee8f4178b3a4b866"
+    },
+    "harness/encre/prompts/modes/general.prompt": {
+      "bytes": 333,
+      "sha256": "5b6c070b103dc5f0c42fb10a5eaf48c653bbd1fb702869f2cbc584978e9bc562"
+    },
+    "harness/encre/prompts/modes/goal_mode.prompt": {
+      "bytes": 2418,
+      "sha256": "88dbbefc91d6dafc0d7c6f287bc1e2ab6a010478c88f59b77e05b1c7cb449be7"
+    },
+    "harness/encre/prompts/modes/idle.prompt": {
+      "bytes": 811,
+      "sha256": "865303688b0b495a2e57ebb68ef8f7059fd56cc2fab7c897c1e26abe6889330c"
+    },
+    "harness/encre/prompts/modes/spec_mode.prompt": {
+      "bytes": 4279,
+      "sha256": "1eba2284e0055b88796582289e5d9fa2b605831f173ea234798b45792502a394"
+    },
+    "harness/encre/prompts/modes/workspace.prompt": {
+      "bytes": 462,
+      "sha256": "77dc7d2f5c1e1c25cb8a4da968ed1ad4e135987125fb86d60f780466579498f3"
+    },
+    "harness/encre/prompts/permission/accept_edits.prompt": {
+      "bytes": 191,
+      "sha256": "7f3c7806e9fc77ce2865472e572d30ff77401a016db4a88c6222dee002af323d"
+    },
+    "harness/encre/prompts/permission/auto.prompt": {
+      "bytes": 189,
+      "sha256": "41a48ab5c545a714b840cf04404f58ea521cc0db8b5d367a8e32b3a83ece9592"
+    },
+    "harness/encre/prompts/permission/bypass.prompt": {
+      "bytes": 420,
+      "sha256": "35cdd9f37ae0894bc900beb90754e0724d7842a180ec88e644feb240847ed375"
+    },
+    "harness/encre/prompts/permission/default.prompt": {
+      "bytes": 179,
+      "sha256": "1a6538a2c9081d0f5a72ea88117671de94169d69c2ed15aa7e07bfb0c2fbff57"
+    },
+    "harness/encre/prompts/permission/dont_ask.prompt": {
+      "bytes": 315,
+      "sha256": "7374bf6d0997c434a2b7c327ff3a27c35d57a24b03e9b1ed25075f2c0d71e008"
+    },
+    "harness/encre/prompts/reminders/standing_orders_reminder.prompt": {
+      "bytes": 1720,
+      "sha256": "5dd0cdb30d89b4a5f2b6739baa5438453307776066bd478d297c95a45fad05d9"
+    },
+    "harness/encre/prompts/runtime/auto_continue_message.prompt": {
+      "bytes": 187,
+      "sha256": "5567dc9551e98a14eef65d6034ba62ab9ab8dacd52f67424132156adc6bdfed1"
+    },
+    "harness/encre/prompts/runtime/delegation_guidance.prompt": {
+      "bytes": 1244,
+      "sha256": "3920c04e5d54d1b93c6c2c61c0be3431a728cdd62c16f3e2a073a610dbddebb2"
+    },
+    "harness/encre/prompts/runtime/grace_message.prompt": {
+      "bytes": 261,
+      "sha256": "1c725446f3e1ddec164d150f90b7a7eb5e00817ff12f96c2a6efcc3c30752a3b"
+    },
+    "harness/encre/prompts/runtime/steer_multi.prompt": {
+      "bytes": 134,
+      "sha256": "af941f72937010fe0e5390c25dfc03b63db5e1d751e6e1e2bc2318793c154353"
+    },
+    "harness/encre/prompts/runtime/steer_single.prompt": {
+      "bytes": 137,
+      "sha256": "7b0480192bad2eb37eb87e7bbd4bc2fd0abf9765b75bc40fee3516f607850213"
+    },
+    "harness/encre/prompts/runtime/thinking_prefill_bug.prompt": {
+      "bytes": 151,
+      "sha256": "29edd13dafe236a37af4339fe74b66c077d3fc915fcb2781b18d08a36ee5264c"
+    },
+    "harness/encre/prompts/runtime/thinking_prefill_default.prompt": {
+      "bytes": 151,
+      "sha256": "aeb70b24af33e04cf5a2e1c27d2df8b1dbc5645928626a7e9c8a0b40736e99c2"
+    },
+    "harness/encre/prompts/runtime/thinking_prefill_question.prompt": {
+      "bytes": 158,
+      "sha256": "1a659751a88ea2802ba99c5d30f2eaf04a183659f5df6a63d3171997fbc8bf5c"
+    },
+    "harness/encre/prompts/skills/architect.prompt": {
+      "bytes": 2397,
+      "sha256": "9b3ae358c6acfa55aae8907eaaa35c5a08fca143f670fdb51440310f3b75c957"
+    },
+    "harness/encre/prompts/skills/coder.prompt": {
+      "bytes": 2760,
+      "sha256": "a9398e59b340d7419d5db0843a52d5fc3becb0885dfedb5ce67f1d4939002aa5"
+    },
+    "harness/encre/prompts/skills/debugger.prompt": {
+      "bytes": 2858,
+      "sha256": "efe0bac535533eeea86adc62f2a6775daa780512ccb66d2dd6c7f5fdf6e03642"
+    },
+    "harness/encre/prompts/skills/loop.prompt": {
+      "bytes": 2164,
+      "sha256": "f419742b7ee6712d94ba2267f1145edbac206af179e5141ecb80c59070477206"
+    },
+    "harness/encre/prompts/skills/researcher.prompt": {
+      "bytes": 1899,
+      "sha256": "37c0681b149169d6cf8cfbeaae441258968a366718364af1ff55553b416e1fcf"
+    },
+    "harness/encre/prompts/skills/reviewer.prompt": {
+      "bytes": 3091,
+      "sha256": "5435b7d97c705eeb1dfc410b85a19de82bcb46b39ea18e5f11edd90aba0ad591"
+    },
+    "harness/encre/prompts/skills/team_leader.prompt": {
+      "bytes": 2947,
+      "sha256": "1cd1b7a3e8dedb5b022ac334a6d54baf557ea7f3319f85531e9a741290038b84"
+    },
+    "harness/encre/prompts/skills/tester.prompt": {
+      "bytes": 2625,
+      "sha256": "c0c7c9ea2521c735da1343ffb07f5bc84223a343f5eea55d75ea936e800691be"
+    },
+    "harness/encre/prompts/slash_commands/actions_header.prompt": {
+      "bytes": 64,
+      "sha256": "83a07c229974e6e192201cf62f6983f0eab76d98c3e03a71e35a873293074833"
+    },
+    "harness/encre/prompts/slash_commands/active_command.prompt": {
+      "bytes": 225,
+      "sha256": "6bf526df1ddda18a53d6564f574f625085345aa3c7a2de8239653d188afb3188"
+    },
+    "harness/encre/prompts/slash_commands/command_line.prompt": {
+      "bytes": 124,
+      "sha256": "80fb997ed420a317765d0f65665542a188c21e871ef86391985a089788d9c4e3"
+    },
+    "harness/encre/prompts/slash_commands/header.prompt": {
+      "bytes": 54,
+      "sha256": "2b474b717bf6ab7d379c561414ddf630a11d93b0e78fa6455e17bc1c9534bf99"
+    },
+    "harness/encre/prompts/slash_commands/mode_active.prompt": {
+      "bytes": 158,
+      "sha256": "5c6cc1cb377abdca66edf461446c80650798e9f98cc99885338343bc7c352e23"
+    },
+    "harness/encre/prompts/slash_commands/modes_header.prompt": {
+      "bytes": 59,
+      "sha256": "0f23cb1b9f263a4a4341d0d0bc05b43f7c32d4831e2271b9afb09e8fadb5fe2f"
+    },
+    "harness/encre/prompts/slash_commands/no_commands.prompt": {
+      "bytes": 74,
+      "sha256": "db6f5d28243d30520e222ca03863e3d9263922b14871ee510b2049ee25d0d1bb"
+    },
+    "harness/encre/prompts/slash_commands/normal_mode.prompt": {
+      "bytes": 219,
+      "sha256": "fe88212b9c486149a364d561874b92d934a30a81f7419f9a8e6963c65fb81db9"
+    },
+    "harness/encre/prompts/spec/spec_generator.prompt": {
+      "bytes": 875,
+      "sha256": "72d4df4105c3684b930c7e4963a9cdee57e5d371c05a2095e3fe1ba1b3c4438a"
+    },
+    "harness/encre/prompts/workflow/planner.prompt": {
+      "bytes": 555,
+      "sha256": "0d84aeb6bc4f6fb71709326240cf6a24a1ebb7cd8132e345498c728b7763e12b"
+    }
+  },
+  "version": "0.5.1"
+}

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 760 lines |
+| Size | 782 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_worker.py](../../../harness/encre/plugins/_worker.py) |
@@ -71,6 +71,6 @@ are therefore only enforced for `context.resources.env()`.
 `_handle_method`'s `activate` branch re-deploys the grants and re-points `_ACTIVE_PLUGIN` when
 the host supplies a plugin name mid-flight.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - `_resolve_plugin_module` sets `spec._initializing = False` after `exec_module` succeeds, matching CPython importlib's post-load marker required by sandbox frame attribution for manually loaded worker modules.

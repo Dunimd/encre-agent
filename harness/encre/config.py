@@ -1,4 +1,26 @@
-"""Central configuration model for Encre.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """Central configuration model for Encre.
 
 Defines the dataclasses that describe an Encre session -- the top-level
 :class:`EncreConfig`, per-model :class:`ModelConfig`, sub-agent and
@@ -14,7 +36,6 @@ used to be called the "model config file".  The public API here --
 """
 
 
-from __future__ import annotations
 
 
 import os
@@ -45,11 +66,9 @@ from encre.kernel.services import unprotect_secret
 from encre.kernel.services import protect_secret  # noqa: F401
 
 
-from encre.paths import get_data_dir  # noqa: F401
-
-
-from encre.storage.io import read_text as read_stored_text
+from encre.storage.io import key_exists, read_text as read_stored_text
 from encre.storage.io import write_text as write_stored_text  # noqa: F401
+from encre.storage.keys import storage_key
 
 
 from encre.utils.types import AdaptiveThinking  # noqa: F401
@@ -79,7 +98,6 @@ __all__ = [
     "ProviderConfig",
     "SubAgentConfig",
     "cfg_get",
-    "get_data_dir",
     "get_env_value",
     "load_env_store",
     "model_pool_key",
@@ -88,23 +106,25 @@ __all__ = [
 ]
 
 
-def _get_config_path() -> Path:
-    """Return the path of the legacy monolithic config file.
+def _get_config_path() -> str:
+    """Return the logical key of the legacy monolithic config file.
 
-    The canonical configuration now lives in
-    :mod:`encre.config_store` (``<data_dir>/config/*.json``); this shim is
-    retained for the few callers that still reference the old location, and
-    deliberately no longer creates the ``model/`` directory.
+    The canonical configuration now lives in :mod:`encre.config_store`
+    (``config/*.json`` logical namespace); this shim remains for the few
+    callers that still reference the old location.
     """
     return config_store.legacy_config_path()
 
 
-def _find_config_file(explicit_path: str | None = None) -> Path | None:
+def _find_config_file(explicit_path: str | None = None) -> str | None:
     if explicit_path:
-        p = Path(explicit_path).expanduser().resolve()
-        return p if p.exists() else None
+        candidate = str(explicit_path)
+        if Path(candidate).is_absolute():
+            p = Path(candidate).expanduser().resolve()
+            return str(p) if p.exists() else None
+        return candidate if key_exists(candidate) else None
     p = _get_config_path()
-    if p.exists():
+    if key_exists(p):
         return p
     return None
 
@@ -115,9 +135,9 @@ _ENV_STORE_NAME = "env_store.json"
 _env_store_loaded = False
 
 
-def _env_store_path() -> Path:
-    """Return the encrypted env-value store path."""
-    return config_store.config_dir() / _ENV_STORE_NAME
+def _env_store_path() -> str:
+    """Return the logical key of the encrypted env-value store."""
+    return storage_key("config", _ENV_STORE_NAME)
 
 
 def _read_env_store() -> dict[str, str]:
@@ -206,6 +226,11 @@ class EncreConfig(_EncreConfigMethodsMixin):
 
     sandbox_enabled: bool = True
 
+    #: Declared confinement level for confined child processes:
+    #: ``read-only`` / ``workspace-write`` / ``danger-full-access``.  Resolved
+    #: by :func:`encre.capabilities.process.sandbox.resolve_sandbox_posture`.
+    sandbox_posture: str = "workspace-write"
+
     fetch_domain_policy: dict[str, str] = field(default_factory=dict)
 
     fetch_domain_default: str = "allow"
@@ -227,8 +252,6 @@ class EncreConfig(_EncreConfigMethodsMixin):
     enable_multi_stage_compact: bool = True
 
     enable_unified_recovery: bool = True
-
-    enable_context_collapse: bool = True
 
     enable_project_rules: bool = True
 
@@ -448,6 +471,8 @@ class EncreConfig(_EncreConfigMethodsMixin):
 
     browser_history_limit: int = 5000
 
+    compact_mode: str = "auto"
+
     theme: str = "system"
 
     theme_skin: str = "ink"
@@ -592,6 +617,8 @@ class EncreConfig(_EncreConfigMethodsMixin):
                 target.api_key = provider.api_key
                 target.base_url = provider.base_url
                 target.headers = dict(provider.headers or {})
+                target.protocol = provider.protocol
+                target.capabilities = dict(mc.capabilities or {})
                 target.provider_key = pkey
                 out.append(target)
         return out

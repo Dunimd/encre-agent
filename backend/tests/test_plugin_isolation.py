@@ -21,6 +21,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Isolation-boundary tests for the plugin system.
 
 These cover the load-bearing safety controls that had no direct coverage:
@@ -29,7 +31,6 @@ gate on :class:`~encre.plugins.context.PluginContext`, integrity-hash
 persistence, and the process-transport reconstruction of skills/hooks.
 """
 
-from __future__ import annotations
 
 import asyncio
 from pathlib import Path

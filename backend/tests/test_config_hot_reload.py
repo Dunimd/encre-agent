@@ -912,3 +912,32 @@ def test_iter_sessions_returns_records_not_a_listing(data_root):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "--no-header"]))
+
+def test_workspace_skill_sync_prefers_encre_and_restores_shadowed(tmp_path):
+    """Workspace sync loads .encre then .agents and restores shadowed skills."""
+    from encre.skills.registry import sync_workspace_skills
+    from encre.skills.registry import EncreSkillRegistry
+
+    workspace = tmp_path / "ws"
+    _write_skill(workspace, "repo-skill", "from-encre", "body-encre")
+    agents_skill = workspace / ".agents" / "skills" / "repo-skill" / "SKILL.md"
+    agents_skill.parent.mkdir(parents=True, exist_ok=True)
+    agents_skill.write_text(
+        "---\nname: repo-skill\ndescription: from-agents\n---\n\nbody-agents\n",
+        encoding="utf-8",
+    )
+    agents_only = workspace / ".agents" / "skills" / "agents-only" / "SKILL.md"
+    agents_only.parent.mkdir(parents=True, exist_ok=True)
+    agents_only.write_text(
+        "---\nname: agents-only\ndescription: agents\n---\n\nbody-agents-only\n",
+        encoding="utf-8",
+    )
+
+    registry = EncreSkillRegistry()
+    assert sync_workspace_skills(registry, str(workspace)) == 2
+    assert registry.lookup("repo-skill").description == "from-encre"
+    assert registry.lookup("agents-only").description == "agents"
+
+    assert sync_workspace_skills(registry, "") == 0
+    assert registry.lookup("repo-skill") is None
+    assert registry.lookup("agents-only") is None

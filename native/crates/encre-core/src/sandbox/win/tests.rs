@@ -43,12 +43,14 @@ fn empty_environment_block_still_has_two_nuls() {
 }
 
 #[test]
-fn profile_name_is_stable_and_distinct_per_root() {
-    let a = profile_name("D:\\ws-a");
-    let b = profile_name("D:\\ws-a");
-    let c = profile_name("D:\\ws-b");
-    assert_eq!(a, b);
-    assert_ne!(a, c);
-    assert!(a.starts_with("Encre.Sandbox."));
-    assert_eq!(a.len(), "Encre.Sandbox.".len() + 16);
+fn sandbox_profile_is_one_fixed_identity() {
+    assert_eq!(SANDBOX_PROFILE_NAME, "Encre.Sandbox");
+    assert!(!is_legacy_profile_name(SANDBOX_PROFILE_NAME));
+    assert!(!is_legacy_profile_name("encre.other"));
+}
+
+#[test]
+fn legacy_per_root_profiles_are_recognized_case_insensitively() {
+    assert!(is_legacy_profile_name("encre.sandbox.0123456789abcdef"));
+    assert!(is_legacy_profile_name("Encre.Sandbox.0123456789ABCDEF"));
 }

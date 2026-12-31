@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Task competence: the growth curve that turns guidance into autonomy.
+from __future__ import annotations
+
+__doc__ = """Task competence: the growth curve that turns guidance into autonomy.
 
 Core principle (project-wide, non-negotiable): **math guards the floor, the
 model raises the ceiling, the core arbitrates.**  This module is pure math:
@@ -51,11 +53,10 @@ The tier is exposed to the prompt as a compact directive block; it is advice
 to the reasoning loop, never a hard gate -- the core permission engine keeps
 owning real authorization.
 
-State is persisted through :mod:`encre.secure_io` (ciphertext at rest) under
+State is persisted through the storage seam ``encre.storage.io`` (ciphertext at rest) under
 ``<data>/memory/evolution/competence.json``.
 """
 
-from __future__ import annotations
 
 import threading
 import time
@@ -64,8 +65,8 @@ from collections import deque
 from typing import Any
 
 from encre.logging_config import get_logger
-from encre.paths import get_data_dir
 from encre.storage.io import read_json, write_json
+from encre.storage.keys import storage_key
 
 logger = get_logger(__name__)
 
@@ -115,7 +116,7 @@ _CURVE_MAX_POINTS = 500
 def _load_state() -> dict[str, Any]:
     """Load the persisted competence state (defensive: corrupt -> fresh)."""
     try:
-        data = read_json(str(get_data_dir() / "memory" / "evolution" / "competence.json"))
+        data = read_json(storage_key("memory", "evolution", "competence.json"))
         if isinstance(data, dict):
             return data
     except Exception:
@@ -135,8 +136,8 @@ class CompetenceTracker:
     """
 
     def __init__(self, state_path: str | None = None) -> None:
-        self._path = state_path or str(
-            get_data_dir() / "memory" / "evolution" / "competence.json"
+        self._path = state_path or storage_key(
+            "memory", "evolution", "competence.json"
         )
         self._lock = threading.RLock()
         self._state = _load_state()
@@ -188,7 +189,7 @@ class CompetenceTracker:
                 lambda event: self._on_event(event),
             )
         except Exception:
-            logger.warning("[memdir.competence] failed to subscribe to bus", exc_info=True)
+            logger.warning("failed to subscribe to bus", exc_info=True)
 
     def _on_event(self, event: Any) -> None:
         """Bus observer: collect signals, finalise the turn on turn end."""
@@ -202,7 +203,7 @@ class CompetenceTracker:
             elif kind == _TURN_END_EVENT and session_id:
                 self.finalize_turn(session_id)
         except Exception:
-            logger.warning("[memdir.competence] event handling failed", exc_info=True)
+            logger.warning("event handling failed", exc_info=True)
 
     def _note_signals(self, session_id: str, payload: dict[str, Any]) -> None:
         """Accumulate judge signals of one candidate into the open turn."""
@@ -438,16 +439,11 @@ class CompetenceTracker:
                 return ""
             used.sort(key=lambda k: int(k.get("attempts", 0)), reverse=True)
             lines = [
-                "## Self-Evolution: Task Competence",
-                "",
-                "Growth curves per recurring task class. The tier tells you how",
-                "much confirmation this kind of work currently needs: guided =",
-                "confirm key steps, semi = act and confirm risky steps only,",
-                "autonomous = run to completion and report the result.",
-                "",
+                "## Task Competence",
+                "Tiers: guided=confirm key steps, semi=confirm risky steps, autonomous=run to completion.",
             ]
-            for klass in used[:5]:
-                tools = ", ".join(sorted(klass.get("tools") or [])[:6])
+            for klass in used[:3]:
+                tools = ", ".join(sorted(klass.get("tools") or [])[:4])
                 c = float(klass.get("c", 0.5))
                 attempts = int(klass.get("attempts", 0))
                 interventions = int(klass.get("interventions", 0))
@@ -467,4 +463,4 @@ class CompetenceTracker:
             self._state["updated"] = time.time()
             write_json(self._path, self._state)
         except Exception:
-            logger.warning("[memdir.competence] failed to persist state", exc_info=True)
+            logger.warning("failed to persist state", exc_info=True)

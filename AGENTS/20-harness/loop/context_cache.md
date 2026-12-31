@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 154 lines |
+| Size | 333 lines |
 | `__all__` | — |
 | Source | [context_cache.py](../../../harness/encre/loop/context_cache.py) |
 

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin registration for the ea-connector-dingtalk connector.
+from __future__ import annotations
+
+__doc__ = """Plugin registration for the ea-connector-dingtalk connector.
 
 This module defines the ``_DingTalkConnectorPlugin`` class, which extends
 ``EncrePlugin`` to declare its manifest metadata and register the DingTalk
@@ -33,7 +35,6 @@ loader. It returns a fully configured plugin instance without requiring
 the caller to know about the internal ``_DingTalkConnectorPlugin`` class.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import (
     ConnectorKind,

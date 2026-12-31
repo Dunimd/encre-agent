@@ -28,6 +28,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import encre
+from encre_agent.protocol.handlers.base import HandlerBase
 from encre_agent.protocol.handlers.run import RunHandlers
 
 
@@ -40,7 +41,10 @@ class _Manager:
 
 
 def _handler(manager: _Manager, *, info=None) -> SimpleNamespace:
-    return SimpleNamespace(_manager=manager, _info=info)
+    handler = SimpleNamespace(_manager=manager, _info=info)
+    handler._load_sub_agent_transcript = HandlerBase._load_sub_agent_transcript.__get__(handler)
+    handler._renderer_session_messages = HandlerBase._renderer_session_messages
+    return handler
 
 
 class _FakeSession:

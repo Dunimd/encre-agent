@@ -22,6 +22,8 @@
 
 `proxy_env.apply_network_proxy` mode `policy` starts this proxy and mirrors its URL into `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` (loopback in `NO_PROXY`). The Settings `configure` handler re-applies it when any `network_proxy_*` **or** `fetch_domain_policy` / `fetch_domain_default` key changes, borrowing the domain table from the live `EncreConfig` so there is exactly one domain-decision source. Raw TCP/UDP sockets that ignore proxy environment variables are out of scope — OS-level sandbox network isolation (`encre-core/src/sandbox.rs`) covers those.
 
+Plain HTTP forwarding uses `http.client` directly against the authorized upstream (never process proxy environment, so policy mode cannot loop back into itself), accepts only `http`/`https` absolute URLs, forwards upstream status codes and redirects verbatim instead of following them internally, strips hop-by-hop headers, and supports bracketed IPv6 CONNECT authorities with explicit port validation.
+
 ## `_ProxyHandler` members
 
 | Member | Signature | Purpose |

@@ -23,20 +23,20 @@
 
 from __future__ import annotations
 
-"""Server-side proxy for a platform adapter running in another process.
+__doc__ = """Server-side proxy for a platform adapter running in another process.
 
 This module defines :class:`RemotePlatformAdapter`, the object the WS
 bridge server creates for every adapter that connects over the bridge.
 The adapter's real implementation lives on the remote side of the
 socket; this class is what the rest of the gateway sees, so
-:class:`encre.gateway.run.GatewayRunner` and the stream consumer can
+:class:`encre_agent.gateway.run.GatewayRunner` and the stream consumer can
 drive a remote adapter exactly like an in-process one.
 
 Two directions of traffic cross the bridge:
 
 * Inbound: the remote side sends ``SUBMIT`` / ``SUBMIT_STREAM`` frames
   over the socket.  The bridge server converts each into a
-  :class:`~encre.gateway.platforms.base.MessageEvent` and dispatches it
+  :class:`~encre_agent.gateway.platforms.base.MessageEvent` and dispatches it
   through :meth:`BasePlatformAdapter.handle_message`.
 * Outbound: :meth:`RemotePlatformAdapter.send` serializes a
   ``TEXT_DELTA`` frame and writes it back over the same WebSocket, so
@@ -47,14 +47,14 @@ support and the runner never has to block a thread waiting on it.
 """
 
 import json
-import logging
 from typing import Any
 
 from encre_agent.gateway.config import Platform, PlatformConfig
 from encre_agent.gateway.platforms.base import BasePlatformAdapter, SendResult
 from encre_agent.gateway.ws_bridge.protocol import GatewayMessage
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.ws_bridge.remote_adapter")
+logger = get_logger("encre_agent.gateway.ws_bridge.remote_adapter")
 
 
 class RemotePlatformAdapter(BasePlatformAdapter):
@@ -62,12 +62,12 @@ class RemotePlatformAdapter(BasePlatformAdapter):
 
     Wraps a socket that the bridge server accepted from a remote adapter.
     Frames arriving from the remote side (``SUBMIT`` / ``SUBMIT_STREAM``)
-    are converted into :class:`~encre.gateway.platforms.base.MessageEvent`
+    are converted into :class:`~encre_agent.gateway.platforms.base.MessageEvent`
     dispatches on this object, while :meth:`send` turns agent replies into
     ``TEXT_DELTA`` frames written back over the same socket.  The gateway
     therefore never needs to know whether an adapter is local or remote.
 
-    Lifecycle: :class:`encre.gateway.ws_bridge.server.WsBridgeServer`
+    Lifecycle: :class:`encre_agent.gateway.ws_bridge.server.WsBridgeServer`
     constructs one of these per accepted socket (already open) and calls
     :meth:`connect` immediately, which is a no-op beyond setting the
     running flag because the transport is owned by the bridge server.
@@ -79,7 +79,7 @@ class RemotePlatformAdapter(BasePlatformAdapter):
     * This object never opens or re-establishes its own transport; the
       socket is supplied and owned by the bridge server, and reconnect
       responsibility belongs to
-      :class:`encre.gateway.ws_bridge.client.GatewayClient` on the remote
+      :class:`encre_agent.gateway.ws_bridge.client.GatewayClient` on the remote
       side.
     * :attr:`name` is the remote adapter's declared name rather than a
       config-derived id, so gateway-side session keys (``<adapter>:
@@ -155,7 +155,7 @@ class RemotePlatformAdapter(BasePlatformAdapter):
         Args:
             is_reconnect: Whether this is a reconnect attempt.  Unused,
                 since reconnecting is handled by
-                :class:`encre.gateway.ws_bridge.client.GatewayClient`
+                :class:`encre_agent.gateway.ws_bridge.client.GatewayClient`
                 on the other side.
 
         Returns:
@@ -235,7 +235,7 @@ class RemotePlatformAdapter(BasePlatformAdapter):
             await self._ws.send(json.dumps(msg.to_dict()))
             return SendResult(success=True)
         except Exception as e:
-            logger.error("[remote-adapter] %s send error: %s", self._remote_name, e)
+            logger.error("%s send error: %s", self._remote_name, e)
             return SendResult(success=False, error=str(e), retryable=True)
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:

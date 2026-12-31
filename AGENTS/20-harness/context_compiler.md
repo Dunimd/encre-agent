@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 929 lines |
+| Size | 940 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [context_compiler.py](../../harness/encre/context_compiler.py) |
@@ -17,17 +17,17 @@
 | `ContextSection` | class | `class ContextSection` | Model-context sections ordered by compile priority (high -> low). | PUBLIC |
 | `allocate_budget` | function | `def allocate_budget(total_budget: int, sections: Iterable[ContextSection]) -> dict[ContextSection, int]` | Allocate ``total_budget`` across ``sections`` by fixed ratios. | PUBLIC |
 | `truncate_to_budget` | function | `def truncate_to_budget(text: str, budget: int) -> tuple[str, int]` | Truncate ``text`` to ``budget`` tokens, keeping head and tail. | PUBLIC |
-| `ContextTrust` | enum | `class ContextTrust(str, Enum)` | Trust label for compiled blocks (system/user/tool/retrieved/untrusted); `is_untrusted` marks content barred from the frozen system prompt. | PUBLIC |
+| `ContextTrust` | enum | `class ContextTrust(str, Enum)` | Trust label for compiled blocks (system/user/tool/retrieved/untrusted); `is_system` marks blocks baked into the frozen system prompt, `is_untrusted` marks data-not-instructions content. | PUBLIC |
 | `ContextProvenance` | class | `@dataclass class ContextProvenance` | Origin/lifecycle metadata for one block (source, trust, scope, provenance, timestamp, freshness, retention, section). | PUBLIC |
 | `RetrievedFragment` | class | `@dataclass class RetrievedFragment` | One retrieved past-session fragment handed to the context compiler (doc_id, score, snippet, source, timestamp, freshness, retention). | PUBLIC |
 | `ContextInputs` | class | `@dataclass class ContextInputs` | Candidate content and budget facts for one :func:`compile_context` call, including optional `block_provenance` and active `compaction_boundary`. | PUBLIC |
-| `CompiledContext` | class | `@dataclass class CompiledContext` | Result of one :func:`compile_context` call, including `block_provenance`, `compaction_boundary`, `budget`, `token_estimate`, `snapshot_hash`, `trusted_blocks()` and `untrusted_blocks()`. | PUBLIC |
+| `CompiledContext` | class | `@dataclass class CompiledContext` | Result of one :func:`compile_context` call, including `block_provenance`, `compaction_boundary`, `budget`, `token_estimate`, `snapshot_hash`, `system_blocks()` and `context_blocks()`. | PUBLIC |
 | `ContextSnapshot` | class | `@dataclass class ContextSnapshot` | Persistable compiler snapshot v2 (`block_hashes`, `snapshot_hash`, `token_estimate`, `budget`, `compaction_boundary`, `block_provenance`, `to_dict`/`from_dict`). | PUBLIC |
 | `ContextCompiler` | class | `class ContextCompiler` | Stateful entry point for the context pipeline; owns `snapshot()`, `restore()`, `snapshot_hash`. | PUBLIC |
 | `compile_context` | function | `def compile_context(inputs: ContextInputs, previous_hashes: dict[str, str] \| None=None) -> CompiledContext` | Compile candidate content into a budgeted, priority-ordered context. | PUBLIC |
 | `tool_segment` | function | `def tool_segment(name: str) -> str` | Classify one tool wire-name into its usage segment. | PUBLIC |
-| `compute_context_usage` | function | `def compute_context_usage(system_prompt: str, messages: list[dict[str, Any]] \| None, tools: list[dict[str, Any]] \| None, model: str='', context_window: int=0, skills_text: str='') -> dict[str, Any]` | Compute the per-category token composition of one model request. | PUBLIC |
-| `adjust_context_usage_for_messages` | function | `def adjust_context_usage_for_messages(usage: dict[str, Any] \| None, messages: list[dict[str, Any]] \| None, model: str='', message_tokens: int \| None=None) -> dict[str, Any] \| None` | Refresh the ``messages`` segment of a cached usage breakdown. | PUBLIC |
+| `compute_context_usage` | function | `def compute_context_usage(system_prompt: str, messages: list[dict[str, Any]] \| None, tools: list[dict[str, Any]] \| None, model: str='', context_window: int=0, skills_text: str='') -> dict[str, Any]` | Compute the per-category token composition of one model request; the `role="system"` message inside `messages` is excluded from `messages_tokens` so the system prompt is counted once. | PUBLIC |
+| `adjust_context_usage_for_messages` | function | `def adjust_context_usage_for_messages(usage: dict[str, Any] \| None, messages: list[dict[str, Any]] \| None, model: str='') -> dict[str, Any] \| None` | Refresh the ``messages`` segment of a cached usage breakdown (non-system messages only). | PUBLIC |
 
 ## Internal-only symbols
 
@@ -94,8 +94,8 @@ Visibility: **PUBLIC** · Result of one :func:`compile_context` call.
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `total_tokens` | `@property def total_tokens() -> int` | Sum of all per-section token counts. | PUBLIC |
-| `trusted_blocks` | `def trusted_blocks() -> list[tuple[str, str]]` | Blocks safe to bake into the frozen system prompt. | PUBLIC |
-| `untrusted_blocks` | `def untrusted_blocks() -> list[tuple[str, str]]` | Blocks that must stay outside the frozen system prompt. | PUBLIC |
+| `system_blocks` | `def system_blocks() -> list[tuple[str, str]]` | Blocks safe to bake into the frozen system prompt (`ContextTrust.SYSTEM` only). | PUBLIC |
+| `context_blocks` | `def context_blocks() -> list[tuple[str, str]]` | Blocks injected as synthetic context messages (user data, session frames, retrieval, tool output). | PUBLIC |
 
 ### `ContextCompiler`
 
@@ -118,5 +118,5 @@ Visibility: **PUBLIC** · Stateful entry point for the context pipeline. Owns th
 | `truncate_to_budget` | `def truncate_to_budget(text: str, budget: int) -> tuple[str, int]` | Truncate ``text`` to ``budget`` tokens, keeping head and tail. | PUBLIC |
 | `compile_context` | `def compile_context(inputs: ContextInputs, previous_hashes: dict[str, str] \| None=None) -> CompiledContext` | Compile candidate content into a budgeted, priority-ordered context with deterministic block hashes, provenance and `snapshot_hash`. | PUBLIC |
 | `tool_segment` | `def tool_segment(name: str) -> str` | Classify one tool wire-name into its usage segment. | PUBLIC |
-| `compute_context_usage` | `def compute_context_usage(system_prompt: str, messages: list[dict[str, Any]] \| None, tools: list[dict[str, Any]] \| None, model: str='', context_window: int=0, skills_text: str='') -> dict[str, Any]` | Compute the per-category token composition of one model request. | PUBLIC |
-| `adjust_context_usage_for_messages` | `def adjust_context_usage_for_messages(usage: dict[str, Any] \| None, messages: list[dict[str, Any]] \| None, model: str='', message_tokens: int \| None=None) -> dict[str, Any] \| None` | Refresh the ``messages`` segment of a cached usage breakdown. | PUBLIC |
+| `compute_context_usage` | `def compute_context_usage(system_prompt: str, messages: list[dict[str, Any]] \| None, tools: list[dict[str, Any]] \| None, model: str='', context_window: int=0, skills_text: str='') -> dict[str, Any]` | Compute the per-category token composition of one model request (system message excluded from `messages_tokens`). | PUBLIC |
+| `adjust_context_usage_for_messages` | `def adjust_context_usage_for_messages(usage: dict[str, Any] \| None, messages: list[dict[str, Any]] \| None, model: str='') -> dict[str, Any] \| None` | Refresh the ``messages`` segment of a cached usage breakdown (non-system messages only). | PUBLIC |

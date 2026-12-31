@@ -18,7 +18,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Filesystem policy helpers for the subprocess worker audit hook.
+from __future__ import annotations
+
+__doc__ = """Filesystem policy helpers for the subprocess worker audit hook.
 
 Kept separate from ``_worker.py`` so both the startup/import window (where
 only ``sys.addaudithook`` is active) and the RPC guard scopes enforce the same
@@ -26,7 +28,6 @@ host control-plane write protection and credential-read floor without
 inflating ``_worker.py`` past the module line budget.
 """
 
-from __future__ import annotations
 
 import os
 import sys
@@ -35,6 +36,7 @@ from collections.abc import Callable
 from typing import Any
 
 from encre.capabilities import fs as _fs
+from encre.capabilities.fs_guard import winapi_createfile_writes
 
 #: Audit events mutating filesystem entries -> positional path arguments to
 #: check as writes.  Catches ``os.replace`` ledger overwrites and ``os.link``
@@ -70,17 +72,6 @@ KERNEL_DENY_EVENTS = frozenset({
     "winreg.DeleteValue",
 })
 
-_WINAPI_WRITE_ACCESS = (
-    0x40000000  # GENERIC_WRITE
-    | 0x10000000  # GENERIC_ALL
-    | 0x0002  # FILE_WRITE_DATA
-    | 0x0004  # FILE_APPEND_DATA
-    | 0x0100  # FILE_WRITE_ATTRIBUTES
-    | 0x00010000  # DELETE
-    | 0x00040000  # WRITE_DAC
-    | 0x00080000  # WRITE_OWNER
-)
-
 _TLS = threading.local()
 
 
@@ -113,11 +104,6 @@ def open_writes(mode: Any, flags: Any) -> bool:
     return False
 
 
-def winapi_createfile_writes(access: Any, disposition: Any) -> bool:
-    """True when ``_winapi.CreateFile`` access/disposition requests write/create."""
-    acc = access if isinstance(access, int) else 0
-    disp = disposition if isinstance(disposition, int) else 0
-    return bool(acc & _WINAPI_WRITE_ACCESS) or disp in (1, 2, 4, 5)
 
 
 def is_secret_path(absolute: str, guard: Any = None) -> bool:

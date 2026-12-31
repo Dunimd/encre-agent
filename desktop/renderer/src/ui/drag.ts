@@ -364,6 +364,298 @@ export function moveDragVisual(clientX: number, clientY: number): void {
   setWrapperPosition(state.wrapper, state.x, state.y);
 }
 
+/* ── Shared resize sash + layout persistence ────────────────────────── */
+
+/** Full-window drag shield: keeps pointer events in this document while a
+ *  <webview> runs in its own process (tab reorder and panel resizing). */
+let dragOverlayEl: HTMLElement | null = null;
+
+function ensureDragOverlay(): HTMLElement {
+  if (dragOverlayEl?.isConnected) return dragOverlayEl;
+  let overlay = document.getElementById("ea-drag-overlay");
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = "ea-drag-overlay";
+    overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:transparent;display:none;";
+    document.body.appendChild(overlay);
+  }
+  dragOverlayEl = overlay;
+  return overlay;
+}
+
+export function showDragOverlay(): void {
+  ensureDragOverlay().style.display = "block";
+}
+
+export function hideDragOverlay(): void {
+  const overlay = dragOverlayEl?.isConnected
+    ? dragOverlayEl
+    : document.getElementById("ea-drag-overlay");
+  if (overlay) overlay.style.display = "none";
+}
+
+function clampSashSize(size: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(size)));
+}
+
+/** Unified layout store prefix + key builder. `scope` is empty for global
+ *  chrome, `ws:<path>` for a workspace scope, or `session:<sid>` for a
+ *  session scope. */
+export const LAYOUT_STORAGE_PREFIX = "encre-layout:";
+
+export function layoutStorageKey(surface: string, scope = ""): string {
+  return LAYOUT_STORAGE_PREFIX + surface + (scope ? `:${scope}` : "");
+}
+
+/**
+ * Read one persisted panel size from the unified layout store. Legacy keys are
+ * migrated once into the canonical key and removed so no old storage survives.
+ */
+export function readLayoutSize(
+  storageKey: string,
+  fallback: number,
+  min: number,
+  max: number,
+  legacyKey?: string | string[],
+): number {
+  let raw: string | null = null;
+  try { raw = localStorage.getItem(storageKey); } catch { /* storage unavailable */ }
+  const legacyKeys = legacyKey == null ? [] : (Array.isArray(legacyKey) ? legacyKey : [legacyKey]);
+  if (raw == null) {
+    for (const legacy of legacyKeys) {
+      try {
+        const value = localStorage.getItem(legacy);
+        if (value != null) {
+          raw = value;
+          try { localStorage.setItem(storageKey, value); } catch { /* quota or unavailable */ }
+          break;
+        }
+      } catch { /* storage unavailable */ }
+    }
+  }
+  for (const legacy of legacyKeys) {
+    try { localStorage.removeItem(legacy); } catch { /* storage unavailable */ }
+  }
+  const parsed = raw == null ? NaN : parseInt(raw, 10);
+  return clampSashSize(Number.isFinite(parsed) ? parsed : fallback, min, max);
+}
+
+/** Persist one panel size and clear any superseded legacy keys. */
+export function writeLayoutSize(storageKey: string, size: number, legacyKey?: string | string[]): void {
+  try { localStorage.setItem(storageKey, String(Math.round(size))); } catch { /* quota or unavailable */ }
+  const legacyKeys = legacyKey == null ? [] : (Array.isArray(legacyKey) ? legacyKey : [legacyKey]);
+  for (const legacy of legacyKeys) {
+    try { localStorage.removeItem(legacy); } catch { /* storage unavailable */ }
+  }
+}
+
+/** Read one persisted layout choice from the unified layout store. */
+export function readLayoutString(storageKey: string, fallback: string): string {
+  let raw: string | null = null;
+  try { raw = localStorage.getItem(storageKey); } catch { /* storage unavailable */ }
+  return raw == null ? fallback : raw;
+}
+
+/** Persist one layout choice in the unified layout store. */
+export function writeLayoutString(storageKey: string, value: string): void {
+  try { localStorage.setItem(storageKey, value); } catch { /* quota or unavailable */ }
+}
+
+export interface ResizeSashOptions {
+  /** Minimum panel size in px. */
+  min: number;
+  /** Maximum panel size in px (or a getter for a live/layout-dependent cap). */
+  max: number | (() => number);
+  /** Current panel size in px at drag start. */
+  getSize: () => number;
+  /** Apply the live size while the pointer moves. */
+  setSize: (size: number) => void;
+  /** `true` (default): dragging toward the inline/block start grows the panel.
+   *  Accepts a getter so a mirrored sash (e.g. a panel docked to the opposite
+   *  side) can flip the direction without rebinding. */
+  invert?: boolean | (() => boolean);
+  /** Divider axis: `x` (vertical divider dragged horizontally, default) or
+   *  `y` (horizontal divider dragged vertically — upward grows by default). */
+  axis?: "x" | "y";
+  /** Optional element toggled with `is-resizing` (e.g. to suspend transitions). */
+  resizingClassTarget?: HTMLElement | null;
+  /** Final clamped size on pointer release. */
+  onCommit?: (size: number) => void;
+}
+
+/** Half-width (px) of the forgiving hover/press band around a divider line. */
+const RESIZE_HIT_REACH = 10;
+let hotResizeSash: HTMLElement | null = null;
+
+function setHotResizeSash(handle: HTMLElement | null): void {
+  if (hotResizeSash === handle) return;
+  hotResizeSash?.classList.remove("hot");
+  hotResizeSash = handle;
+  const row = handle?.getAttribute("data-axis") === "y";
+  document.documentElement.classList.toggle("ea-resize-hot", !!handle && !row);
+  document.documentElement.classList.toggle("ea-resize-hot--y", !!handle && row);
+  if (handle) {
+    handle.classList.add("hot");
+  }
+}
+
+/**
+ * Bind one divider to the shared resize-sash interaction:
+ * a pointer-following `--ea-resize-y` for the accent capsule, a forgiving
+ * geometric hit band around the divider line (works on both sides and over
+ * clipped edges), live clamping, the drag shield over webviews, body
+ * cursor/selection lock, and cleanup.
+ */
+export function bindResizeSash(handle: HTMLElement, opts: ResizeSashOptions): () => void {
+  let active = false;
+  let pointerId: number | null = null;
+  let startX = 0;
+  let startY = 0;
+  let startSize = 0;
+  let currentSize = 0;
+  let changed = false;
+  const rowAxis = opts.axis === "y";
+  if (rowAxis) handle.setAttribute("data-axis", "y");
+
+  const placeLine = (clientX: number, clientY: number): void => {
+    const rect = handle.getBoundingClientRect();
+    if (rowAxis) handle.style.setProperty("--ea-resize-x", `${clientX - rect.left}px`);
+    else handle.style.setProperty("--ea-resize-y", `${clientY - rect.top}px`);
+  };
+
+  /** Divider line + forgiving band: `--edge` sashes anchor on the panel's
+   *  inline-start edge (so the band reaches into the neighbouring pane even
+   *  when the panel clips overflow); in-flow sashes centre on their lane.
+   *  Row-axis sashes use the same band around their horizontal centre line. */
+  const inHitBand = (e: PointerEvent): boolean => {
+    const rect = handle.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return false;
+    const style = getComputedStyle(handle);
+    if (style.display === "none" || style.visibility === "hidden" || style.pointerEvents === "none" || style.opacity === "0") {
+      return false;
+    }
+    if (rowAxis) {
+      if (e.clientX < rect.left || e.clientX > rect.right) return false;
+      const lineY = rect.top + rect.height / 2;
+      if (lineY < 0 || lineY >= document.documentElement.clientHeight) return false;
+      if (Math.abs(e.clientY - lineY) > RESIZE_HIT_REACH) return false;
+    } else {
+      if (e.clientY < rect.top || e.clientY > rect.bottom) return false;
+      let lineX = rect.left + rect.width / 2;
+      if (handle.classList.contains("ea-resize-sash--edge")) {
+        const parent = handle.parentElement;
+        const rtl = parent ? getComputedStyle(parent).direction === "rtl" : false;
+        lineX = rtl ? rect.right : rect.left;
+      }
+      if (lineX < 0 || lineX >= document.documentElement.clientWidth) return false;
+      if (Math.abs(e.clientX - lineX) > RESIZE_HIT_REACH) return false;
+    }
+    // Occlusion guard: an open dropdown / context menu / dialog sitting above
+    // the sash's coordinate band owns the pointer — never light up the sash or
+    // start a hidden drag from on top of that overlay.
+    const top = document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null;
+    if (
+      top && top !== handle && !handle.contains(top) &&
+      top.closest(".settings-dropdown, .context-menu, .encre-dialog-overlay, .mention-dropdown, .input-model-dropdown, .chat-model-dropdown, [role='menu']")
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  const maxNow = (): number => (typeof opts.max === "function" ? opts.max() : opts.max);
+
+  const finish = (commit: boolean): void => {
+    if (!active) return;
+    active = false;
+    if (pointerId !== null) {
+      try {
+        if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+      } catch { /* capture already released */ }
+      pointerId = null;
+    }
+    handle.classList.remove("resizing");
+    opts.resizingClassTarget?.classList.remove("is-resizing");
+    hideDragOverlay();
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    window.removeEventListener("pointermove", onDragMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onCancel);
+    window.removeEventListener("blur", onCancel);
+    if (commit) opts.onCommit?.(currentSize);
+  };
+
+  const onDragMove = (e: PointerEvent): void => {
+    if (!active) return;
+    if (e.buttons === 0) {
+      finish(changed);
+      return;
+    }
+    placeLine(e.clientX, e.clientY);
+    const delta = rowAxis ? e.clientY - startY : e.clientX - startX;
+    const invert = typeof opts.invert === "function" ? opts.invert() : opts.invert !== false;
+    const raw = invert ? startSize - delta : startSize + delta;
+    const next = clampSashSize(raw, opts.min, maxNow());
+    if (next === currentSize) return;
+    changed = true;
+    currentSize = next;
+    opts.setSize(next);
+  };
+
+  const onUp = (): void => finish(true);
+  // A cancelled/blurred drag (window focus loss, lost pointerup) still commits
+  // the size the user already dragged to; otherwise the visible size silently
+  // reverts on the next reopen while its persistence write never happened.
+  const onCancel = (): void => finish(changed);
+
+  const onHoverMove = (e: PointerEvent): void => {
+    if (active) return;
+    if (inHitBand(e)) {
+      placeLine(e.clientX, e.clientY);
+      setHotResizeSash(handle);
+    } else if (hotResizeSash === handle) {
+      setHotResizeSash(null);
+    }
+  };
+
+  const onGlobalDown = (e: PointerEvent): void => {
+    if (e.button !== 0 || active || !inHitBand(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    active = true;
+    pointerId = e.pointerId;
+    try { handle.setPointerCapture(e.pointerId); } catch { /* unsupported */ }
+    startX = e.clientX;
+    startY = e.clientY;
+    startSize = opts.getSize();
+    currentSize = startSize;
+    changed = false;
+    placeLine(e.clientX, e.clientY);
+    setHotResizeSash(handle);
+    handle.classList.add("resizing");
+    opts.resizingClassTarget?.classList.add("is-resizing");
+    showDragOverlay();
+    document.body.style.cursor = rowAxis ? "row-resize" : "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", onDragMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("blur", onCancel);
+  };
+
+  document.addEventListener("pointermove", onHoverMove, true);
+  document.addEventListener("pointerdown", onGlobalDown, true);
+  return () => {
+    finish(false);
+    if (hotResizeSash === handle) setHotResizeSash(null);
+    document.removeEventListener("pointermove", onHoverMove, true);
+    document.removeEventListener("pointerdown", onGlobalDown, true);
+    handle.style.removeProperty("--ea-resize-y");
+    handle.style.removeProperty("--ea-resize-x");
+  };
+}
+
 /** Show, move or clear the shared insertion-slot marker. */
 export function setDropIndicator(rect: DropIndicatorRect | null): void {
   if (!rect) {

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.transport.http` |
-| Size | 587 lines |
+| Size | 588 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [channel.py](../../../../core/encre_agent/transport/http/channel.py) |

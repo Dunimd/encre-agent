@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Persistent snapshot of installed-plugin lifecycle states.
+__doc__ = """Persistent snapshot of installed-plugin lifecycle states.
 
 The market's installed tab and the settings plugin panel need this list as soon
 as the window opens. Building it requires plugin discovery (hundreds of module
@@ -37,7 +37,7 @@ import json
 from typing import Any
 
 from encre.logging_config import get_logger
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
 from encre.capabilities.fs import write_text
 
 logger = get_logger(__name__)

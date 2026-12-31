@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 525 lines |
+| Size | 573 lines |
 | Source | [preload.ts](../../../desktop/preload.ts) |
 
 ## Exports
@@ -21,11 +21,12 @@ In addition to the `electronAPI` bridge, the preload exposes two read-only
   on-device account settings panel and the `encre-menu` quick card. It is local
   identity data only and is never sent to a remote service.
 
-## EXPOSED — preload invoke targets (102)
+## EXPOSED — preload invoke targets (120)
 
 | IPC channel |
 |---|
 | `adminFetch` |
+| `attachments:stage` |
 | `browser:add-bookmark` |
 | `browser:add-history-entry` |
 | `browser:backfill-bookmark-icon` |
@@ -83,14 +84,27 @@ In addition to the `electronAPI` bridge, the preload exposes two read-only
 | `getLogs` |
 | `getServerPort` |
 | `getServiceStatus` |
+| `gitAddRemote` |
 | `gitBehind` |
+| `gitBranches` |
+| `gitClone` |
 | `gitCommit` |
 | `gitCreatePr` |
+| `gitCreateTag` |
 | `gitDiff` |
-| `gitDiffEx` |
+| `gitDiscard` |
+| `gitFetch` |
+| `gitInit` |
 | `gitPull` |
 | `gitPush` |
+| `gitRemotes` |
+| `gitStage` |
+| `gitStash` |
 | `gitStatus` |
+| `gitSwitchBranch` |
+| `gitTags` |
+| `gitUndoCommit` |
+| `gitUnstage` |
 | `gitWorktreeAdd` |
 | `gitWorktreeList` |
 | `gitWorktreeRemove` |
@@ -114,6 +128,7 @@ In addition to the `electronAPI` bridge, the preload exposes two read-only
 | `session-files-dir` |
 | `setAutoStart` |
 | `setDocRegion` |
+| `doc-region-changed` (via `onDocRegionChanged`) |
 | `setWinKeyCapture` |
 | `statFile` |
 | `terminal:kill` |
@@ -126,6 +141,7 @@ In addition to the `electronAPI` bridge, the preload exposes two read-only
 | `window-is-maximized` |
 | `window-maximize` |
 | `window-minimize` |
+| `window-set-compact-mode` |
 | `writeFile` |
 | `writeFileBase64` |
 
@@ -138,3 +154,9 @@ sends `listDirectory:stream` to main, and returns the id. Each payload
 listener removes itself on `done`. `cancelDirectoryStream(id)` removes the
 listener and sends `listDirectory:cancel`, so renderer navigation/close never
 leaves a listener or worker scan behind.
+
+The boot handshake `encreInitialAppearance` (from `appearance:get-sync`) also carries `windowMaterial` and `trayWindowMaterial` (`"mica" | "acrylic" | "vibrancy" | "none"`), which `index.html` and `tray-popup.html` copy onto `<html data-window-material>` before first paint.
+
+Additional tray boot methods on `electronAPI`: `getInitialTrayData()` (sync IPC `tray:get-initial-data`, returns `buildTrayPayload()` from main's single `traySessionSnapshot` cache) and `notifyTrayPopupFrameReady()` (async IPC `tray-popup-frame-ready`, sent by the tray popup after two `requestAnimationFrame` ticks so main only reveals an already-painted compositor frame). Session/workspace rows reach the tray through one channel: `traySessionsPublish(payload)` sends `tray-sessions` with the payload derived by the renderer from its canonical session store.
+
+`getDiagnostics()` forwards the main-process report including `crashFile`, `crashCount`, `crashes`, and `checks` used by the developer diagnostics dialog.

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 387 lines |
+| Size | 1055 lines |
 | Source | [pptx_slides.ts](../../../../../desktop/renderer/src/session/office/pptx_slides.ts) |
 
 ## Exports
@@ -15,6 +15,10 @@
 | `moveSlide` | function | `export async function moveSlide(bytes: Uint8Array, from: number, to: number): Promise<Uint8Array>` | PUBLIC |
 | `addTextBox` | function | `export async function addTextBox(bytes: Uint8Array, slideIndex: number, text: string): Promise<Uint8Array>` | PUBLIC |
 | `addShape` | function | `export async function addShape(bytes: Uint8Array, slideIndex: number, prst: string, color?: string): Promise<Uint8Array>` | PUBLIC |
+| `readSectionList` | function | `export function readSectionList(presDoc: Document): DeckSection[]` | PUBLIC |
+| `writeSectionList` | function | `export function writeSectionList(presDoc: Document, sections: DeckSection[]): void` | PUBLIC |
+
+Types: `DeckSection` (`name`, zero-based `start`).
 
 ## Notes
 
@@ -33,6 +37,11 @@
   rels minus the `notesSlide` link (a notes part belongs to one slide), then registers the
   part right after the source.
 - `moveSlide` reorders the `p:sldId` elements only.
+- Sections live in standard PowerPoint `p14:sectionLst` (`p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"`),
+  storing slide numeric ids per section. `readSectionList` maps them back to current slide indexes;
+  `writeSectionList` rewrites the section list and removes it when empty. `addBlankSlide` /
+  `duplicateSlide` / `deleteSlide` / `moveSlide` adjust section boundaries in the same package edit,
+  dropping a section when its last slide is removed.
 - `addTextBox` appends a `<p:sp>` text box shape (positioned from the deck's `p:sldSz`,
   centred, 24 pt text, one `<a:p>` per input line) before any `extLst` in the slide's
   `p:spTree`; the paragraph is then editable in place like any other slide text.
@@ -57,5 +66,7 @@
   `readSlideShapes` and delegates to `reorderShapeAtIndex`.
 - `readSlideShapes(bytes, slide)` — top-level shape list (`SlideShapeInfo`: `index`, `kind`,
   `name`, EMU geometry `x/y/cx/cy`, `paraStart`/`paraCount` over `<a:p>` in document order).
+- `readAllSlideShapes(bytes, count?)` — same data for every slide with one `openDeck` /
+  `readSlides` pass (the old per-slide loop re-inflated the package once per slide).
 - `setShapeGeometry(bytes, slide, shapeIndex, { x?, y?, cx?, cy? })` — writes `a:off` /
   `a:ext` of the shape's xfrm (creating the xfrm when a placeholder inherits layout geometry).

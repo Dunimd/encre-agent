@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_agent
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_agent
 
 Public entry points for the ``ea-tool-agent`` plugin. This package re-exports
 the plugin factory (``create_plugin``) and the ``agent`` tool object so the
@@ -32,7 +34,6 @@ beyond the ``build_tool`` invocation performed in :mod:`ea_tool_agent.tool`.
 Consumers should treat both names as stable API.
 """
 
-from __future__ import annotations
 
 from ea_tool_agent.tool import agent_tool
 from ea_tool_agent.plugin import create_plugin

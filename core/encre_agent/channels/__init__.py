@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Channel package: the interface between a client surface and the agent runtime.
+__doc__ = """Channel package: the interface between a client surface and the agent runtime.
 
 A *channel* is a transport surface that bridges one client endpoint -- a
 WebSocket peer, an HTTP client -- to the shared agent runtime.
@@ -35,28 +35,28 @@ This package is deliberately small. It holds only the channel *interface*,
 its abstract base class, and a re-export of the router. The production
 transports live in :mod:`encre.transport`: the unified encrypted
 WebSocket carries the protocol to the Electron renderer and headless
-drivers, and :class:`encre.transport.http.channel.HTTPChannel` serves the
+drivers, and :class:`encre_agent.transport.http.channel.HTTPChannel` serves the
 HTTP/OpenAI surface. They are not re-exported here so that importing
 ``encre.channels`` never pulls a transport stack for a consumer that only
 needs the ABC.
 
-Router placement: :class:`encre.protocol.session_router.EventRouter` is the
+Router placement: :class:`encre_agent.protocol.session_router.EventRouter` is the
 one component that maps an inbound message to an agent session and back. It
-is defined in :mod:`encre.protocol.session_router` alongside
-:class:`encre.protocol.session_router.SessionRouter` and re-exported from
+is defined in :mod:`encre_agent.protocol.session_router` alongside
+:class:`encre_agent.protocol.session_router.SessionRouter` and re-exported from
 this package so that ``from encre.channels import EventRouter`` keeps
 working for long-standing call sites. The ``encre.channels`` path and the
-``encre.protocol.session_router`` path refer to the same class object.
+``encre_agent.protocol.session_router`` path refer to the same class object.
 
 Data flow through a channel: client bytes -> channel decodes ->
-:mod:`encre.protocol.session_router` resolves a session key -> agent
+:mod:`encre_agent.protocol.session_router` resolves a session key -> agent
 executes (Encre Agent Core) -> response events stream back -> channel
 encodes -> client.
 
 Public API:
     :class:`Channel` -- abstract channel interface.
     :class:`EventRouter` -- multi-session router re-exported from
-        :mod:`encre.protocol.session_router`.
+        :mod:`encre_agent.protocol.session_router`.
 """
 
 from encre_agent.channels.base import Channel

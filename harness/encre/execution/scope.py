@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""ContextVar-scoped execution lease for side-effect fencing.
+from __future__ import annotations
+
+__doc__ = """ContextVar-scoped execution lease for side-effect fencing.
 
 One run (session turn, delegated job) installs its ``(kernel, claim)`` pair via
 :func:`execution_fence_scope`.  Every child task spawned inside the run
@@ -33,7 +35,6 @@ inherits a reference to the same :class:`FenceContext`, so:
   between heartbeat ticks or before the next durable re-read.
 """
 
-from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator

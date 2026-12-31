@@ -34,6 +34,37 @@
  * danger hover), so a plain delete button is one short call.
  */
 
+import { t } from "../features/i18n.js";
+import { escapeAttr, escapeHtml } from "../core/text.js";
+
+/**
+ * Shared external-documentation text link for cards and detail headers.
+ * Uses the same accent text-link dialect as the provider API-key link
+ * (`.docs-link`, grouped with `.model-get-apikey-link` in 160-models.css):
+ * localized "View docs" label, safe new-tab attributes, and the app's global
+ * external-link router.
+ */
+export function docsLinkHtml(
+  url: string,
+  opts: { tooltip?: string; extraClass?: string; attrs?: Record<string, string> } = {},
+): string {
+  const href = (url || "").trim();
+  if (!/^https?:\/\//i.test(href)) return "";
+  const label = t("settings.viewDocs");
+  const attrMap: Record<string, string> = {
+    class: ["docs-link", opts.extraClass || ""].filter(Boolean).join(" "),
+    href,
+    target: "_blank",
+    rel: "noopener noreferrer",
+    ...(opts.tooltip ? { "data-tooltip": opts.tooltip } : {}),
+    ...(opts.attrs || {}),
+  };
+  const attrStr = Object.entries(attrMap)
+    .map(([k, v]) => `${k}="${escapeAttr(v)}"`)
+    .join(" ");
+  return `<a ${attrStr}>${escapeHtml(label)}</a>`;
+}
+
 export interface IconButtonOpts {
   /** Lucide icon name. Defaults to "trash-2". */
   icon?: string;

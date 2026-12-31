@@ -32,6 +32,7 @@
 import type { Message, ToolCallState, BranchMeta } from "../core/types.js";
 import { getState, toolCallMatchesId } from "../core/state.js";
 import { isToolHidden, metaFor } from "./tool_meta.js";
+import { isOrchestrationToolCall } from "./chat_tool_display.js";
 import { formatFirmianaTime, formatFirmianaTimeFull, isFirmianaMode, needsTimeSeparator } from "./firmiana_profile.js";
 import { fmtSize, formatConfiguredTime, formatConfiguredDateTime } from "../core/format.js";
 
@@ -165,18 +166,15 @@ export interface ToolTimelineGroup {
 export type TimelineItem =
   | { kind: "user"; id: string; content: string; index: number; showBranchSwitcher?: boolean; timeLabel?: string; timeFull?: string; mode?: string; fileRefs?: { name: string; size: number; icon: string; path?: string; mime_type?: string }[] }
   | { kind: "ai_header"; id: string; time: string; timeFull?: string }
-  | { kind: "thinking"; id: string; text: string; elapsed?: number; messageId?: string }
-  | { kind: "tool"; id: string; tc: ToolCallState; messageId?: string; showActions?: boolean; showBranchSwitcher?: boolean; branchSwitcher?: BranchSwitcherGroup }
+  | { kind: "thinking"; id: string; text: string; elapsed?: number; messageId?: string; segIndex?: number }
+  | { kind: "tool"; id: string; tc: ToolCallState; messageId?: string; segIndex?: number; showActions?: boolean; showBranchSwitcher?: boolean; branchSwitcher?: BranchSwitcherGroup }
   | ToolTimelineGroup
-  | { kind: "assistant_text"; id: string; content: string; isStreaming: boolean; hasError?: boolean; messageId?: string; showActions?: boolean; showBranchSwitcher?: boolean; branchSwitcher?: BranchSwitcherGroup }
+  | { kind: "assistant_text"; id: string; content: string; isStreaming: boolean; hasError?: boolean; messageId?: string; segIndex?: number; showActions?: boolean; showBranchSwitcher?: boolean; branchSwitcher?: BranchSwitcherGroup }
   | { kind: "error_card"; id: string; messageId: string; errorMessage: string; errorCode: string; errorCategory?: string; showActions?: boolean; showBranchSwitcher?: boolean; branchSwitcher?: BranchSwitcherGroup }
   | { kind: "warning_card"; id: string; messageId: string; interruptedReason: string; showContinue?: boolean; showActions?: boolean; showBranchSwitcher?: boolean; branchSwitcher?: BranchSwitcherGroup }
   | { kind: "inline_success"; id: string; messageId: string; turnStatusText: string; showActions?: boolean; showBranchSwitcher?: boolean; branchSwitcher?: BranchSwitcherGroup }
   | { kind: "inline_cancelled"; id: string; messageId: string; text: string; showActions?: boolean; showBranchSwitcher?: boolean; branchSwitcher?: BranchSwitcherGroup }
-  | { kind: "compact_starting"; id: string; noticeId: string; anchorId: string }
-  | { kind: "compact"; id: string }
-  | { kind: "compact_notice"; id: string; oldTokens: number; newTokens: number; oldCount: number; newCount: number }
-  | { kind: "model_switch"; id: string; fromModel: string; toModel: string; reason: string; source: string }
+  | { kind: "compact"; id: string; starting?: boolean }
   | { kind: "retry_notice"; id: string; scope: string; attempt: number; maxAttempts: number; deadline: number; message: string }
   | { kind: "system_message"; id: string; content: string; kindTag: string }
   | { kind: "spec_card"; id: string; spec: import("../core/types.js").SpecData }
@@ -198,22 +196,80 @@ function buildStatusCards(msg: Message): TimelineItem[] {
   return cards;
 }
 
+function _advancePastCompact(items: TimelineItem[], idx: number): number {
+  while (idx < items.length && items[idx].kind === "compact") idx++;
+  return idx;
+}
+
 /**
- * Insertion index for an anchored notice: the position right AFTER the
- * last timeline item that belongs to the anchor message.  Falls back to
- * the end of the list when the anchor is unknown or no longer present
- * (rolled back, or an event with no anchor), so the notice is
- * never dropped.
+ * Insertion index for a compaction strip (completed notice or live starting
+ * indicator). Prefers the exact intra-message segment boundary recorded when
+ * compaction fired: backend compaction merges post-compact continuation into
+ * the SAME assistant message, so the notice must splice between the assistant's
+ * pre-compact segments and the post-compact segments — not after the whole
+ * merged message (which reads as "bottom of the turn").
+ *
+ * Fallback: right after the anchored standalone message / tool-result message.
+ * Returns -1 when the anchor is not present so the caller chooses the live edge.
  */
-function _anchorInsertIndex(items: TimelineItem[], anchorId: string): number {
-  if (!anchorId) return items.length;
-  const mid = `m:${anchorId}`;
-  let lastIdx = -1;
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i] as { id?: string; messageId?: string };
-    if (it.id === `u-${mid}` || it.messageId === mid) lastIdx = i;
+function _compactInsertIndex(
+  items: TimelineItem[],
+  anchorId: string,
+  anchorMessageId = "",
+  anchorSegmentIndex = -1,
+): number {
+  const anchorMsgId = anchorMessageId ? `m:${anchorMessageId}` : "";
+  if (anchorMsgId && Number.isInteger(anchorSegmentIndex) && anchorSegmentIndex >= 0) {
+    let lastIdx = -1;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i] as { messageId?: string; segIndex?: number };
+      if (it.messageId !== anchorMsgId) continue;
+      lastIdx = i;
+      if (typeof it.segIndex === "number" && it.segIndex >= anchorSegmentIndex) {
+        return i;
+      }
+    }
+    if (lastIdx >= 0) return _advancePastCompact(items, lastIdx + 1);
   }
-  return lastIdx >= 0 ? lastIdx + 1 : items.length;
+  if (anchorId) {
+    const mid = `m:${anchorId}`;
+    let lastIdx = -1;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i] as { id?: string; messageId?: string; kind?: string; tc?: ToolCallState };
+      if (it.id === `u-${mid}` || it.messageId === mid) lastIdx = i;
+      else if (it.kind === "tool" && it.tc?.resultMessageId === anchorId) lastIdx = i;
+    }
+    if (lastIdx >= 0) return _advancePastCompact(items, lastIdx + 1);
+  }
+  return -1;
+}
+
+/** Previous conversation record, treating inline compaction notices as
+ *  transparent. Compaction happens INSIDE the current turn; it never starts a
+ *  new assistant group or user round. */
+function prevTurnRecordIndex(msgs: Message[], from: number): number {
+  for (let i = from - 1; i >= 0; i--) {
+    if (msgs[i].role !== "notice") return i;
+  }
+  return -1;
+}
+
+/** Next conversation record, ignoring inline compaction notices. */
+function nextTurnRecordIndex(msgs: Message[], from: number): number {
+  for (let i = from + 1; i < msgs.length; i++) {
+    if (msgs[i].role !== "notice") return i;
+  }
+  return -1;
+}
+
+/** Last assistant message of the continuous assistant group starting at
+ *  *from*, skipping compaction notices that sit inside the same turn. */
+function assistantGroupEndIndex(msgs: Message[], from: number): number {
+  let end = from;
+  for (let j = nextTurnRecordIndex(msgs, end); j >= 0 && msgs[j].role === "assistant"; j = nextTurnRecordIndex(msgs, end)) {
+    end = j;
+  }
+  return end;
 }
 
 export function buildTimeline(msgs: Message[]): TimelineItem[] {
@@ -227,11 +283,11 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
   let pendingStatusCards: TimelineItem[] = [];
 
   const st = getState();
-  // NOTE: compact dividers are rendered INLINE at their compaction position
-  // (from compact_marker / persisted ui-notice messages). The live
-  // "compressing" indicator is anchored right after the last compacted
-  // message (see addCompactStartingEvent below), so it flips in place into
-  // the completed notice when the compaction finishes.
+  // NOTE: compact strips are rendered INLINE at their compaction position
+  // (from canonical ``notice`` records). The live "compressing" indicator is
+  // anchored right after the last compacted message, so it flips in place
+  // into the completed notice when the compaction finishes; neither opens a
+  // new turn or repeats the assistant header.
 
   for (let si = 0; si < (st.systemMessages || []).length; si++) {
     const sm = st.systemMessages[si];
@@ -281,7 +337,7 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
         if (msgs[i].role === "assistant") { anchor = i; break; }
       }
       if (anchor < 0) continue;
-      while (anchor + 1 < msgs.length && msgs[anchor + 1].role === "assistant") anchor++;
+      anchor = assistantGroupEndIndex(msgs, anchor);
       switcherAnchors.set(anchor, { ids, activeIdx });
     }
   }
@@ -309,10 +365,7 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
         if (msgs[k].role === "assistant") { reviewAnchorIdx = k; break; }
       }
     }
-    while (reviewAnchorIdx >= 0 && reviewAnchorIdx + 1 < msgs.length
-      && msgs[reviewAnchorIdx + 1].role === "assistant") {
-      reviewAnchorIdx++;
-    }
+    if (reviewAnchorIdx >= 0) reviewAnchorIdx = assistantGroupEndIndex(msgs, reviewAnchorIdx);
   }
   if (st.reviewCard && reviewAnchorIdx < 0) {
     console.log("[review] card suppressed: call=", st.reviewCard.call_id,
@@ -321,42 +374,24 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
 
   for (let i = 0; i < msgs.length; i++) {
     const msg = msgs[i];
+    if (msg.role === "notice") {
+      // Compaction is an in-turn event: it renders inline inside the owning
+      // turn at the recorded segment boundary of the assistant message it
+      // consumed (post-compact continuation is merged into that same message).
+      const compactItem: TimelineItem = { kind: "compact", id: `cp-${msg.id}` };
+      const at = _compactInsertIndex(
+        items,
+        msg.anchorId || "",
+        msg.anchorMessageId || "",
+        typeof msg.anchorSegmentIndex === "number" ? msg.anchorSegmentIndex : -1,
+      );
+      if (at >= 0) items.splice(at, 0, compactItem);
+      else items.push(compactItem);
+      continue;
+    }
     if (msg.role === "user") {
-      if (msg.mode === "compact_marker") {
-        // Backend compaction boundary — inline "history compacted" divider.
-        items.push({ kind: "compact", id: `cp-${msg.id}` });
-        continue;
-      }
-      if (msg.mode === "compact_notice") {
-        // Persisted compaction record (backend session notice): inline
-        // "context compacted" line with before/after stats in the tooltip.
-        const s = msg.compactStats;
-        items.push({
-          kind: "compact_notice",
-          id: `cn-${msg.id}`,
-          oldTokens: s?.oldTokens ?? 0,
-          newTokens: s?.newTokens ?? 0,
-          oldCount: s?.oldCount ?? 0,
-          newCount: s?.newCount ?? 0,
-        });
-        continue;
-      }
-      if (msg.mode === "model_switch") {
-        // Persisted model-switch record (manual or pool cycling): inline
-        // "Model changed from A to B" line with the trigger in the tooltip.
-        const s = msg.switchInfo;
-        items.push({
-          kind: "model_switch",
-          id: `ms-${msg.id}`,
-          fromModel: s?.fromModel ?? "",
-          toModel: s?.toModel ?? "",
-          reason: s?.reason ?? "",
-          source: s?.source ?? "manual",
-        });
-        continue;
-      }
       const msgTs = Number(msg.timestamp) || 0;
-      const prevTs = Number(msgs[i - 1]?.timestamp) || 0;
+      const prevTs = Number(msgs[prevTurnRecordIndex(msgs, i)]?.timestamp) || 0;
       items.push({
         kind: "user",
         id: `u-${msg.id}`,
@@ -370,7 +405,8 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
         timeFull: isFirmianaMode() && needsTimeSeparator(msgTs, prevTs) ? formatFirmianaTimeFull(msgTs) : undefined,
       });
     } else if (msg.role === "assistant") {
-      const prevIsAssistant = i > 0 && msgs[i - 1].role === "assistant";
+      const prevIdx = prevTurnRecordIndex(msgs, i);
+      const prevIsAssistant = prevIdx >= 0 && msgs[prevIdx].role === "assistant";
       if (!prevIsAssistant) {
         // Default to the clock; the full date rides in `timeFull` so a click on
         // the header time can swap formats in place (mirrors Firmiana's divider).
@@ -389,6 +425,19 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
       // pushed AFTER all segments so they always sit at the bottom of the
       // turn, below any tool calls that arrived later in the stream.
       const assistantStartIdx = items.length;
+      // Compaction boundaries recorded against this assistant message: a
+      // text-merge across a hidden tool must not swallow the boundary (the
+      // notice has to land between the pre- and post-compact output).
+      const compactBoundaries: number[] = [];
+      for (const n of msgs) {
+        if (n.role !== "notice" || !n.anchorMessageId) continue;
+        if (`m:${n.anchorMessageId}` !== msg.id) continue;
+        if (typeof n.anchorSegmentIndex === "number" && n.anchorSegmentIndex >= 0) {
+          compactBoundaries.push(n.anchorSegmentIndex);
+        }
+      }
+      const crossesCompactBoundary = (from: number, to: number): boolean =>
+        compactBoundaries.some(b => b > from && b <= to);
       if (msg.segments && msg.segments.length > 0) {
         let lastTextSegIndex = -1;
         {
@@ -442,7 +491,7 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
               if (at >= 0) thinkingCursor = at + thinkingText.length;
             }
             if (thinkingText) {
-              items.push({ kind: "thinking", id: `th-${msg.id}-seg-${si}`, text: thinkingText, elapsed: msg.thinkingElapsed, messageId: msg.id });
+              items.push({ kind: "thinking", id: `th-${msg.id}-seg-${si}`, text: thinkingText, elapsed: msg.thinkingElapsed, messageId: msg.id, segIndex: si });
             }
           } else if (seg.kind === "text") {
             const segText = (seg.text || "").trim();
@@ -465,7 +514,16 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
               // Firmiana keeps every answer block separate: a turn may hold several
               // assistant replies (text → tool → text), and each one is its own
               // bubble there, never re-folded into the previous one.
-              if (!isFirmianaMode() && prev && prev.kind === "assistant_text" && prev.messageId === msg.id) {
+              if (!isFirmianaMode()
+                && prev
+                && prev.kind === "assistant_text"
+                && prev.messageId === msg.id
+                && !crossesCompactBoundary(
+                  typeof (prev as { segIndex?: number }).segIndex === "number"
+                    ? (prev as { segIndex: number }).segIndex
+                    : -1,
+                  si,
+                )) {
                 prev.content += seg.text || "";
                 prev.isStreaming = msg.isStreaming;
               } else {
@@ -476,6 +534,7 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
                   isStreaming: msg.isStreaming,
                   hasError: msg.hasError,
                   messageId: msg.id,
+                  segIndex: si,
                 });
               }
             }
@@ -490,8 +549,8 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
             // re-opened). `metaFor("")` falls back to the generic tool meta,
             // and the name arriving later changes the render key, which
             // replaces the strip with the real card. Hidden tools stay out.
-            if (tc && !isToolHidden(tc.name)) {
-              items.push({ kind: "tool", id: `tc-${tc.id}`, tc, messageId: msg.id });
+            if (tc && !isToolHidden(tc.name) && !isOrchestrationToolCall(tc)) {
+              items.push({ kind: "tool", id: `tc-${tc.id}`, tc, messageId: msg.id, segIndex: si });
             }
           }
         }
@@ -503,7 +562,7 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
         for (const tc of msg.toolCalls) {
           // Mirror the segment path: hidden tools stay out; unnamed tools
           // render as the generic running strip (see the segments branch).
-          if (isToolHidden(tc.name)) continue;
+          if (isToolHidden(tc.name) || isOrchestrationToolCall(tc)) continue;
           items.push({ kind: "tool", id: `tc-${tc.id}`, tc, messageId: msg.id });
         }
         // Same rule as the segments path above: an empty assistant message is
@@ -517,7 +576,8 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
       // follow consecutively, defer the cards so they all render at the end
       // of the combined turn.
       const statusCards = buildStatusCards(msg);
-      const isLastAssistantInGroup = i === msgs.length - 1 || msgs[i + 1].role !== "assistant";
+      const nextIdx = nextTurnRecordIndex(msgs, i);
+      const isLastAssistantInGroup = nextIdx < 0 || msgs[nextIdx].role !== "assistant";
       if (isLastAssistantInGroup) {
         if (pendingStatusCards.length > 0) {
           items.push(...pendingStatusCards);
@@ -572,12 +632,16 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
   // from "Compressing context" to "Context compacted" instead of jumping.  When the
   // anchor is unknown it falls back to the live edge.
   for (const ev of st.compactStartingEvents) {
-    const at = _anchorInsertIndex(items, ev.anchorId);
-    items.splice(at, 0, {
-      kind: "compact_starting",
+    const at = _compactInsertIndex(
+      items,
+      ev.anchorId,
+      ev.anchorMessageId || "",
+      typeof ev.anchorSegmentIndex === "number" ? ev.anchorSegmentIndex : -1,
+    );
+    items.splice(at >= 0 ? at : items.length, 0, {
+      kind: "compact",
       id: `compact-starting-${ev.noticeId || ev.timestamp}`,
-      noticeId: ev.noticeId,
-      anchorId: ev.anchorId,
+      starting: true,
     });
   }
 
@@ -614,22 +678,27 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
   // its own, so its `ai_header` would stand alone as a bare "Encre Agent" line
   // floating above the next user bubble — a gap the user reads as the hidden
   // tool taking up space. Drop a header that heads no visible content so a
-  // fully-hidden turn occupies nothing. The trailing group is the exception:
-  // while a turn is live the header is the waiting state the user just
-  // triggered, and it must be there before the first token arrives.
-  const TURN_BREAK = new Set<TimelineItem["kind"]>(["user", "compact", "ai_header"]);
+  // fully-hidden turn occupies nothing. Inline compaction strips do not count
+  // as a new turn: skip them when looking for the next turn boundary. The
+  // trailing group is the exception: while a turn is live the header is the
+  // waiting state the user just triggered, and it must be there before the
+  // first token arrives.
   items = items.filter((it, idx) => {
     if (it.kind !== "ai_header") return true;
-    const next = items[idx + 1];
-    if (next) return !TURN_BREAK.has(next.kind);
+    for (let j = idx + 1; j < items.length; j++) {
+      const next = items[j];
+      if (next.kind === "compact") continue;
+      return next.kind !== "user" && next.kind !== "ai_header";
+    }
     return st.running;
   });
 
   // The resume affordance on an interrupted turn belongs to the tail alone:
   // the moment anything else lands below it (a new user message, or the
   // resumed turn's own output), the card is no longer last in the transcript
-  // and "Continue" must disappear. Sub-agent threads never get it — resuming
-  // there would send the prompt to the main session.
+  // and "Continue" must disappear. Only the yellow interrupted card gets it —
+  // the red execution-error card never does. Sub-agent threads never get it —
+  // resuming there would send the prompt to the main session.
   const tailItem = items[items.length - 1];
   if (tailItem && tailItem.kind === "warning_card" && !st.subAgentView) {
     tailItem.showContinue = true;
@@ -814,9 +883,7 @@ export function buildRenderKey(timeline: TimelineItem[]): string {
         }
       }
     } else if (item.kind === "compact") {
-      buf.push("cp", item.id, ";");
-    } else if (item.kind === "compact_starting") {
-      buf.push("cs", item.id, ";");
+      buf.push("cp", item.id, item.starting ? "1" : "0", ";");
     } else if (item.kind === "retry_notice") {
       // Only the identity and the static fields belong here: the countdown
       // itself ticks in place (see syncRetryCountdown), so encoding a
@@ -848,14 +915,6 @@ export function buildRenderKey(timeline: TimelineItem[]): string {
       buf.push("is", item.id, ";", item.showActions ? "1" : "0", item.showBranchSwitcher ? "1" : "0", branchGroupKey(item), ";");
     } else if (item.kind === "inline_cancelled") {
       buf.push("ic", item.id, ";", item.showActions ? "1" : "0", item.showBranchSwitcher ? "1" : "0", branchGroupKey(item), ";");
-    } else if (item.kind === "compact_notice") {
-      // Coalescing UPDATES the persisted notice in place (same id, new
-      // stats) — the content fields must be structural or the line keeps
-      // showing the first burst's stale values.
-      buf.push("cn", item.id, ";", item.oldTokens, "/", item.newTokens, "/", item.oldCount, "/", item.newCount, ";");
-    } else if (item.kind === "model_switch") {
-      buf.push("ms", item.id, ";", item.fromModel, "->", item.toModel, "/", item.source, ";",
-        item.reason.length, ":", item.reason, ";");
     } else {
       // All TimelineItem kinds handled above — this fallback keeps TS happy.
       buf.push(";");

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Telemetry subsystem for Encre.
+from __future__ import annotations
+
+__doc__ = """Telemetry subsystem for Encre.
 
 Groups the two formerly top-level ``telemetry*`` modules into one package:
 
@@ -38,7 +40,6 @@ from encre.telemetry.recorder import (
     EncreTelemetry,
     ToolCallRecord,
     TurnRecord,
-    redact_text,
 )
 from encre.telemetry.spans import TelemetrySpanSubscriber
 from encre.telemetry.subscriber import TelemetrySubscriber
@@ -50,5 +51,4 @@ __all__ = [
     "TelemetrySubscriber",
     "ToolCallRecord",
     "TurnRecord",
-    "redact_text",
 ]

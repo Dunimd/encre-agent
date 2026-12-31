@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Persistence collaborator for :class:`~encre.session.runtime.EncreSession`.
+from __future__ import annotations
+
+__doc__ = """Persistence collaborator for :class:`~encre.session.runtime.EncreSession`.
 
 This module is a pure leaf: it imports nothing from
 :mod:`encre.session.runtime`, so the dependency arrow is one-way
@@ -37,21 +39,21 @@ from ``encre.session.runtime`` (re-exported there for backwards
 compatibility).
 """
 
-from __future__ import annotations
 
 import json
-import logging
 import pathlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from encre.kernel.services import get_store
+from encre.logging_config import get_logger
+from encre.utils.msg_shape import is_synthetic_user_message
 
 if TYPE_CHECKING:
     from encre.config import EncreConfig
     from encre.session.runtime import EncreSession
 
-logger = logging.getLogger("encre.session")
+logger = get_logger("encre.session")
 
 from encre.session.persistence_export import SessionExportMixin
 
@@ -60,10 +62,14 @@ from encre.session.persistence_export import SessionExportMixin
 from encre.session.persistence_helpers import (  # noqa: F401  (re-exported API)
     _extract_file_paths_from_messages,
     _inject_orphan_tool_tombstones,
+    _is_persisted_tombstone,
     _payload_digest,
     _read_text,
     _turn_keys,
     _write_text,
+    load_transcript_messages,
+    load_transcript_with_digests,
+    summarize_transcript as _summarize_transcript,
 )
 
 
@@ -176,30 +182,17 @@ class SessionPersistence(SessionExportMixin):
         session.rebuild_runtime_caches()
         return session
 
-    # ── legacy single-file I/O (backwards compat) ──────────────────────
-
-    def save_to_json(self, filepath: str) -> None:
-        from encre.backends.multimodal import dehydrate_image_paths
-
-        data = self.to_dict()
-        data["messages"] = dehydrate_image_paths(data.get("messages") or [])
-        payload = json.dumps(data, ensure_ascii=False, indent=2)
-        # Fail closed: the store encrypts before touching disk, so an
-        # encryption failure never leaves the transcript in plaintext.
-        _write_text(filepath, payload)
-
-    @classmethod
-    def load_from_json(cls, filepath: str, config: EncreConfig) -> EncreSession:
-        raw = _read_text(filepath)
-        if raw is None:
-            raise FileNotFoundError(filepath)
-        raw = raw.strip()
-        if not raw:
-            raise ValueError("Empty session file")
-        data = json.loads(raw)
-        return cls.from_dict(data, config)
-
     # ── directory‑based I/O (one turn = one file) ──────────────────────
+
+    def allow_history_shrink(self) -> None:
+        """Authorize the next save to persist an explicit history rewrite.
+
+        Only user-initiated history mutations (edit, delete, rollback,
+        checkout, checkpoint restore, branch replacement) may set this;
+        ordinary saves must never delete persisted history merely because a
+        stale or partially-loaded in-memory session looks shorter.
+        """
+        self._allow_history_shrink = True
 
     def save_to_dir(self, dirpath: str) -> None:
         """Write the full session into '{dirpath}/turn_NNNN.json' files.
@@ -217,20 +210,26 @@ class SessionPersistence(SessionExportMixin):
         with a logged warning.  That combination is always a corruption
         signature (a blank/stale session object about to clobber real
         history), never a legitimate user action -- clearing history goes
-        through ``delete_session_from_disk`` or leaves an archive behind.
+        through ``_delete_session_from_disk`` or leaves an archive behind.
+        A shorter non-empty transcript is refused the same way unless the
+        mutation was explicitly authorized via :meth:`allow_history_shrink`.
         """
         from encre.backends.multimodal import dehydrate_image_paths
 
-        d = pathlib.Path(dirpath)
+        d = pathlib.PurePosixPath(str(dirpath).replace("\\", "/"))
         store = get_store()
         self.store_key = str(d)
 
         # Synthetic tombstones are a model-context recovery shim only; they
         # must never reach disk (see ``_inject_orphan_tool_tombstones``).
-        saveable = [m for m in self.messages if not m.get("synthetic_tombstone")]
+        saveable = [m for m in self.messages if not _is_persisted_tombstone(m)]
 
         # Group messages by turn
         existing_turn_files = _turn_keys(dirpath)
+        allow_shrink = bool(getattr(self, "_allow_history_shrink", False))
+        existing_floor = getattr(self, "_persisted_message_count", None)
+        if existing_floor is None and existing_turn_files:
+            existing_floor = len(load_transcript_messages(dirpath))
 
         # The refusal must actually SKIP the turn rewrite, including the
         # stale-file cleanup below: with turns == [] the cleanup's
@@ -240,11 +239,22 @@ class SessionPersistence(SessionExportMixin):
         overwrite_refused = not saveable and bool(existing_turn_files)
         if overwrite_refused:
             logger.warning(
-                "[save_to_dir] %s: refusing to overwrite %d turn file(s) "
+                "%s: refusing to overwrite %d turn file(s) "
                 "with an empty message list",
                 dirpath, len(existing_turn_files),
             )
             turns: list[list[dict[str, Any]]] = []
+        elif (
+            not allow_shrink
+            and existing_floor is not None
+            and len(saveable) < existing_floor
+        ):
+            logger.error(
+                "%s: refusing destructive history shrink "
+                "(%d message(s) < %d persisted); turn files and view kept",
+                dirpath, len(saveable), existing_floor,
+            )
+            return
         else:
             # Keep base64 bodies out of the transcript: images persist as
             # ``file://`` references and are re-expanded before each request.
@@ -290,10 +300,10 @@ class SessionPersistence(SessionExportMixin):
                 )
                 # Fail closed: the archive is the only pre-compaction copy.
                 store.write(str(archive_path), payload.encode("utf-8"))
-            elif store.exists(str(archive_path)):
+            elif store.exists(str(archive_path)) and allow_shrink:
                 store.delete(str(archive_path))
         except Exception:
-            logger.exception("[session] failed to persist compact archive in %s", dirpath)
+            logger.exception("failed to persist compact archive in %s", dirpath)
 
         # Persist / clear the compacted-context view.  Compaction no longer
         # rewrites turn files (history is append-only), so the overlay is the
@@ -312,10 +322,14 @@ class SessionPersistence(SessionExportMixin):
                 payload = json.dumps(view, ensure_ascii=False, separators=(",", ":"))
                 # Fail closed: the store encrypts before touching disk.
                 store.write(str(view_path), payload.encode("utf-8"))
-            elif store.exists(str(view_path)):
+            elif store.exists(str(view_path)) and allow_shrink:
+                # The view is the only full copy in partial-turn sessions;
+                # never drop it on an ordinary save that merely lost the
+                # in-memory overlay.  Explicit rewrites (rollback/edit/delete)
+                # set allow_shrink and clear the stale overlay.
                 store.delete(str(view_path))
         except Exception:
-            logger.exception("[session] failed to persist compacted view in %s", dirpath)
+            logger.exception("failed to persist compacted view in %s", dirpath)
 
         # Persist / clear the turn-resume checkpoint.  It reaches disk in the
         # same save batch as the tool results it journals, so "checkpoint says
@@ -328,7 +342,7 @@ class SessionPersistence(SessionExportMixin):
             elif store.exists(str(resume_path)):
                 store.delete(str(resume_path))
         except Exception:
-            logger.exception("[session] failed to persist turn resume checkpoint in %s", dirpath)
+            logger.exception("failed to persist turn resume checkpoint in %s", dirpath)
 
         # Persist the pre-write file snapshots.  They are the only record of
         # what a file looked like before the model touched it, and the
@@ -345,20 +359,26 @@ class SessionPersistence(SessionExportMixin):
                 store.delete(str(snap_path))
                 self._snapshots_written = None
         except Exception:
-            logger.exception("[session] failed to persist file snapshots in %s", dirpath)
+            logger.exception("failed to persist file snapshots in %s", dirpath)
 
         # Write meta
         self._save_meta_file(d)
 
-        # Persist summary-panel data (plan/artifacts/references) into the
-        # per-session SQLite store.  These tables are never rebuilt from
-        # (compacted) messages, so they survive context compaction.
-        self._save_summary_db(d)
+        # Persist summary-panel data plus the encrypted transcript recovery
+        # mirror into the per-session SQLite store.  A refused empty overwrite
+        # never touches the DB transcript mirror; an early shrink refusal
+        # already returned above, leaving both turn files and the DB mirror
+        # intact.
+        mirrored = None if overwrite_refused else [m for turn in turns for m in turn]
+        self._save_summary_db(d, messages=mirrored)
+        if not overwrite_refused:
+            self._persisted_message_count = len(saveable)
+            self._allow_history_shrink = False
 
     @classmethod
     def load_from_dir(cls, dirpath: str, config: EncreConfig) -> EncreSession:
         """Load a session from a directory of turn files."""
-        d = pathlib.Path(dirpath)
+        d = pathlib.PurePosixPath(str(dirpath).replace("\\", "/"))
         store = get_store()
         if not store.is_dir(dirpath):
             raise ValueError(f"Session directory not found: {dirpath}")
@@ -405,20 +425,21 @@ class SessionPersistence(SessionExportMixin):
             except json.JSONDecodeError:
                 logger.debug("exception suppressed", exc_info=True)
 
-        # Read turn files in order
-        messages: list[dict[str, Any]] = []
-        for key in _turn_keys(dirpath):
-            raw = _read_text(key)
-            if not raw:
-                continue
-            try:
-                turn_msgs = json.loads(raw)
-                if isinstance(turn_msgs, list):
-                    messages.extend(turn_msgs)
-            except json.JSONDecodeError:
-                continue
-
+        # Read the canonical transcript: turn files and view.json are merged
+        # by message id so a partial turn set can never hide the fuller view
+        # history (and vice versa).  Trajectory events fill a missing head
+        # when they actually carry older messages.  One shared loader keeps
+        # cold-load, sidebar summaries, search and export in agreement.
+        messages, turn_digests = load_transcript_with_digests(dirpath)
         session.messages = _inject_orphan_tool_tombstones(messages)
+        session._turn_digests = turn_digests
+        # Floor counts persisted (non-tombstone) messages only: in-memory
+        # orphan tombstones are regenerated on load and never written, so
+        # counting them here would make the next ordinary save look like a
+        # destructive history shrink and refuse to write.
+        session._persisted_message_count = sum(
+            1 for m in session.messages if not _is_persisted_tombstone(m)
+        )
         # Restore the compacted-context view overlay.  Compaction never
         # rewrites turn files, so the view (reduced model context) lives only
         # here; the full history above is intact and always reloaded.
@@ -432,7 +453,7 @@ class SessionPersistence(SessionExportMixin):
                         and isinstance(view.get("upto"), int)):
                     session.compacted_view = view
             except json.JSONDecodeError:
-                logger.warning("[session] corrupt view.json in %s -- ignored", dirpath)
+                logger.warning("corrupt view.json in %s -- ignored", dirpath)
         # Restore the pre-write file snapshots so a rollback after a reload
         # still has the content to put back.
         snap_path = d / "snapshots.json"
@@ -446,7 +467,7 @@ class SessionPersistence(SessionExportMixin):
                     }
                     session._snapshots_written = dict(session.file_snapshots)
             except json.JSONDecodeError:
-                logger.warning("[session] corrupt snapshots.json in %s -- ignored", dirpath)
+                logger.warning("corrupt snapshots.json in %s -- ignored", dirpath)
         # Restore the turn-resume checkpoint: a surviving marker means the
         # previous process died mid-turn; the loop's turn start consumes it.
         resume_path = d / "turn_resume.json"
@@ -457,7 +478,7 @@ class SessionPersistence(SessionExportMixin):
                 if isinstance(resume, dict) and isinstance(resume.get("steps"), list):
                     session.turn_resume = resume
             except json.JSONDecodeError:
-                logger.warning("[session] corrupt turn_resume.json in %s -- ignored", dirpath)
+                logger.warning("corrupt turn_resume.json in %s -- ignored", dirpath)
         # Restore the legacy pre-compaction archive (older sessions whose
         # compactions still physically replaced branch messages).
         archive_path = d / "archive.json"
@@ -468,7 +489,7 @@ class SessionPersistence(SessionExportMixin):
                 if isinstance(archived, list):
                     session.compact_archive = archived
             except json.JSONDecodeError:
-                logger.warning("[session] corrupt archive.json in %s -- ignored", dirpath)
+                logger.warning("corrupt archive.json in %s -- ignored", dirpath)
         # Prefer the per-session SQLite store for summary-panel data: it is
         # written on every save and never derived from (compacted) messages.
         # Older sessions fall back to the values persisted in the meta file,
@@ -481,7 +502,7 @@ class SessionPersistence(SessionExportMixin):
                 session.artifacts = db_arts or session.artifacts
                 session.references = db_refs or session.references
         except Exception:
-            logger.debug("[session] no summary db for %s, using meta values", dirpath)
+            logger.debug("no summary db for %s, using meta values", dirpath)
         session.prune_phantom_references()
         # Rebuild artifacts from authoritative message data rather than
         # relying on potentially-buggy streaming artifact creation -- only
@@ -491,27 +512,20 @@ class SessionPersistence(SessionExportMixin):
         return session
 
     @staticmethod
+    def summarize_transcript(dirpath: str) -> tuple[str, int]:
+        """Return ``(preview, real_user_message_count)`` from the canonical transcript."""
+        return _summarize_transcript(dirpath)
+
+    @staticmethod
+    def has_transcript(dirpath: str) -> bool:
+        """Return whether a recoverable transcript exists (turn files or view)."""
+        return bool(load_transcript_messages(dirpath))
+
+    @staticmethod
     def load_preview(dirpath: str) -> str | None:
-        """Read only the first user message for preview (fast)."""
-        for key in _turn_keys(dirpath):
-            raw = _read_text(key)
-            if not raw:
-                continue
-            try:
-                msgs = json.loads(raw)
-                if isinstance(msgs, list):
-                    for m in msgs:
-                        if m.get("role") == "user":
-                            c = m.get("content", "")
-                            if isinstance(c, str) and c.strip():
-                                return c.strip()[:80]
-                            elif isinstance(c, list):
-                                for b in c:
-                                    if isinstance(b, dict) and b.get("type") == "text" and b.get("text", "").strip():
-                                        return b["text"].strip()[:80]
-            except json.JSONDecodeError:
-                continue
-        return None
+        """Read only the first real user message for preview (fast)."""
+        preview, _ = _summarize_transcript(dirpath)
+        return preview or None
 
     @staticmethod
     def read_meta_last_active(dirpath: str, fallback: float = 0.0) -> float:
@@ -526,7 +540,7 @@ class SessionPersistence(SessionExportMixin):
         """
         import json as _json
         try:
-            meta_path = pathlib.Path(dirpath) / "meta.json"
+            meta_path = dirpath / "meta.json" if isinstance(dirpath, pathlib.PurePosixPath) else pathlib.PurePosixPath(str(dirpath).replace("\\", "/")) / "meta.json"
             raw = _read_text(str(meta_path))
             if raw is None:
                 return fallback
@@ -548,25 +562,15 @@ class SessionPersistence(SessionExportMixin):
 
     @staticmethod
     def count_user_messages(dirpath: str) -> int:
-        """Count user-role messages across all turn files (for index repair)."""
-        count = 0
-        for key in _turn_keys(dirpath):
-            raw = _read_text(key)
-            if not raw:
-                continue
-            try:
-                msgs = json.loads(raw)
-                if isinstance(msgs, list):
-                    count += sum(1 for m in msgs if m.get("role") == "user")
-            except json.JSONDecodeError:
-                continue
+        """Count real user-role messages in the canonical transcript."""
+        _, count = _summarize_transcript(dirpath)
         return count
 
 
     @staticmethod
     def read_meta(dirpath: str) -> dict[str, Any] | None:
         """Read session meta from a turn directory."""
-        mp = pathlib.Path(dirpath) / "meta.json"
+        mp = pathlib.PurePosixPath(str(dirpath).replace("\\", "/")) / "meta.json"
         raw = _read_text(str(mp))
         if raw is None:
             return None
@@ -575,19 +579,19 @@ class SessionPersistence(SessionExportMixin):
         except json.JSONDecodeError:
             return None
 
-    def _save_meta_file(self, dirpath: pathlib.Path) -> None:
+    def _save_meta_file(self, dirpath: pathlib.PurePath) -> None:
         payload = json.dumps(self.to_meta_dict(), ensure_ascii=False, separators=(",", ":"))
         # Fail closed: the store encrypts before persisting metadata.
         _write_text(str(dirpath / "meta.json"), payload)
 
-    def _save_summary_db(self, dirpath: pathlib.Path) -> None:
-        """Write summary-panel data into the per-session SQLite sidecar.
+    def _save_summary_db(self, dirpath: pathlib.PurePath, *, messages: list[dict[str, Any]] | None = None) -> None:
+        """Write summary-panel data and the encrypted transcript mirror into ``session.db``.
 
         The sidecar is local-only: it needs a real filesystem directory, so it
         is skipped whenever the active store is not a local file store (the
         base memory default writes nothing to disk).
         """
-        root = get_store().local_root(str(dirpath))
+        root = get_store().local_path(str(dirpath))
         if root is None:
             return
         from encre.kernel.services import create_summary_db
@@ -597,13 +601,13 @@ class SessionPersistence(SessionExportMixin):
             return
         try:
             try:
-                db.save(self.plan_items, self.artifacts, self.references)
+                db.save(self.plan_items, self.artifacts, self.references, messages=messages)
             finally:
                 db.close()
         except Exception:
-            logger.exception("[session] failed to write summary db in %s", dirpath)
+            logger.exception("failed to write summary db in %s", dirpath)
 
-    def _load_summary_db(self, dirpath: pathlib.Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    def _load_summary_db(self, dirpath: pathlib.PurePath) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         """Read summary-panel data from the per-session SQLite sidecar.
 
         Returns ``(plan_items, artifacts, references)`` or raises
@@ -611,7 +615,7 @@ class SessionPersistence(SessionExportMixin):
         the meta file (older sessions predate the summary DB).  A non-local
         store has no sidecar, so this returns empty lists.
         """
-        root = get_store().local_root(str(dirpath))
+        root = get_store().local_path(str(dirpath))
         if root is None:
             return ([], [], [])
         from encre.kernel.services import create_summary_db
@@ -654,6 +658,9 @@ class SessionPersistence(SessionExportMixin):
                 current.append(msg)
                 continue
             if role == "user" and not saw_user:
+                if is_synthetic_user_message(msg):
+                    current.append(msg)
+                    continue
                 current.append(msg)
                 saw_user = True
                 continue

@@ -1,3 +1,25 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
 """Characterization tests for PluginRegistry (pre-refactor snapshot).
 
 Pin the CURRENT behaviour of the PluginRegistry god class before the planned
@@ -10,7 +32,6 @@ The installed ledger (installed.json) lives under the REAL user data dir
 monkeypatches PluginRegistry._installed_ledger_path to a tmp_path file.
 """
 
-from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
@@ -190,7 +211,13 @@ def test_activation_events_register_lazy(registry: PluginRegistry) -> None:
 
 
 def test_activate_exposes_tools_and_owner(registry: PluginRegistry) -> None:
-    registry.register(FakePlugin(name="toolprobe", source=PluginSource.PROJECT))
+    registry.register(
+        FakePlugin(
+            name="toolprobe",
+            source=PluginSource.PROJECT,
+            permissions=["tools:register"],
+        )
+    )
     assert registry.activate("toolprobe") is True
     assert registry.plugin_state("toolprobe") is PluginState.ACTIVATED
     assert registry.list_activated() == ["toolprobe"]
@@ -225,7 +252,13 @@ def test_snapshot_states_shape(registry: PluginRegistry, isolated_ledger: Path) 
 def test_set_plugin_enabled_deactivates_and_reactivates(
     registry: PluginRegistry, isolated_ledger: Path
 ) -> None:
-    registry.register(FakePlugin(name="switchy", source=PluginSource.PROJECT))
+    registry.register(
+        FakePlugin(
+            name="switchy",
+            source=PluginSource.PROJECT,
+            permissions=["tools:register"],
+        )
+    )
     assert registry.is_plugin_disabled("switchy") is False
     assert registry.activate("switchy") is True
 

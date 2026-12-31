@@ -44,7 +44,6 @@ from encre.improve.eval.benchmark_suite import (
     score_task_output,
     summarize_benchmark_results,
 )
-from encre.loop.stability import checkpoint_gate_relaxed
 from encre.utils.types import Finish, TextDelta, ToolCallStart
 
 
@@ -374,7 +373,6 @@ class TestBenchmarkRunnerResponse:
         )
 
         assert "fully autonomous benchmark run" in agent.prompt
-        assert checkpoint_gate_relaxed(agent.prompt) is True
         assert result["final_text"] == "Final answer."
         assert result["score"]["passed"] is True
 

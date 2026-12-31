@@ -21,25 +21,28 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the ``ea-tool-platform-api`` plugin.
-
-Re-exports the three ``EncreTool`` instances backed by OpenAI-compatible
-platform APIs, plus the ``create_plugin`` factory used by the plugin
-loader:
-
-* ``file_api_tool`` -- stage JSONL input files and manage uploads.
-* ``batch_api_tool`` -- create and poll asynchronous batch jobs.
-* ``fine_tune_api_tool`` -- start and list fine-tuning jobs.
-
-The factory is not called at import time so this package can be
-imported cheaply by tooling and test harnesses without touching the
-runtime backend. Callers should go through ``create_plugin`` rather
-than importing the underscore-prefixed class directly.
-"""
-
 from __future__ import annotations
 
-from ea_tool_platform_api.tool import batch_api_tool, file_api_tool, fine_tune_api_tool
-from ea_tool_platform_api.plugin import create_plugin
+__doc__ = """Package entry point for the ``ea-tool-platform-api`` plugin.
 
-__all__ = [batch_api_tool, file_api_tool, fine_tune_api_tool, 'create_plugin']
+Re-exports the four platform-API tool instances plus the ``create_plugin``
+factory used by the plugin loader: ``file_api``, ``batch_api``,
+``fine_tuning_api``, and ``decide``.
+"""
+
+
+from ea_tool_platform_api.plugin import create_plugin
+from ea_tool_platform_api.tool import (
+    batch_api_tool,
+    decide_tool,
+    file_api_tool,
+    fine_tune_api_tool,
+)
+
+__all__ = [
+    "batch_api_tool",
+    "create_plugin",
+    "decide_tool",
+    "file_api_tool",
+    "fine_tune_api_tool",
+]

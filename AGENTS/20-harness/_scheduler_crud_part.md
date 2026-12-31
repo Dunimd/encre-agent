@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 436 lines |
+| Size | 456 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_scheduler_crud_part.py](../../harness/encre/_scheduler_crud_part.py) |

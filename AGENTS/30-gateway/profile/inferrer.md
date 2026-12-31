@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.profile` |
-| Size | 215 lines |
+| Size | 219 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [inferrer.py](../../../core/encre_agent/profile/inferrer.py) |

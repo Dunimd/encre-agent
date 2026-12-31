@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin registration for the ea-connector-homeassistant connector.
+from __future__ import annotations
+
+__doc__ = """Plugin registration for the ea-connector-homeassistant connector.
 
 This module defines the ``_HomeAssistantConnectorPlugin`` class, which
 extends ``EncrePlugin`` to declare its manifest metadata and register the
@@ -34,7 +36,6 @@ the caller to know about the internal ``_HomeAssistantConnectorPlugin``
 class.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import (
     ConnectorKind,

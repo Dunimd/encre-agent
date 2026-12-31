@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_archive.tool
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_archive.tool
 
 Tool assembly for the ``ea-tool-archive`` plugin.
 
@@ -44,7 +46,6 @@ directories. The sandbox layer is responsible for path confinement if one
 is configured.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

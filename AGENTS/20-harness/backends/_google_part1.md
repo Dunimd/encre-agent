@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 583 lines |
+| Size | 595 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_google_part1.py](../../../harness/encre/backends/_google_part1.py) |
@@ -38,3 +38,10 @@ Visibility: **INTERNAL**
 | `_do_stream` | `async def _do_stream(url: str, body: dict[str, Any]) -> AsyncGenerator[BackendEvent]` | Execute a single streaming request to Gemini API. | INTERNAL |
 | `supports_tool_calling` | `def supports_tool_calling() -> bool` | Gemini models support function calling via functionDeclarations. | PUBLIC |
 | `aclose` | `async def aclose() -> None` | Close the HTTP client session. | PUBLIC |
+
+## Base URL normalization
+
+`GoogleBackend.__init__` accepts `base_url` and `extra_headers`. Empty roots use
+`DEFAULT_BASE_URL`; any version-less custom root is normalised with `/v1beta` (existing
+`/v1`, `/v1beta`, `/v1alpha` suffixes are preserved). `extra_headers` are installed on the
+shared `httpx.AsyncClient` so custom Gemini-compatible relays receive them on every call.

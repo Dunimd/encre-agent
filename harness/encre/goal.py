@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Evaluator-driven goal policy for Encre.
+__doc__ = """Evaluator-driven goal policy for Encre.
 
 :class:`EncreGoalLoop` is the single goal policy loop.  It renders the goal
 prompt, asks a (typically cheaper) evaluator model whether the stated criteria
@@ -476,10 +476,10 @@ class EncreGoalLoop:
             return {"met": False, "confidence": 0.0, "reasoning": "Could not parse evaluator response", "feedback": full_response[:500]}
 
         except json.JSONDecodeError as e:
-            logger.warning(f"Could not parse evaluator JSON response (first 200 chars): {full_response[:200]}")
+            logger.warning('Could not parse evaluator JSON response (first 200 chars): %s', full_response[:200])
             return {"met": False, "confidence": 0.0, "reasoning": f"Evaluator JSON parse error: {e}", "feedback": "Continue."}
         except Exception as e:
-            logger.error(f"Evaluator request failed: {e}", exc_info=True)
+            logger.error('Evaluator request failed: %s', e, exc_info=True)
             return {"met": False, "confidence": 0.0, "reasoning": f"Evaluator error: {e}", "feedback": "Continue."}
 
     @property

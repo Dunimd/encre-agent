@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Discord UI view classes for approvals and interactive prompts.
 """
 
-from __future__ import annotations
 
 import asyncio
 import discord
@@ -140,7 +141,7 @@ def _resolve_exec_approval_admin_gate(
         users in ``allow_admin_from`` (the same key the slash-access split
         uses) may click exec-approval buttons.
 
-    The admin id list reuses ``slash_access._coerce_id_list`` so a string,
+    The admin id list reuses ``slash_access.coerce_id_list`` so a string,
     list, or scalar all normalize identically to the slash-command gate.
     Misconfiguration (toggle on, no admins listed) returns ``(True, set())``
     -> the view fails closed and logs once, rather than silently locking the
@@ -236,7 +237,7 @@ class ExecApprovalView(discord.ui.View):
             return True
         if not self.admin_user_ids:
             logger.warning(
-                "[Discord] require_admin_for_exec_approval is enabled but "
+                "require_admin_for_exec_approval is enabled but "
                 "no admins are configured (allow_admin_from is empty) — "
                 "exec approval buttons are disabled for everyone. Add "
                 "admin user IDs under the discord platform's "

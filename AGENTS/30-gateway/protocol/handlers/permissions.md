@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 488 lines |
+| Size | 495 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [permissions.py](../../../../core/encre_agent/protocol/handlers/permissions.py) |
@@ -25,7 +25,7 @@ Visibility: **PUBLIC** · Consent and mode approval handlers for the agent loop.
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `_h_respond_permission` | `async def _h_respond_permission(ws: Any, msg: ClientRespondPermission) -> None` | Deliver the user's permission decision and release the consent gate. | INTERNAL |
-| `_h_plugin_confirm` | `async def _h_plugin_confirm(ws: Any, msg: ClientPluginConfirm) -> None` | Apply the user's decision for a pending third-party plugin. | INTERNAL |
+| `_h_plugin_confirm` | `async def _h_plugin_confirm(ws: Any, msg: ClientPluginConfirm) -> None` | Apply the user's decision for a pending third-party plugin; approved activation runs via the bounded `run_plugin_operation` runner. | INTERNAL |
 | `_h_set_mode` | `async def _h_set_mode(ws: Any, msg: ClientSetMode) -> None` | Change the session's slash-command mode. | INTERNAL |
 | `_h_set_mode_run_state` | `async def _h_set_mode_run_state(ws: Any, msg: ClientSetModeRunState) -> None` | Pause or resume the goal/spec drive state machine for one session. | INTERNAL |
 | `_h_set_cdp_url` | `async def _h_set_cdp_url(ws: Any, msg: ClientSetCdpUrl) -> None` | Point the browser tool at a remote CDP endpoint. | INTERNAL |

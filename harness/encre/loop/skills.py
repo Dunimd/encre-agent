@@ -24,7 +24,6 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
 from typing import Any
 
 
@@ -39,13 +38,6 @@ class SkillManager:
 
     _SKILL_PATTERN = re.compile(r"^/(\S+)(?:\s+(.*))?", re.DOTALL)
 
-    #: Tool guides are indexed rather than inlined: one exists per tool and the
-    #: bodies are long, so a compact index keeps the prompt cheap while still
-    #: telling the model the guide exists *before* the first call.  The index
-    #: is deliberately tight: short descriptions and a low cap -- anything
-    #: past the cap is reachable via ``skill(name="list")``.
-    _TOOL_INDEX_CAP = 16
-    _TOOL_INDEX_DESC_CHARS = 64
     #: Per-skill body cap for injected playbooks.  A few shipped guides run to
     #: 70k+ characters; injected whole they would consume the entire
     #: background budget and evict the catalogue (and the guidance itself
@@ -152,59 +144,6 @@ class SkillManager:
             return "tool"
         self._active_doc_skills[name] = body
         return "doc"
-
-    def render_tool_skill_index(self, tool_names: Iterable[str]) -> str:
-        """Compact index of usage guides for the tools active this turn.
-
-        Tool guides are excluded from the main skill catalogue (there is one
-        per tool and their bodies are long), so without an index the model
-        never learns they exist -- and guidance used to arrive only *after* a
-        tool had already been used.  This lists every active tool that has a
-        guide so the model can activate the exact one before its first call;
-        guides that are already loaded drop out and render in full through
-        :meth:`render_active_tool_skills`.
-        """
-        if not self._skill_registry:
-            return ""
-        entries: list[tuple[str, str]] = []
-        seen: set[str] = set()
-        for raw in tool_names:
-            tool_name = str(raw or "").strip()
-            if not tool_name or tool_name in seen or tool_name in self._active_tool_skills:
-                continue
-            seen.add(tool_name)
-            skill_name = self.tool_skill_name(tool_name)
-            skill = self._skill_registry.lookup(skill_name)
-            if skill is None:
-                continue
-            desc = " ".join(str(getattr(skill, "description", "") or "").split())
-            if len(desc) > self._TOOL_INDEX_DESC_CHARS:
-                desc = desc[: self._TOOL_INDEX_DESC_CHARS - 3].rstrip() + "..."
-            entries.append((skill_name, desc))
-        if not entries:
-            return ""
-        hidden = max(0, len(entries) - self._TOOL_INDEX_CAP)
-        parts = [
-            "## Tool Usage Guides",
-            "",
-            "Tools below ship a detailed guide (exact parameters, best "
-            "practices, pitfalls). Before the first call to a tool whose "
-            "arguments are not obvious from its schema, load its guide with "
-            "the `skill` tool -- for example `skill(name=\"tool-glob\")`. "
-            "Loaded guides are expanded under \"Tool Skills (auto-activated)\".",
-            "",
-        ]
-        for skill_name, desc in entries[: self._TOOL_INDEX_CAP]:
-            parts.append(f"- `{skill_name}`: {desc}" if desc else f"- `{skill_name}`")
-        if hidden:
-            parts.extend(
-                [
-                    "",
-                    f"*{hidden} more tool guides are available -- call the "
-                    "`skill` tool with `name=\"list\"` to enumerate them.*",
-                ]
-            )
-        return "\n".join(parts).rstrip()
 
     def render_active_tool_skills(self) -> str:
         if not self._active_tool_skills:

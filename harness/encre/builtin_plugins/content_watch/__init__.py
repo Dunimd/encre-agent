@@ -18,6 +18,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 from encre.builtin_plugins.content_watch.plugin import create_plugin
 from encre.builtin_plugins.content_watch.tool import content_watch_tool
 

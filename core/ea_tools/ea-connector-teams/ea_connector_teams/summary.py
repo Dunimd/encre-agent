@@ -23,7 +23,6 @@
 
 from __future__ import annotations
 
-import logging
 
 """Teams meeting summary delivery helpers."""
 
@@ -44,6 +43,7 @@ from microsoft_teams.api.models.invoke_response import AdaptiveCardInvokeRespons
 
 
 from encre.pluginapi import PlatformConfig
+from encre.pluginapi.system import get_logger
 
 
 def _parse_bool(value: Any, *, default: bool = False) -> bool:
@@ -75,7 +75,7 @@ def _parse_bool(value: Any, *, default: bool = False) -> bool:
     return default
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _StaticAccessTokenProvider:

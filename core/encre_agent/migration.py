@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Full data-dir export/import for moving an Encre install between machines.
+__doc__ = """Full data-dir export/import for moving an Encre install between machines.
 
 The product data directory is bundled into a *plaintext* zip (everything
 except ``logs``, ``encre.log`` and ``encre.pid``).  Every file that was
@@ -49,7 +49,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
 from encre.capabilities.fs import (
     move,
     remove,
@@ -210,7 +210,7 @@ def migrate_legacy_data_layout(data_dir: Path | None = None) -> bool:
        ``.legacy/`` after their live sessions are merged into ``sessions/``
 
     Args:
-        data_dir: Data root to migrate; defaults to :func:`encre.get_data_dir`.
+        data_dir: Data root to migrate; defaults to :func:`encre_agent.paths.get_data_dir`.
 
     Returns:
         ``True`` when this call ran the migration, ``False`` when the marker
@@ -262,7 +262,7 @@ def _merge_dir(source: Path, target: Path) -> None:
     try:
         remove_dir(source)
     except OSError:
-        logger.warning("[migration] kept %s: conflicting entries preserved", source.name)
+        logger.warning("kept %s: conflicting entries preserved", source.name)
 
 
 def _fold_review_tree(source: Path, sessions_root: Path) -> None:
@@ -276,7 +276,7 @@ def _fold_review_tree(source: Path, sessions_root: Path) -> None:
     try:
         remove_dir(source)
     except OSError:
-        logger.warning("[migration] kept %s: conflicting entries preserved", source.name)
+        logger.warning("kept %s: conflicting entries preserved", source.name)
 
 
 def _move_file(source: Path, target: Path) -> None:
@@ -356,7 +356,7 @@ def migrate_connector_layout(data_dir: Path | None = None) -> bool:
     under ``.legacy/``.
 
     Args:
-        data_dir: Data root to migrate; defaults to :func:`encre.get_data_dir`.
+        data_dir: Data root to migrate; defaults to :func:`encre_agent.paths.get_data_dir`.
 
     Returns:
         ``True`` when this call ran the migration, ``False`` when the marker
@@ -413,7 +413,7 @@ def migrate_session_id_renames(data_dir: Path | None = None) -> bool:
     sessions directory per start.
 
     Args:
-        data_dir: Data root to migrate; defaults to :func:`encre.get_data_dir`.
+        data_dir: Data root to migrate; defaults to :func:`encre_agent.paths.get_data_dir`.
 
     Returns:
         ``True`` when at least one session directory was relocated.
@@ -440,8 +440,8 @@ def migrate_session_id_renames(data_dir: Path | None = None) -> bool:
             try:
                 remove_dir(source)
             except OSError:
-                logger.warning("[migration] kept %s: non-empty source", source)
-            logger.info("[migration] relocated session %s -> %s", old_id, target)
+                logger.warning("kept %s: non-empty source", source)
+            logger.info("relocated session %s -> %s", old_id, target)
             moved = True
     return moved
 
@@ -527,7 +527,7 @@ def migrate_legacy_workspace_layout(data_dir: Path | None = None) -> bool:
     3. ``startup_session_mode = "iwork"`` in ``settings.json`` -> ``"workspace"``.
 
     Args:
-        data_dir: Data root to migrate; defaults to :func:`encre.get_data_dir`.
+        data_dir: Data root to migrate; defaults to :func:`encre_agent.paths.get_data_dir`.
 
     Returns:
         ``True`` when this call ran the migration, ``False`` when the marker
@@ -554,7 +554,7 @@ def migrate_legacy_workspace_layout(data_dir: Path | None = None) -> bool:
                 continue
             move(str(entry), str(destination))
         remove_tree(legacy_dir, ignore_errors=True)
-        logger.info("[migration] moved %s -> %s", legacy_dir.name, target_dir.name)
+        logger.info("moved %s -> %s", legacy_dir.name, target_dir.name)
 
     _retag_session_channels(root)
     _retag_startup_session_mode()

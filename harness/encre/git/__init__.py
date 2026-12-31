@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Public API for the ``encre.git`` package: repository state inspection and diffing.
+__doc__ = """Public API for the ``encre.git`` package: repository state inspection and diffing.
 
 This package bundles Encre's git helpers used by the agent to reason about a
 working tree before and after making changes. It exposes two collaborating

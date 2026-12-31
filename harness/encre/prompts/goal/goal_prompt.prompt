@@ -1,3 +1,8 @@
+---
+name: goal_prompt
+version: 0.5.1
+---
+
 GOAL: {{description}}
 
 SUCCESS CRITERIA: {{success_criteria}}

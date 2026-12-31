@@ -33,6 +33,7 @@ from encre.kernel.services import get_store
 from encre.logging_config import get_logger
 from encre.memdir.age import memory_age_text, memory_freshness_text
 from encre.memdir.entrypoint import load_entrypoint_raw
+from encre.storage.keys import join_storage_path
 
 logger = get_logger(__name__)
 
@@ -236,7 +237,7 @@ class EncreMemorySystem:
 
     def write_entrypoint(self, content: str) -> None:
         """Persist the MEMORY.md entrypoint through the active store."""
-        file_path = os.path.join(self.auto_memory_path, ENTRYPOINT_NAME)
+        file_path = join_storage_path(self.auto_memory_path, ENTRYPOINT_NAME)
         get_store().write(file_path, content.encode("utf-8"))
 
     def _get_file_age(self, mtime_ms: float) -> str:
@@ -261,7 +262,7 @@ class EncreMemorySystem:
         slug = re.sub(r"[^\w\-]", "_", stem).strip("_").lower()
         if not slug:
             slug = "memory"
-        return os.path.join(self.auto_memory_path, f"{slug}.md")
+        return join_storage_path(self.auto_memory_path, f"{slug}.md")
 
     def _read_decrypted(self, file_path: str) -> str | None:
         """Read one memory file through the store.
@@ -280,7 +281,7 @@ class EncreMemorySystem:
 
     def _write_encrypted_file(self, filename: str, content: str) -> None:
         """Persist a single memory file through the store (no branching here)."""
-        file_path = os.path.join(self.auto_memory_path, filename)
+        file_path = join_storage_path(self.auto_memory_path, filename)
         get_store().write(file_path, content.encode("utf-8"))
 
     def _list_branches(self, base: str) -> list[tuple[int, str]]:
@@ -307,16 +308,16 @@ class EncreMemorySystem:
 
     def _fade_path(self, name: str, path: str, stamp: int | None = None) -> bool:
         """Preserve one file's bytes under ``.faded/`` and hide the active copy."""
-        faded_dir = os.path.join(self.auto_memory_path, ".faded")
+        faded_dir = join_storage_path(self.auto_memory_path, ".faded")
         moment = int(time.time() * 1000) if stamp is None else stamp
         try:
             raw = get_store().read(path)
             if raw is not None:
-                get_store().write(os.path.join(faded_dir, f"{moment}-{name}"), raw)
+                get_store().write(join_storage_path(faded_dir, f"{moment}-{name}"), raw)
             get_store().delete(path)
             return True
         except Exception:
-            logger.warning("[memdir.system] fade failed for %s", name, exc_info=True)
+            logger.warning("fade failed for %s", name, exc_info=True)
             return False
 
     def _write_with_branches(self, base_filename: str, content: str) -> list[str]:
@@ -339,7 +340,7 @@ class EncreMemorySystem:
         for _idx, branch_name in self._list_branches(base):
             self._fade_path(
                 branch_name,
-                os.path.join(self.auto_memory_path, branch_name),
+                join_storage_path(self.auto_memory_path, branch_name),
                 stamp=stamp,
             )
         if len(content) <= MAX_MEMORY_FILE_CHARS:
@@ -424,7 +425,7 @@ class EncreMemorySystem:
         if base:
             parts.append(base)
         for _idx, branch_name in self._list_branches(os.path.basename(file_path)[:-3]):
-            branch = self._read_decrypted(os.path.join(self.auto_memory_path, branch_name))
+            branch = self._read_decrypted(join_storage_path(self.auto_memory_path, branch_name))
             if branch:
                 parts.append(self._strip_branch_frontmatter(branch))
         return "\n\n".join(parts)
@@ -474,7 +475,7 @@ class EncreMemorySystem:
         targets = [(base, file_path)]
         for _idx, branch_name in self._list_branches(base[:-3]):
             targets.append(
-                (branch_name, os.path.join(self.auto_memory_path, branch_name))
+                (branch_name, join_storage_path(self.auto_memory_path, branch_name))
             )
         for name, path in targets:
             if self._fade_path(name, path, stamp=stamp):

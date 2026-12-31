@@ -29,7 +29,6 @@ Matrix media delivery: local/external images, files, voice and video.
 """
 
 import asyncio
-import logging
 import mimetypes
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -51,7 +50,9 @@ from encre.pluginapi.gateway import (
 )
 
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 from .common import _redact_url_for_log
 
@@ -632,7 +633,7 @@ class _MatrixMediaMixin:
             # A host-local path is never echoed into the room, only logged.
 
             logger.warning(
-                "[%s] upload fallback: media file not found for %s",
+                '%s upload fallback: media file not found for %s',
                 self.name,
                 file_path,
             )

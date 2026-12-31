@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.safety` |
-| Size | 481 lines |
+| Size | 483 lines |
 | Tag | — |
 | `__all__` | EncreSafetyPolicyReflow, PolicyEntry |
 | Source | [policy.py](../../../harness/encre/safety/policy.py) |

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Data-analysis prompt template.
+__doc__ = """Data-analysis prompt template.
 
 Defines :class:`EncreDataPrompt`, a
 :class:`~encre.prompts.base.EncrePromptTemplate` specialized for data

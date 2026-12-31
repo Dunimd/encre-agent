@@ -22,20 +22,24 @@
 
 /**
  * The session trace page -- the data center's read-only conversation
- * inspector, laid out exactly like a network debugger (Chrome Network):
+ * inspector:
  *
- *   [duration strip: assistant row / tool row, gutter labels + drag range select]
- *   [flat event stream]  |  [detail panel: Overview/Code/Result/Schema/Timing]
+ *   [event strip: Input / Model / Tool lanes, one fixed-width block per
+ *    event in stream order, horizontal scroll + drag range select]
+ *   [flat event stream]  |  [detail panel: Overview/Code/Result/Timing]
  *
- * The strip is a range selector: dragging across it shades a time window
- * and the stream below filters to the events inside it (a plain click
- * clears the range, a click on a segment selects that event). The stream
- * is one row per event -- a status dot, the `Round N` label at turn starts,
- * the role pill, then either narration text or `# name args → result` with
- * the result right-aligned (failures tinted red). Clicking a row (or a
- * strip segment) opens the five-tab detail card in the right-hand panel;
- * core supplies every value verbatim, and this page only formats, filters
- * and folds. Nothing here writes, edits or reorders anything.
+ * The strip follows the DeepSeek Harness sequence strip: a gutter labels the
+ * Input (system + user), Model (assistant) and Tool (tool calls / results)
+ * lanes, and every event owns one fixed-width block on its lane. A long
+ * session scrolls horizontally instead of compressing into slivers; dragging
+ * across the track shades a slot window and filters the stream below to it
+ * (a plain click clears the range, a click on a block selects that event).
+ * The stream is one row per event -- a status dot, the `Round N` label at turn
+ * starts, the role pill, then either narration text or `# name args → result`
+ * with the result right-aligned (failures tinted red). Clicking a row (or a
+ * strip block) opens the four-tab detail card in the right-hand panel; core
+ * supplies every value verbatim, and this page only formats, filters and
+ * folds. Nothing here writes, edits or reorders anything.
  */
 
 import { t } from "../i18n.js";
@@ -45,6 +49,7 @@ import { renderCrumbs } from "../../ui/crumbs.js";
 import { emptyState, loadingCenter, lucideIcon, statusDot } from "../../ui/primitives.js";
 import { handleCodeCopyClick } from "../../chat/chat_markdown.js";
 import { escapeAttr } from "./list.js";
+import { PAGE_SIZE, pagerHtml, pagerPages } from "../../ui/pager.js";
 import { MODULES } from "./registry.js";
 import type { DataProvider, TraceEvent, TraceMessage } from "./types.js";
 
@@ -100,6 +105,35 @@ function sameCrashPlaceholder(a: TraceEvent, b: TraceEvent): boolean {
     && a.turn === b.turn;
 }
 
+/** One rendered unit of the stream: a single event, or a run of identical
+ *  crash placeholders folded together (count > 1). The strip, the list and
+ *  the drag range all work on these units so every view agrees on what one
+ *  "slot" is -- a ×256 crash run takes one slot, not 256. */
+interface TraceBlock {
+  ev: TraceEvent;
+  /** Index of the run's first event in `events`. */
+  start: number;
+  /** Number of consecutive events folded into this block (1 = single). */
+  count: number;
+}
+
+/** Fold consecutive identical crash placeholders into one block each. Only
+ *  failed events fold; normal repeats are real content and stay separate. */
+function foldEvents(events: TraceEvent[]): TraceBlock[] {
+  const blocks: TraceBlock[] = [];
+  let i = 0;
+  while (i < events.length) {
+    const ev = events[i]!;
+    let count = 1;
+    if (ev.error) {
+      while (i + count < events.length && sameCrashPlaceholder(ev, events[i + count]!)) count++;
+    }
+    blocks.push({ ev, start: i, count });
+    i += count;
+  }
+  return blocks;
+}
+
 /** Display-layer clip for stream rows: the backend already caps the stored
  *  preview at 100 chars, but 100 mono chars still overflow a row visually,
  *  so rows render an even shorter cut with an explicit ellipsis. Detail
@@ -131,7 +165,7 @@ function exactStamp(ms: number): string {
   return `${base}.${frac}`;
 }
 
-/** Ruler tick label: `450 ms` / `1.5 s` / `2 m`, Chrome Network style. */
+/** Compact duration label: `450 ms` / `1.5 s` / `2 m`. */
 function tickLabel(ms: number): string {
   if (ms >= 60000) {
     const m = ms / 60000;
@@ -144,10 +178,11 @@ function tickLabel(ms: number): string {
   return `${Math.round(ms)} ms`;
 }
 
-/** Segment tooltip duration: same units as the ruler. */
-function durLabel(ms: number): string {
-  return tickLabel(ms);
-}
+/** Strip geometry: one fixed-width block per event in stream order (DeepSeek
+ *  Harness sequence strip), with the track scrolling horizontally instead of
+ *  compressing a long session into unreadable slivers. */
+const STRIP_SLOT_PITCH = 27;
+const STRIP_SLOT_WIDTH = 25;
 
 export class TracePage {
   readonly root: HTMLElement;
@@ -156,14 +191,19 @@ export class TracePage {
   readonly sid: string;
   private readonly opts: TracePageOptions;
   private events: TraceEvent[] = [];
+  /** Display units derived from `events` (identical crash runs folded). */
+  private blocks: TraceBlock[] = [];
   /** Turn index -> that turn's detail entries (null = fetch failed). */
   private turnCache = new Map<number, TraceMessage[] | null>();
   private selected = -1;
   private tab: DetailTab = "overview";
-  /** Active strip range in event-time ms (null = no range, show all). */
+  /** Current page of the event list (PAGE_SIZE blocks per page). */
+  private listPage = 1;
+  /** Active strip range as inclusive block-index bounds (null = no range,
+   *  show all). */
   private range: [number, number] | null = null;
-  /** Strip layout cache for pixel→stream-order mapping during a drag. */
-  private stripScale: { slots: Array<{ start: number; end: number }>; total: number } | null = null;
+  /** Strip geometry cached for pixel→slot mapping during a drag. */
+  private stripScale: { pitch: number; count: number } | null = null;
   /** Live drag state: start X, current X, and whether the mouse moved. */
   private drag: { startX: number; curX: number; moved: boolean; rowRect: DOMRect } | null = null;
   /** Live-refresh state: debounce timer + in-flight guard, fed by the
@@ -179,11 +219,12 @@ export class TracePage {
     this.moduleId = opts.moduleId;
     this.sid = opts.sid;
     this.root = document.createElement("div");
-    this.root.className = `dc-page dc-trace-page${opts.embedded ? " dc-trace-page--embedded" : ""}`;
+    this.root.className = `dc-page${opts.embedded ? " dc-trace-page--embedded" : ""}`;
     parent.appendChild(this.root);
     this.renderSkeleton();
     this.root.addEventListener("click", (e) => this.onClick(e as MouseEvent));
     this.root.addEventListener("mousedown", (e) => this.onStripMouseDown(e as MouseEvent));
+    this.root.addEventListener("wheel", (e) => this.onStripWheel(e as WheelEvent), { passive: false });
     window.addEventListener("encre-session-activity", this.onActivity as EventListener);
 
     void this.load().catch(() => {
@@ -200,11 +241,23 @@ export class TracePage {
     this.root.remove();
   }
 
+  /** Replace the event list and rebuild the folded display units. */
+  private setEvents(events: TraceEvent[]): void {
+    this.events = events;
+    this.blocks = foldEvents(events);
+    this.listPage = 1;
+    if (this.range) {
+      const last = this.blocks.length - 1;
+      if (last < 0) this.range = null;
+      else this.range = [Math.min(this.range[0], last), Math.min(this.range[1], last)];
+    }
+  }
+
   private async load(): Promise<void> {
     const data = await this.opts.provider.fetchSessionTrace(this.opts.sid);
     if (this.destroyed) return;
     if (data && !data.error) {
-      this.events = data.events ?? [];
+      this.setEvents(data.events ?? []);
       this.opts.onTitle?.(data.name || this.opts.sid);
       this.renderCrumbs(data.name);
       this.renderStrip();
@@ -232,8 +285,8 @@ export class TracePage {
   };
 
   /** Re-fetch the overview and repaint, preserving the open detail panel,
-   *  the strip range (stream-order coordinates are append-only, so they
-   *  stay valid while a session is answering) and the current selection. */
+   *  the strip range (block slots are append-only, so their indices stay
+   *  valid while a session is answering) and the current selection. */
   private async refresh(): Promise<void> {
     if (this.refreshing) {
       this.refreshPending = true;
@@ -243,7 +296,7 @@ export class TracePage {
     try {
       const data = await this.opts.provider.fetchSessionTrace(this.opts.sid);
       if (this.destroyed || !data || data.error) return;
-      this.events = data.events ?? [];
+      this.setEvents(data.events ?? []);
       // In-flight turns rewrite their files: cached turn bodies are stale.
       this.turnCache.clear();
       this.renderCrumbs(data.name);
@@ -296,140 +349,120 @@ export class TracePage {
   }
 
   /**
-   * The duration strip, DeepSeek-style, doubling as a Chrome-Network range
-   * selector: assistant (purple, top) and tools (amber, below), one discrete
-   * block per event **packed in stream order** -- one content ends, the next
-   * follows immediately, so the blocks tile the whole strip; each block's
-   * width is its own duration's share of the run, and an instant event gets
-   * the minimum sliver. A measured gap (proportional to the average slot,
-   * clamped) keeps neighbouring blocks from reading as one fused ribbon,
-   * even in a dense run. The box holds FOUR rows --
-   * System prompt / Assistant / User / Tool -- and dragging ANYWHERE inside the
-   * box shades a window on this stream-order scale and filters the list
-   * to it; a plain click on empty box clears the range, a click on a
-   * block selects that event in the stream.
+   * The event strip -- a DeepSeek-Harness-style sequence toolbar: a gutter
+   * labels three lanes (Input: system + user messages, Model: assistant
+   * messages, Tool: tool calls and tool-result messages) and every display
+   * block owns one fixed-width slot at its stream position on the matching
+   * lane. A run of identical crash placeholders folds into ONE striped slot
+   * (matching the `× N` row in the list) so repeated crashes never flood the
+   * strip and hide the rest of the session. The track scrolls horizontally
+   * (wheel included) instead of squeezing a long session into slivers.
+   * Dragging across the track shades a block window and filters the stream
+   * list; a plain click on empty track clears the range, a click on a block
+   * selects its first event in the stream.
    */
   private renderStrip(): void {
     const strip = this.root.querySelector(".dc-trace-strip");
     if (!strip) return;
-    if (!this.events.length) {
+    if (!this.blocks.length) {
       strip.innerHTML = "";
       this.stripScale = null;
       return;
     }
+    const count = this.blocks.length;
+    const pitch = STRIP_SLOT_PITCH;
+    this.stripScale = { pitch, count };
 
-    // Layout pass: an effective [start, end) per event on a pure
-    // stream-order scale. Weight = the event's own duration (min 1 unit
-    // for instant events), blocks butt up against each other with no wall
-    // --clock gaps, summing to exactly the full strip width.
-    const slots: Array<{ ev: TraceEvent; i: number; start: number; end: number }> = [];
-    let cursor = 0;
-    for (let i = 0; i < this.events.length; i++) {
-      const ev = this.events[i]!;
-      const weight = Math.max(ev.end > ev.ts ? ev.end - ev.ts : 0, 1);
-      slots.push({ ev, i, start: cursor, end: cursor + weight });
-      cursor += weight;
-    }
-    const total = cursor;
-    const pct = (t: number): number => (t / total) * 100;
-    this.stripScale = { slots, total };
-
-    // Block separation: ~40% of the average slot, clamped to [2px, 6px]. A
-    // sparse trace therefore gets airy gaps while a dense one still shows
-    // every block as its own bar instead of one fused ribbon. Measured on
-    // the strip itself -- it is already in the DOM before its content is
-    // replaced, so the first render measures the same width as any later one.
-    const measured = (strip as HTMLElement).clientWidth;
-    const boxWidth = measured > 0 ? measured - 32 : 768;
-    const gap = Math.min(6, Math.max(2, (boxWidth / this.events.length) * 0.4));
-    const seg = (s: { ev: TraceEvent; i: number; start: number; end: number }): string => {
-      // Tooltip duration is the event's REAL wall-clock run time (the strip
-      // scale itself is stream order, not time).
-      const dur = s.ev.end > s.ev.ts ? s.ev.end - s.ev.ts : 0;
-      const label = s.ev.kind === "call"
-        ? `${s.ev.name ?? ""}${dur > 0 ? ` · ${durLabel(dur)}` : ""}`
-        : `${roleLabel(s.ev.role ?? "")}${dur > 0 ? ` · ${durLabel(dur)}` : ""}`;
-      const err = s.ev.error ? " dc-strip-seg--err" : "";
-      const left = pct(s.start);
-      const width = Math.max(0.5, pct(s.end) - left);
-      // The separation is carved in the layout, not painted with a border:
-      // half the gap is added to the left edge and the whole gap trimmed off
-      // the width, so every block keeps the same air on both sides. A border
-      // could not do this -- a block narrower than the border loses its whole
-      // fill and the run fuses again.
-      return `<button class="dc-strip-seg${err}" data-ev="${s.i}" data-tooltip="${escapeAttr(label)}" style="left:calc(${left}% + ${(gap / 2).toFixed(2)}px);width:calc(${width}% - ${gap.toFixed(2)}px)"></button>`;
-    };
-    // One row per role, in hierarchy order -- System prompt / Assistant / User /
-    // Tool -- every event lands in exactly its own row, at the same
-    // stream-order x as the other rows. The role is carried by the row's
-    // hue (and the segment tooltip), not by a printed label.
-    const rows: Array<{ cls: string; pick: (s: { ev: TraceEvent }) => boolean }> = [
-      { cls: "system", pick: (s) => s.ev.kind === "msg" && s.ev.role === "system" },
-      { cls: "assistant", pick: (s) => s.ev.kind === "msg" && s.ev.role === "assistant" },
-      { cls: "user", pick: (s) => s.ev.kind === "msg" && s.ev.role === "user" },
-      { cls: "tool", pick: (s) => s.ev.kind === "call" },
+    // Lane ownership is exhaustive: every block lands in exactly one lane.
+    const lanes: Array<{ cls: string; labelKey: string; pick: (ev: TraceEvent) => boolean }> = [
+      {
+        cls: "input",
+        labelKey: "datacenter.traceLaneInput",
+        pick: (ev) => ev.kind === "msg" && (ev.role === "user" || ev.role === "system"),
+      },
+      {
+        cls: "model",
+        labelKey: "datacenter.traceLaneModel",
+        pick: (ev) => ev.kind === "msg" && ev.role === "assistant",
+      },
+      {
+        cls: "tool",
+        labelKey: "datacenter.traceLaneTool",
+        pick: (ev) => ev.kind === "call"
+          || (ev.kind === "msg" && ev.role !== "user" && ev.role !== "system" && ev.role !== "assistant"),
+      },
     ];
-    // The shaded range window, mirrored into every row at the same
-    // stream-order coordinates; empty until a drag draws it.
-    const rangeHtml = this.range
-      ? `<div class="dc-strip-range" style="left:${pct(this.range[0])}%;width:${Math.max(0.3, pct(this.range[1]) - pct(this.range[0]))}%"></div>`
-      : "";
-    const present: Array<{ cls: string; key: string }> = [];
-    const rowHtml = rows.map((r) => {
-      const segs = slots.filter((s) => r.pick(s)).map(seg).join("");
-      // A role with no events in this session has no track at all -- an
-      // empty tinted line is noise, not information.
-      if (!segs) return "";
-      present.push({ cls: r.cls, key: `datacenter.traceRole${r.cls.charAt(0).toUpperCase()}${r.cls.slice(1)}` });
-      return `<div class="dc-strip-row dc-strip-row--${r.cls}">${segs}${rangeHtml}</div>`;
+
+    const seg = (slot: number, block: TraceBlock): string => {
+      const ev = block.ev;
+      const dur = ev.end > ev.ts ? ev.end - ev.ts : 0;
+      const base = ev.kind === "call"
+        ? `${ev.name ?? ""}${dur > 0 ? ` · ${tickLabel(dur)}` : ""}`
+        : `${roleLabel(ev.role ?? "")}${dur > 0 ? ` · ${tickLabel(dur)}` : ""}`;
+      const label = block.count > 1 ? `${base} × ${block.count}` : base;
+      const err = ev.error ? " dc-strip-seg--err" : "";
+      const fold = block.count > 1 ? " dc-strip-seg--fold" : "";
+      const sel = this.selected >= block.start && this.selected < block.start + block.count ? " selected" : "";
+      return `<button class="dc-strip-seg${err}${fold}${sel}" data-ev="${block.start}" data-tooltip="${escapeAttr(label)}" style="left:${slot * pitch}px;width:${STRIP_SLOT_WIDTH}px"></button>`;
+    };
+
+    // The shaded range window in slot coordinates; empty until a drag.
+    const rangeHtml = this.range ? (() => {
+      const a = Math.max(0, Math.min(count - 1, this.range[0]));
+      const b = Math.max(a, Math.min(count - 1, this.range[1]));
+      return `<div class="dc-strip-range" style="left:${a * pitch}px;width:${(b - a + 1) * pitch - 2}px"></div>`;
+    })() : "";
+
+    const gutter = lanes.map((lane) =>
+      `<span class="dc-strip-label dc-strip-label--${lane.cls}">${escapeHtml(t(lane.labelKey))}</span>`,
+    ).join("");
+    const rows = lanes.map((lane) => {
+      const segs = this.blocks.map((b, slot) => (lane.pick(b.ev) ? seg(slot, b) : "")).join("");
+      return `<div class="dc-strip-row dc-strip-row--${lane.cls}">${segs}${rangeHtml}</div>`;
     }).join("");
-    const legend = this.opts.embedded && present.length
-      ? `<div class="dc-strip-legend">${present.map((item) =>
-          `<span class="dc-strip-legend-item"><i class="dc-strip-dot dc-strip-dot--${item.cls}"></i>${escapeHtml(t(item.key))}</span>`,
-        ).join("")}</div>`
-      : "";
-    strip.innerHTML = `${legend}<div class="dc-strip-box">${rowHtml}</div>`;
+    strip.innerHTML = `<div class="dc-strip-box"><div class="dc-strip-gutter">${gutter}</div>`
+      + `<div class="dc-strip-viewport"><div class="dc-strip-tracks" style="width:${count * pitch}px">${rows}</div></div></div>`;
   }
 
   // --- stream list --------------------------------------------------------
 
-  /** Events inside the strip's selected window (null range = all). The
-   *  intersection test runs against the same stream-order slots the strip
-   *  draws, so the filter matches exactly what is shaded. */
-  private visible(): Array<{ ev: TraceEvent; i: number }> {
-    const rows = this.events.map((ev, i) => ({ ev, i }));
-    if (!this.range || !this.stripScale || this.stripScale.slots.length !== this.events.length) return rows;
-    const [r0, r1] = this.range;
-    return rows.filter(({ i }) => {
-      const slot = this.stripScale!.slots[i]!;
-      return slot.end >= r0 && slot.start <= r1;
-    });
+  /** Display blocks inside the strip's selected slot window (null range =
+   *  all). Slots are block indices, so the filter matches exactly the blocks
+   *  the strip shades. */
+  private visibleBlocks(): TraceBlock[] {
+    if (!this.range) return this.blocks;
+    const [a, b] = this.range;
+    return this.blocks.slice(a, b + 1);
   }
 
   private renderList(): void {
     const wrap = this.root.querySelector(".dc-trace-listwrap");
     if (!wrap) return;
-    const rows = this.visible();
-    if (!rows.length) {
-      wrap.innerHTML = `<div class="dc-trace-side-note">${escapeHtml(
-        this.events.length ? t("datacenter.traceNoMatch") : t("datacenter.traceNoTurns"),
-      )}</div>`;
+    const blocks = this.visibleBlocks();
+    if (!blocks.length) {
+      this.listPage = 1;
+      // Empty / filtered-empty page state follows the project standard: no
+      // framed panel or table, just the unified centred empty state with the
+      // module's own icon.
+      wrap.innerHTML = emptyState(
+        this.emptyIcon(),
+        escapeHtml(this.events.length ? t("datacenter.traceNoMatch") : t("datacenter.traceNoTurns")),
+      );
       return;
     }
-    // Rows render left to right, folding runs of identical crash
-    // placeholders into one row with a count badge. Turn labels are decided
-    // per rendered block (the block's first row opens a turn), so a label
-    // never lands on a row that got folded away.
+    const pages = pagerPages(blocks.length, PAGE_SIZE);
+    this.listPage = Math.min(Math.max(1, this.listPage), pages);
+    const start = (this.listPage - 1) * PAGE_SIZE;
+    const pageBlocks = blocks.slice(start, start + PAGE_SIZE);
+    // One row per display block. Identical crash runs are already folded by
+    // `foldEvents` (same units as the strip), so a ×N run renders one row
+    // with a count badge. Turn labels are decided per rendered row, so a
+    // label never lands on a row that got folded away.
     const html: string[] = [];
     let lastTurn = -1;
-    let k = 0;
-    while (k < rows.length) {
-      const { ev, i: idx } = rows[k]!;
-      let count = 1;
-      if (ev.error) {
-        while (k + count < rows.length && sameCrashPlaceholder(ev, rows[k + count]!.ev)) count++;
-      }
-      const sel = idx === this.selected ? " selected" : "";
+    for (const block of pageBlocks) {
+      const { ev, start: idx, count } = block;
+      const sel = this.selected >= idx && this.selected < idx + count ? " selected" : "";
       const turn = ev.turn !== lastTurn
         ? `<span class="dc-trace-turnlabel">${escapeHtml(t("datacenter.traceTurn", { n: String(ev.turn) }))}</span>`
         : `<span class="dc-trace-turnslot"></span>`;
@@ -442,7 +475,7 @@ export class TracePage {
       // an error line. The click delegation does not care either way.
       if (ev.kind === "call") {
         const err = ev.error ? " is-error" : "";
-        html.push(`<div class="dc-trace-row dc-trace-row--tool${err}${sel}" data-ev="${idx}">`
+        html.push(`<div class="dc-trace-row${err}${sel}" data-ev="${idx}">`
           + statusDot(err ? "status-dot--attention" : "")
           + turn
           + `<span class="badge badge-info">${escapeHtml(t("datacenter.traceRoleTool"))}</span>`
@@ -454,7 +487,7 @@ export class TracePage {
           + `</div>`);
       } else {
         const role = ev.role ?? "";
-        html.push(`<div class="dc-trace-row dc-trace-row--${escapeAttr(role)}${ev.error ? " is-error" : ""}${sel}" data-ev="${idx}">`
+        html.push(`<div class="dc-trace-row${ev.error ? " is-error" : ""}${sel}" data-ev="${idx}">`
           + statusDot(ev.error ? "status-dot--attention" : "")
           + turn
           + `<span class="badge">${escapeHtml(roleLabel(role))}</span>`
@@ -462,9 +495,8 @@ export class TracePage {
           + dup
           + `</div>`);
       }
-      k += count;
     }
-    wrap.innerHTML = `<div class="dc-trace-list">${html.join("")}</div>`;
+    wrap.innerHTML = `${html.join("")}${pagerHtml(this.listPage, pages)}`;
   }
 
   // --- detail panel -------------------------------------------------------
@@ -482,6 +514,12 @@ export class TracePage {
     return entries;
   }
 
+  /** Module icon used by every empty state on this page (never a generic inbox). */
+  private emptyIcon(): string {
+    const icon = MODULES[this.opts.moduleId]?.icon;
+    return icon && icon !== "subagent" ? icon : "message-square";
+  }
+
   private paintMain(err: string): void {
     const verdict = err === "not_found" || err === "no_turns" || err === "bad_turn"
       ? t("datacenter.traceNoTurns")
@@ -489,7 +527,7 @@ export class TracePage {
     // Load failure fills the stream area (full width) -- the detail panel
     // only exists while a row is selected.
     const wrap = this.root.querySelector(".dc-trace-listwrap");
-    if (wrap) wrap.innerHTML = `<div class="dc-trace-empty">${emptyState("inbox", escapeHtml(verdict))}</div>`;
+    if (wrap) wrap.innerHTML = emptyState(this.emptyIcon(), escapeHtml(verdict));
     this.refreshIcons();
   }
 
@@ -515,7 +553,7 @@ export class TracePage {
 
     const entries = await this.getTurn(ev.turn);
     if (!entries || entries.length === 0) {
-      (main as HTMLElement).innerHTML = `<div class="dc-trace-empty">${emptyState("inbox", escapeHtml(t("datacenter.traceNoTurns")))}</div>`;
+      (main as HTMLElement).innerHTML = `<div class="dc-trace-empty">${emptyState(this.emptyIcon(), escapeHtml(t("datacenter.traceNoTurns")))}</div>`;
       this.refreshIcons();
       return;
     }
@@ -523,7 +561,7 @@ export class TracePage {
     this.refreshIcons();
   }
 
-  /** The five-tab detail panel for one event, built from the turn's
+  /** The four-tab detail panel for one event, built from the turn's
    *  verbatim entries. */
   private detailHtml(ev: TraceEvent, entries: TraceMessage[], idx: number): string {
     const entry = entries[ev.step - 1] ?? null;
@@ -584,7 +622,7 @@ export class TracePage {
       }
     }
     const levelRow = parentIdx >= 0
-      ? `<button class="dc-trace-kv dc-trace-kv--goto" data-goto="${parentIdx}">`
+      ? `<button class="dc-trace-kv" data-goto="${parentIdx}">`
         + `<span class="dc-trace-kv-k">${escapeHtml(t("datacenter.traceLevel"))}</span>`
         + `<span class="dc-trace-kv-v">${escapeHtml(roleLabel0)}<i data-lucide="chevron-right" class="lucide lucide-sm"></i></span></button>`
       : `<div class="dc-trace-kv"><span class="dc-trace-kv-k">${escapeHtml(t("datacenter.traceLevel"))}</span><span class="dc-trace-kv-v">${escapeHtml(roleLabel0)}</span></div>`;
@@ -765,6 +803,23 @@ export class TracePage {
       return;
     }
 
+    const pageBtn = target.closest("[data-page]") as HTMLButtonElement | null;
+    if (pageBtn && !pageBtn.disabled) {
+      const blocks = this.visibleBlocks();
+      const pages = pagerPages(blocks.length, PAGE_SIZE);
+      const next = pageBtn.dataset.page === "prev"
+        ? this.listPage - 1
+        : pageBtn.dataset.page === "next"
+          ? this.listPage + 1
+          : this.listPage;
+      if (next >= 1 && next <= pages && next !== this.listPage) {
+        this.listPage = next;
+        this.renderList();
+        this.root.querySelector(".dc-trace-listwrap")?.scrollTo({ top: 0 });
+      }
+      return;
+    }
+
     const evEl = target.closest("[data-ev]") as HTMLElement | null;
     if (evEl) {
       const i = Number(evEl.dataset.ev);
@@ -776,23 +831,22 @@ export class TracePage {
     }
   }
 
-  // --- strip range selection (Chrome-Network-style) ------------------------
+  // --- strip range selection (sequence-strip style) ------------------------
 
-  /** Mousedown anywhere inside the strip box starts a potential range drag
-   *  -- the whole box is one selector surface, not just the rows (the x
-   *  mapping uses the first row's track rect; every row shares the same
-   *  stream-order scale). The window-level move/up handlers finalize it. A
-   *  click without movement is left to the click delegation (segment
-   *  select); a click on empty box clears the range. */
+  /** Mousedown inside the strip starts a potential range drag. The x mapping
+   *  uses the track content rect (already offset by horizontal scroll), so
+   *  the same slot scale applies at any scroll position. The window-level
+   *  move/up handlers finalize it. A click without movement is left to the
+   *  click delegation (block select; empty track clears the range). */
   private onStripMouseDown(e: MouseEvent): void {
     const strip = this.root.querySelector(".dc-trace-strip");
     if (!strip || !strip.contains(e.target as Node)) return;
-    const row = this.root.querySelector(".dc-strip-row") as HTMLElement | null;
-    if (!row || !this.stripScale) return;
+    const tracks = this.root.querySelector(".dc-strip-tracks") as HTMLElement | null;
+    if (!tracks || !this.stripScale) return;
     e.preventDefault();
-    const rowRect = row.getBoundingClientRect();
+    const rowRect = tracks.getBoundingClientRect();
     this.drag = { startX: e.clientX, curX: e.clientX, moved: false, rowRect };
-    // Ensure both rows carry an overlay element for the live drag to shape;
+    // Ensure every lane carries an overlay element for the live drag to shape;
     // an existing range's overlays are reused and reshaped from scratch.
     for (const r of Array.from(this.root.querySelectorAll(".dc-strip-row"))) {
       if (!r.querySelector(".dc-strip-range")) {
@@ -814,21 +868,22 @@ export class TracePage {
       this.drag = null;
       if (!drag) return;
       if (!drag.moved) {
-        // Plain click: a segment selects its event via the click delegation;
-        // empty strip clears the active range.
+        // Plain click: a block selects its event via the click delegation;
+        // empty track clears the active range.
         if (!(ev.target as HTMLElement).closest(".dc-strip-seg")) {
           if (this.range) {
             this.range = null;
+            this.listPage = 1;
             this.renderStrip();
             this.renderList();
           }
         }
         return;
       }
-      const t0 = this.pixelToTime(Math.min(drag.startX, ev.clientX), drag.rowRect);
-      const t1 = this.pixelToTime(Math.max(drag.startX, ev.clientX), drag.rowRect);
-      if (t1 - t0 <= 0) return;
-      this.range = [t0, t1];
+      const a = this.pixelToSlot(Math.min(drag.startX, ev.clientX), drag.rowRect);
+      const b = this.pixelToSlot(Math.max(drag.startX, ev.clientX), drag.rowRect);
+      this.range = [a, b];
+      this.listPage = 1;
       this.renderStrip();
       this.renderList();
     };
@@ -836,24 +891,36 @@ export class TracePage {
     window.addEventListener("mouseup", onUp);
   }
 
-  /** Map a client X to the stream-order scale via the strip row's rect. */
-  private pixelToTime(x: number, rowRect: DOMRect): number {
-    const scale = this.stripScale!;
-    const pct = Math.min(1, Math.max(0, (x - rowRect.left) / rowRect.width));
-    return pct * scale.total;
+  /** Vertical wheel over the strip scrolls the track horizontally, so a long
+   *  session is navigable without finding the scrollbar (Shift+wheel and
+   *  trackpad horizontal gestures already arrive as deltaX). */
+  private onStripWheel(e: WheelEvent): void {
+    if (e.deltaX !== 0) return;
+    const viewport = (e.target as HTMLElement).closest(".dc-strip-viewport") as HTMLElement | null;
+    if (!viewport || viewport.scrollWidth <= viewport.clientWidth) return;
+    viewport.scrollLeft += e.deltaY;
+    e.preventDefault();
   }
 
-  /** Live overlay during a drag: shade both rows between start and cursor. */
+  /** Map a client X to a display-block slot index via the track content rect. */
+  private pixelToSlot(x: number, trackRect: DOMRect): number {
+    const scale = this.stripScale!;
+    const raw = Math.floor((x - trackRect.left) / scale.pitch);
+    return Math.min(scale.count - 1, Math.max(0, raw));
+  }
+
+  /** Live overlay during a drag: shade every lane between start and cursor
+   *  in track-content pixels. */
   private drawDragOverlay(): void {
     const drag = this.drag!;
     const a = Math.min(drag.startX, drag.curX);
     const b = Math.max(drag.startX, drag.curX);
-    const left = ((Math.max(a, drag.rowRect.left) - drag.rowRect.left) / drag.rowRect.width) * 100;
-    const right = ((Math.min(b, drag.rowRect.right) - drag.rowRect.left) / drag.rowRect.width) * 100;
+    const left = Math.max(a, drag.rowRect.left) - drag.rowRect.left;
+    const right = Math.min(b, drag.rowRect.right) - drag.rowRect.left;
     const width = Math.max(0, right - left);
     for (const el of Array.from(this.root.querySelectorAll(".dc-strip-range"))) {
-      (el as HTMLElement).style.left = `${left}%`;
-      (el as HTMLElement).style.width = `${width}%`;
+      (el as HTMLElement).style.left = `${left}px`;
+      (el as HTMLElement).style.width = `${width}px`;
     }
   }
 

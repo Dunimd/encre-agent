@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.memdir` |
-| Size | 335 lines |
+| Size | 336 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_judgment_part2.py](../../../harness/encre/memdir/_judgment_part2.py) |

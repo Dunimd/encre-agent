@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Connection health monitoring for LLM API calls.
 
 Provides utilities for detecting, classifying, and formatting connection-level
@@ -52,15 +52,15 @@ Typical usage::
 
 import asyncio
 import contextlib
-import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import Enum
 from time import time
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.backends.connection")
+logger = get_logger("encre.backends.connection")
 
 
 # ---------------------------------------------------------------------------

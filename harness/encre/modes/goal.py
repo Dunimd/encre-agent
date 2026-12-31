@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Standing goal for goal and spec modes.
+from __future__ import annotations
+
+__doc__ = """Standing goal for goal and spec modes.
 
 An approved goal or specification is not a one-shot approval: it becomes the
 session's standing objective.  The goal carries the work checklist and
@@ -36,7 +38,6 @@ words; :meth:`ActiveGoal.sync_items` merges the tool's list into the goal rather
 than keeping a competing record.
 """
 
-from __future__ import annotations
 
 import re
 import time

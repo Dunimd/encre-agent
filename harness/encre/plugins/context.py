@@ -1,4 +1,26 @@
-"""The ``encre.*`` plugin API context.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """The ``encre.*`` plugin API context.
 
 Every registration made through a :class:`PluginContext` is a *reversible
 side effect*: the method returns an ``undo`` callable, and the registry
@@ -92,8 +114,20 @@ SURFACE_PERMISSIONS: dict[str, str] = {
 
 _PERMISSION_EXEMPT_TIERS = frozenset({"mandatory"})
 
+#: Surfaces whose entries in a pure declarative manifest are static data (no
+#: plugin code runs): skills, commands, templates and rules.  A declarative-only
+#: plugin has no code path that can call the Python registration API, so these
+#: manifest-owned surfaces are not withheld behind runtime permission tokens;
+#: the engine's user-managed capability deny policy still applies.
+_STATIC_DECLARATIVE_SURFACES = frozenset({"skills", "commands", "templates", "rules"})
 
-def _permission_granted(surface: str, permissions: list[str]) -> bool:
+
+def _permission_granted(
+    surface: str,
+    permissions: list[str],
+    *,
+    allow_static: bool = False,
+) -> bool:
     """Return True when *permissions* authorises *surface*.
 
     Two layers, both mandatory:
@@ -112,25 +146,33 @@ def _permission_granted(surface: str, permissions: list[str]) -> bool:
     required = SURFACE_PERMISSIONS.get(surface)
     if required is not None and _native.permission_capability_policy(required) == "deny":
         return False
-    if required is None:
+    if required is None or allow_static:
         return True
     wildcard = f"{surface}:*"
     return "*" in permissions or required in permissions or wildcard in permissions
 
 
-def surface_permitted(manifest: Any, surface: str) -> bool:
+def surface_permitted(
+    manifest: Any,
+    surface: str,
+    *,
+    allow_static: bool = False,
+) -> bool:
     """Return True when *manifest* may contribute *surface*.
 
     Only ``mandatory`` plugins (hardcoded runtime built-ins) are exempt.
     Every packaged plugin — bundled ``system-default`` included — must
     declare the surface's token and pass the engine's capability policy,
-    so a denied or undeclared surface is never aggregated.
+    so a denied or undeclared surface is never aggregated.  A pure
+    declarative plugin's static manifest surfaces (skills/commands/templates/
+    rules) pass *allow_static* because there is no code path to gate.
     """
     tier = str(getattr(manifest, "tier", "user") or "user")
     if tier in _PERMISSION_EXEMPT_TIERS:
         return True
     permissions = [str(item) for item in (getattr(manifest, "permissions", None) or [])]
-    if not _permission_granted(surface, permissions):
+    static_ok = allow_static and surface in _STATIC_DECLARATIVE_SURFACES
+    if not _permission_granted(surface, permissions, allow_static=static_ok):
         return False
     required = SURFACE_PERMISSIONS.get(surface)
     if required is not None:
@@ -227,9 +269,9 @@ class PluginContext:
         self.services = _mk(_ServicesApi, service_registry, plugin_name, self)
         # Ambient per-plugin services that need no host capability.
         self.logger = get_logger(f"encre.plugin.{plugin_name}")
-        from encre.plugins.state import plugin_data_dir
 
-        self.data_dir = plugin_data_dir(plugin_name)
+        self._plugin_name = plugin_name
+        self._data_dir: Any = None
         # Controlled resource access (network / files / system info): every
         # call is arbitrated by the Rust permission engine against the
         # manifest-declared grants.
@@ -237,6 +279,21 @@ class PluginContext:
         # Per-plugin persistent state; isolated by plugin name and shared
         # with a process worker through the same on-disk file.
         self.state = _StateApi(plugin_name)
+
+    @property
+    def data_dir(self) -> Any:
+        """Per-plugin host-local data directory, resolved on first use.
+
+        Resolution is lazy so constructing or activating a context against a
+        non-local store (in-memory harness, tests) never requires a filesystem;
+        a plugin that actually accesses its private directory gets the store's
+        host-local path or the explicit non-local-store RuntimeError.
+        """
+        if self._data_dir is None:
+            from encre.plugins.state import plugin_data_dir
+
+            self._data_dir = plugin_data_dir(self._plugin_name)
+        return self._data_dir
 
     def _gate(self, surface: str) -> bool:
         """Return True when the plugin may use *surface*.
@@ -626,19 +683,17 @@ class _ResourceApi:
         Returns the parsed ``meta.json`` of every session directory.
         """
         self._check("session_read", "")
-        import json
+        from encre.storage.io import read_json
+        from encre.storage.keys import storage_key
+        from encre.kernel.services import get_store
 
-        from encre.config import get_data_dir
-
-        root = get_data_dir() / "sessions"
         out: list[dict[str, Any]] = []
-        if not root.is_dir():
-            return out
-        for meta in sorted(root.glob("*/meta.json")):
-            try:
-                loaded = json.loads(meta.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+        store = get_store()
+        for entry in store.list("sessions"):
+            if not entry.is_dir:
                 continue
+            key = storage_key("sessions", entry.name, "meta.json")
+            loaded = read_json(key, default=None)
             if isinstance(loaded, dict):
                 out.append(loaded)
         return out

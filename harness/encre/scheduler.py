@@ -1,3 +1,23 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
 
 
@@ -61,7 +81,7 @@ logger = get_logger("encre.scheduler")
 
 
 class CommitmentWatcher:
-    """Core-side consumer of the Firmiana governor's commitment announcements.
+    """Core-side consumer of the background driver's commitment announcements.
 
     The governor's single commitment scan (harness side) writes the stage
     metadata and announces each transition as a ``commitment_due`` surface
@@ -131,7 +151,7 @@ class CommitmentWatcher:
         )
         self._dispatch(intent)
         logger.info(
-            "[commitment_watcher] wake dispatched: commitment={} stage={}/{}",
+            "wake dispatched: commitment={} stage={}/{}",
             entry_id,
             stage,
             max_reminds,
@@ -180,11 +200,23 @@ class EncreScheduler(_SchedulerCrudMixin, _SchedulerExecMixin):
     ) -> None:
         self._jobs: dict[str, ScheduledJob] = {}
         if not durable_path:
-            from encre.config import get_data_dir
+            from encre.storage.keys import storage_key
 
-            durable_path = str(get_data_dir() / "runtime" / "jobs.json")
-        self._durable_path = Path(durable_path)
-        self._history_path = self._durable_path.with_name("automation_history.json")
+            durable_path = storage_key("runtime", "jobs.json")
+        self._durable_path = str(durable_path)
+        if Path(self._durable_path).is_absolute():
+            self._history_path = str(
+                Path(self._durable_path).with_name("automation_history.json")
+            )
+        else:
+            from encre.storage.keys import join_storage_path
+
+            parent = self._durable_path.rsplit("/", 1)[0] if "/" in self._durable_path else ""
+            self._history_path = (
+                join_storage_path(parent, "automation_history.json")
+                if parent
+                else "automation_history.json"
+            )
         self._history_namespace = hashlib.sha256(
             str(self._durable_path).encode("utf-8")
         ).hexdigest()[:16]
@@ -219,7 +251,7 @@ class EncreScheduler(_SchedulerCrudMixin, _SchedulerExecMixin):
             self._execution_kernel.recover_orphaned()
             self._recover_interrupted_runs()
         except Exception:
-            logger.warning("[scheduler] execution recovery failed", exc_info=True)
+            logger.warning("execution recovery failed", exc_info=True)
 
     async def _emit_execution_snapshot(
         self,
@@ -253,7 +285,7 @@ class EncreScheduler(_SchedulerCrudMixin, _SchedulerExecMixin):
         of running them again.
         """
         from encre.dag.executor import DagExecutor
-        from encre.swarm.planner import EncreTaskPlanner
+        from encre.dag.planner import EncreTaskPlanner
 
         if not job.dag_definition.strip():
             raise ValueError("dag_definition is empty")
@@ -450,17 +482,18 @@ class EncreScheduler(_SchedulerCrudMixin, _SchedulerExecMixin):
             except Exception:
                 all_migrated = False
                 logger.warning(
-                    "[scheduler] failed to migrate history entry %s",
+                    "failed to migrate history entry %s",
                     entry.entry_id,
                     exc_info=True,
                 )
         if all_migrated:
             try:
-                from encre.capabilities.fs import remove
 
-                remove(self._history_path)
+                from encre.storage.io import delete_stored
+
+                delete_stored(self._history_path)
             except Exception:
-                logger.warning("[scheduler] failed to remove migrated history", exc_info=True)
+                logger.warning("failed to remove migrated history", exc_info=True)
 
     def _load(self) -> None:
         if not self._durable_path:
@@ -508,7 +541,7 @@ class EncreScheduler(_SchedulerCrudMixin, _SchedulerExecMixin):
                     # A damaged legacy history document must not discard the
                     # still-valid job definitions loaded above.
                     logger.warning(
-                        "[scheduler] ignored unreadable legacy history %s",
+                        "ignored unreadable legacy history %s",
                         self._history_path,
                         exc_info=True,
                     )
@@ -519,9 +552,9 @@ class EncreScheduler(_SchedulerCrudMixin, _SchedulerExecMixin):
             if jobs_changed:
                 self._save()
         except json.JSONDecodeError as e:
-            logger.warning(f"Could not parse durable job store {self._durable_path}: {e} - resetting to empty")
+            logger.warning('Could not parse durable job store %s: %s - resetting to empty', self._durable_path, e)
             self._jobs = {}
         except KeyError as e:
-            logger.warning(f"Missing key in durable job store entry: {e}")
+            logger.warning('Missing key in durable job store entry: %s', e)
         except Exception as e:
-            logger.error(f"Failed to load durable job store {self._durable_path}: {e}", exc_info=True)
+            logger.error('Failed to load durable job store %s: %s', self._durable_path, e, exc_info=True)

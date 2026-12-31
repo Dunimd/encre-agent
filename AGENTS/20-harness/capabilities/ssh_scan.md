@@ -19,5 +19,6 @@
 ## Behaviour
 
 - Target and port limits: at most 4096 hosts and 64 ports; concurrency 1-256 workers and probe timeout 0.2-10 seconds.
-- Returns sorted `found` entries with `host`, `port`, `banner`, and `ssh` (banner starts with `SSH-`).
-- Socket close/wait errors are suppressed only during cleanup; connection, timeout, and open errors omit that endpoint from results.
+- Work is consumed by a fixed pool of up to `concurrency` workers rather than one task per endpoint, so memory stays bounded for large scans.
+- Returns sorted `found` entries with `host`, `port`, `banner`, and `ssh` (banner starts with `SSH-`); banner reads are capped at 512 bytes.
+- Socket close/wait errors are suppressed only during cleanup; any per-endpoint connection, timeout, or protocol error omits that endpoint from results without aborting the scan.

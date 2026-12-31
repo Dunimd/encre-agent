@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA data-analysis tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA data-analysis tool plugin.
 
 This plugin registers the ``data-analysis`` tool with the Encre Agent plugin
 system. The tool inspects and queries tabular files (Excel/CSV) through an
@@ -29,7 +31,6 @@ in-process SQL engine, producing schema descriptions, statistical summaries
 and exported results without requiring a running database server.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

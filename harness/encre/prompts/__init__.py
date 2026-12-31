@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Prompt system package.
+__doc__ = """Prompt system package.
 
 Exposes the prompt template base classes (:class:`EncreBasePrompt`,
 :class:`EncrePromptTemplate`) and the :class:`PromptLoader` used to load

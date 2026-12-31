@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.gateway.ws_bridge` |
-| Size | 656 lines |
+| Size | 681 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [server.py](../../../../core/encre_agent/gateway/ws_bridge/server.py) |

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Automatic safety classification for tool-permission decisions.
+__doc__ = """Automatic safety classification for tool-permission decisions.
 
 This module backs the auto-permission ("YOLO") mode where the agent decides
 on the user's behalf whether to approve a tool call.  The classifier layers

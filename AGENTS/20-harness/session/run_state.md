@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.session` |
-| Size | 252 lines |
+| Size | 248 lines |
 | Tag | — |
 | `__all__` | RUN_STATE_SCHEMA_VERSION, RunState, clear_run_state, list_pending_run_states, load_run_state, run_state_path, save_run_state |
 | Source | [run_state.py](../../../harness/encre/session/run_state.py) |

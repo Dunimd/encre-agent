@@ -100,7 +100,7 @@ The package-name prefix decides the plugin kind (single source of truth:
 | `tool` | `ea-tool-*` | Agent tools: tool functions, CLI + skill, skill bundles, UI helpers | 117 |
 | `core` | `ea-plugin-*` | Core plugins applied to the agent base, product layer or desktop | 0 |
 
-Total bundled packages: 206. Market shelves and packaging conversion use the same
+Total bundled packages: 205. Market shelves and packaging conversion use the same
 mapping (unified `connector` contributions with `connector_kind` `im`/`mcp` package as
 `ea-connector-<im|mcp>-*`, `agent` contributions as `ea-connector-agent-*`, `skill` as
 `ea-skill-*`, `rule` as `ea-plugin-rule-*`).
@@ -164,12 +164,13 @@ Rules:
   `ssh_ls`, `ssh_stat`, `ssh_mkdir`, `ssh_remove`, `ssh_rename`, `ssh_scan`,
   `ssh_settings`, `ssh_host_profiles`, `ssh_config_hosts`, `SSHError`);
   plugins must not import `asyncssh`, `paramiko`, or socket libraries directly.
-- Only `encre.pluginapi` (frozen API) may be imported from the harness. This
-  applies to every plugin except the nine built-in ones under
+- Only `encre.pluginapi` (frozen API) may be imported by plugins, with no
+  exception: every plugin — including the nine built-ins under
   `harness/encre/builtin_plugins/` (file_read, file_write, file_edit, manage, memory,
-  terminal, web_search, content_watch, plugin_api), which ship inside the
-  harness and may use internal modules directly. Anything installed or published goes through the
-  SDK stub and the `encre.pluginapi` surface only.
+  terminal, web_search, content_watch, plugin_api) — must use the SDK surface instead
+  of reaching into harness/product internals or bypassing it through raw host/native
+  calls. Anything installed or published goes through the SDK stub and the
+  `encre.pluginapi` surface only.
 - Bundled connectors are the IM adapters; `core/encre_agent/gateway/platforms/` holds only the
   base contract. The connector kind also covers MCP servers and sub-agent contributions
   (`provides_connectors` descriptors with subtype `im`/`mcp`, plus `provides_agent`).
@@ -205,18 +206,22 @@ The same generator is exposed to the agent as `plugin_api`:
 runtimes and install paths; `action="template"` (`kind` full/backend/ui/tool/skill)
 returns every file to write; the scaffolded package prefix follows the canonical
 four-kind mapping. `kind="full"` is a working 25/5 Pomodoro with a
-sidebar iframe panel and needs no frontend build. For the no-shell path, copy
-the generated package directory to `<data_root>/plugins/<dist>/`, call
-`manage(action="plugin_restart")` to discover and activate it automatically
-(no separate activate step), then check its `failed` map / `plugin_list`.
-Loading or enabling a plugin makes it active; its tools are registered and
-callable directly, with no model-facing activation gate. `plugin_activate` is the explicit activation path for a registered but inactive
+sidebar iframe panel and needs no frontend build. For the no-shell path, write
+the generated package directory under the session files directory (or
+workspace) and call `manage(action="plugin_install", path="<package-dir>")`:
+it copies the package into `<data_root>/plugins/<dist>/`, discovers and
+auto-activates it in one call (no manual copy or separate activate/restart
+step), then check the returned state / `plugin_list`. Loading or enabling a plugin makes it active; its tools are registered and
+callable directly, with no model-facing activation gate. The default request
+payload lists only the host built-in tools (bare definitions); plugin tools
+are explored through `manage(action="discover")`, which never activates
+anything. `plugin_activate` is the explicit activation path for a registered but inactive
 plugin (for example a newly written local plugin whose activation was deferred);
 it reports `already_active` for an active plugin and refuses disabled plugins. A plugin whose `enabled` preference is off is
 deactivated and stays out of automatic activation across restarts; enabling it
 activates it live and makes its tools, commands and panel available. `PluginState.PENDING` / `confirm_activation`
-remain for third-party confirmation; `plugin_install` approves a pending
-package and activates it immediately. Discovery loads the
+remain for third-party confirmation; `plugin_install(name=...)` without `path`
+approves a pending package and activates it immediately. Discovery loads the
 standard `pyproject.toml` + `<module>/plugin.py` layout and records
 `manifest.pkg_dir` so `/plugin-assets/...` serves the panel. The
 `plugin-development` builtin skill owns the end-to-end workflow and references

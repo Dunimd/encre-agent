@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Research prompt template.
+__doc__ = """Research prompt template.
 
 Defines :class:`EncreResearchPrompt`, a
 :class:`~encre.prompts.base.EncrePromptTemplate` specialized for web

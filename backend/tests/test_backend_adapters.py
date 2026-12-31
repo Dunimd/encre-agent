@@ -90,6 +90,8 @@ _BASE_PROTOCOL_TYPES = sorted(
         "anthropic",
         "google",
         "openai_compatible",
+        "anthropic_compatible",
+        "google_compatible",
         "router",
         "failover",
     ]
@@ -141,6 +143,8 @@ def _simple_kwargs(backend_type: str) -> dict:
         return {"model": "hf-unit/test-model"}
     if backend_type == "openai_compatible":
         return {"base_url": _BASE_URL, "api_key": _API_KEY, "model": "test-model"}
+    if backend_type in {"anthropic_compatible", "google_compatible"}:
+        return {"base_url": _BASE_URL, "api_key": _API_KEY, "model": "test-model"}
     if backend_type == "router":
         child = OpenAIBackend(api_key=_API_KEY, model="test-model")
         default_child = OpenAIBackend(api_key=_API_KEY, model="test-model")
@@ -167,6 +171,8 @@ def test_every_installed_type_resolves_to_expected_adapter(backend_type):
             "anthropic": AnthropicBackend,
             "google": GoogleBackend,
             "openai_compatible": OpenAICompatibleBackend,
+            "anthropic_compatible": AnthropicBackend,
+            "google_compatible": GoogleBackend,
             "router": RouterBackend,
             "failover": FailoverBackend,
         }[backend_type]
@@ -387,3 +393,165 @@ def test_adapter_model_info_enriches_resolution():
 
     after = resolve_model_info("custom-alpha")
     assert after.provider == "", "unregistering must undo the enrichment"
+
+
+def test_custom_compatible_adapters_keep_base_url_headers_and_catalog_names():
+    """Anthropic-/Gemini-compatible relays reuse native clients and naming."""
+    from encre_agent.provider_catalog import catalog_payload, is_custom_provider
+
+    anthropic = create_backend(
+        "anthropic_compatible",
+        api_key=_API_KEY,
+        base_url="https://relay.example.com",
+        model="relay-claude",
+        extra_headers={"X-Relay": "1"},
+    )
+    google = create_backend(
+        "google_compatible",
+        api_key=_API_KEY,
+        base_url="https://relay.example.com",
+        model="relay-gemini",
+        extra_headers={"X-Relay": "1"},
+    )
+    try:
+        assert isinstance(anthropic, AnthropicBackend)
+        assert anthropic.base_url == "https://relay.example.com/v1"
+        assert anthropic._client.headers["x-relay"] == "1"
+        assert isinstance(google, GoogleBackend)
+        assert google.base_url == "https://relay.example.com/v1beta"
+        assert google._client.headers["x-relay"] == "1"
+    finally:
+        import asyncio
+        asyncio.run(anthropic.aclose())
+        asyncio.run(google.aclose())
+
+    entries = {p["id"]: p for p in catalog_payload()["providers"]}
+    for provider_id in ("openai_compatible", "anthropic_compatible", "google_compatible"):
+        assert entries[provider_id]["custom"] is True
+        assert is_custom_provider(provider_id)
+    assert entries["anthropic_compatible"]["supports_protocols"] is False
+    assert entries["google_compatible"]["supports_protocols"] is False
+    assert is_custom_provider("anthropic") is False
+
+
+def test_provider_catalog_derives_profiles_and_uses_standard_english_labels():
+    """Catalog endpoints/docs/auth stay in lockstep with real provider profiles."""
+    from encre_agent.provider_catalog import PROFILES, PROVIDERS
+
+    entries = {p["id"]: p for p in PROVIDERS}
+    assert len(entries) == len(PROVIDERS), "provider ids must stay unique"
+    for profile in PROFILES:
+        entry = entries[profile.name]
+        assert entry["base_url"] == profile.base_url, profile.name
+        assert entry["docs"] == profile.docs, profile.name
+        assert entry["auth"] == profile.auth, profile.name
+    for pid, entry in entries.items():
+        label = entry["label"]
+        assert label and label.isascii(), f"non-English catalog label: {pid} -> {label}"
+        assert label == label.strip(), pid
+        assert "(" not in label and "（" not in label, pid
+
+def test_profile_capabilities_and_endpoint_overrides_are_data_driven():
+    """Every profile carries valid capability flags and documented overrides."""
+    from encre_agent.provider_catalog import PROFILES
+
+    allowed = {
+        "responses_api", "image_generation", "image_edit", "image_variation",
+        "audio_transcription", "audio_translation", "text_to_speech",
+        "video_generation", "embeddings", "moderation", "rerank", "files",
+        "batch", "fine_tuning", "realtime", "decisions",
+    }
+    profiles = {p.name: p for p in PROFILES}
+    for profile in PROFILES:
+        for key, enabled in profile.capabilities:
+            assert enabled is True, (profile.name, key)
+            assert key.startswith("supports_"), (profile.name, key)
+            assert key.removeprefix("supports_") in allowed, (profile.name, key)
+        assert profile.video_transport in {"multipart", "json"}, profile.name
+    assert dict(profiles["groq"].capabilities)["supports_audio_transcription"] is True
+    assert dict(profiles["openrouter"].capabilities)["supports_decisions"] is True
+    assert profiles["deepseek"].multimodal_kinds == ("image",)
+    assert dict(profiles["deepseek"].capabilities)["supports_responses_api"] is True
+    assert profiles["xai"].video_transport == "json"
+    assert dict(profiles["xai"].endpoint_paths)["video_generation"] == "/videos/generations"
+    assert profiles["alibaba"].decision_dialect == "systemone"
+    assert profiles["openrouter"].decision_dialect == "systemone"
+    assert profiles["venice"].decision_path == "/decisions"
+    assert "decisions" not in dict(profiles["volcengine-ark"].capabilities)
+    assert profiles["volcengine-ark"].decision_path == ""
+    for gateway in (
+        "gmi", "cortecs", "helicone", "ionet", "ollama-cloud", "ovhcloud",
+        "scaleway", "stackit", "zenmux", "aigateway", "huggingface",
+    ):
+        assert profiles[gateway].capabilities == (), gateway
+
+
+def test_profile_thinking_flag_requires_a_wire_envelope():
+    """A profile with thinking_mode='none' cannot advertise thinking support."""
+    from encre.backends.provider_profile import ProfileBackend
+    from encre_agent.provider_catalog import PROFILES
+
+    profiles = {p.name: p for p in PROFILES}
+    assert ProfileBackend(profiles["arcee"], api_key="k").supports_thinking() is False
+    assert ProfileBackend(profiles["groq"], api_key="k").supports_thinking() is True
+    assert ProfileBackend(profiles["deepseek"], api_key="k").supports_thinking() is True
+
+
+def test_explicit_capability_selection_probes_even_when_profile_declines():
+    """Manual selection must reach the live probe instead of short-circuiting."""
+    import asyncio
+    from encre.backends._multimodal_part3 import _capability_probe, _probe_openai_nodes
+    from encre.utils.types import ImageGenerationResponse
+
+    class _ProbeBackend:
+        model = "m"
+
+        def supports_image_generation(self) -> bool:
+            return False
+
+        async def generate_image(self, *_args, **_kwargs):
+            return ImageGenerationResponse(provider="test")
+
+    backend = _ProbeBackend()
+    assert _capability_probe(backend)("supports_image_generation") is False
+    selected = asyncio.run(_probe_openai_nodes(
+        backend, include_multimodal=False, selected_nodes={"images_generation"},
+    ))
+    assert selected["images_generation"] == "supported"
+
+
+def test_xai_video_generation_uses_json_videos_generations_endpoint():
+    import asyncio
+    from encre.backends.provider_profile import ProfileBackend
+    from encre_agent.provider_catalog import PROFILES
+
+    profile = next(p for p in PROFILES if p.name == "xai")
+    backend = ProfileBackend(profile, api_key="k", model="grok-video")
+    captured = {}
+
+    async def _post_json(path, payload, **_kwargs):
+        captured["path"] = path
+        captured["payload"] = payload
+        return {"request_id": "req-1", "status": "pending"}
+
+    backend._post_json_async = _post_json  # type: ignore[method-assign]
+    result = asyncio.run(backend.generate_video("a tiny clip"))
+    assert captured["path"] == "/videos/generations"
+    assert captured["payload"]["model"] == "grok-video"
+    assert captured["payload"]["prompt"] == "a tiny clip"
+    assert result.id == "req-1"
+
+
+def test_volcengine_native_only_endpoints_are_not_advertised():
+    """Native Ark media/systemone protocols must not be declared as OpenAI paths."""
+    from encre.backends.provider_profile import ProfileBackend
+    from encre_agent.provider_catalog import PROFILES
+
+    profile = next(p for p in PROFILES if p.name == "volcengine-ark")
+    backend = ProfileBackend(profile, api_key="k", model="decision-model")
+    assert backend.decision_path == ""
+    assert backend.supports_decisions() is False
+    assert backend.supports_video_generation() is False
+    assert backend.supports_text_to_speech() is False
+    assert backend.supports_responses_api() is True
+    assert backend.supports_image_generation() is True

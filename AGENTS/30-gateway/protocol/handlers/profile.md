@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 913 lines |
+| Size | 935 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [profile.py](../../../../core/encre_agent/protocol/handlers/profile.py) |
@@ -37,7 +37,7 @@ Visibility: **PUBLIC** · Settings-panel data planes and their shared snapshot b
 | `_build_library_tree` | `def _build_library_tree() -> list[dict[str, Any]]` | List the whole knowledge-library tree. | INTERNAL |
 | `_library_manager` | `def _library_manager() -> Any` | Build a fresh :class:`EncreLibraryManager` for the data dir. | INTERNAL |
 | `_telemetry_fingerprint` | `@staticmethod def _telemetry_fingerprint() -> tuple` | Fingerprint the telemetry inputs cheaply (dir mtimes only). | INTERNAL |
-| `_build_usage_stats` | `def _build_usage_stats() -> dict[str, Any]` | Aggregate usage statistics, resolving raw model ids to display names. | INTERNAL |
+| `_build_usage_stats` | `def _build_usage_stats() -> dict[str, Any]` | Aggregate usage statistics, resolving raw model ids to display names in sessions, daily usage buckets, and model breakdown; removed models keep their raw id with `model_status="deleted"`, unknown ones use an empty model. | INTERNAL |
 | `_h_get_memory_list` | `async def _h_get_memory_list(ws: Any, msg: ClientGetMemoryList) -> None` | Reply with every visible memory node. | INTERNAL |
 | `_h_get_memory_graph` | `async def _h_get_memory_graph(ws: Any, _msg: ClientGetMemoryGraph) -> None` | Reply with the whole memory graph (nodes + typed edges). | INTERNAL |
 | `_h_get_memory_detail` | `async def _h_get_memory_detail(ws: Any, msg: ClientGetMemoryDetail) -> None` | Return the decrypted content of one memory file. | INTERNAL |
@@ -60,6 +60,6 @@ Visibility: **PUBLIC** · Settings-panel data planes and their shared snapshot b
 - `_build_global_rules_list()` lists rules from `PluginRegistry.get_all_rules()` only (rows carry `name`, `path`, `size`, `modified`, `plugin`, `description`).
 - Removed: `_build_project_rules_list`, `_h_list_project_rules`, `_h_save_global_rule`, `_h_delete_global_rule`, `_h_get_global_rule_content`.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Imports `build_profile_system` from `encre_agent.profile.system` at module top instead of resolving through a product-importing facade implementation; this triggers `profile` source registration for `encre.pluginapi.memory`.

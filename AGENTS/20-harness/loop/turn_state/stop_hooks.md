@@ -1,21 +1,20 @@
 # `harness/encre/loop/turn_state/stop_hooks.py`
 
-**Purpose** — No module docstring.
+**Purpose** — Stop hook execution: a blocking Stop hook re-enters the loop.
 
 | Field | Value |
 |---|---|
 | Package | `encre.loop.turn_state` |
-| Size | 112 lines |
+| Size | 111 lines |
 | Tag | — |
-| `__all__` | — |
+| `__all__` | MAX_STOP_HOOK_BLOCKS, run_stop_hooks |
 | Source | [stop_hooks.py](../../../../harness/encre/loop/turn_state/stop_hooks.py) |
 
 ## Exposed / public API
 
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
-| `execute_stop_hooks` | async function | `async def execute_stop_hooks(hook_system: Any, response_text: str, tool_count: int, turn_count: int) -> list[dict[str, Any]]` | Execute stop hooks and return blocking messages if any. | PUBLIC |
-| `should_block_stop` | function | `def should_block_stop(hook_results: list[dict[str, Any]], block_count: int, *, max_blocks: int=MAX_STOP_HOOK_BLOCKS) -> bool` | Return True if the stop should be blocked by hooks. | PUBLIC |
+| `run_stop_hooks` | async function | `async def run_stop_hooks(hook_system: Any, response_text: str, tool_count: int, turn_count: int, *, block_count: int=0, max_blocks: int=MAX_STOP_HOOK_BLOCKS) -> tuple[list[dict[str, Any]], int]` | Run Stop hooks and return blocking messages plus the updated count. | PUBLIC |
 
 ## Module constants
 
@@ -23,9 +22,9 @@
 |---|---|
 | `MAX_STOP_HOOK_BLOCKS` | `5` |
 
-## Module-level functions
+## Call sites
 
-| Function | Signature | Purpose | Visibility |
-|---|---|---|---|
-| `execute_stop_hooks` | `async def execute_stop_hooks(hook_system: Any, response_text: str, tool_count: int, turn_count: int) -> list[dict[str, Any]]` | Execute stop hooks and return blocking messages if any. | PUBLIC |
-| `should_block_stop` | `def should_block_stop(hook_results: list[dict[str, Any]], block_count: int, *, max_blocks: int=MAX_STOP_HOOK_BLOCKS) -> bool` | Return True if the stop should be blocked by hooks. | PUBLIC |
+- `loop/phases/recovery.py::_maybe_block_stop` — on a clean finish, runs the Stop
+  hooks; a block injects `[Hook output]` as a synthetic user message and sets
+  `t.do_continue` so the loop runs another model round. The per-run block
+  budget resets in `loop/runner.py` at the start of every run.

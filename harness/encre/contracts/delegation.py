@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Delegation contracts: the data the kernel hands to the delegation engine.
+from __future__ import annotations
+
+__doc__ = """Delegation contracts: the data the kernel hands to the delegation engine.
 
 A delegation is one unit of work given to another agent.  Two kinds exist:
 
@@ -36,7 +38,6 @@ status, cancellation and result normalisation.  Both kinds are mechanisms it
 drives; neither kind may be spawned by callers directly.
 """
 
-from __future__ import annotations
 
 import time
 import uuid

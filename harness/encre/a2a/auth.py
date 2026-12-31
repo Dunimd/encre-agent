@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Authentication helpers for A2A clients and servers.
+from __future__ import annotations
+
+__doc__ = """Authentication helpers for A2A clients and servers.
 
 Client bearer/OAuth2 ``client_credentials`` token acquisition is delegated to the
 shared :mod:`encre.tools.mcp_auth` implementation so MCP and A2A follow one
@@ -30,7 +32,6 @@ verification supports static bearer tokens from environment variables or a
 callable verifier.
 """
 
-from __future__ import annotations
 
 import hmac
 import inspect

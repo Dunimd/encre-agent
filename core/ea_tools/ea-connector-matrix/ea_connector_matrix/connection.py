@@ -30,7 +30,6 @@ Matrix homeserver connection lifecycle and /sync loop.
 
 import asyncio
 import inspect
-import logging
 import os
 import time
 from pathlib import Path
@@ -56,7 +55,9 @@ from encre.pluginapi.fs import (
 
 from encre_agent.gateway.platforms.connector_common import exponential_backoff
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 from .common import (
     _CRYPTO_DB_PATH,

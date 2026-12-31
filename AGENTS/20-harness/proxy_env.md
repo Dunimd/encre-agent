@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 249 lines |
+| Size | 250 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [proxy_env.py](../../harness/encre/proxy_env.py) |

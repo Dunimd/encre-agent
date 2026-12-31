@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Gateway streaming consumer -- bridges agent events to platform delivery.
+__doc__ = """Gateway streaming consumer -- bridges agent events to platform delivery.
 
 The agent runtime emits a stream of events (``TextDelta``, ``ToolResult``,
 ``Finish``) through ``EventRouter.submit_stream()``.  ``GatewayStreamConsumer``
@@ -48,14 +48,13 @@ The consumer owns exactly one agent turn for exactly one chat.  It is created
 per turn, fed, finalized, and discarded; it must not be reused, because
 ``_finalized`` is one-way.  Out-of-band sends (cron, explicit targets) do not
 go through here -- they go through
-:class:`encre.gateway.delivery.DeliveryRouter`.
+:class:`encre_agent.gateway.delivery.DeliveryRouter`.
 
 Public API:
     * :class:`GatewayStreamConsumer` -- one consumer per agent turn.
     * :class:`StreamConsumerConfig` -- per-conversation tuning knobs.
 """
 
-import logging
 import time
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -68,8 +67,9 @@ from encre_agent.gateway.config import (
 from encre_agent.gateway.platforms.base import BasePlatformAdapter
 from encre import AgentEvent, PermissionRequest, TextDelta, ToolResult
 from encre import Finish
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.stream_consumer")
+logger = get_logger("encre_agent.gateway.stream_consumer")
 
 
 @dataclass
@@ -233,12 +233,12 @@ class GatewayStreamConsumer:
                     "for this session), /deny to refuse.",
                 )
             except Exception as send_err:
-                logger.warning("[stream-consumer] failed to push permission prompt: %s", send_err)
+                logger.warning("failed to push permission prompt: %s", send_err)
 
         elif isinstance(event, Finish):
             if event.error:
                 self._finish_error = event.error
-                logger.warning("[stream-consumer] finish with error: %s", event.error)
+                logger.warning("finish with error: %s", event.error)
 
     async def finalize(self) -> str:
         """Finalize the stream and deliver the complete response.
@@ -305,7 +305,7 @@ class GatewayStreamConsumer:
                     try:
                         await self._adapter.edit_message(self._chat_id, started.message_id, self._final_text, finalize=True)
                     except Exception as exc:
-                        logger.warning("[stream-consumer] stream finalize failed: %s", exc)
+                        logger.warning("stream finalize failed: %s", exc)
                 elif not started.success:
                     await self._adapter.send(
                         self._chat_id,
@@ -334,7 +334,7 @@ class GatewayStreamConsumer:
                 # platform hiccup) must not swallow the answer: fall back to
                 # a fresh message carrying the complete text.
                 logger.warning(
-                    "[stream-consumer] final edit failed (%s); sending full text instead",
+                    "final edit failed (%s); sending full text instead",
                     result.error,
                 )
                 await self._adapter.send(

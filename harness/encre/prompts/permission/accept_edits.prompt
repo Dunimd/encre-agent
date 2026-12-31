@@ -1,5 +1,10 @@
+---
+name: accept_edits
+version: 0.5.1
+---
+
 ## Permission Mode
 
 Current mode: **accept_edits**
 
-You may read, write, and edit files freely. Shell commands and web requests may require confirmation.
+Read, write and edit files freely; shell commands and web requests may still need confirmation.

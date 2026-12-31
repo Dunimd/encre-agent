@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.memdir` |
-| Size | 428 lines |
+| Size | 429 lines |
 | Tag | — |
 | `__all__` | REPLAY_SIGNIFICANCE_LO, Experience, MemoryCandidate, SignificanceJudge, looks_like_correction |
 | Source | [judgment.py](../../../harness/encre/memdir/judgment.py) |

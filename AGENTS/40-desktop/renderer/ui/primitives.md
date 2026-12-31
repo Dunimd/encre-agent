@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 323 lines |
+| Size | 355 lines |
 | Source | [primitives.ts](../../../../desktop/renderer/src/ui/primitives.ts) |
 
 ## Exports
@@ -40,6 +40,7 @@
 | `dropHintArtHtml` | function | `export function dropHintArtHtml(variant: DropHintVariant = "files"): string {` | PUBLIC |
 | `DropHintOptions` | interface | `export interface DropHintOptions` | PUBLIC |
 | `dropHintHtml` | function | `export function dropHintHtml(opts: DropHintOptions): string {` | PUBLIC |
+| `bindModelFormEyeToggles` | function | `export function bindModelFormEyeToggles(root: HTMLElement, onReveal?: (input: HTMLInputElement) => void): void {` | PUBLIC |
 | `statusDot` | function | `export function statusDot(cls = "", attrs = ""): string {` | PUBLIC |
 | `loadingCenter` | function | `export function loadingCenter(attrs = ""): string {` | PUBLIC |
 

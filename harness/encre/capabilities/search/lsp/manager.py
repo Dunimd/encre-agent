@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Multi-language LSP manager with auto-discovery of installed servers.
+__doc__ = """Multi-language LSP manager with auto-discovery of installed servers.
 
 Scans PATH for known LSP servers and activates only those found.
 Provides configuration hooks for custom server commands.
@@ -31,13 +31,13 @@ Provides configuration hooks for custom server commands.
 
 import asyncio
 import contextlib
-import logging
 import os
 import shutil
 from pathlib import Path
 from typing import Any
 
 from encre.capabilities.search.lsp.client import EncreLSPClient
+from encre.logging_config import get_logger
 from encre.capabilities.search.lsp.protocol import (
     Diagnostic,
     HoverResult,
@@ -47,7 +47,7 @@ from encre.capabilities.search.lsp.protocol import (
     Range,
 )
 
-logger = logging.getLogger("encre.capabilities.search.lsp.manager")
+logger = get_logger("encre.capabilities.search.lsp.manager")
 
 # ── Known LSP servers registry ───────────────────────────────────────────
 # Each entry: (server_command, [default_args], display_name)
@@ -206,13 +206,13 @@ class EncreLSPManager:
             if client is not None:
                 self._clients[lang] = client
                 started.append(lang)
-                logger.info("[lsp] %s: started %s", lang, client._server_name)
+                logger.info("%s: started %s", lang, client._server_name)
             else:
-                logger.info("[lsp] %s: no server available (%s)", lang, err)
+                logger.info("%s: no server available (%s)", lang, err)
 
         self._status = LSPState(status="success")
         if started:
-            logger.info("[lsp] active languages: %s", ", ".join(started))
+            logger.info("active languages: %s", ", ".join(started))
 
     async def _try_start_servers(
         self, lang: str, candidates: list[tuple[str, list[str], str]], workspace: str
@@ -229,7 +229,7 @@ class EncreLSPManager:
                 await client.start(found, args, workspace)
                 root_uri = self._path_to_uri(workspace)
                 await client.initialize(root_uri)
-                logger.info("[lsp] started %s for %s", display_name, lang)
+                logger.info("started %s for %s", display_name, lang)
                 return client, ""
             except Exception as e:
                 last_error = str(e)

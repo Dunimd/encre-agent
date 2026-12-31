@@ -18,6 +18,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Regression tests for settings persistence.
 
 The bug class these cover: a panel setting was written to disk but never read
@@ -25,7 +27,6 @@ back, or an unrelated settings save erased a group it did not own.  Both made
 a setting look like it "was not saved" after an app restart.
 """
 
-from __future__ import annotations
 
 from pathlib import Path
 
@@ -34,10 +35,12 @@ import pytest
 
 @pytest.fixture()
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Point the config store at an isolated directory."""
+    """Point the active store root at an isolated directory."""
     from encre import config_store
+    from encre.kernel import services as kernel_services
+    from encre.storage.file_store import FileStore
 
-    monkeypatch.setattr(config_store, "config_dir", lambda *_, **__: tmp_path)
+    kernel_services.set_store(FileStore(root=tmp_path))
     return config_store
 
 

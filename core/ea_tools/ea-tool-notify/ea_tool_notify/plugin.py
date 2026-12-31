@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin manifest and factory for the ``ea-tool-notify`` tool.
+from __future__ import annotations
+
+__doc__ = """Plugin manifest and factory for the ``ea-tool-notify`` tool.
 
 The Encre Agent plugin system discovers this file, imports it, and calls
 ``create_plugin()`` to obtain a fresh ``EncrePlugin`` instance. The manifest
@@ -36,7 +38,6 @@ the plugin. The factory itself is deliberately tiny: it just news up a
 ``_NotifyPlugin`` so callers never touch the private class directly.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 from ea_tool_notify.tool import notify_tool

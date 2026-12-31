@@ -12,12 +12,7 @@ metadata:
 
 # BibiGPT CLI (`bibi`)
 
-Summarize videos, audio, and podcasts from the terminal using the BibiGPT API. All work runs through the external `bibi` CLI; `bibi --help` and `bibi summarize --help` are the authoritative flag reference for the installed version.
-
-## Availability
-
-- The `ea-tool-bibigpt-skill` plugin declares `bibi` as a required binary and installs it automatically on activation (`winget install BibiGPT --source winget` on Windows, `brew install --cask jimmylv/bibigpt/bibigpt` on macOS).
-- Verify once with `bibi --version`. If `bibi` is still missing (e.g. Linux, or a failed install), report the missing CLI and the manual download page https://bibigpt.co/download/computer — never fabricate CLI output.
+Summarize videos, audio, and podcasts from the terminal using the BibiGPT API. All work runs through the external `bibi` CLI; `bibi --help` and `bibi summarize --help` are the authoritative flag reference for the installed version. Never fabricate CLI output.
 
 ## Authentication
 

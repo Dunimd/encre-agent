@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 369 lines |
+| Size | 374 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [discovery.py](../../../harness/encre/plugins/discovery.py) |
@@ -38,10 +38,8 @@ Visibility: **PUBLIC** · Mixin: plugin discovery and loading for a registry.
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `discover_all` | `def discover_all() -> int` | Run all discovery mechanisms. Returns count of newly found plugins; notifies change listeners when any were found. | PUBLIC |
-| `adiscover_all` | `async def adiscover_all() -> int` | Async variant of :meth:`discover_all`. | PUBLIC |
 | `set_reactivate_on_discover` | `def set_reactivate_on_discover(name: str) -> None` | Queue *name* for re-activation after the next :meth:`discover_all`. | PUBLIC |
 | `_discover_entry_points` | `def _discover_entry_points() -> None` | Discover plugins registered via pip entry points. | INTERNAL |
-| `_discover_ea_entry_points` | `def _discover_ea_entry_points() -> None` | Discover third-party EA plugins registered via the ``ea.plugins`` entry-point group. | INTERNAL |
 | `_register_entry_point_shell` | `def _register_entry_point_shell(ep: Any) -> None` | Statically SDK-scan an entry point and register a `_ProcessLazyPlugin` directly (no PENDING shell). | INTERNAL |
 
 ## Phase 6.1 additions

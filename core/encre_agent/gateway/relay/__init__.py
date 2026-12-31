@@ -23,17 +23,17 @@
 
 from __future__ import annotations
 
-"""Relay subsystem: connector-backed platform fronting (EXPERIMENTAL).
+__doc__ = """Relay subsystem: connector-backed platform fronting (EXPERIMENTAL).
 
 The relay is an indirect platform path.  Instead of speaking a concrete vendor
 protocol from inside the gateway process the way
-:mod:`encre.gateway.platforms` does, the gateway dials **out** to a connector
+:mod:`encre_agent.gateway.platforms` does, the gateway dials **out** to a connector
 host over a WebSocket and lets the connector own the real platform sockets.
 That makes hosted gateways viable: a gateway with no public inbound IP can
 still serve platform traffic because the vendor never has to call back into
 the gateway.
 
-This is deliberately distinct from :mod:`encre.gateway.ws_bridge`, which
+This is deliberately distinct from :mod:`encre_agent.gateway.ws_bridge`, which
 bridges a whole *adapter process* -- a remote Encre adapter that owns the real
 platform socket and attaches to a local gateway.  The relay inverts that
 direction: the local gateway owns the agent and reaches out to a connector that
@@ -41,7 +41,7 @@ owns the platform.
 
 Activation is config-driven, not a feature flag.  When ``GATEWAY_RELAY_URL``
 (environment) or ``gateway.relay_url`` (settings) is present,
-:class:`encre.gateway.run.GatewayRunner` registers the relay platform at async
+:class:`encre_agent.gateway.run.GatewayRunner` registers the relay platform at async
 startup; otherwise this module is inert and the gateway runs as an ordinary
 direct-connect single-tenant gateway.  The subsystem is therefore non-breaking
 to add: :func:`register_relay_adapter` imports the adapter and transport lazily,
@@ -64,7 +64,7 @@ The connector is the trust boundary.  It enforces platform authorization (hence
 :attr:`RelayAdapter.authorization_is_upstream`), strips provider signatures and
 tenant credentials, and holds the vendor tokens -- this package never sees one.
 Authentication of the connector channel itself is handled by
-:mod:`encre.gateway.relay.auth`.
+:mod:`encre_agent.gateway.relay.auth`.
 
 Public API:
 
@@ -79,11 +79,11 @@ Public API:
 - :func:`self_provision_relay` -- (stub) self-provision with the connector.
 """
 
-import logging
 import os
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.relay")
+logger = get_logger("encre_agent.gateway.relay")
 
 # ---------------------------------------------------------------------------
 # Configuration accessors
@@ -137,7 +137,7 @@ def relay_gateway_id() -> str | None:
     """Return this gateway's identifier for the relay auth payload.
 
     The identifier is the payload half of the upgrade token minted by
-    :func:`encre.gateway.relay.auth.make_upgrade_token`; the connector peeks at
+    :func:`encre_agent.gateway.relay.auth.make_upgrade_token`; the connector peeks at
     it to index its per-gateway secret table before verifying the signature, so
     it is transmitted in clear text inside a bearer token.
 
@@ -229,7 +229,7 @@ def relay_platform_identities() -> list[dict[str, Any]]:
 def relay_is_configured() -> bool:
     """Return True when the relay platform should be registered.
 
-    :class:`encre.gateway.run.GatewayRunner` checks this at async startup and
+    :class:`encre_agent.gateway.run.GatewayRunner` checks this at async startup and
     calls :func:`register_relay_adapter` only when it is True.  The check is a
     pure URL presence test, deliberately not a connectivity probe, so a
     temporarily unreachable connector never blocks gateway startup.
@@ -240,9 +240,9 @@ def relay_is_configured() -> bool:
 async def register_relay_adapter(manager: Any) -> bool:
     """Build a :class:`RelayAdapter` from config and register it with *manager*.
 
-    Called by :class:`encre.gateway.run.GatewayRunner` at async startup when
+    Called by :class:`encre_agent.gateway.run.GatewayRunner` at async startup when
     :func:`relay_is_configured` is True.  The relay platform is not present in
-    :mod:`encre.gateway.platform_registry`, so the runner cannot construct it
+    :mod:`encre_agent.gateway.platform_registry`, so the runner cannot construct it
     through its normal ``start_adapter`` path; instead the adapter is inserted
     directly into the runner's ``_instances`` map, where the rest of the runner
     -- delivery routing, the adapter panel, ``stop_all`` -- treats it exactly
@@ -297,15 +297,15 @@ async def register_relay_adapter(manager: Any) -> bool:
         adapter.set_message_handler(getattr(manager, "_handle_message", None))
         ok = await adapter.connect()
         if ok:
-            logger.info("[relay] registered relay platform (fronting %d identity/ies)", len(identities) or 1)
+            logger.info("registered relay platform (fronting %d identity/ies)", len(identities) or 1)
             # Declare the relevance policy to the connector (fail-soft).
             await send_relay_policy()
         else:
             manager._instances.pop("relay", None)
-            logger.warning("[relay] adapter connect failed -- relay platform not registered")
+            logger.warning("adapter connect failed -- relay platform not registered")
         return ok
     except Exception as e:
-        logger.warning("[relay] registration failed: %s %s", type(e).__name__, e)
+        logger.warning("registration failed: %s %s", type(e).__name__, e)
         # Remove a half-registered instance so the runner never advertises a
         # platform that is neither connected nor stopped cleanly.
         if isinstance(manager, dict):
@@ -313,7 +313,7 @@ async def register_relay_adapter(manager: Any) -> bool:
         try:
             manager._instances.pop("relay", None)
         except Exception:
-            pass
+            logger.debug("manager instance cleanup failed", exc_info=True)
         return False
 
 
@@ -379,7 +379,7 @@ async def send_relay_policy() -> bool:
         return True
     # The policy would be POSTed to the connector's /relay/policy route,
     # authenticated with the upgrade token plus the relay host.
-    logger.info("[relay] would POST relevance policy: %s", policy)
+    logger.info("would POST relevance policy: %s", policy)
     return True
 
 
@@ -407,5 +407,5 @@ def self_provision_relay() -> bool:
     """
     if not relay_url():
         return False
-    logger.debug("[relay] self_provision_relay not yet implemented (use an externally-provisioned secret)")
+    logger.debug("self_provision_relay not yet implemented (use an externally-provisioned secret)")
     return False

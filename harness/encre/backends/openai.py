@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""OpenAI protocol adapter -- Responses API and Chat Completions.
+__doc__ = """OpenAI protocol adapter -- Responses API and Chat Completions.
 
 This module implements the OpenAI wire protocol only.  It carries no model
 catalog, default model, pricing table, or model-name heuristics: the model
@@ -95,6 +95,55 @@ class OpenAIBackend(OpenAISSEBackend):
             retry_config=retry_config,
             **kwargs,
         )
+
+    # ── Capabilities ──────────────────────────────────────────────────
+    # Only the native OpenAI backend inherits these defaults; generic
+    # OpenAI-compatible profiles opt in per endpoint in provider_catalog.
+
+    def supports_image_generation(self) -> bool:
+        return True
+
+    def supports_image_edit(self) -> bool:
+        return True
+
+    def supports_image_variation(self) -> bool:
+        return True
+
+    def supports_embeddings(self) -> bool:
+        return True
+
+    def supports_moderation(self) -> bool:
+        return True
+
+    def supports_files(self) -> bool:
+        return True
+
+    def supports_batch(self) -> bool:
+        return True
+
+    def supports_fine_tuning(self) -> bool:
+        return True
+
+    def supports_responses_api(self) -> bool:
+        return True
+
+    def supports_realtime(self) -> bool:
+        return True
+
+    def supports_audio_transcription(self) -> bool:
+        return True
+
+    def supports_audio_translation(self) -> bool:
+        return True
+
+    def supports_text_to_speech(self) -> bool:
+        return True
+
+    def supports_video_generation(self) -> bool:
+        return True
+
+    def supports_decisions(self) -> bool:
+        return True
 
     # ── Overrides ─────────────────────────────────────────────────────
 

@@ -50,7 +50,6 @@ Notes
 
 import contextlib
 import json
-import logging
 import queue
 import threading
 import time
@@ -58,8 +57,9 @@ from pathlib import Path
 from typing import Any
 
 from encre.pluginapi.process import DEVNULL, PIPE, create_popen
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger("ea_tool_computer_use.mcp")
+logger = get_logger(__name__)
 
 #: MCP protocol revision the engine implements.
 PROTOCOL_VERSION = "2024-11-05"

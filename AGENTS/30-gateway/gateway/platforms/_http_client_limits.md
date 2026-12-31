@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.gateway.platforms` |
-| Size | 163 lines |
+| Size | 159 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_http_client_limits.py](../../../../core/encre_agent/gateway/platforms/_http_client_limits.py) |

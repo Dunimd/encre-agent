@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Tests for encre.native -- the Rust native bridge and its Python fallbacks.
+"""Tests for encre.native_api -- the Rust native bridge and its Python fallbacks.
 
 Exercises the Python shim's import surface, the mirrored API of the optional
 Rust extension, and the behavioural contracts of every wrapped native
@@ -34,13 +34,13 @@ search).
 from pathlib import Path
 
 import pytest
-from encre import native
+from encre import native_api as native
 
 
 class TestNativeImport:
     """Validate the native bridge module import contract.
 
-    Confirms that the ``encre.native`` Python shim is always importable
+    Confirms that the ``encre.native_api`` seam is always importable
     regardless of whether the Rust extension is compiled, that every function
     declared in the ``_native.pyi`` stubs exists and is callable on the shim,
     and that the actual Rust extension (when present) exposes the same API

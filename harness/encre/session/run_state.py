@@ -18,7 +18,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Serializable HITL RunState with cross-process persistence (SPEC G.1/G.2).
+from __future__ import annotations
+
+__doc__ = """Serializable HITL RunState with cross-process persistence (SPEC G.1/G.2).
 
 When a run suspends on a permission prompt, its full pending tool-call batch
 (``{id, name, args, reason, policy_decision}``), already-completed tool results,
@@ -29,7 +31,6 @@ call ``resume_approval`` to settle each pending tool exactly once (or inject an
 ``is_error=True`` refusal result) and continue the agent loop.
 """
 
-from __future__ import annotations
 
 import copy
 import json
@@ -41,9 +42,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from encre.capabilities.fs import atomic_write, exists, list_dir, read_text, remove
 from encre.logging_config import get_logger
-from encre.paths import data_root
+from encre.storage.io import delete_stored, get_store, key_exists, read_text, write_text
+from encre.storage.keys import storage_key
 
 logger = get_logger(__name__)
 
@@ -167,8 +168,10 @@ def run_state_path(
     *,
     base_dir: str | os.PathLike[str] | None = None,
 ) -> str:
-    root = Path(base_dir) if base_dir is not None else (data_root() / "run_states")
-    return str(root / f"{_safe_session_key(session_id)}.json")
+    name = f"{_safe_session_key(session_id)}.json"
+    if base_dir is not None:
+        return str(Path(base_dir) / name)
+    return storage_key("run_states", name)
 
 
 def save_run_state(
@@ -176,14 +179,10 @@ def save_run_state(
     *,
     base_dir: str | os.PathLike[str] | None = None,
 ) -> str:
-    """Atomically persist ``state`` through ``capabilities.fs.atomic_write``."""
-    root_dir = str(
-        Path(base_dir)
-        if base_dir is not None
-        else (Path(run_state_path(state.session_id, base_dir=base_dir)).parent)
-    )
-    path = run_state_path(state.session_id, base_dir=root_dir)
-    return atomic_write(path, state.to_json().encode("utf-8"), root=root_dir, mkdirs=True)
+    """Persist ``state`` through the active store and return its key."""
+    path = run_state_path(state.session_id, base_dir=base_dir)
+    write_text(path, state.to_json())
+    return path
 
 
 def load_run_state(
@@ -201,7 +200,7 @@ def load_run_state(
         path = raw
     else:
         path = run_state_path(raw, base_dir=base_dir)
-    if not exists(path):
+    if not key_exists(path):
         return None
     return RunState.from_json(read_text(path))
 
@@ -212,9 +211,9 @@ def clear_run_state(
     base_dir: str | os.PathLike[str] | None = None,
 ) -> bool:
     path = run_state_path(session_id, base_dir=base_dir)
-    if not exists(path):
+    if not key_exists(path):
         return False
-    remove(path)
+    delete_stored(path)
     return True
 
 
@@ -227,20 +226,17 @@ def list_pending_run_states(
     Used by external UI processes to list and display approvals after a
     disconnect or restart.
     """
-    root_dir = str(
-        Path(base_dir)
-        if base_dir is not None
-        else (data_root() / "run_states")
-    )
+    prefix = str(Path(base_dir)) if base_dir is not None else "run_states"
     out: list[RunState] = []
-    for name in list_dir(root_dir):
-        if not name.endswith(".json"):
+    store = get_store()
+    for entry in store.list(prefix):
+        if entry.is_dir or not entry.name.endswith(".json"):
             continue
-        full = str(Path(root_dir) / name)
+        full = entry.key
         try:
             rs = load_run_state(full)
         except Exception as exc:
-            logger.debug("[hitl] skip unreadable RunState %s: %s", full, exc)
+            logger.debug("skip unreadable RunState %s: %s", full, exc)
             continue
         if rs is not None and rs.pending_tool_calls and rs.status in (
             "waiting_permission",

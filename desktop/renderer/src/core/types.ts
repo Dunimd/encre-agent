@@ -58,7 +58,6 @@ export type ServerEvent =
   | CompactStartingEvent
   | CompactFailedEvent
   | CompactEvent
-  | ModelSwitchEvent
   | RetryNoticeEvent
   | SystemMessageEvent
   | SlashCommandResultEvent
@@ -69,6 +68,8 @@ export type ServerEvent =
   | ConfigData
   | ConfigPatch
   | SessionFilesDirEvent
+  | TeamStateEvent
+  | AgentTasksEvent
   | ModelsUpdated
   | ModelsFetched
   | ModelValidated
@@ -130,6 +131,7 @@ export type ServerEvent =
   | GatewayStatusEvent
   | QueuedSubmitsEvent
   | QueuedRunStartedEvent
+  | BackgroundShellsEvent
   | RunStartedEvent
   | WechatScanResultEvent
   | AutomationJobsList
@@ -161,6 +163,12 @@ export type ServerEvent =
    | PluginUninstallError
    | PluginConfigLoaded
    | PluginConfigSaved
+   | ServerPluginAuthLoaded
+   | ServerPluginAuthSaved
+   | ServerPluginAuthCleared
+  | ServerPluginAuthLoginState
+   | ServerPluginAuthError
+   | ServerPluginAuthRequired
    | MarketInstalled
    | MarketInstallError
    | MarketCatalog
@@ -174,13 +182,17 @@ export type ServerEvent =
    | PluginConfirmRequest
    | PluginUiResult
    | ServerMessageFeedback
-    | QaNotification;
+    | NotificationEvent;
 
-export interface QaNotification {
-  type: "qa_notification";
+export interface NotificationEvent {
+  type: "notification";
+  level: "info" | "success" | "warning" | "error";
   title: string;
   message: string;
   source: string;
+  session_id?: string;
+  request_id?: string;
+  details?: Record<string, unknown>;
 }
 
 /** One queued prompt as mirrored from the backend submit queue. */
@@ -191,7 +203,6 @@ export interface QueuedPromptItem {
   mode_prompt?: string | null;
   attachments?: unknown[] | null;
   specialty?: string;
-  temp_chat?: boolean;
   metadata?: { mode?: string | null } | null;
 }
 
@@ -208,6 +219,32 @@ export interface QueuedRunStartedEvent {
   session_id: string;
   prompt: string;
   mode?: string | null;
+}
+
+/** One running background shell spawned by the terminal tool. */
+export interface BackgroundShellInfo {
+  id: string;
+  command: string;
+  cwd?: string;
+  session_id?: string;
+  terminal?: string;
+  running: boolean;
+  started_at?: number;
+  finished_at?: number | null;
+  exit_code?: number | null;
+}
+
+/** Client → server: request running background shells for one session. */
+export interface ClientBackgroundShellsList {
+  type: "background_shells_list";
+  session_id: string;
+}
+
+/** Server → client: full snapshot of running background shells. */
+export interface BackgroundShellsEvent {
+  type: "background_shells";
+  session_id: string;
+  shells: BackgroundShellInfo[];
 }
 
 /** Server → client: a run just staged the user message; its server id follows. */
@@ -415,10 +452,13 @@ export interface ErrorEvent {
   type: "error";
   message: string;
   code: string;
+  scope?: "request" | "turn" | "internal";
   category?: string;
   retryable?: boolean;
   retry_after?: number;
   details?: Record<string, unknown>;
+  request_id?: string;
+  operation?: string;
   session_id?: string;
 }
 
@@ -441,7 +481,8 @@ export interface SessionReady {
   paused?: boolean;
   drive?: SlashDriveConfig | null;
   /** True when the transcript is longer than the tail shipped here; the rest
-   *  follows in a ``session_history_backfill`` frame right behind. */
+   *  follows in newest-first ``session:<sid>:history-backfill`` pages right
+   *  behind. */
   has_earlier_history?: boolean;
   /** Absolute count of user messages BEFORE this tail, so per-user-message
    *  storage keys (fr:<sid>:<idx>) keep their full-list numbering. */
@@ -528,14 +569,28 @@ export interface UsageStatsSessionEntry {
   last_active?: number;
 }
 
+export interface UsageStatsDailyEntry {
+  /** Local calendar day key in YYYY-MM-DD form. */
+  date: string;
+  /** Configured display name, raw id for removed models, or "" when the
+   *  recorded turn had no model id. */
+  model: string;
+  model_status?: "active" | "deleted" | "unknown";
+  channel: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  turns: number;
+}
+
 export interface UsageStatsData {
   total_sessions: number;
   total_tokens: number;
   total_input_tokens: number;
   total_output_tokens: number;
-  /** Tokens served from the provider's prompt cache (aggregated). */
+  /** Prompt tokens served from the provider's cache (aggregated). */
   total_cache_hit_tokens: number;
-  /** ``total_cache_hit_tokens / total_input_tokens``; 0 when nothing cached. */
+  /** `total_cache_hit_tokens / total_input_tokens`, clamped to [0, 1]. */
   cache_hit_rate: number;
   total_tool_calls: number;
   tool_call_breakdown: Record<string, number>;
@@ -545,6 +600,8 @@ export interface UsageStatsData {
     total_tokens: number;
     turns: number;
   }>;
+  /** Per-turn daily aggregation by model + channel (real usage dates). */
+  daily_usage?: UsageStatsDailyEntry[];
   sessions: UsageStatsSessionEntry[];
 }
 
@@ -649,6 +706,7 @@ export type ClientMessage =
   | ClientQueueRemove
   | ClientQueueMove
   | ClientQueueSteer
+  | ClientBackgroundShellsList
   | ClientCancel
   | ClientResume
   | ClientConfigure
@@ -658,7 +716,10 @@ export type ClientMessage =
   | ClientListAllSessions
   | ClientNewSession
   | ClientGetConfig
+  | ClientDeleteSshHost
   | ClientGetGatewayStatus
+  | ClientGetTeam
+  | ClientGetAgentTasks
   | ClientUpdateProviders
   | ClientSetActiveModel
   | ClientDeleteModel
@@ -674,6 +735,12 @@ export type ClientMessage =
   | ClientUpdateAgent
   | ClientPluginConfigGet
   | ClientPluginConfigSet
+  | ClientPluginAuthGet
+  | ClientPluginAuthSave
+  | ClientPluginAuthClear
+  | ClientPluginAuthLoginStart
+  | ClientPluginAuthLoginPoll
+  | ClientPluginAuthLoginCancel
   | ClientSearch
   | ClientRollbackLog
   | ClientRollbackCheckout
@@ -1030,6 +1097,12 @@ export interface ClientGetConfig {
   session_id?: string;
 }
 
+export interface ClientDeleteSshHost {
+  type: "delete_ssh_host";
+  /** Literal Host alias to remove from the local OpenSSH config. */
+  alias: string;
+}
+
 export interface ClientGetGatewayStatus {
   type: "get_gateway_status";
 }
@@ -1038,6 +1111,16 @@ export interface ClientGetSessionFilesDir {
   type: "get_session_files_dir";
   /** The session whose files directory the caller wants. */
   session_id: string;
+}
+
+export interface ClientGetTeam {
+  type: "get_team";
+  /** The session whose persistent Team record the caller wants. */
+  session_id: string;
+}
+
+export interface ClientGetAgentTasks {
+  type: "get_agent_tasks";
 }
 
 export interface ClientUpdateProviders {
@@ -1087,6 +1170,10 @@ export interface ClientValidateModel {
   temperature?: number;
   top_p?: number;
   top_k?: number;
+  /** OpenAI-family wire protocol selected for this model. */
+  protocol?: string;
+  /** Capability nodes the user selected for probing ([] probes none). */
+  capabilities?: string[];
 }
 
 export interface ClientUpdateSkills {
@@ -1148,6 +1235,81 @@ export interface ServerPluginConfigLoaded {
 export interface ServerPluginConfigSaved {
   type: "plugin_config_saved";
   key: string;
+}
+
+export interface ClientPluginAuthGet {
+  type: "plugin_auth_get";
+  name: string;
+  refresh?: boolean;
+}
+
+export interface ClientPluginAuthSave {
+  type: "plugin_auth_save";
+  name: string;
+  values: Record<string, string>;
+  method_id?: string;
+}
+
+export interface ClientPluginAuthClear {
+  type: "plugin_auth_clear";
+  name: string;
+}
+
+export interface ClientPluginAuthLoginStart {
+  type: "plugin_auth_login_start";
+  name: string;
+  method_id?: string;
+  options?: Record<string, string>;
+}
+
+export interface ClientPluginAuthLoginPoll {
+  type: "plugin_auth_login_poll";
+  name: string;
+  session_id: string;
+}
+
+export interface ClientPluginAuthLoginCancel {
+  type: "plugin_auth_login_cancel";
+  name: string;
+  session_id: string;
+}
+
+export interface ServerPluginAuthLoaded {
+  type: "plugin_auth_loaded";
+  name: string;
+  status: PluginAuthStatus;
+}
+
+export interface ServerPluginAuthSaved {
+  type: "plugin_auth_saved";
+  name: string;
+  status: PluginAuthStatus;
+}
+
+export interface ServerPluginAuthCleared {
+  type: "plugin_auth_cleared";
+  name: string;
+  status: PluginAuthStatus;
+}
+
+export interface ServerPluginAuthLoginState {
+  type: "plugin_auth_login_state";
+  name: string;
+  session: PluginAuthLoginSession;
+}
+
+export interface ServerPluginAuthError {
+  type: "plugin_auth_error";
+  name: string;
+  message: string;
+}
+
+export interface ServerPluginAuthRequired {
+  type: "plugin_auth_required";
+  name: string;
+  display_name?: string;
+  stage?: string;
+  message?: string;
 }
 
 export interface ClientUpdateAgent {
@@ -1370,7 +1532,8 @@ export interface ModelConfigMeta {
   /** Reasoning levels VERIFIED live against the endpoint.  Empty = none
    *  accepted (thinking on/off only or unsupported). */
   reasoning_levels?: string[];
-  /** Verified per-endpoint capability map: node name -> "supported" | "unsupported". */
+  /** Verified per-model capability verdicts ("supported" / "unsupported").
+   *  Runtime capability gating reads this model-specific map. */
   capabilities?: Record<string, string>;
   thinking_config?: ThinkingConfigData;
 }
@@ -1379,9 +1542,6 @@ export interface ModelConfigMeta {
 export interface ProviderModelMeta {
   name: string;
   model_id: string;
-  /** OpenAI-family wire protocol override ("openai-responses" |
-   *  "openai-chat"); omitted = backend family default. */
-  protocol?: string;
   /** Omitted when the catalog/user did not specify an output budget. */
   max_tokens?: number;
   context_window?: number;
@@ -1389,6 +1549,9 @@ export interface ProviderModelMeta {
   multimodal: boolean;
   multimodal_support?: "supported" | "unsupported" | "unknown";
   reasoning_levels?: string[];
+  /** Verified per-model capability verdicts ("supported" / "unsupported").
+   *  Models under the same provider can differ, so this is stored separately
+   *  from the provider-level summary and drives that model's runtime gates. */
   capabilities?: Record<string, string>;
   thinking_config?: ThinkingConfigData;
   /** Per-model sampling overrides (model sub-page).  Omitted = backend defaults. */
@@ -1409,6 +1572,13 @@ export interface ProviderConfigMeta {
   base_url: string;
   /** Custom HTTP headers sent with every request (OpenCode options.headers). */
   headers?: Record<string, string>;
+  /** Provider-level OpenAI-family wire protocol ("openai-responses" |
+   *  "openai-chat"); empty = backend family default. Every model under the
+   *  provider shares this setting. */
+  protocol?: string;
+  /** Provider-level capability summary: product capability nodes supported
+   *  by at least one model or manually declared. Absent = legacy unconfigured. */
+  capabilities?: Record<string, string>;
   /** Provider master switch.  When false every model under this provider is
    *  treated as unavailable, without altering the individual model flags. */
   enabled?: boolean;
@@ -1640,6 +1810,76 @@ export interface SessionFilesDirEvent {
   type: "session_files_dir";
   session_id: string;
   path: string;
+}
+
+/** One member in a session's persistent Team record. */
+export interface TeamRecordMember {
+  session_id?: string;
+  role?: string;
+  prompt?: string;
+  status?: string;
+  result?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** The canonical persistent Team record owned by the Team runtime. */
+export interface TeamRecord {
+  id?: string;
+  parent_session_id?: string;
+  workspace?: string;
+  leader_role?: string;
+  leader_session_id?: string;
+  started?: boolean;
+  created_at?: string;
+  updated_at?: string;
+  last_task?: string;
+  last_status?: string;
+  members?: TeamRecordMember[];
+}
+
+/** Reply to a `get_team` request, keyed by the session asked about. */
+export interface TeamStateEvent {
+  type: "team_state";
+  session_id: string;
+  team: TeamRecord | null;
+}
+
+/** One live or persisted sub-agent execution in the task center. */
+export interface AgentTaskAgent {
+  session_id: string;
+  name: string;
+  role: string;
+  status: string;
+  parent_session_id: string;
+  team_id: string;
+  workspace: string;
+  kind: "subagent" | "member" | "leader";
+  updated_at?: string;
+}
+
+/** One shared Team task-board item in the task center. */
+export interface AgentTaskItem {
+  id: string;
+  subject: string;
+  description: string;
+  status: string;
+  assignee: string;
+  created_by: string;
+  blocked_by: string[];
+  result: string;
+  team_id: string;
+  parent_session_id: string;
+  workspace: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Cross-session snapshot pushed by `get_agent_tasks`. */
+export interface AgentTasksEvent {
+  type: "agent_tasks";
+  agents: AgentTaskAgent[];
+  tasks: AgentTaskItem[];
 }
 
 export interface ModelsUpdated {
@@ -2519,7 +2759,9 @@ export interface TimelineSegment {
 /** A single chat message (user or assistant) with its timeline segments. */
 export interface Message {
   id: string;
-  role: "user" | "assistant" | "system";
+  /** ``notice`` is a structural inline record (compaction); it is never a
+   *  user turn boundary and never opens a new assistant round. */
+  role: "user" | "assistant" | "system" | "notice";
   content: string;
   thinking?: string;
   thinkingElapsed?: number;  // duration in seconds
@@ -2539,16 +2781,20 @@ export interface Message {
    *  auto-driven run (goal/spec state machine) shares one turn: its later
    *  rounds are the same round continued, not new user input. */
   userTurn?: number;
-  mode?: string;  // "goal" | "spec" | "terminal" | "task_divider" | "compact_marker" | "compact_notice" | "model_switch" for mode-based messages
-  /** compact_notice payload: before/after token + message counts. */
+  mode?: string;  // "goal" | "spec" | "terminal" | "task_divider" for user messages; "compact" for notice records
+  /** Compact notice payload: before/after token + message counts. */
   compactStats?: { oldTokens: number; newTokens: number; oldCount: number; newCount: number };
-  /** model_switch payload: the switch the notice records. */
-  switchInfo?: { fromModel: string; toModel: string; reason: string; source: string };
+  /** Compaction placement: server anchor message id plus the owning assistant
+   *  message / canonical segment boundary when compaction consumed content
+   *  inside one assistant message (post-tool compaction). */
+  anchorId?: string;
+  anchorMessageId?: string;
+  anchorSegmentIndex?: number;
   taskIndex?: number;   // parallel sub-agent: 0-based task ordinal (task_divider only)
   taskName?: string;    // parallel sub-agent: task label / agent name (task_divider only)
   taskStatus?: string;  // parallel sub-agent: "running" | "done" | "error" (task_divider only)
   fileRefs?: { name: string; size: number; icon: string; path?: string; mime_type?: string }[];
-  tokenUsage?: { input_tokens: number; output_tokens: number; total_tokens: number };
+  tokenUsage?: TurnTokenUsage;
   _index?: number;
   serverId?: string;  // server-side message ID (for retry matching)
   /** Local thumbs rating the user clicked for this assistant turn. */
@@ -2568,6 +2814,9 @@ export interface ToolCallState {
   name: string;
   params: Record<string, unknown>;
   result?: string;
+  /** Server id of the persisted tool-result message (`role: "tool"`). Used to
+   *  place compaction notices that fired right after this tool result. */
+  resultMessageId?: string;
   subAgentMessages?: Message[];
   subAgentSessionId?: string;
   isError?: boolean;
@@ -2738,12 +2987,13 @@ export interface AppState {
   inputMode: string;
   pendingPermission: string | null;
   permissionPolicies: PermissionPolicies;
-  tempChat: boolean;
   customCommands: CustomCommand[];
   branches: BranchMeta[];
   activeBranchId: string;
   pendingQueueCount: number;
   queuedPrompts: QueuedPrompt[];
+  /** Running background shells spawned by the terminal tool (current session). */
+  backgroundShells: BackgroundShellInfo[];
   runQueuePosition: number | null;
   workflowState: WorkflowState | null;
   searchFilter: SearchFilter;
@@ -2784,6 +3034,12 @@ export interface TokenUsage {
   input_tokens: number;
   output_tokens: number;
   total_tokens: number;
+}
+
+/** Token usage recorded on a single assistant turn message. */
+export interface TurnTokenUsage extends TokenUsage {
+  /** Prompt-cache hit rate (0..1) for this turn; absent when usage carried no cache figures. */
+  cache_hit_rate?: number;
 }
 
 export interface ArtifactItem {
@@ -2849,6 +3105,18 @@ export interface ProviderEntry {
   base_url: string;
   docs: string;
   auth: string;
+  /** True when this provider uses a user-defined name + custom endpoint. */
+  custom?: boolean;
+  /** True when this provider uses an OpenAI-family protocol with selectable
+   *  Chat Completions / Responses wire modes. */
+  supports_protocols?: boolean;
+  /** Default wire protocol for this provider ("openai-chat" | "openai-responses"). */
+  default_protocol?: string;
+}
+
+/** Compatible-protocol providers carry a user-defined name and endpoint. */
+export function isCustomProviderBackend(backendType: string): boolean {
+  return backendType.endsWith("_compatible");
 }
 
 export interface ModelCatalog {
@@ -2985,6 +3253,114 @@ export interface PluginBinStatus {
   version?: string;
 }
 
+/** One declarative credential field from a plugin manifest's `auth` block. */
+export interface PluginAuthFieldDeclaration {
+  key: string;
+  label?: string;
+  label_key?: string;
+  type?: string;
+  required?: boolean;
+  secret?: boolean;
+  placeholder?: string;
+  placeholder_key?: string;
+  description?: string;
+  env?: string;
+}
+
+/** Declarative login/credential contract from a plugin manifest. */
+export interface PluginAuthDeclaration {
+  kind?: string;
+  title?: string;
+  description?: string;
+  fields?: PluginAuthFieldDeclaration[];
+  [key: string]: unknown;
+}
+
+/** One credential field with its masked live value (reply to
+ *  `plugin_auth_get` / `plugin_auth_save`). Secret fields only carry
+ *  `has_value`; non-secret fields echo their saved `value` for prefill. */
+export interface PluginAuthFieldStatus {
+  key: string;
+  label: string;
+  label_key?: string;
+  type: string;
+  required: boolean;
+  secret: boolean;
+  placeholder?: string;
+  placeholder_key?: string;
+  description?: string;
+  env?: string;
+  has_value: boolean;
+  value?: string;
+}
+
+/** Masked live authentication status for a plugin that declares `auth`. */
+export interface PluginAuthChoice {
+  value: string;
+  label: string;
+  label_key?: string;
+}
+
+/** One selectable login method option (device flow parameters). */
+export interface PluginAuthLoginOption {
+  key: string;
+  label: string;
+  label_key?: string;
+  type: "text" | "password" | "select";
+  required: boolean;
+  default?: string;
+  value?: string;
+  placeholder?: string;
+  placeholder_key?: string;
+  description?: string;
+  description_key?: string;
+  choices?: PluginAuthChoice[];
+}
+
+/** One declared login method: credential fields or an interactive device flow. */
+export interface PluginAuthMethodStatus {
+  id: string;
+  kind: "fields" | "device";
+  label?: string;
+  label_key?: string;
+  description?: string;
+  description_key?: string;
+  fields?: PluginAuthFieldStatus[];
+  options?: PluginAuthLoginOption[];
+  timeout?: number;
+}
+
+/** Live state of one backend interactive login session. */
+export interface PluginAuthLoginSession {
+  session_id: string;
+  plugin: string;
+  method_id: string;
+  state: "starting" | "waiting" | "success" | "failed" | "cancelled";
+  code?: string;
+  url?: string;
+  message?: string;
+  error?: string;
+  started_at?: string;
+  updated_at?: string;
+  status?: PluginAuthStatus;
+}
+
+export interface PluginAuthStatus {
+  declared?: boolean;
+  kind?: string;
+  title?: string;
+  description?: string;
+  configured?: boolean;
+  authenticated?: boolean | null;
+  account?: string;
+  error?: string;
+  fields?: PluginAuthFieldStatus[];
+  methods?: PluginAuthMethodStatus[];
+  updated_at?: string;
+  connector?: { kind?: string; name?: string };
+  delegated?: boolean;
+}
+
 /** Lifecycle snapshot entry carried by `plugin_changed`. */
 export interface PluginStateEntry {
   name: string;
@@ -3031,6 +3407,10 @@ export interface PluginStateEntry {
   /** Persisted capability switches from plugin settings (`plugin_configure`):
    *  `{kind: {key: boolean}}`; absent rows are allowed. */
   options?: Record<string, Record<string, boolean>>;
+  /** Declarative login contract (`auth` block); absent when not declared. */
+  auth?: PluginAuthDeclaration;
+  /** Masked live login state for plugins that declare `auth`. */
+  auth_status?: PluginAuthStatus;
   /** Author display name, when the plugin declares one. */
   author?: string;
   /** Co-creators (second author onwards) declared by the plugin. */
@@ -3268,6 +3648,10 @@ export interface CompactStartingInfo {
   /** Server id of the message the compaction consumed; the indicator is
    *  anchored right after it so it flips in place when compaction ends. */
   anchorId: string;
+  /** Owning assistant message + canonical segment boundary for intra-message
+   *  compaction (post-tool compaction merged into the same assistant message). */
+  anchorMessageId?: string;
+  anchorSegmentIndex?: number;
 }
 
 /** Persisted record that the context was compacted (survives reload). */
@@ -3277,17 +3661,6 @@ export interface CompactNoticeInfo {
   newTokens: number;
   oldCount: number;
   newCount: number;
-  timestamp: number;
-  anchorId: string;
-}
-
-/** Persisted record that the active model changed (survives reload). */
-export interface ModelSwitchInfo {
-  id: string;
-  fromModel: string;
-  toModel: string;
-  reason: string;
-  source: "manual" | "pool";
   timestamp: number;
   anchorId: string;
 }
@@ -3316,6 +3689,8 @@ export interface CompactStartingEvent {
   type: "compact_starting";
   notice_id: string;
   anchor_id: string;
+  anchor_message_id?: string;
+  anchor_segment_index?: number;
   session_id?: string;
 }
 
@@ -3337,16 +3712,6 @@ export interface CompactEvent {
   plan_items?: unknown[];
   artifacts?: unknown[];
   references?: unknown[];
-  session_id?: string;
-}
-
-export interface ModelSwitchEvent {
-  type: "model_switch";
-  from_model: string;
-  to_model: string;
-  reason: string;
-  source: string;
-  notice_id: string;
   session_id?: string;
 }
 
@@ -3546,7 +3911,6 @@ export function createEmptyState(): AppState {
     inputMode: "",
     pendingPermission: null,
     permissionPolicies: { tools: {}, capabilities: {} },
-    tempChat: false,
     customCommands: [],
     agentConfig: {
       system_prompt: "",
@@ -3579,6 +3943,7 @@ export function createEmptyState(): AppState {
     activeBranchId: sessionSnapshot.activeBranchId,
     pendingQueueCount: 0,
     queuedPrompts: [],
+    backgroundShells: [],
     runQueuePosition: null,
     workflowState: null,
     searchFilter: defaultSearchFilter(),

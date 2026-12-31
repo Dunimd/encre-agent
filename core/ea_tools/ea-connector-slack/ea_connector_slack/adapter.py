@@ -42,7 +42,6 @@ Shared pure helpers and retry policies live in ``common``.
 """
 
 import asyncio
-import logging
 from typing import Any, Dict, Optional, Tuple
 
 from encre.pluginapi import Platform, PlatformConfig
@@ -86,8 +85,9 @@ from .setup import (
     interactive_setup,
 )
 from .threads import _SlackThreadsMixin
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 __all__ = [
     "SlackAdapter",

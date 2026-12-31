@@ -21,6 +21,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """SDK sub-agent control-plane facade checks.
 
 Covers the ``encre.pluginapi.orchestration`` entries that let plugins delegate
@@ -29,7 +31,6 @@ without touching host internals: ``list_sub_agents``, ``get_sub_agent_depth``,
 ``spawn_background_sub_agent`` and ``create_sub_agent_task_divider``.
 """
 
-from __future__ import annotations
 
 import asyncio
 import types
@@ -55,9 +56,9 @@ class _FakeLoop:
         self.config = types.SimpleNamespace(
             sub_agents=[
                 SubAgentConfig(
-                    name="Explore",
-                    description="Read-only explorer",
-                    system_prompt="You explore.",
+                    name="researcher",
+                    description="Read-only researcher",
+                    system_prompt="You research.",
                     tool_policy="readonly",
                     permission_mode="bypass",
                 )
@@ -104,7 +105,7 @@ def test_roster_depth_cache_and_spawn_with_active_loop() -> None:
     token = set_active_loop(loop)
     try:
         roster = orchestration.list_sub_agents()
-        assert [role.name for role in roster] == ["Explore"]
+        assert [role.name for role in roster] == ["researcher"]
         assert orchestration.get_sub_agent_depth() == 1
 
         cache = orchestration.get_parent_cache_context()
@@ -114,22 +115,22 @@ def test_roster_depth_cache_and_spawn_with_active_loop() -> None:
 
         record = orchestration.spawn_background_sub_agent(
             "bg work",
-            system_prompt="You explore.",
+            system_prompt="You research.",
             tool_policy="readonly",
-            agent_name="Explore",
+            agent_name="researcher",
             session_id="sub-bg",
             permission_mode="bypass",
             model_index=2,
             isolated=True,
             timeout_seconds=30.0,
-            origin_metadata={"surface": "agent", "role": "Explore-abc12345"},
+            origin_metadata={"surface": "agent", "role": "researcher-abc12345"},
         )
         assert record.handle_id == "h-bg"
         prompt, kwargs = loop.background_calls[-1]
         assert prompt == "bg work"
         assert kwargs["permission_mode"] == "bypass" and kwargs["model_index"] == 2
         assert kwargs["isolated"] is True and kwargs["timeout_seconds"] == 30.0
-        assert kwargs["origin_metadata"]["role"] == "Explore-abc12345"
+        assert kwargs["origin_metadata"]["role"] == "researcher-abc12345"
     finally:
         reset_active_loop(token)
 
@@ -171,11 +172,11 @@ def test_no_active_loop_fallbacks() -> None:
 
 
 def test_create_sub_agent_task_divider_contract() -> None:
-    marker = orchestration.create_sub_agent_task_divider(2, "Explore", "queued")
+    marker = orchestration.create_sub_agent_task_divider(2, "researcher", "queued")
     assert marker["role"] == "assistant"
     assert marker["mode"] == "task_divider"
     assert marker["task_index"] == 2
-    assert marker["task_name"] == "Explore"
+    assert marker["task_name"] == "researcher"
     assert marker["task_status"] == "queued"
-    assert marker["content"] == "Explore"
+    assert marker["content"] == "researcher"
     assert isinstance(marker["created_at"], float)

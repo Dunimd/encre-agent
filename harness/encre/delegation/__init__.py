@@ -21,16 +21,17 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Delegation package: the single engine behind ``DelegationPort``.
+from __future__ import annotations
+
+__doc__ = """Delegation package: the single engine behind ``DelegationPort``.
 
 ``encre.delegation.engine.DelegationEngine`` owns spawn, handles, status,
 cancellation and result normalisation.  The two mechanisms it drives are
 ``SubAgentRunner`` (in-process child loop) and ``SubAgentBundle`` (external
-agent CLI).  Swarm / DAG / task orchestration consumes the engine through the
+agent CLI).  Team / DAG / task orchestration consumes the engine through the
 loop's public ``delegate`` entry.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

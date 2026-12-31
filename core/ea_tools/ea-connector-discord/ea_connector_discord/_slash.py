@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Native slash-command registration, synchronization, and handlers for Discord.
 """
 
-from __future__ import annotations
 
 import asyncio
 import discord
@@ -413,7 +414,7 @@ class DiscordSlashMixin:
             return raw
         if raw:
             logger.warning(
-                "[%s] Invalid DISCORD_COMMAND_SYNC_POLICY=%r; falling back to 'safe'",
+                "%s Invalid DISCORD_COMMAND_SYNC_POLICY=%r; falling back to 'safe'",
                 self.name,
                 raw,
             )
@@ -673,7 +674,7 @@ class DiscordSlashMixin:
             _user = interaction.user
             _chan_id = getattr(interaction.channel, "id", None) or getattr(interaction, "channel_id", None)
             logger.info(
-                "[Discord] slash '%s' invoked by user=%s id=%s channel=%s guild=%s",
+                "slash '%s' invoked by user=%s id=%s channel=%s guild=%s",
                 command_text,
                 getattr(_user, "name", "?"),
                 getattr(_user, "id", "?"),
@@ -696,7 +697,7 @@ class DiscordSlashMixin:
             if not self._is_discord_unknown_interaction(e):
                 raise
             logger.warning(
-                "[Discord] slash %s: interaction expired before defer. Executing command anyway, skipping interaction followup.",
+                "slash %s: interaction expired before defer. Executing command anyway, skipping interaction followup.",
                 command_text,
             )
         event = self._build_slash_event(interaction, command_text)
@@ -1045,10 +1046,7 @@ class DiscordSlashMixin:
             # this guard a single over-limit command makes Discord reject the
             # entire batch (error 30032), breaking every slash command.
             logger.warning(
-                "[%s] Reached Discord's limit of %d slash commands; skipped %d "
-                "lower-priority command(s) to keep the command sync working. "
-                "Disable slash commands you don't need or trim installed plugins "
-                "to surface them all.",
+                "%s Reached Discord's limit of %d slash commands; skipped %d lower-priority command(s) to keep the command sync working. Disable slash commands you don't need or trim installed plugins to surface them all.",
                 self.name,
                 _DISCORD_MAX_APP_COMMANDS,
                 dropped_over_cap,
@@ -1085,7 +1083,7 @@ class DiscordSlashMixin:
             no_perms = discord.Permissions(0)
         except Exception as e:
             logger.warning(
-                "[Discord] _apply_owner_only_visibility: cannot build Permissions(0): %s",
+                "_apply_owner_only_visibility: cannot build Permissions(0): %s",
                 e,
             )
             return
@@ -1096,12 +1094,12 @@ class DiscordSlashMixin:
                 applied += 1
             except Exception as e:
                 logger.debug(
-                    "[Discord] Could not set default_permissions on %r: %s",
+                    "Could not set default_permissions on %r: %s",
                     getattr(cmd, "name", "?"),
                     e,
                 )
         logger.info(
-            "[Discord] Hid %d slash command(s) from non-admin guild members (opt-in defense in depth via DISCORD_HIDE_SLASH_COMMANDS).",
+            "Hid %d slash command(s) from non-admin guild members (opt-in defense in depth via DISCORD_HIDE_SLASH_COMMANDS).",
             applied,
         )
 
@@ -1230,18 +1228,18 @@ class DiscordSlashMixin:
             tree.add_command(cmd)
 
             logger.info(
-                "[%s] Registered /skill command with %d skill(s) via autocomplete",
+                '%s Registered /skill command with %d skill(s) via autocomplete',
                 self.name,
                 len(self._skill_entries),
             )
             if self._skill_group_hidden_count:
                 logger.info(
-                    "[%s] %d skill(s) filtered out of /skill (name clamp / reserved)",
+                    '%s %d skill(s) filtered out of /skill (name clamp / reserved)',
                     self.name,
                     self._skill_group_hidden_count,
                 )
         except Exception as exc:
-            logger.warning("[%s] Failed to register /skill command: %s", self.name, exc)
+            logger.warning('%s Failed to register /skill command: %s', self.name, exc)
 
     def _refresh_skill_catalog_state(self) -> None:
         """Re-scan disk for skills and repopulate ``self._skill_entries``.
@@ -1288,13 +1286,13 @@ class DiscordSlashMixin:
             self._refresh_skill_catalog_state()
         except Exception as exc:
             logger.warning(
-                "[%s] Failed to refresh /skill autocomplete after reload: %s",
+                '%s Failed to refresh /skill autocomplete after reload: %s',
                 self.name,
                 exc,
             )
             return (len(getattr(self, "_skill_entries", [])), 0)
         logger.info(
-            "[%s] Refreshed /skill autocomplete: %d skill(s) available (%d filtered)",
+            '%s Refreshed /skill autocomplete: %d skill(s) available (%d filtered)',
             self.name,
             len(self._skill_entries),
             self._skill_group_hidden_count,
@@ -1364,7 +1362,7 @@ class DiscordSlashMixin:
             if not self._is_discord_unknown_interaction(e):
                 raise
             logger.warning(
-                "[Discord] /thread: interaction expired before defer. Creating the thread anyway, skipping interaction followups.",
+                "/thread: interaction expired before defer. Creating the thread anyway, skipping interaction followups.",
             )
         result = await self._create_thread(
             interaction,

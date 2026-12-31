@@ -23,12 +23,14 @@
 
 from __future__ import annotations
 
-"""Protocol layer: multi-session event routing to the agent runtime.
+from encre.utils.task_tracking import track_task
+
+__doc__ = """Protocol layer: multi-session event routing to the agent runtime.
 
 Hosts :class:`EventRouter`, the bridge linking channels (IM adapters via
-:mod:`encre.gateway.run`, the desktop client over WebSocket, the headless
+:mod:`encre_agent.gateway.run`, the desktop client over WebSocket, the headless
 JSONL transport) and the agent sessions owned by
-:class:`encre.server.session_manager.SessionManager`.
+:class:`encre_agent.server.session_manager.SessionManager`.
 
 The router exposes :meth:`EventRouter.submit` and
 :meth:`EventRouter.submit_stream`, which channels call to run prompts. Each
@@ -57,7 +59,6 @@ Public API:
 
 import asyncio
 import json
-import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -68,12 +69,13 @@ from encre import PromptLoader
 from encre_agent.server.session_manager import SessionState
 from encre import AgentEvent, TextDelta, ToolResult
 from encre import Finish
+from encre.logging_config import get_logger
 
 if TYPE_CHECKING:
     from encre import EncreConfig
     from encre_agent.server.session_manager import SessionManager
 
-logger = logging.getLogger("encre.protocol.session_router")
+logger = get_logger("encre_agent.protocol.session_router")
 
 # Adapter name used for the router's own rows in the durable pending-message
 # queue.  Distinct from real adapters so a startup replay can distinguish
@@ -139,6 +141,15 @@ class SubmitBacklog:
         # schedule_drain calls cannot stack duplicate drains.
         self._tasks: set[asyncio.Task[None]] = set()
         self._drain_waiters: dict[str, asyncio.Task[None]] = {}
+
+    def _track_task(self, task: asyncio.Task[None]) -> None:
+        """Keep a strong ref and surface unexpected background task errors."""
+        track_task(
+            task,
+            self._tasks,
+            logger=logger,
+            label=f"[backlog:{self._adapter}] background task",
+        )
 
     def set_runner(self, runner: Callable[[str, dict[str, Any]], Awaitable[None]]) -> None:
         """Set (or swap) the executor for drained entries.
@@ -238,7 +249,12 @@ class SubmitBacklog:
         if owner is not None:
             stored["_owner"] = owner
         self._entries.setdefault(session_id, []).append(stored)
-        logger.info("[backlog:%s] queued submit for %s (backlog=%d)", self._adapter, session_id, len(self._entries[session_id]))
+        logger.info(
+            "queued submit for %s session=%s (backlog=%d)",
+            self._adapter,
+            session_id,
+            len(self._entries[session_id]),
+        )
         self._sync_store(session_id)
         self._notify(session_id)
 
@@ -328,7 +344,7 @@ class SubmitBacklog:
                     return
             except Exception:
                 logger.debug(
-                    "[backlog:%s] blocked predicate failed for %s",
+                    '%s blocked predicate failed for %s',
                     self._adapter,
                     session_id,
                     exc_info=True,
@@ -356,13 +372,19 @@ class SubmitBacklog:
                     return
                 ran = True
                 logger.info(
-                    "[backlog:%s] draining queued submit for %s (channel=%s)", self._adapter, session_id, entry.get("channel") or "desktop"
+                    "draining queued submit for %s session=%s (channel=%s)",
+                    self._adapter,
+                    session_id,
+                    entry.get("channel") or "desktop",
                 )
                 try:
                     await self._runner(session_id, entry)
-                except Exception as e:
-                    logger.error(
-                        "[backlog:%s] drained submit error [%s] session=%s: %s", self._adapter, entry.get("channel"), session_id, e
+                except Exception:
+                    logger.exception(
+                        "drained submit error (%s) session=%s channel=%s",
+                        self._adapter,
+                        session_id,
+                        entry.get("channel"),
                     )
             finally:
                 if self._drain_waiters.get(session_id) is asyncio.current_task():
@@ -374,11 +396,10 @@ class SubmitBacklog:
             task = asyncio.create_task(_drain())
         except RuntimeError:
             # No running loop (shutdown edge): drop instead of crashing.
-            logger.warning("[backlog:%s] cannot drain queued submit for %s: no event loop", self._adapter, session_id)
+            logger.warning('%s cannot drain queued submit for %s: no event loop', self._adapter, session_id)
             return
         self._drain_waiters[session_id] = task
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._track_task(task)
 
     def run_now(self, session_id: str, entry: dict[str, Any]) -> asyncio.Task[None]:
         """Run one already-popped entry immediately through the runner.
@@ -402,12 +423,16 @@ class SubmitBacklog:
                 await self._runner(session_id, entry)
             except asyncio.CancelledError:
                 raise
-            except Exception as e:
-                logger.error("[backlog:%s] immediate submit error [%s] session=%s: %s", self._adapter, entry.get("channel"), session_id, e)
+            except Exception:
+                logger.exception(
+                    "immediate submit error (%s) session=%s channel=%s",
+                    self._adapter,
+                    session_id,
+                    entry.get("channel"),
+                )
 
         task = asyncio.create_task(_run())
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._track_task(task)
         return task
 
     def replay(self) -> None:
@@ -421,21 +446,28 @@ class SubmitBacklog:
             return
         try:
             rows = self._store.pop_all_pending(self._adapter)
-        except Exception as e:
-            logger.warning("[backlog:%s] failed to load persisted queued submits: %s", self._adapter, e)
+        except Exception:
+            logger.exception("failed to load persisted queued submits for %s", self._adapter)
             return
         for session_id, payload in rows:
             if not isinstance(payload, dict) or "prompt" not in payload:
-                logger.warning("[backlog:%s] dropped a malformed queued submit row for %s", self._adapter, session_id)
+                logger.warning(
+                    "dropped a malformed queued submit row for %s session=%s",
+                    self._adapter,
+                    session_id,
+                )
                 continue
-            logger.info("[backlog:%s] replaying persisted queued submit for %s", self._adapter, session_id)
+            logger.info("replaying persisted queued submit for %s session=%s", self._adapter, session_id)
             try:
                 task = asyncio.create_task(self._replay_one(session_id, payload))
             except RuntimeError:
-                logger.warning("[backlog:%s] cannot replay queued submit for %s: no event loop", self._adapter, session_id)
+                logger.warning(
+                    "cannot replay queued submit for %s session=%s: no event loop",
+                    self._adapter,
+                    session_id,
+                )
                 continue
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self._track_task(task)
 
     async def _replay_one(self, session_id: str, entry: dict[str, Any]) -> None:
         """Run one replayed entry through the owner's runner.
@@ -446,8 +478,13 @@ class SubmitBacklog:
         """
         try:
             await self._runner(session_id, entry)
-        except Exception as e:
-            logger.error("[backlog:%s] replayed submit error [%s] session=%s: %s", self._adapter, entry.get("channel"), session_id, e)
+        except Exception:
+            logger.exception(
+                "replayed submit error (%s) session=%s channel=%s",
+                self._adapter,
+                session_id,
+                entry.get("channel"),
+            )
 
     def _durable_copy(self, entry: dict[str, Any]) -> dict[str, Any] | None:
         """Build a JSON-safe copy of one entry, or ``None`` if unserializable.
@@ -488,8 +525,12 @@ class SubmitBacklog:
                 payloads.append(clean)
         try:
             self._store.replace_pending(self._adapter, session_id, payloads)
-        except Exception as e:
-            logger.warning("[backlog:%s] failed to persist queued submits for %s: %s", self._adapter, session_id, e)
+        except Exception:
+            logger.exception(
+                "failed to persist queued submits for %s session=%s",
+                self._adapter,
+                session_id,
+            )
 
     def _notify(self, session_id: str) -> None:
         """Invoke the listener after a mutation (fire-and-forget, isolated).
@@ -504,10 +545,9 @@ class SubmitBacklog:
         except RuntimeError:
             return
         except Exception as e:
-            logger.debug("[backlog:%s] listener dispatch failed: %s", self._adapter, e)
+            logger.debug('%s listener dispatch failed: %s', self._adapter, e)
             return
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._track_task(task)
 
 
 class EventRouter:
@@ -570,7 +610,7 @@ class EventRouter:
         in-flight stream table, router lock, and adapter list.
 
         Args:
-            session_manager: The :class:`encre.server.session_manager.SessionManager`
+            session_manager: The :class:`encre_agent.server.session_manager.SessionManager`
                 that owns sessions and the concurrency semaphore; the router
                 never creates or deletes sessions itself.
             default_config: Template :class:`encre.config.EncreConfig` copied
@@ -620,7 +660,7 @@ class EventRouter:
         Mirrors the desktop backlog guard: a paused mode drive must not have
         its next prompt pushed automatically while the user holds it.
         """
-        info = self._manager.get_session(session_id)
+        info = self._manager.get_live_session(session_id)
         if info is None:
             return False
         loop = getattr(getattr(info, "agent", None), "loop", None)
@@ -683,7 +723,7 @@ class EventRouter:
             async with asyncio.timeout(timeout):
                 await self._router_lock.acquire()
         except asyncio.TimeoutError:
-            logger.warning("[router] router_context timeout after %.1fs, proceeding without lock", timeout)
+            logger.warning("router_context timeout after %.1fs, proceeding without lock", timeout)
             yield
             return
         try:
@@ -747,7 +787,9 @@ class EventRouter:
 
         If *target_model_ids* is provided, only those models are eligible for
         this run (per-adapter gateway model restriction); the agent falls back
-        to the indicator model, then a random enabled model, on failure.
+        to the indicator model, then a random enabled model, on failure.  An
+        explicit empty list means the pool is enabled with no models and the
+        run is refused with ``Finish(error="empty_model_pool")``.
 
         Args:
             channel_name: Originating channel, e.g. ``"telegram"``,
@@ -755,7 +797,8 @@ class EventRouter:
             prompt: The user prompt.
             session_id: Session to resume, or ``None`` to create a new one.
             system_prompt: Optional system-prompt override.
-            target_model_ids: Optional model restriction for this run.
+            target_model_ids: Optional model restriction for this run. ``None``
+                is unrestricted; ``[]`` is an enabled empty pool.
             metadata: Optional free-form payload stored on the backlog entry
                 when the run is queued (busy), so drained replays can carry
                 UI hints such as the active mode badge.
@@ -776,7 +819,7 @@ class EventRouter:
                 event so a broken run never tears down the caller.
         """
         logger.info(
-            "[router] submit_stream channel=%s session_id=%s prompt=%.60s system_prompt=%s",
+            "submit_stream channel=%s session_id=%s prompt=%.60s system_prompt=%s",
             channel_name,
             session_id or "(new)",
             prompt,
@@ -788,6 +831,9 @@ class EventRouter:
         # cannot leak into the router's template.
         cfg = replace(self._default_config)
         apply_target_models(cfg, target_model_ids)
+        if target_model_ids is not None and not target_model_ids:
+            yield Finish(reason="error", error="empty_model_pool")
+            return
         if session_id:
             info = self._manager.load_or_create_session(session_id, config=cfg)
         else:
@@ -801,7 +847,7 @@ class EventRouter:
 
         self._last_session_id = session_id
         self._manager.touch(session_id)
-        logger.info("[router] session %s ready (state=%s)", session_id, info.state.value)
+        logger.info("session %s ready (state=%s)", session_id, info.state.value)
 
         # Refuse concurrent runs of the same conversation with a terminal
         # Finish instead of raising, so a caller can react uniformly.  The
@@ -816,7 +862,7 @@ class EventRouter:
                         "channel": channel_name,
                         "prompt": prompt,
                         "system_prompt": system_prompt,
-                        "target_model_ids": list(target_model_ids) if target_model_ids else None,
+                        "target_model_ids": list(target_model_ids) if target_model_ids is not None else None,
                         "metadata": dict(metadata) if metadata else None,
                     },
                 )
@@ -826,7 +872,7 @@ class EventRouter:
         # The semaphore limits how many sessions can run at once.
         acquired = await self._manager.acquire_slot()
         if not acquired:
-            logger.warning("[router] slot acquire failed for %s", session_id)
+            logger.warning("slot acquire failed for %s", session_id)
             yield Finish(reason="capacity", error="Server at capacity, try later")
             return
 
@@ -859,16 +905,16 @@ class EventRouter:
         # template rendered with the channel name.
         try:
             hint = _prompt_loader.load(f"platform_{channel_name}")
-            logger.info("[router] set rich platform context for %s", channel_name)
+            logger.info("set rich platform context for %s", channel_name)
         except FileNotFoundError:
             hint = _prompt_loader.load_with_context(
                 "platform_default",
                 channel=channel_name,
             )
-            logger.info("[router] set generic channel context for %s", channel_name)
+            logger.info("set generic channel context for %s", channel_name)
         custom_instructions += "\n\n" + hint
 
-        logger.info("[router] starting agent.run for %s", session_id)
+        logger.info("starting agent.run for %s", session_id)
 
         # Fire lifecycle hooks at the gateway's hook points.
         # session:start fires once per new conversation; agent:start/agent:end
@@ -887,7 +933,7 @@ class EventRouter:
             try:
                 await hooks.emit(SESSION_START, {"session_id": session_id, "channel": channel_name})
             except Exception:
-                pass
+                logger.debug("hook emission failed", exc_info=True)
             # Recorded on the wrapper so a resumed session does not re-fire
             # session:start for every subsequent turn.
             info._hook_session_started = True  # type: ignore[attr-defined]
@@ -903,7 +949,7 @@ class EventRouter:
                     },
                 )
             except Exception:
-                pass
+                logger.debug("hook emission failed", exc_info=True)
 
         _last_response_text = ""
         try:
@@ -927,15 +973,15 @@ class EventRouter:
                             },
                         )
                     except Exception:
-                        pass
+                        logger.debug("hook emission failed", exc_info=True)
                 yield event
         except asyncio.CancelledError:
             # Cancellation is not a failure; still emit a terminal event so
             # the caller's stream ends cleanly.
-            logger.info("[router] session %s cancelled", session_id)
+            logger.info("session %s cancelled", session_id)
             yield Finish(reason="cancelled")
         except Exception as e:
-            logger.error("[router] run error [%s] session=%s: %s %s", channel_name, session_id, type(e).__name__, e)
+            logger.exception("run error (%s) session=%s", channel_name, session_id)
             yield Finish(reason="error", error=str(e))
         finally:
             # Executes on every path, including cancellation and exception, so
@@ -960,8 +1006,8 @@ class EventRouter:
                         },
                     )
                 except Exception:
-                    pass
-            logger.info("[router] session %s done and saved", session_id)
+                    logger.debug("hook emission failed", exc_info=True)
+            logger.info("session %s done and saved", session_id)
 
     def set_pending_store(self, store: Any) -> None:
         """Attach an optional durable store for the submit backlog.
@@ -1013,8 +1059,12 @@ class EventRouter:
                     metadata=entry.get("metadata"),
                 ):
                     pass  # a drained run has no live consumer to stream to
-        except Exception as e:
-            logger.error("[router] queued submit drain error [%s] session=%s: %s", entry.get("channel"), session_id, e)
+        except Exception:
+            logger.exception(
+                "queued submit drain error (%s) session=%s",
+                entry.get("channel"),
+                session_id,
+            )
 
     async def replay_queued_submits(self) -> None:
         """Replay submits that were still queued when the process ended.
@@ -1039,13 +1089,13 @@ class EventRouter:
             ``True`` when a non-idle session was found, ``False`` when the id
             is unknown or the session was already idle.
         """
-        info = self._manager.get_session(session_id)
+        info = self._manager.get_live_session(session_id)
         if info is None or self._manager.get_session_state(session_id) == SessionState.IDLE.value:
             return False
-        if info.agent_task and not info.agent_task.done():
-            info.agent.loop.cancel()
-            info.agent_task.cancel()
-        self._manager.set_session_state(session_id, SessionState.IDLE)
+        # Single force-kill chain: thread-safe loop/task cancel, in-flight
+        # request abort, cancelled-turn finalization and durable execution
+        # settlement, instead of a second hand-rolled cancel here.
+        self._manager.force_kill_session(session_id, timeout=5.0, finalize=True)
         self._manager.release_slot()
         return True
 

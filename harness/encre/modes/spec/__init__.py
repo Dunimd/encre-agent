@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Specification (spec) engine package.
+__doc__ = """Specification (spec) engine package.
 
 Exposes :class:`EncreSpecEngine` and its data structures
 (:class:`SpecPackage`, :class:`SpecFile`, :class:`SpecStatus`) used to

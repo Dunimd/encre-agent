@@ -29,6 +29,8 @@ from typing import Any
 from encre.errors import WithheldError  # noqa: F401
 from encre.logging_config import get_logger
 from encre.model_gateway import create_model_port
+from encre.utils.loop_helpers import tool_call_name
+from encre.utils.msg_shape import is_synthetic_user_message, normalize_tool_call_arguments
 
 
 
@@ -95,7 +97,6 @@ MAX_STEER_MESSAGES = 5
 
 from encre.loop.runtime_prompts import (  # noqa: F401  (re-exported helpers)
     _get_runtime_loader,
-    _load_runtime_meta,
     _load_runtime_text,
 )
 from encre.loop.stability_budget import (  # noqa: F401  (re-exported section 10)
@@ -259,7 +260,9 @@ def build_tombstone_messages(
                 "type": "function",
                 "function": {
                     "name": str(tc.get("name", "")),
-                    "arguments": str(tc.get("arguments", "") or "{}"),
+                    "arguments": normalize_tool_call_arguments(
+                        tc.get("arguments")
+                    ),
                 },
             }
         )
@@ -379,7 +382,7 @@ class SteerQueue:
         if len(self._queue) < self._max:
             self._queue.append((priority, self._seq, message))
             self._seq += 1
-            logger.info("[steer] queued instruction (priority=%d): %s", priority, message[:80])
+            logger.info("queued instruction (priority=%d): %s", priority, message[:80])
 
     def push_system(self, message: str) -> None:
         """Queue a mid-conversation *system* instruction.
@@ -394,7 +397,7 @@ class SteerQueue:
             return
         if len(self._system_messages) < self._max:
             self._system_messages.append(message)
-            logger.info("[steer] queued system instruction: %s", message[:80])
+            logger.info("queued system instruction: %s", message[:80])
 
     def drain(self) -> list[str]:
         """Drain and return all queued steer messages, priority then FIFO."""
@@ -452,7 +455,7 @@ def build_standing_orders_reminder() -> str:
     try:
         return _get_runtime_loader().load("standing_orders_reminder", category="reminders")
     except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("[standing_orders] reminder load failed: %s", exc)
+        logger.warning("reminder load failed: %s", exc)
         return ""
 
 
@@ -466,148 +469,12 @@ def append_to_last_user_message(messages: list[dict[str, Any]], suffix: str) -> 
     if not suffix or not messages:
         return
     for i in range(len(messages) - 1, -1, -1):
-        if messages[i].get("role") == "user":
+        if messages[i].get("role") == "user" and not is_synthetic_user_message(messages[i]):
             msg = dict(messages[i])
             existing = str(msg.get("content") or "")
             msg["content"] = existing + "\n\n" + suffix
             messages[i] = msg
             return
-
-
-# ── 13. Checkpoint Hard-Gate ─────────────────────────────────────────
-# THE single authority on when a long autonomous chain pauses.  The prompt
-# copies of this rule (mandatory_constraints Gate 4, task_completion's
-# "Boundary of Keep Going", standing-orders rule 3) are gone: a pause
-# instruction stated in the system prompt competes with -- and historically
-# beat -- the instruction to finish the job.  The model now hears about
-# pausing only when this gate actually fires, via
-# prompts/runtime/checkpoint_message.prompt.
-#
-# The gate is register-scoped.  ``chat`` and ``answer`` turns are not
-# autonomous work chains at all, so no threshold applies; ``work`` gets a
-# budget high enough to finish a real job (reading a project, wiring a change,
-# verifying it) in one pass instead of being truncated at step five.
-
-#: Consecutive tool-call steps allowed in the ``work`` register before the loop
-#: forces a checkpoint.  Kept as a module-level constant because tests and
-#: diagnostics probe it; ``checkpoint_threshold_for`` is what the loop uses.
-CHECKPOINT_TOOL_STEP_THRESHOLD = 12
-
-#: Per-register pause budget.  ``0`` means the gate is disabled for that
-#: register -- no pause message is ever injected on chat or answer turns.
-_CHECKPOINT_THRESHOLDS: dict[str, int] = {
-    "chat": 0,
-    "answer": 0,
-    "work": CHECKPOINT_TOOL_STEP_THRESHOLD,
-}
-
-
-def checkpoint_threshold_for(register: str) -> int:
-    """Return the pause budget for *register*; ``0`` disables the gate.
-
-    An unknown register falls back to the ``work`` budget: pausing too rarely
-    is recoverable, but treating an unclassified turn as "never pause" would
-    let an unattended chain run without a checkpoint.
-    """
-    return _CHECKPOINT_THRESHOLDS.get(register or "work", CHECKPOINT_TOOL_STEP_THRESHOLD)
-
-
-def build_checkpoint_message(steps: int) -> str:
-    """Build the checkpoint user message handed to the model.
-
-    Text lives in ``prompts/runtime/checkpoint_message.prompt`` (category
-    ``runtime``) so prompt copy is never hardcoded in Python.  ``{{steps}}``
-    is substituted with the actual step count.  Returns an empty string when
-    the file cannot be loaded so the loop degrades gracefully.
-    """
-    try:
-        return _get_runtime_loader().load_with_context(
-            "checkpoint_message",
-            category="runtime",
-            steps=str(steps),
-        )
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("[checkpoint] message load failed: %s", exc)
-        return ""
-
-
-def _checkpoint_authorization_patterns() -> list[str]:
-    """Return the hands-off authorization phrases from the runtime prompt file."""
-    meta = _load_runtime_meta("autonomous_authorization_patterns")
-    patterns = meta.get("patterns")
-    if isinstance(patterns, list):
-        return [str(p).lower() for p in patterns if str(p).strip()]
-    return []
-
-
-def recent_user_texts(messages: list[dict[str, Any]], limit: int = 4) -> list[str]:
-    """Return the most recent genuine user texts in *messages* (newest last).
-
-    Used by :func:`checkpoint_gate_relaxed` so an authorisation granted a turn
-    ago still counts.  Synthetic injections are filtered out -- the
-    ``[CONTEXT UPDATE]`` delta entries, the checkpoint message itself, and the
-    steering blocks -- because those are runtime chatter, not user speech.
-    """
-    texts: list[str] = []
-    for msg in reversed(messages):
-        if msg.get("role") != "user":
-            continue
-        content = str(msg.get("content") or "").strip()
-        if not content or content.startswith(
-            ("[CONTEXT UPDATE]", "[User instruction", "[User instructions", "## Checkpoint", "=== Standing Orders")
-        ):
-            continue
-        if "Checkpoint — Pause and Hand Back" in content or "Checkpoint \u2014 Pause" in content:
-            continue
-        texts.append(content)
-        if len(texts) >= limit:
-            break
-    texts.reverse()
-    return texts
-
-
-def checkpoint_gate_relaxed(
-    latest_user_prompt: str,
-    recent_user_prompts: list[str] | None = None,
-) -> bool:
-    """Return True when the user has explicitly authorised a hands-off run.
-
-    Matches the user's instruction(s) (lowercased) against the phrases in
-    ``prompts/runtime/autonomous_authorization_patterns.prompt``.  A match means
-    the user asked the agent to work unattended, so pausing mid-chain would
-    fight their explicit intent.
-
-    ``recent_user_prompts`` is scanned as well as the current message: an
-    authorisation given one turn earlier ("just run it all yourself, I'm going
-    out") is still standing for the task it was given for, and requiring the
-    user to re-authorise every turn made the gate effectively permanent.
-    """
-    texts = [latest_user_prompt or ""]
-    texts.extend(recent_user_prompts or [])
-    combined = "\n".join(texts).lower()
-    if not combined.strip():
-        return False
-    return any(pattern in combined for pattern in _checkpoint_authorization_patterns())
-
-
-def count_consecutive_tool_steps(messages: list[dict[str, Any]]) -> int:
-    """Count consecutive assistant tool-calling turns since the last user message.
-
-    Walks *messages* backwards from the end, counting assistant messages that
-    carried ``tool_calls``, stopping at the first ``user`` message (the most
-    recent user turn resets the run).  Tool-result entries and text-only
-    assistant messages are skipped -- only turns that actually invoked tools
-    count as steps.  This is the code-side mirror of the prompt-level
-    checkpoint gate.
-    """
-    steps = 0
-    for msg in reversed(messages):
-        role = msg.get("role")
-        if role == "user":
-            break
-        if role == "assistant" and msg.get("tool_calls"):
-            steps += 1
-    return steps
 
 
 # ── Drive no-progress detection ──────────────────────────────────────
@@ -629,7 +496,7 @@ def drive_signature(messages: Any) -> tuple | None:
         return None
     start = 0
     for i in range(len(messages) - 1, -1, -1):
-        if messages[i].get("role") == "user":
+        if messages[i].get("role") == "user" and not is_synthetic_user_message(messages[i]):
             start = i
             break
     tool_parts: list[tuple[str, str]] = []
@@ -640,7 +507,7 @@ def drive_signature(messages: Any) -> tuple | None:
         for tc in msg.get("tool_calls") or []:
             fn = tc.get("function") or {}
             tool_parts.append((
-                str(fn.get("name") or tc.get("name") or ""),
+                tool_call_name(tc),
                 str(fn.get("arguments") or ""),
             ))
         content = msg.get("content")

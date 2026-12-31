@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 1618 lines |
+| Size | 4150 lines |
 | Source | [pptx.ts](../../../../../desktop/renderer/src/session/office/pptx.ts) |
 
 ## Exports
@@ -69,14 +69,16 @@
   of the selected container (or the caret paragraph while typing), `applyFormat` styles and
   stages every target, drag moves / handles resize the container in place and commits
   `setShapeGeometry` through `byteQueue` (marks dirty only), Arrange works on the selected
-  shape index (`reorderShapeAtIndex`). Dragging a selected text container still moves it;
-  only a click without movement enters text editing (caret placed at the press point via
+  shape index (`reorderShapeAtIndex`). A single press on a text container selects/drags it;
+  only a double-click enters text editing (caret placed at the press point via
   `caretRangeFromPoint`), and once typing, native caret / text-selection behavior resumes.
+  The double-click is detected manually from consecutive presses (`lastShapePress`) because
+  `pointerdown`'s `preventDefault` suppresses native `dblclick`.
   Arrow keys nudge (Shift 10 px), Enter/F2 edits, Esc clears selection.
 - **Ribbon**: `home` is an icon-first Office-style ribbon: Clipboard (Paste, Cut, Copy),
   Slides (New Slide / Duplicate / Delete / Move up/down), Font (family + size selects,
   grow/shrink, Bold / Italic / Underline / Strikethrough toggles, font colour + highlight
-  swatches, Clear formatting), Paragraph (align left/center/right/justify, bullets, numbering,
+  swatches via the shared colour picker (`openColorPickerPopover`), Clear formatting), Paragraph (align left/center/right/justify, bullets, numbering,
   line-spacing menu), Drawing (Text Box + rect / roundRect / ellipse / triangle / right arrow /
   line shapes) and Editing (Find, Replace). Only Paste and New Slide carry a text label; every
   other command is a compact icon button with a localized tooltip. Font / paragraph commands
@@ -85,6 +87,12 @@
   bullet class immediately (`liveFormats`), stage a `ParagraphFormat` patch in
   `pendingFormats` (folded into the package with `applyPptxFormatEdits` after the text edits
   on Save or any structural op), and keep toggle active states in sync via `ribbon.refresh()`.
+  Availability is reflected by disabling controls: `hasTextTarget()` gates font/paragraph/color
+  commands on a selected shape or active text, `hasActiveText()` gates clipboard/hyperlink/
+  translate, `hasShapeOrText()` gates Arrange, slide-level commands disable at bounds/last slide,
+  and comment controls disable when no comments exist; the old "select text first"/"no comments"
+  info toasts were removed. `openBackgroundPicker` also uses the shared colour picker (debounced
+  `setSlideBackground` write).
   Find / Replace operates on the live paragraph texts; Replace prompts for the search and
   replacement strings with `Dialog.promptIn` and rewrites every matching bound paragraph as an
   undoable text commit. `slideshow` (From Beginning, From Current Slide), `view` (Grid,
@@ -117,5 +125,25 @@
 - Presenter playback follows `showOrder()` (custom range + hidden filtering), applies
   transition classes and per-slide animation classes, plays synthesized sounds and stops
   all timers on exit.
+- Sections: the Slides group's 节 menu opens a six-item popover (add / rename / delete /
+  delete all / collapse all / expand all). Add, rename, delete and delete-all persist real
+  PowerPoint `p14:sectionLst` through `setDeckSections` and rebuild the deck in place;
+  collapse / expand only toggles the rail grouping UI. `buildDeck` renders each section as a
+  collapsible header (`.si-office-ppt-section-head`) above its thumbnails.
+- New slide is inserted incrementally (`addSlide` → `insertSlideViewAt`): only the blank
+  slide DOM is built, existing thumbnails/stage slides/grid items stay untouched and
+  index-keyed state is remapped, so creation does not re-run `pptxToHtml`, paragraph parsing
+  or shape parsing for the whole deck. `rebuildFromBytes` now uses `readAllSlideShapes`
+  (single package open) for structural rebuilds.
+- Text-edit cursor and focus: the focused text leaf may itself be the top-level
+  `.si-ppt-shape`, so `.is-text-editing` is toggled on the shape and a matching `:focus` /
+  `:has(.si-ppt-text:focus)` rule shows the I-beam instead of the move cursor. The ribbon
+  suppresses mousedown focus theft; blur only ends editing when focus leaves Office UI
+  (ribbon/popover/dialog), otherwise the caret target is preserved.
+- Format painter is a one-shot toggle: clicking it while armed cancels; activating shows the
+  active state only (no toast), and it applies/clears on paragraph focus, text selection
+  (`selectionchange`), stage pointer-up or shape selection (`selectShape` only consumes it
+  for shapes that contain text).
 - New UI classes live in `styles/180-editor-review.css` (galleries, theme cards, notes
-  pane, aids, ink canvas, compare overlay, presenter side panel, motion keyframes).
+  pane, aids, ink canvas, compare overlay, presenter side panel, section rail headers,
+  motion keyframes).

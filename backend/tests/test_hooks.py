@@ -418,3 +418,39 @@ class TestHookSystem:
             assert result is None, "disabled hooks must short-circuit and return None"
 
         asyncio.run(_test())
+
+
+# ---------------------------------------------------------------------------
+# Stop-hook integration: a blocking Stop hook re-enters the loop
+# ---------------------------------------------------------------------------
+
+
+async def test_blocking_stop_hook_reenters_the_loop_and_then_completes(tmp_path, monkeypatch):
+    """A blocking Stop hook injects its reason and runs one more model round."""
+    from encre.hooks.system import EncreHookSystem
+    from backend.tests.test_sdk_headless import _ScriptedBackend, _sdk
+
+    monkeypatch.setenv("ENCRE_DATA_DIR", str(tmp_path / "data"))
+    hooks = EncreHookSystem()
+    calls = {"count": 0}
+
+    async def stop_hook(name, context, _state):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return {"block": True, "block_reason": "Run the verifier before stopping."}
+        return {}
+
+    hooks.register_handler("on_turn_end", stop_hook)
+    backend = _ScriptedBackend(text="final answer")
+    sdk, _ = _sdk(tmp_path / "data", backend, hook_system=hooks)
+
+    result = await sdk.collect("do the task")
+
+    assert result.finish_reason == "stop"
+    assert result.text.endswith("final answer")
+    assert backend.chat_calls == 2, "blocked stop must re-enter the model loop"
+    assert calls["count"] >= 2, "the hook runs again on the second stop attempt"
+    assert any(
+        "[Hook output]" in str(m.get("content", "")) for m in sdk.session.messages
+    )
+    await sdk.aclose()

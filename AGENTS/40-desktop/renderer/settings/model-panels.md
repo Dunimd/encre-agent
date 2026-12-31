@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 347 lines |
+| Size | 340 lines |
 | Source | [model-panels.ts](../../../../desktop/renderer/src/settings/model-panels.ts) |
 
 ## Exports
@@ -24,9 +24,13 @@ of the switcher; IM mode renders no plus button. `connectorCardHtml(opts)` is th
 shared connector card shell used by both the IM adapter list and the MCP server list:
 direct leading icon (platform img for IM, unified connector SVG for MCP; no background
 tile), name + status dot, and trailing controls; the card has no description line and
-is a border-only row with `background: transparent` (not a glass target or any fill).
+is a border-only row with `background: transparent` (covered only by hover/focus states, no Fluent material fill).
 The card keeps its resting border but draws no hover/focus border highlight. `renderGatewayImpl` dispatches to `renderMcpList()`
 when `gatewayMode === "mcp"`; the IM mode renders the adapter cards in `.connector-list`
 under the `"im"` header. A connection error is surfaced only through the status dot's
 `aria-label`/`data-tooltip` (masked in demo mode); the stale `adapterDesc*` locale keys
 were removed with the description line.
+
+Provider labels in model panels use the shared `isCustomProviderBackend()` helper, so
+configured `anthropic_compatible` / `google_compatible` providers display their
+user-defined name instead of the generic catalog label.

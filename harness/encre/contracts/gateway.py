@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Connector contract shared by the harness and the product layer.
+from __future__ import annotations
+
+__doc__ = """Connector contract shared by the harness and the product layer.
 
 These types are the vocabulary a plugin uses to describe one IM connector:
 :class:`Platform` is the canonical platform id, :class:`PlatformConfig` is the
@@ -31,7 +33,6 @@ gateway.  The product layer (``core/encre/gateway/``) keeps the loader
 vocabulary moved down here.
 """
 
-from __future__ import annotations
 
 import enum
 from collections.abc import Callable

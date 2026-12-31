@@ -71,7 +71,7 @@ DECAY_HALF_LIVES: dict[str, float] = {
 
 
 #: Durable node kinds that decay may *flag* for review but never auto-archive:
-#: retiring a durable belief is a semantic judgement reserved for Firmiana
+#: retiring a durable belief is a semantic judgement reserved for the host
 #: (``memory_fade``).  Episodes are the only kind an explicit archival sweep
 #: may still retire.
 DURABLE_MEMORY_TYPES = frozenset(
@@ -168,8 +168,8 @@ _PROTECTED_ORIGINS = frozenset({"directive"})
 _MACHINE_ORIGINS = frozenset(
     {
         "autonomy",
-        "dream_distill",
-        "dream_curate",
+        "insight_distill",
+        "insight_curate",
         "deep_learning",
         "environment",
         "viola",

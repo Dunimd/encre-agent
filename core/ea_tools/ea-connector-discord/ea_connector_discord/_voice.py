@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Voice channel connection, playback, listening, and mixing for Discord.
 """
 
-from __future__ import annotations
 
 import asyncio
 import discord

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Auto-generation of skills from repeated tool-use patterns.
+__doc__ = """Auto-generation of skills from repeated tool-use patterns.
 
 This module turns a flat list of tool names (produced while an agent runs) into
 a structured, reusable :term:`skill`. The work happens in two phases:
@@ -51,17 +51,17 @@ registration path.
 
 import contextlib
 import hashlib
-import logging
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from encre.agent import EncreAgent
+from encre.logging_config import get_logger
 
 if TYPE_CHECKING:
     from encre.improve.verification import SkillArtifact, SkillVerifier
 
-logger = logging.getLogger("encre.learning.skill_generator")
+logger = get_logger("encre.learning.skill_generator")
 
 
 class SkillGenerator:

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Goal Complete Tool — ends the one-sentence goal drive.
+from __future__ import annotations
+
+__doc__ = """Goal Complete Tool — ends the one-sentence goal drive.
 
 Goal mode's auto drive re-sends a continuation prompt after every clean turn.
 Without an explicit completion signal the drive can only stop at its round
@@ -30,7 +32,6 @@ calls this tool as its LAST action once every step is verified; the loop's
 tools phase intercepts it, ends goal mode, and returns a result so the model
 can close with a short report.
 """
-from __future__ import annotations
 
 from typing import Any
 

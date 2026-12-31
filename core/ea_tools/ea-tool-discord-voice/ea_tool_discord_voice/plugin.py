@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA discord-voice skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA discord-voice skill plugin.
 
 This plugin registers the ``discord-voice`` skill with the Encre Agent plugin
 system. Discord voice channel support itself is implemented by the
@@ -34,7 +36,6 @@ replies and resample inbound audio) and runs the platform ``bootstrap`` step
 when it is missing.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

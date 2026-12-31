@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Manifest and factory for the ea-tool-byted-mediakit-audio system-default tool.
+from __future__ import annotations
+
+__doc__ = """Manifest and factory for the ea-tool-byted-mediakit-audio system-default tool.
 
 The plugin loader calls ``create_plugin()`` at import time to obtain an
 ``EncrePlugin`` instance whose ``manifest`` describes what the skill
@@ -36,7 +38,6 @@ means the payload is included in the wheel rather than fetched from the
 remote plugin registry at runtime.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

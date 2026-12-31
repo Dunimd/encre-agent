@@ -23,27 +23,23 @@
 
 from __future__ import annotations
 
+from encre.config import EncreConfig
+from encre.session import EncreSession
 from encre_agent.secure_io import write_json
 from encre_agent.server.datacenter import _rows_for_sessions
 from encre_agent.server.session_manager import FIRMIANA_SESSION_ID, SessionManager
 
 
 def _write_session(sessions_dir, session_id: str) -> None:
+    """Persist one real transcript-backed session directory."""
+    session = EncreSession(EncreConfig(model="x", backend_type="openai"))
+    session.add_message("user", f"question in {session_id}")
+    session.add_message("assistant", f"answer in {session_id}")
+    session.metadata["channel"] = "normal"
+    session.metadata["name"] = session_id
     session_dir = sessions_dir / session_id
     session_dir.mkdir(parents=True)
-    metadata = {"channel": "normal", "name": session_id}
-    write_json(
-        session_dir / "meta.json",
-        {
-            "id": session_id,
-            "created_at": 1.0,
-            "updated_at": 2.0,
-            "last_message_at": 2.0,
-            "message_count": 1,
-            "turn_count": 1,
-            "metadata": metadata,
-        },
-    )
+    session.save_to_dir(str(session_dir))
 
 
 def test_firmiana_session_is_not_history_or_general_task(tmp_path):

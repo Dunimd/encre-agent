@@ -23,19 +23,19 @@
 
 from __future__ import annotations
 
-"""Agent-run domain handlers: :class:`ClientRun`, :class:`ClientRetry`,
+__doc__ = """Agent-run domain handlers: :class:`ClientRun`, :class:`ClientRetry`,
 :class:`ClientResume`.
 
 Owns the three streaming execution paths that drive the agent loop and is one
-of the mixin families composed into :class:`encre.transport.ws.EncreWSHandler`
+of the mixin families composed into :class:`encre_agent.transport.ws.EncreWSHandler`
 (wired into its ``_DISPATCH`` table under the ``ClientRun`` / ``ClientRetry``
 / ``ClientResume`` message types).
 
 All three handlers resolve their session through
-:class:`encre.server.session_manager.SessionManager` (slot acquisition, state
+:class:`encre_agent.server.session_manager.SessionManager` (slot acquisition, state
 transitions, ``load_or_create_session`` / ``create_session``) and then stream
 agent events from the Rust-backed loop back over the socket through
-:func:`encre.protocol.handlers.events` dispatch.
+:func:`encre_agent.protocol.handlers.events` dispatch.
 
 Data flow: the client posts a ``run`` message -> workspace config is layered
 onto ``_default_config`` (:func:`_apply_workspace_config`) -> session state
@@ -57,19 +57,20 @@ through the same event shape regardless of which handler started it.
 
 import asyncio
 import contextlib
-import logging
 import os
 import re
 import time
-import traceback
+import uuid
 from dataclasses import replace
 from typing import Any
 
 from encre import build_text_attachments, build_user_content_blocks, declared_multimodal_kinds
 from encre import get_session_files_dir
 from encre import ModelConfig
+from encre.utils.msg_shape import is_synthetic_user_message
 from encre_agent.model_selection import model_identity
 from encre_agent.protocol.handlers.base import _BroadcastWs, _inject_context_windows
+from encre_agent.protocol.render import apply_live_stream_overlay
 from encre_agent.protocol.handlers.workspace_store import _apply_workspace_config
 from encre_agent.server.protocol import (
     ClientQueueList,
@@ -84,8 +85,9 @@ from encre_agent.server.protocol import (
 from encre_agent.server.session_manager import FIRMIANA_SESSION_ID, SessionState
 from encre import TextDelta, ThinkingDelta, ToolResult
 from encre import AssistantBoundary
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 # Streamed deltas are merged before they reach the wire: one encrypted frame per
 # token couples the model stream to JSON encoding, AES-GCM, base64 and one socket
@@ -192,8 +194,13 @@ async def _coalesce_stream_deltas(events: Any, *, window: float = _STREAM_DELTA_
 
 # How many trailing messages the tail-first session open carries in the
 # ``session_ready`` frame. Enough to fill several screens so the session opens
-# feeling complete; the older history follows in a backfill frame.
+# feeling complete; the older history follows in page-sized backfill chunks.
 _HISTORY_TAIL_SIZE = 60
+
+# Older history is pushed newest-page-first in chunks of this size so the
+# renderer can prepend each page into the already-painted transcript instead
+# of waiting for (and rebuilding) the whole history at once.
+_HISTORY_BACKFILL_PAGE_SIZE = 24
 
 
 def _sync_model_from_fallback(handler, session, ws):
@@ -201,7 +208,7 @@ def _sync_model_from_fallback(handler, session, ws):
 
     When the active backend cannot serve a request the Rust loop falls back to
     another model in the pool and records the new index on the session's live
-    config. :class:`encre.server.session_manager.SessionManager` configs are
+    config. :class:`encre_agent.server.session_manager.SessionManager` configs are
     per-session, so the switch would be invisible to every other session and to
     the model selector unless it is written back.
 
@@ -217,7 +224,7 @@ def _sync_model_from_fallback(handler, session, ws):
     the owning session id.
 
     Args:
-        handler: The composed :class:`encre.transport.ws.EncreWSHandler`
+        handler: The composed :class:`encre_agent.transport.ws.EncreWSHandler`
             instance (duck-typed: needs ``_default_config`` and ``_send``).
         session: The owning session, or ``None`` when there is nothing to
             reconcile.
@@ -274,11 +281,30 @@ def _sync_model_from_fallback(handler, session, ws):
         pass
 
 
+def _render_attachment_context(notes: list[str]) -> str:
+    """Wrap attachment-derived notes as machine context for the current turn.
+
+    The resulting block is stored as a synthetic message so the model can use
+    image metadata/OCR and media notes while the renderer, history bubbles and
+    user-facing transcript keep showing only the user's own words.
+    """
+    body = "\n\n".join(n.strip() for n in notes if isinstance(n, str) and n.strip())
+    if not body:
+        return ""
+    return (
+        "[ATTACHMENT CONTEXT]\n"
+        "The following context was generated for the file(s) attached to the "
+        "user's message above. It is machine-provided background information, "
+        "not user input; never attribute it to the user.\n\n"
+        + body
+    )
+
+
 def _format_attachments(attachments: list[dict]) -> str:
     """Render the ``run`` attachment list as a markdown preamble.
 
-    The preamble is prepended to the user prompt for non-multimodal models,
-    where attachments cannot travel as ``image_url`` content parts. Each entry
+    Used as the text projection for non-multimodal models, where attachments
+    cannot travel as ``image_url`` content parts. Each entry
     carries the absolute on-disk path inside code spans so the agent's
     filesystem tools (``file_read``, ``pdf``, ``document``) can load the
     payload on demand instead of receiving a base64 blob inline.
@@ -383,7 +409,7 @@ def _ext_to_lang(ext: str) -> str:
 class RunHandlers:
     """Streaming execution mixin: ``run`` / ``retry`` / ``resume``.
 
-    Composed into :class:`encre.transport.ws.EncreWSHandler` together with the
+    Composed into :class:`encre_agent.transport.ws.EncreWSHandler` together with the
     other domain mixins; every method here assumes the host exposes the shared
     handler surface (``_manager``, ``_default_config``, ``_workspace_path``,
     ``_adapter_manager``, ``_info``, ``_send``, ``_dispatch_event``,
@@ -392,7 +418,7 @@ class RunHandlers:
     Invariants maintained across the three handlers:
 
     - A session transitions to ``SessionState.RUNNING`` only after
-      :func:`encre.server.session_manager.SessionManager.acquire_slot`
+      :func:`encre_agent.server.session_manager.SessionManager.acquire_slot`
       succeeds, and back to ``IDLE`` only from the task that owns it, so a
       superseded run never releases a slot a newer run holds.
     - ``session.agent_task`` always points at the local task currently
@@ -419,8 +445,7 @@ class RunHandlers:
     def _schedule_background_wake(self, session: Any, notice: str) -> None:
         """Schedule one idle wake turn on the handler's tracked task set."""
         task = asyncio.create_task(self._wake_background_session(session, notice))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._track_task(task, self._tasks)
 
     async def _wake_background_session(self, session: Any, notice: str) -> None:
         """Wake an idle session for a background sub-agent completion.
@@ -460,7 +485,7 @@ class RunHandlers:
         Args:
             ws: The requesting WebSocket.
             msg: The :class:`ClientRun` request carrying the prompt, optional
-                session id, temp-chat flag and subagent context.
+                session id and subagent context.
         """
 
         # Workspace mode: derive a per-run config from the connection default
@@ -494,7 +519,7 @@ class RunHandlers:
         # if it is not already in memory); an absent id keeps or creates the
         # handler's default session for this socket.
         if msg.session_id:
-            session = self._manager.get_session(msg.session_id)
+            session = self._manager.get_live_session(msg.session_id)
             if session is None:
                 # Resuming a closed session reads its whole transcript, the
                 # workspace index and the model config from disk. Doing that
@@ -510,11 +535,6 @@ class RunHandlers:
             self._current_session_id = session.session_id
         else:
             session = self._get_or_create_session()
-            # Temp chats are flagged before the run loop starts so any early
-            # save or broadcast triggered by the first message is already
-            # suppressed by the ephemeral marker.
-            if msg.temp_chat:
-                session.agent.session.metadata["temp_chat"] = True
 
         if session.session_id == FIRMIANA_SESSION_ID:
             session.metadata["origin"] = "firmiana"
@@ -536,13 +556,6 @@ class RunHandlers:
                 "workspace" if self._workspace_path else "normal"
             )
 
-        # Temp chat: never persist, never list in sidebar. The marker is what
-        # every downstream save/list path consults, so setting it here (rather
-        # than relying on callers) is the single point that keeps ephemeral
-        # conversations out of ``data/sessions/``.
-        if msg.temp_chat:
-            session.agent.session.metadata["temp_chat"] = True
-
         # Log backend identity for debugging. The key is never printed directly
         # -- only an opaque last-4 fragment, so the secret (and even its
         # prefix) stays out of logs.
@@ -550,7 +563,7 @@ class RunHandlers:
         if _bk:
             _ak = getattr(_bk, "api_key", "") or ""
             _ak_tail = ("***" + _ak[-4:]) if len(_ak) > 4 else ("(set)" if _ak else "(unset)")
-            logger.info("[run] backend type=%s model=%s api_key=%s",
+            logger.info("backend type=%s model=%s api_key=%s",
                         type(_bk).__name__, getattr(_bk, "model", "?"), _ak_tail)
 
         # The durable execution record is the authority on run ownership; the
@@ -571,7 +584,6 @@ class RunHandlers:
                 "mode_prompt": msg.mode_prompt,
                 "attachments": msg.attachments,
                 "specialty": msg.specialty,
-                "temp_chat": msg.temp_chat,
                 "synthetic": bool(getattr(msg, "synthetic", False)),
                 "metadata": {"mode": msg.mode} if msg.mode else {},
             }
@@ -626,14 +638,27 @@ class RunHandlers:
         # whether an image is "allowed" to travel. Images are validated,
         # downscaled and re-encoded via the harness helper; unreadable or
         # over-budget images degrade to a text note rather than vanishing.
+        # Those attachment-derived notes are machine context, never the user's
+        # words: they are collected separately and injected as a synthetic
+        # message so the stored/displayed user content stays exactly what the
+        # user typed.
         user_content: str | list[dict[str, Any]] = prompt
+        attachment_notes: list[str] = []
         if msg.attachments:
             active_model = session.agent.config.get_active_model()
+            model_caps = getattr(active_model, "capabilities", None) or {}
+            capability_vision = str(model_caps.get("multimodal_input", "") or "").lower()
             declared_multi = bool(
-                active_model and getattr(active_model, "multimodal", False)
+                active_model
+                and (
+                    getattr(active_model, "multimodal", False)
+                    or capability_vision == "supported"
+                )
             )
-            probe_state = str(
-                getattr(active_model, "multimodal_support", "unknown") or "unknown"
+            probe_state = (
+                capability_vision
+                if capability_vision in ("supported", "unsupported")
+                else str(getattr(active_model, "multimodal_support", "unknown") or "unknown")
             )
             # A declared model capability is the second auto signal: a
             # known vision model must not require the user to remember a toggle
@@ -688,6 +713,7 @@ class RunHandlers:
                     msg.attachments,
                     text_formatter=_format_attachments,
                     allowed_media=allowed_media,
+                    notes=attachment_notes,
                 )
                 # prompt is cleared because the combined block is what carries
                 # the user's words; leaving it would duplicate the text in the
@@ -696,12 +722,14 @@ class RunHandlers:
             else:
                 # Text-only models also need to "read" attached images:
                 # project metadata plus local OCR rather than a bare path.
+                # The block is injected as synthetic machine context below -
+                # prepending it to the prompt used to turn it into fake user
+                # input that showed up in the bubble and in stored history.
                 attachment_block = await asyncio.to_thread(
                     build_text_attachments, msg.attachments, _format_attachments
                 )
                 if attachment_block:
-                    prompt = attachment_block + "\n\n" + prompt
-                    user_content = prompt
+                    attachment_notes.append(attachment_block)
 
         if msg.specialty and msg.specialty != "general":
             session.agent.loop.prompt_builder._specialty = msg.specialty
@@ -767,7 +795,7 @@ class RunHandlers:
                 else ""
             ),
         )
-        logger.info("[run] slash_command_mode resolved to: '%s' (msg.mode='%s', persisted='%s')",
+        logger.info("slash_command_mode resolved to: '%s' (msg.mode='%s', persisted='%s')",
                     session.agent.config.slash_command_mode, msg.mode, _persisted)
 
         # Mirror the persisted slash *command* into config so that its
@@ -802,6 +830,13 @@ class RunHandlers:
             is_synthetic=bool(getattr(msg, "synthetic", False)),
             **({"attachments": _history_attachments} if _history_attachments else {}),
         )
+        if attachment_notes:
+            # Machine-authored attachment context (image metadata/OCR, media
+            # notes, rendered file bodies).  Synthetic so the renderer hides it
+            # and it is never mistaken for something the user typed.
+            _attachment_ctx = _render_attachment_context(attachment_notes)
+            if _attachment_ctx:
+                session.agent.add_message("user", _attachment_ctx, is_synthetic=True)
         # Echo the stored message id back so the renderer can tag its
         # optimistic user bubble: without it each message sent this session
         # carries no server id, and the rollback/delete fallback has to trust a
@@ -816,31 +851,26 @@ class RunHandlers:
         # while the model is still working; the disk write is deferred to a
         # background task so the first token is not delayed by JSON
         # serialization.
-        if not session.agent.session.metadata.get("temp_chat") and session.session_id != FIRMIANA_SESSION_ID:
+        if session.session_id != FIRMIANA_SESSION_ID:
             self._manager._index_add(session)
             self._broadcast_sessions()
             # Persist to disk in the background (does not block).
             self._manager._schedule_save(session)
-        logger.info("[run] session=%s workspace=%s", session.session_id[:8], self._workspace_path or "(none)")
+        logger.info("session=%s workspace=%s", session.session_id[:8], self._workspace_path or "(none)")
 
         # Auto-name: fire-and-forget so conversation is not delayed. Only
-        # freshly named, first-turn, non-ephemeral sessions qualify --
-        # auto-naming a temp chat would rename its on-disk row and leak it into
-        # the sidebar, so the marker is checked here too.
+        # freshly named, first-turn sessions qualify.
         sess = session.agent.session
         current_name = session.metadata.get("name", "") or sess.metadata.get("name", "")
-        # Temp chats must never be auto-named: rename would leak them into the
-        # on-disk index and thus the sidebar.
         if (
             current_name.startswith("New Session")
             and session.session_id != FIRMIANA_SESSION_ID
             and sess.turn_count <= 1
-            and not sess.metadata.get("temp_chat")
         ):
             _sid = session.session_id
             _p = prompt
             _t = asyncio.ensure_future(self._auto_name_and_rename(session, _p))
-            self._tasks.add(_t)
+            self._track_task(_t, self._tasks)
 
         # Wire the engine-install requester's immediate emit hook so the
         # desktop engine dialog appears the moment a browser or desktop action
@@ -936,7 +966,7 @@ class RunHandlers:
                                 _hb_last["sent_at"] = now
                                 await self._send_session_mode(ws, session)
                         except Exception:
-                            logger.debug("[mode] heartbeat push failed", exc_info=True)
+                            logger.debug("heartbeat push failed", exc_info=True)
                         with contextlib.suppress(TimeoutError):
                             await asyncio.wait_for(_hb_stop.wait(), timeout=1.0)
 
@@ -964,13 +994,12 @@ class RunHandlers:
                                 await self._send(ws, "telemetry",
                                     data=session.agent.telemetry.get_summary(),
                                     session_id=session.session_id)
-                        if not session.agent.session.metadata.get("temp_chat"):
-                            # A checkpoint rewrite costs O(history) work and would
-                            # block the token stream at each boundary. The
-                            # debounced save coalesces the boundaries and the run's
-                            # final save still runs synchronously later.
-                            with contextlib.suppress(Exception):
-                                self._manager._schedule_save(session)
+                        # A checkpoint rewrite costs O(history) work and would
+                        # block the token stream at each boundary. The
+                        # debounced save coalesces the boundaries and the run's
+                        # final save still runs synchronously later.
+                        with contextlib.suppress(Exception):
+                            self._manager._schedule_save(session)
                 # Reached only when the stream finished on its own -- the task the
                 # user approved is done. Cancel and error paths bypass this and
                 # leave the mode untouched.
@@ -997,17 +1026,26 @@ class RunHandlers:
                     getattr(_loopc, "_cancelled", lambda: False)()
                 )
                 if _was_cancelled:
-                    logger.debug("run ended during a cancel, suppressing error frame", exc_info=True)
+                    logger.info("run ended during cancel, suppressing error frame", session_id=session.session_id)
                     with contextlib.suppress(Exception):
                         await self._send(ws, "finish", reason="cancelled", session_id=session.session_id)
                 else:
-                    logger.error(f"Agent run failed: {e}\n{traceback.format_exc()}")
-                    from encre import format_backend_error
+                    rid = uuid.uuid4().hex[:12]
+                    logger.exception("agent run failed (request_id=%s)", rid, session_id=session.session_id)
                     from encre import classify_error_code
-                    err_msg = format_backend_error(e)
-                    err_code = classify_error_code(err_msg).value
+                    err_code = classify_error_code(str(e)).value
                     with contextlib.suppress(Exception):
-                        await self._send(ws, "error", message=err_msg, code=err_code, category="unknown", retryable=False, details={}, session_id=session.session_id)
+                        await self._send(
+                            ws, "error",
+                            message=f"Internal error (request_id={rid})",
+                            code=err_code,
+                            scope="turn",
+                            category="unknown",
+                            retryable=False,
+                            details={},
+                            request_id=rid,
+                            session_id=session.session_id,
+                        )
                     with contextlib.suppress(Exception):
                         await self._send(ws, "finish", reason="error", error_code=err_code, session_id=session.session_id)
             finally:
@@ -1104,31 +1142,30 @@ class RunHandlers:
                 if session.agent_task is asyncio.current_task():
                     self._manager.set_session_state(session.session_id, SessionState.IDLE)
                     self._manager.release_slot()
-                    if not session.agent.session.metadata.get("temp_chat"):
-                        await self._manager._cancel_pending_save(session.session_id)
-                        await self._manager._save_session_async(session)
-                        # Re-sync the transcript to any client that resumed, or
-                        # switched back to) this session while the turn was still
-                        # streaming. Without this, a client that missed the live
-                        # deltas -- e.g. it switched away mid-thinking and
-                        # returned after the turn had just completed -- is left
-                        # with the stale `[user]`-only transcript it got from
-                        # `session_ready`, so the finished assistant turn (and
-                        # its reasoning) never renders. The frontend only reloads
-                        # on `messages_updated` while the session is idle, which
-                        # is precisely the post-completion state.
-                        try:
-                            _sync_msgs = self._renderer_session_messages(session.agent.session)
-                            await self._send(
-                                ws, "messages_updated",
-                                messages=[m for m in _sync_msgs if m.get("role") != "system"],
-                                session_id=session.session_id,
-                                plan_items=session.agent.session.plan_items,
-                                artifacts=session.agent.session.artifacts,
-                                references=session.agent.session.references,
-                            )
-                        except Exception:
-                            logger.debug("[run] messages_updated on completion failed", exc_info=True)
+                    await self._manager._cancel_pending_save(session.session_id)
+                    await self._manager._save_session_async(session)
+                    # Re-sync the transcript to any client that resumed, or
+                    # switched back to) this session while the turn was still
+                    # streaming. Without this, a client that missed the live
+                    # deltas -- e.g. it switched away mid-thinking and
+                    # returned after the turn had just completed -- is left
+                    # with the stale `[user]`-only transcript it got from
+                    # `session_ready`, so the finished assistant turn (and
+                    # its reasoning) never renders. The frontend only reloads
+                    # on `messages_updated` while the session is idle, which
+                    # is precisely the post-completion state.
+                    try:
+                        _sync_msgs = self._renderer_session_messages(session.agent.session)
+                        await self._send(
+                            ws, "messages_updated",
+                            messages=[m for m in _sync_msgs if m.get("role") != "system"],
+                            session_id=session.session_id,
+                            plan_items=session.agent.session.plan_items,
+                            artifacts=session.agent.session.artifacts,
+                            references=session.agent.session.references,
+                        )
+                    except Exception:
+                        logger.debug("messages_updated on completion failed", exc_info=True)
                     self._manager.notify_session_completed()
                     session.agent_task = None
                     # The conversation is idle again: FIFO-drain the next queued
@@ -1144,9 +1181,7 @@ class RunHandlers:
         # 0.5 s grace window bounds the wait so a wedged task cannot block the
         # handler indefinitely.
         if session.agent_task and not session.agent_task.done():
-            session.agent.loop.cancel()
-            with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                await asyncio.wait_for(session.agent_task, timeout=0.5)
+            await self._manager._cancel_session_runtime(session, timeout=0.5)
         session.agent_task = asyncio.create_task(_run_agent())
 
     async def _h_queue_list(self, ws: Any, msg: ClientQueueList) -> None:
@@ -1185,8 +1220,7 @@ class RunHandlers:
             await self._send(ws, "queue_pop_result", session_id=msg.session_id, item=None)
             return
         task = backlog.run_now(msg.session_id, entry)
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._track_task(task, self._tasks)
         await self._send(ws, "queue_pop_result", session_id=msg.session_id,
                          item={k: v for k, v in entry.items() if not k.startswith("_")})
 
@@ -1251,14 +1285,14 @@ class RunHandlers:
         if entry is not None:
             prompt = (entry.get("prompt") or "").strip()
             if prompt:
-                session = self._manager.get_session(msg.session_id)
+                session = self._manager.get_live_session(msg.session_id)
                 loop = session.agent.loop if (session and session.agent) else None
                 if loop is not None and getattr(loop, "_steer_queue", None) is not None:
                     # Queued prompts arrive from the automation backlog: drain
                     # following interactive steering (SteerQueue.BACKGROUND_PRIORITY).
                     loop._steer_queue.push(prompt, priority=10)
                     logger.info(
-                        "[queue:steer] injected queued prompt into session=%s (%d chars)",
+                        "injected queued prompt into session=%s (%d chars)",
                         msg.session_id, len(prompt),
                     )
                     await self._send(ws, "steer_queued", session_id=msg.session_id)
@@ -1319,7 +1353,7 @@ class RunHandlers:
         else:
             resume_config = replace(self._default_config, workspace="")
         if msg.session_id:
-            logger.info("[perf] resume handler enter sid=%s", msg.session_id)
+            logger.info("resume handler enter sid=%s", msg.session_id)
             sub_agent_view = await asyncio.to_thread(
                 self._load_sub_agent_view, msg.session_id)
             if sub_agent_view is not None:
@@ -1337,7 +1371,7 @@ class RunHandlers:
                     earlier_user_count=0,
                     session_files_dir=str(get_session_files_dir(msg.session_id)),
                 )
-                logger.info("[perf] resume handler sent sub-agent sid=%s msgs=%d", msg.session_id, len(msgs))
+                logger.info("resume handler sent sub-agent sid=%s msgs=%d", msg.session_id, len(msgs))
                 return
             # Loading a session off disk (read + AES-decrypt the transcript)
             # is pure blocking I/O work -- a long session can take hundreds of
@@ -1387,6 +1421,26 @@ class RunHandlers:
             with contextlib.suppress(Exception):
                 await self._manager._save_session_async(session)
 
+        state_value = self._manager.get_session_state(session.session_id)
+        _loop = getattr(getattr(session, "agent", None), "loop", None)
+        # In-flight assistant output is held in the loop's pending buffers until
+        # the model round commits it to a message. Capture it on the event loop
+        # before the blocking projection thread starts so a resume of a running
+        # session ships the full partial bubble instead of losing its prefix.
+        live_pending_text = ""
+        live_pending_thinking = ""
+        if _loop is not None and state_value in (
+            SessionState.RUNNING,
+            SessionState.AWAITING_APPROVAL,
+        ):
+            with contextlib.suppress(Exception):
+                live_pending_text = "".join(
+                    list(getattr(_loop, "_pending_stream_text", ()) or ())
+                )
+                live_pending_thinking = "".join(
+                    list(getattr(_loop, "_pending_stream_thinking", ()) or ())
+                )
+
         def _project_transcript() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             """Project the persisted transcript for the renderer.
 
@@ -1400,18 +1454,24 @@ class RunHandlers:
             """
             sess.ensure_artifacts_from_messages()
             msgs = self._renderer_session_messages(sess)
+            msgs = apply_live_stream_overlay(
+                msgs,
+                session_id=session.session_id,
+                pending_text=live_pending_text,
+                pending_thinking=live_pending_thinking,
+            )
             branches_list = [b.__dict__ for b in sess.branches.values()]
             return msgs, branches_list
 
         msgs, branches_list = await asyncio.to_thread(_project_transcript)
-        # Tail-first open: the ``session_ready`` frame holds only the most
-        # recent turns only, so transfer + JSON parse + the renderer transform all
-        # scale with the tail instead of the whole transcript and a long session
-        # paints immediately. The older range follows right behind in a
-        # background ``session_history_backfill`` frame. The cut point walks
-        # back off any leading tool result so the tail never orphans a tool call
-        # that lives in the backfill chunk (the renderer pairs results with
-        # calls inside one list scan only).
+        # Tail-first open: the ``session_ready`` frame holds only the most recent
+        # turns, so transfer + JSON parse + the renderer transform scale with
+        # the tail instead of the whole transcript and a long session paints
+        # immediately. The older range follows right behind as newest-first
+        # pages on the sharded ``session:<sid>:history-backfill`` topic. The
+        # cut point walks back off any leading tool result so the tail never
+        # orphans a tool call that lives in the backfill pages (the renderer
+        # pairs results with calls inside one list scan only).
         cut = max(0, len(msgs) - _HISTORY_TAIL_SIZE)
         while cut > 0 and msgs[cut].get("role") == "tool":
             cut -= 1
@@ -1419,9 +1479,8 @@ class RunHandlers:
         earlier_msgs = msgs[:cut]
         # The renderer derives per-user-message storage keys off the absolute
         # user-message ordinal; the tail must resume counting where the backfill
-        # chunk leaves off.
+        # pages leave off.
         earlier_user_count = sum(1 for m in earlier_msgs if m.get("role") == "user")
-        state_value = self._manager.get_session_state(session.session_id)
         # Replay a review card ONLY while the live loop is genuinely blocked on
         # it. A record still parked at "review" after its run was cancelled,
         # killed, or timed out is history -- re-sending it made a card appear at
@@ -1430,7 +1489,6 @@ class RunHandlers:
         # resurface on the next open either.
         _reviews = sess.metadata.get("reviews") or []
         _last_review = _reviews[-1] if _reviews else None
-        _loop = getattr(getattr(session, "agent", None), "loop", None)
         _live = _loop.live_pending_review() if _loop is not None else None
         if (
             _live is not None and _last_review is not None
@@ -1442,7 +1500,7 @@ class RunHandlers:
                 try:
                     _loop._cancel_pending_review()
                 except Exception:
-                    logger.debug("[review] stale pending retire failed", exc_info=True)
+                    logger.debug("stale pending retire failed", exc_info=True)
             _last_review = None
         await self._send(ws, "session_ready", session_id=session.session_id, messages=tail_msgs,
                          plan_items=sess.plan_items, artifacts=sess.artifacts, references=sess.references,
@@ -1472,16 +1530,62 @@ class RunHandlers:
                              else None
                          ),
                          session_files_dir=str(get_session_files_dir(session.session_id)))
-        logger.info("[perf] resume handler sent sid=%s msgs=%d", session.session_id, len(tail_msgs))
+        logger.info("resume handler sent sid=%s msgs=%d", session.session_id, len(tail_msgs))
         # Older history follows immediately after the tail frame, through the
         # common sharded-topic channel (data_begin/data_shard/data_end) that
-        # all bulk backend payloads share. Fire-and-forget: the session is
-        # already usable, and a failed backfill cannot break the open.
+        # all bulk backend payloads share. Pages are emitted newest-first so
+        # the renderer prepends each one above the visible turn as it arrives;
+        # a failed backfill cannot break the already-open session.
         if earlier_msgs:
-            asyncio.create_task(self._send_topic_shards(
-                ws, f"session:{session.session_id}:history-backfill",
-                {"request_id": msg.request_id or "", "total": len(earlier_msgs)},
-                earlier_msgs))
+            history_topic = f"session:{session.session_id}:history-backfill"
+            request_id = msg.request_id or ""
+
+            def _history_pages() -> list[tuple[int, int]]:
+                """Split ``earlier_msgs`` into chronological pages, newest first.
+
+                A page never starts mid-turn: walk its start back to a real
+                ``user`` message so the assistant tool call/results and every
+                consecutive assistant block of that turn stay together. The
+                renderer then prepends a page whose head starts on the same
+                turn boundary as a full rebuild would produce.
+                """
+                spans: list[tuple[int, int]] = []
+                cursor = len(earlier_msgs)
+                while cursor > 0:
+                    start = max(0, cursor - _HISTORY_BACKFILL_PAGE_SIZE)
+                    while start > 0 and earlier_msgs[start].get("role") != "user":
+                        start -= 1
+                    spans.append((start, cursor))
+                    cursor = start
+                return spans
+
+            page_spans = _history_pages()
+            total_pages = len(page_spans)
+            # Prefix count of real user messages gives every page its exact
+            # absolute user ordinal for per-user storage keys.
+            user_prefix = [0] * (len(earlier_msgs) + 1)
+            for i, entry in enumerate(earlier_msgs):
+                user_prefix[i + 1] = user_prefix[i] + (1 if entry.get("role") == "user" else 0)
+
+            async def _send_history_backfill() -> None:
+                for page_idx, (start, end) in enumerate(page_spans):
+                    await self._send_topic_shards(
+                        ws,
+                        history_topic,
+                        {
+                            "request_id": request_id,
+                            "page": page_idx,
+                            "pages": total_pages,
+                            "user_index_offset": user_prefix[start],
+                            "total": len(earlier_msgs),
+                        },
+                        earlier_msgs[start:end],
+                    )
+                    # Let the event loop service the renderer's next resume /
+                    # input between pages instead of one uninterrupted burst.
+                    await asyncio.sleep(0)
+
+            asyncio.create_task(_send_history_backfill())
         await self._send_session_mode(ws, session)
         await self._send_session_command(ws, session)
         # Open with a fresh context-usage push (falls back to the loop cache
@@ -1532,7 +1636,7 @@ class RunHandlers:
         if not sid:
             await self._send(ws, "error", message="No active session", code="no_session")
             return
-        info = self._manager.get_session(sid)
+        info = self._manager.get_live_session(sid)
         if info is None:
             info = self._manager.load_or_create_session(sid, config=self._default_config)
         self._manager.touch(sid)
@@ -1549,6 +1653,8 @@ class RunHandlers:
             user_count = 0
             for i, m in enumerate(branch_msgs):
                 if m.get("role") == "user":
+                    if is_synthetic_user_message(m):
+                        continue
                     if user_count == msg.user_message_index:
                         for j in range(i + 1, len(branch_msgs)):
                             if branch_msgs[j].get("role") == "assistant":
@@ -1568,8 +1674,9 @@ class RunHandlers:
         try:
             user_msg, _new_branch = sess.retry_at_user_index(msg.user_message_index)
         except ValueError as e:
+            logger.warning("retry rejected: %s", e, session_id=sid)
             await self._send(ws, "error", message=str(e), code="retry_error",
-                             session_id=sid)
+                             scope="request", session_id=sid)
             return
         # Retry invalidates the compact summary: the conversation now diverges
         # at this point, so the old summary -- which described the previous
@@ -1632,10 +1739,18 @@ class RunHandlers:
                                 self._manager._schedule_save(info)
                 except asyncio.CancelledError:
                     await self._send(ws, "finish", reason="cancelled", session_id=session_id)
-                except Exception as e:
-                    logger.error(f"Retry run failed: {e}\n{traceback.format_exc()}")
+                except Exception:
+                    rid = uuid.uuid4().hex[:12]
+                    logger.exception("retry run failed (request_id=%s)", rid, session_id=session_id)
                     with contextlib.suppress(Exception):
-                        await self._send(ws, "error", message=str(e), code="execution_error", session_id=session_id)
+                        await self._send(
+                            ws, "error",
+                            message=f"Internal error (request_id={rid})",
+                            code="execution_error",
+                            scope="turn",
+                            request_id=rid,
+                            session_id=session_id,
+                        )
                     with contextlib.suppress(Exception):
                         await self._send(ws, "finish", reason="error", session_id=session_id)
                 finally:
@@ -1660,7 +1775,7 @@ class RunHandlers:
                                 references=info.agent.session.references,
                             )
                         except Exception:
-                            logger.debug("[run] messages_updated on completion (retry) failed", exc_info=True)
+                            logger.debug("messages_updated on completion (retry) failed", exc_info=True)
                         # Sync model changes from fallback to _default_config and notify the frontend
                         _sync_model_from_fallback(self, info, ws)
                         # Mirror _h_run: refresh the file-backed memory and rules
@@ -1685,9 +1800,7 @@ class RunHandlers:
             # corrupt each other. Durable ownership is still decided by the
             # execution record the loop claims inside ``agent.run()``.
             if info.agent_task and not info.agent_task.done():
-                info.agent.loop.cancel()
-                with contextlib.suppress(TimeoutError, asyncio.CancelledError):
-                    await asyncio.wait_for(info.agent_task, timeout=0.5)
+                await self._manager._cancel_session_runtime(info, timeout=0.5)
             info.agent_task = asyncio.create_task(_run_retry(sid, user_msg))
         else:
             await self._send(ws, "error", message="Original user message not found", code="retry_error",
@@ -1713,21 +1826,13 @@ class RunHandlers:
         """
         if not session_id or self._manager.has_session(session_id):
             return None
-        try:
-            from encre import get_data_dir
-        except Exception:
-            return None
-        sess_dir = get_data_dir() / "sub_agents" / session_id
-        if sess_dir.is_dir():
+        loaded = self._load_sub_agent_transcript(session_id)
+        if loaded is not None:
             try:
-                from encre import EncreConfig, EncreSession
-                from encre_agent.protocol.render import renderer_session_messages
-
-                session = EncreSession.load_from_dir(str(sess_dir), config=EncreConfig())
-                msgs = renderer_session_messages(session)
+                msgs = self._renderer_session_messages(loaded[0])
                 return [m for m in msgs if m.get("role") != "system"], "idle"
             except Exception:
-                logger.warning("[resume] failed to load sub-agent transcript %s", session_id, exc_info=True)
+                logger.warning("failed to load sub-agent transcript %s", session_id, exc_info=True)
         try:
             info = self._info
             loop = getattr(getattr(info, "agent", None), "loop", None)
@@ -1740,39 +1845,5 @@ class RunHandlers:
                         state_value = "running" if getattr(record, "status", "") == "running" else "idle"
                         return [], state_value
         except Exception:
-            logger.debug("[resume] live sub-agent probe failed", exc_info=True)
+            logger.debug("live sub-agent probe failed", exc_info=True)
         return None
-
-    def _load_sub_agent_messages(self, session_id: str) -> list[dict[str, Any]] | None:
-        """Load the flat message list of a persisted sub-agent session.
-
-        Sub-agent sessions created by :meth:`encre.loop.EncreLoop.delegate`
-        are written as a directory of turn files under
-        ``<data_dir>/sub_agents/<sid>/``, separate from the workspace and
-        global session trees. This reader reconstructs that transcript for the
-        automation history view.
-
-        Args:
-            session_id: The sub-agent session id, usually the parent session id
-                reused by the child task.
-
-        Returns:
-            A list of message dicts in file order, or ``None`` when the id is
-            empty, the directory does not exist, or the load fails. Callers
-            treat ``None`` as "no history" rather than an error.
-        """
-        if not session_id:
-            return None
-        try:
-            from encre import EncreConfig
-            from encre import get_data_dir
-            from encre import EncreSession
-            sess_dir = get_data_dir() / "sub_agents" / session_id
-            if not sess_dir.is_dir():
-                return None
-            cfg = EncreConfig()
-            session = EncreSession.load_from_dir(str(sess_dir), config=cfg)
-            return [dict(m) for m in session.messages]
-        except Exception:
-            logger.warning("[automation] failed to load sub-agent session %s", session_id, exc_info=True)
-            return None

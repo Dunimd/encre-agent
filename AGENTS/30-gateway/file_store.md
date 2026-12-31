@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent` |
-| Size | 58 lines |
+| Size | 1294 lines |
 | Tag | — |
 | `__all__` | CryptoSecretCodec, FileStore, install_storage |
 | Source | [file_store.py](../../core/encre_agent/file_store.py) |
@@ -16,9 +16,9 @@ AES-256-GCM and tolerates legacy plaintext on read. `install_storage()` is calle
 the product entry points (`core/encre_agent/gateway/run.py`, `core/encre_agent/server/session_manager.py`)
 before any session is loaded.
 
-Text documents round-trip through `encre_agent.secure_io` (atomic replace, tolerant decryption);
-binary objects use the packed `encrypt_raw` format; append logs are one independently
-encrypted line per record. Keys are filesystem paths.
+Text, binary and append-log operations delegate to the base `FileStore` (atomic replace,
+host cipher, tolerant decryption); keys are resolved against the product-owned data root.
+The thin `encre_agent.secure_io` adapter covers callers that hold explicit file paths. `install_storage()` also injects `<data_root>/commands` as the product-owned user slash-command directory.
 
 ## Exposed / public API
 

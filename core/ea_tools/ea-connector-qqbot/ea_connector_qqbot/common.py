@@ -26,16 +26,16 @@ from __future__ import annotations
 """Shared bind constants, close error and requirement checks for the QQ Bot connector package."""
 
 
-import logging
 
 
 import os
 
 
 from encre.pluginapi import PlatformConfig
+from encre.pluginapi.system import get_logger
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 QQ_BIND_BASE_URL = "https://q.qq.com"
 

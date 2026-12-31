@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Read-only tool exposing the live plugin API to the model.
+from __future__ import annotations
+
+__doc__ = """Read-only tool exposing the live plugin API to the model.
 
 The plugin surface is large and moves with the harness; a model asked to
 write a plugin must read it from the running process instead of recalling
@@ -29,7 +31,6 @@ it.  Every reply is produced by :mod:`encre.pluginapi._describe`, the same
 runtime reflection used by ``encre-plugin describe`` and the system prompt.
 """
 
-from __future__ import annotations
 
 from typing import Any
 
@@ -61,7 +62,7 @@ async def _plugin_api_execute(**kwargs: Any) -> str:
         payload = found
     elif action == "template":
         kind = str(kwargs.get("kind") or "full").strip().lower()
-        allowed = ("full", "sidebar", "backend", "ui", "tool", "skill")
+        allowed = ("full", "backend", "ui", "tool", "skill")
         if kind not in allowed:
             return dumps({"error": f"unknown template kind: {kind}"})
         try:
@@ -90,12 +91,16 @@ plugin_api_tool = build_tool(
         "`template` returns complete writable package files: kind='full' is a "
         "working interactive pomodoro (backend + sidebar panel, no build "
         "step), 'backend', 'ui', 'tool' or 'skill'. Write the returned files "
-        "with file_write, copy the package to paths.plugins_dir, call "
-        "manage(action='plugin_restart') to discover and auto-activate it; its tools "
-        "join your tool list immediately and are callable directly (no activate "
-        "step; if the package is installed but inactive, activate it explicitly with "
+        "under a package directory (for example under the session files "
+        "directory), then call manage(action='plugin_install', "
+        "path='<package-dir>') — it copies the package into the plugin root, "
+        "discovers and auto-activates it in one call; its tools register "
+        "immediately and are callable directly. Do not copy files into the "
+        "plugin directory manually and do not call plugin_restart afterwards. "
+        "Explore registered tools with manage(action='discover'). If an "
+        "installed package is inactive, activate it explicitly with "
         "manage(action='plugin_activate', name='<dist>'), which returns "
-        "already_active for an already-active plugin). Third-party packages "
+        "already_active for an already-active plugin. Third-party packages "
         "awaiting confirmation are approved with "
         "manage(action='plugin_install', name='<dist>')."
     ),
@@ -117,10 +122,7 @@ plugin_api_tool = build_tool(
             },
             "name": {
                 "type": "string",
-                "description": (
-                    "Exported symbol name for action 'symbol'; plugin name or "
-                    "slug (e.g. pomodoro) for action 'template'."
-                ),
+                "description": ("Exported symbol name for action 'symbol'; plugin name or slug (e.g. pomodoro) for action 'template'."),
             },
             "kind": {
                 "type": "string",
@@ -136,7 +138,11 @@ plugin_api_tool = build_tool(
     },
     execute=_plugin_api_execute,
     ui=ui_dict(
-        icon="plug-zap", label="Plugin API", card="item", result="json", hidden=True,
+        icon="plug-zap",
+        label="Plugin API",
+        card="item",
+        result="json",
+        hidden=True,
     ).as_dict(),
     intents=["general", "coding"],
     category="code_intel",

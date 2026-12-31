@@ -15,13 +15,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Unified base class for declarative skill plugins."""
-
 from __future__ import annotations
+
+__doc__ = """Unified base class for declarative skill plugins."""
+
 
 import copy
 import inspect
-import logging
 from pathlib import Path
 from typing import Any
 
@@ -39,8 +39,9 @@ from encre.skills.registry import (
     read_skill_source,
 )
 from encre.skills.types import SkillSource
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 SKILL_FILE_NAME = "SKILL.md"
 
@@ -74,6 +75,7 @@ class SkillPlugin(EncrePlugin):
     co_authors: list[str] = []
     license: str = "Apache-2.0"
     homepage: str = "https://github.com/mf2023/Encre"
+    docs: str = ""
     source: PluginSource = PluginSource.BUNDLED
     tier: str = "system-default"
     dependencies: list[str] = []
@@ -144,6 +146,7 @@ class SkillPlugin(EncrePlugin):
             co_authors=list(cls.co_authors),
             license=cls.license,
             homepage=cls.homepage,
+            docs=cls.docs,
             source=cls.source,
             tier=cls.tier,
             dependencies=list(cls.dependencies),

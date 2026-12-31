@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_apply_patch.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_apply_patch.
 
 Public entry point for the ``ea-tool-apply-patch`` plugin. The package init
 re-exports the ``apply_patch_tool`` object and the ``create_plugin`` factory so
@@ -31,7 +33,6 @@ of this package. Importing the package is intentionally cheap: it only pulls in
 the tool definition, never any unrelated dependency.
 """
 
-from __future__ import annotations
 
 from ea_tool_apply_patch.tool import apply_patch_tool
 from ea_tool_apply_patch.plugin import create_plugin

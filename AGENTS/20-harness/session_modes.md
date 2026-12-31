@@ -17,6 +17,5 @@
 | `SESSION_MODE_NAMES` | constant | frozenset | Reserved mode slash names (`goal`, `spec`). | PUBLIC |
 | `get_session_mode_defs` | function | `get_session_mode_defs() -> list[dict]` | Serialised mode catalogue pushed in the config snapshot as `session_modes`. | PUBLIC |
 | `find_session_mode_slash` | function | `find_session_mode_slash(name: str) -> SessionModeDef \| None` | Resolve a slash token (with or without leading `/`) to a mode. | PUBLIC |
-| `parse_session_mode_slash` | function | `parse_session_mode_slash(prompt: str) -> tuple[SessionModeDef, str] \| None` | Split a leading `/goal` or `/spec` input into `(mode, remainder)`. | PUBLIC |
 
 `slash_commands.py` imports `SESSION_MODE_NAMES` only to keep those names in `_RESERVED_COMMAND_NAMES`; it does not expose Goal/Spec as commands. Gateway dispatch registers `/goal` and `/spec` handlers from `SESSION_MODES`, and the desktop consumes the separate `session_modes` snapshot.

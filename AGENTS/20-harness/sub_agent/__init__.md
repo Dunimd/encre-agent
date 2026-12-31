@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.sub_agent` |
-| Size | 47 lines |
+| Size | 48 lines |
 | Tag | — |
 | `__all__` | CacheContext, WorktreeIsolation |
 | Source | [__init__.py](../../../harness/encre/sub_agent/__init__.py) |

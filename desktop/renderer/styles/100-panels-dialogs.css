@@ -1,39 +1,36 @@
 /* ── Detail Panel ────────────────────────────────────────────────── */
 #detail-panel {
-  width: 360px;
-  min-width: 360px;
+  --panel-expanded-w: 360px;
+  --panel-content-opacity: 1;
+  width: var(--panel-expanded-w);
+  min-width: var(--panel-expanded-w);
   /* Detail panel is content paper too (user decision): it must stay white
      in light mode / black in dark mode, never take the themed chassis. */
   background: var(--paper-primary);
   border-left: 1px solid var(--border);
   overflow-y: auto;
-  /* width/min-width glide from the ONE shared `#detail-panel` fold rule in
+  /* width/min-width glide from the shared `#detail-panel` width fold rule in
      design-system.css. */
 }
 
-/* Content is pinned to the panel's 360px width and clipped by the panel's
+/* Content is pinned to the panel's expanded width and clipped by the panel's
    own overflow while it collapses — the text slides out with the panel edge
-   instead of re-wrapping narrower and narrower (a reflow reads as the content
-   "vanishing" while the box slides, the desync banned for sliding panels).
-   Fade follows the app-sidebar reference: same slow token as the width
-   glide, collapsed content fades out in lockstep with the box. */
+   instead of re-wrapping narrower and narrower. Opacity is derived every
+   frame from the panel's live rendered width by `animateWidthPanelState`. */
 #detail-panel > * {
-  min-width: 360px;
-  transition: var(--transition-slow);
-}
-#detail-panel.hidden > * {
-  opacity: 0;
+  min-width: var(--panel-expanded-w);
+  opacity: var(--panel-content-opacity, 1);
 }
 
 #detail-panel.hidden {
   /* Override the GLOBAL `.hidden { display:none !important }`: display is
      not transitionable, so letting it apply here made the panel vanish in
      one frame — the width glide below never ran and the main content area
-     snapped to full width (the "sidebar disappears first, then the panel
-     slides over" desync). Keep it in flow at width 0 instead: the shared
-     fold rule glides width/min-width down, `overflow:hidden` + `border:none`
-     keep the zero-width state invisible, and the transitionend look is
+     snapped to full width. Keep it in flow at width 0 instead: the shared
+     width fold rule glides width/min-width down, `overflow:hidden` +
+     `border:none` keep the zero-width state invisible, and the final look is
      identical to a display:none collapse. */
+  --panel-content-opacity: 0;
   display: block !important;
   width: 0;
   min-width: 0;
@@ -169,7 +166,7 @@
 }
 
 .context-menu-item-danger:hover {
-  background: color-mix(in srgb, var(--error) 16%, transparent);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
   color: var(--error);
 }
 
@@ -211,19 +208,17 @@
 
 /* ── Dialog (reusable modal) ─────────────────────────────────────── */
 .encre-dialog-overlay {
-  /* App-scope dialogs are FIXED on <body>: the glass scrim covers the ENTIRE
+  /* App-scope dialogs are FIXED on <body>: the modal scrim covers the ENTIRE
      window — header, sidebar, dock, tab bar — so a global modal reads as
      window-level. Session/panel dialogs and inline widget dialogs carry
      `--docked` and mount inside their own positioned surface instead
      (see `.encre-dialog-overlay--docked` below). */
   position: fixed;
   inset: 0;
-  /* The scrim IS the glass: `ui/glass.ts` marks it `[data-glass]` and lands
-     the sampled material there. These fallbacks only cover the frames before
-     that first paint (no dim layer — the skin tint darkens/lightens the veil). */
+  /* Fluent modal scrim: neutral dim + blur (canonical rule in 000-foundation.css). */
   background: var(--glass-tint);
-  backdrop-filter: blur(var(--glass-blur-overlay));
-  -webkit-backdrop-filter: blur(var(--glass-blur-overlay));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -240,7 +235,7 @@
 
 /* A full-screen scrim must leave the platform window controls untouched —
    the controls are CUT OUT of the scrim with a hard rectangular clip, so the
-   glass never covers them at all (no fade, no tint over them) while every
+   the scrim never covers them at all (no fade, no tint over them) while every
    other pixel of the window stays under the scrim. Only WINDOW-LEVEL layers
    qualify: a direct child of <body>. Docked overlays (inside a view) keep
    their full rectangle. Which corner is cut is chosen by the platform class
@@ -300,7 +295,7 @@
   display: flex;
   flex-direction: column;
   /* Opaque elevated sheet — one level above the content paper so the card
-     reads as floating over the scrim; the glass lives on the overlay. */
+     reads as floating over the scrim; the material lives on the overlay. */
   background: var(--surface-secondary);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-lg);

@@ -23,7 +23,7 @@
 - docker、deploy、database
 - browser、desktop、computer_use
 - email、notify、env_manager、cloud_storage
-- git、github、manage、swarm、workflow
+- git、github、manage、team、workflow
 - lint_format、rest_client、file_api、batch_api、fine_tuning_api
 - agent、generate_image、edit_image、transcribe_audio、translate_audio
 - create_embeddings、create_moderation

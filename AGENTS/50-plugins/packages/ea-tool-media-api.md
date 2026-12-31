@@ -18,7 +18,16 @@
 
 ### `tool.py`
 
-- PUBLIC classes: —
-- PUBLIC functions: —
-- INTERNAL symbols: `_get_backend`
-- Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+- Tools: `transcribe_audio`, `translate_audio`, `create_speech`, `create_embeddings`, `create_moderation`, `rerank`
+- Every tool checks the active backend's matching `supports_*()` flag and resolves local paths / URLs / data URIs / base64 before calling the backend method.
+- `translate_audio` exposes optional `to_language`, forwarded only by Ollama (OpenAI ignores it).
+- Visibility: all tool instances are exposed through `create_plugin().get_tools()`; helpers are internal.
+
+## Skills
+
+- `tool-transcribe_audio` -> `skills/tool-transcribe_audio.md`
+- `tool-translate_audio` -> `skills/tool-translate_audio.md`
+- `tool-create_speech` -> `skills/tool-create_speech.md`
+- `tool-create_embeddings` -> `skills/tool-create_embeddings.md`
+- `tool-create_moderation` -> `skills/tool-create_moderation.md`
+- `tool-rerank` -> `skills/tool-rerank.md`

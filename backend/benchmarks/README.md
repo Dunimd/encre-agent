@@ -31,6 +31,28 @@ The runner writes a JSON report with:
 - stuck event count
 - delegation count
 - artifact count
-- basic pass/fail heuristics
+- outcome verification result (`verification`: command, exit code, pass/fail)
 
-This is intentionally lightweight so we can iterate on evaluation logic before building a larger benchmark system.
+### Outcome-based grading
+
+Tasks are graded on real post-run evidence, not on how the answer is phrased:
+
+```json
+{
+  "id": "example-fix-test",
+  "prompt": "...",
+  "verify": {
+    "cmd": ["python", "-m", "pytest", "tests/test_fix.py", "-q"],
+    "cwd": ".",
+    "timeout_seconds": 120,
+    "expected_exit_code": 0,
+    "stdout_contains": ["1 passed"]
+  }
+}
+```
+
+`verify` is authoritative: `success` requires the command's exit code to match
+`expected_exit_code` (default 0) and every `stdout_contains` token to appear in
+stdout. `expected_files` (artifacts on disk) and `must_include` (text tokens,
+secondary only) still work and compose as a conjunction with `verify`. A
+malformed or unstartable verifier fails the task rather than passing silently.

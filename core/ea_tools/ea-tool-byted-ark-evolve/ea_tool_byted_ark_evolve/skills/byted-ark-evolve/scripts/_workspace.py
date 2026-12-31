@@ -42,7 +42,7 @@ import os
 ENV_VAR = "ENCRE_WORKSPACE"
 
 #: Environment overrides (in priority order) and the default for the Encre
-#: data root, mirroring ``encre.paths.data_root``.
+#: data root, mirroring the host data root.
 _DATA_ENV_VARS = ("ENCRE_DATA_DIR", "ENCRE_HOME")
 _DATA_FALLBACK = "~/.dunimd/encre"
 

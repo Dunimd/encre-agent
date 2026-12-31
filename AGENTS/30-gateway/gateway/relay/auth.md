@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.gateway.relay` |
-| Size | 301 lines |
+| Size | 299 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [auth.py](../../../../core/encre_agent/gateway/relay/auth.py) |

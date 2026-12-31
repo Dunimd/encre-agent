@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Stable contracts shared by the kernel, features, and embedders.
+from __future__ import annotations
+
+__doc__ = """Stable contracts shared by the kernel, features, and embedders.
 
 Import from this package, not from the implementation modules, when you need a
 cross-cutting type.  Everything here is dependency-free (except
@@ -26,7 +28,6 @@ cross-cutting type.  Everything here is dependency-free (except
 importing it never pulls in the agent, the loop, or a backend.
 """
 
-from __future__ import annotations
 
 from encre.contracts.decisions import DecisionKind, PolicyDecision
 from encre.contracts.events import EventEnvelope, new_envelope

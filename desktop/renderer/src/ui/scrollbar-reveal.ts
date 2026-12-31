@@ -34,8 +34,10 @@
  * (and draggable / wheel-scrollable) while hovered near its edge.
  *
  * Containers that intentionally opt out of scrollbars (`scrollbar-width:
- * none` — e.g. the chat view with its own ChatScrollIndicator, the header tab
- * strip and the time-picker columns) are left alone.
+ * none` — e.g. the chat view with its own ChatScrollIndicator, the summary
+ * popover, the header tab strip and the time-picker columns) are left alone,
+ * as are elements marked `data-native-scrollbar` that paint their own slim
+ * native scrollbar (e.g. the review change list).
  */
 
 /** Pointer distance from the scrollbar edge that reveals the bar. */
@@ -263,7 +265,7 @@ function findUnderPointer(
   let depth = 0;
 
   while (el && depth < MAX_ANCESTORS) {
-    if (el instanceof HTMLElement && el !== document.documentElement && el !== document.body) {
+    if (el instanceof HTMLElement && el !== document.documentElement && el !== document.body && !el.hasAttribute("data-native-scrollbar")) {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         const insideY = y >= rect.top && y <= rect.bottom;

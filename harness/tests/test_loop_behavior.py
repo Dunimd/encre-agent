@@ -1,3 +1,25 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
 """Core loop behaviour test network (P1-1).
 
 Two layers, both against the real ``EncreLoop`` with a scripted backend:
@@ -13,7 +35,6 @@ Two layers, both against the real ``EncreLoop`` with a scripted backend:
 Kept as a standalone test module -- no test code lives inside source files.
 """
 
-from __future__ import annotations
 
 import asyncio
 import copy
@@ -28,6 +49,13 @@ from encre.backends.base import BaseBackend
 from encre.config import EncreConfig
 from encre.sdk import EncreSDK
 from encre.tools.base import EncreTool
+from conftest import use_data_root
+
+
+@pytest.fixture(autouse=True)
+def _durable_test_store(tmp_path: Path) -> None:
+    """Lifecycle probes need a host-local store for session files directories."""
+    use_data_root(tmp_path)
 from encre.utils.types import (
     BackendError,
     create_backend_finish,
@@ -322,3 +350,81 @@ def test_split_modules_keep_public_mixin_surface() -> None:
     from encre.loop.phases.tools import _session_has_tool_work  # noqa: F401
     from encre.loop.runner import _MAIN_SESSION_HARD_TURN_CAP  # noqa: F401
     assert _THINK_OPEN.pattern and copy.deepcopy(_THINK_CLOSE.pattern)
+
+
+def test_stop_paths_signal_terminal_abort_for_loop_and_children() -> None:
+    """Whole-turn cancel and per-tool stop both reach running terminals.
+
+    Terminal commands run as detached subprocesses watching a per-session
+    abort event; cancelling the loop or requesting a tool stop must set the
+    event for the loop itself and every sub-agent loop it spawned, otherwise
+    the shell survives Stop and the agent tree hangs on the orphaned command.
+    """
+    from types import SimpleNamespace
+
+    from encre.tools.runtime import clear_bash_abort_event, set_bash_abort_event
+
+    sdk, _ = _make_loop([{"text": "never used"}])
+    loop = sdk.loop
+    own_id = str(loop.session.id)
+    child_id = "child-loop-abort-test"
+
+    class _ChildLoop:
+        def __init__(self, sid: str) -> None:
+            self.session = SimpleNamespace(id=sid)
+
+    child = _ChildLoop(child_id)
+    loop._child_loops.add(child)
+    own_evt = asyncio.Event()
+    child_evt = asyncio.Event()
+    set_bash_abort_event(own_id, own_evt)
+    set_bash_abort_event(child_id, child_evt)
+    try:
+        # Per-tool stop aborts only this loop's running tool; detached child
+        # loops (e.g. background sub-agents) keep their own shells alive.
+        loop.request_tool_stop()
+        assert own_evt.is_set() and not child_evt.is_set()
+
+        own_evt.clear()
+        child_evt.clear()
+        # Whole-turn cancel cascades to every child loop.
+        loop.cancel()
+        assert own_evt.is_set() and child_evt.is_set()
+    finally:
+        clear_bash_abort_event(own_id)
+        clear_bash_abort_event(child_id)
+        loop._child_loops.discard(child)
+
+
+def test_abort_inflight_cascades_to_child_backends_once() -> None:
+    """Stop must abort in-flight model requests across the child loop tree."""
+    sdk, _ = _make_loop([{"text": "never used"}])
+    loop = sdk.loop
+    closed: list[str] = []
+
+    class _Backend:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def aclose(self) -> None:
+            closed.append(self.name)
+
+    parent_backend = _Backend("parent")
+    child_backend = _Backend("child")
+    shared_backend = parent_backend
+
+    class _ChildLoop:
+        def __init__(self, backend: object, children: list[object] | None = None) -> None:
+            self.backend = backend
+            self._child_loops = children or []
+
+    loop.backend = parent_backend
+    child = _ChildLoop(child_backend)
+    shared_child = _ChildLoop(shared_backend)
+    child._child_loops.append(shared_child)
+    loop._child_loops.add(child)
+    try:
+        asyncio.run(loop.abort_inflight())
+        assert sorted(closed) == ["child", "parent"]
+    finally:
+        loop._child_loops.discard(child)

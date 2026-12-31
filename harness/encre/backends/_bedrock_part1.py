@@ -84,26 +84,20 @@ class _BedrockBackend_Part1:
 
         The synchronous boto3 session creation is run in a thread pool
         executor to avoid blocking the async event loop.
-
-        Raises:
-            ImportError: If ``boto3`` is not installed.
         """
         if self._client is not None:
             return
         import asyncio
 
         def _create_client():
-            try:
-                import boto3
+            import boto3
 
-                session_kwargs: dict[str, Any] = {"region_name": self.region_name}
-                if self.aws_access_key_id and self.aws_secret_access_key:
-                    session_kwargs["aws_access_key_id"] = self.aws_access_key_id
-                    session_kwargs["aws_secret_access_key"] = self.aws_secret_access_key
-                session = boto3.Session(**session_kwargs)
-                return session.client("bedrock-runtime")
-            except ImportError as e:
-                raise ImportError("boto3 not installed. Install with: pip install boto3") from e
+            session_kwargs: dict[str, Any] = {"region_name": self.region_name}
+            if self.aws_access_key_id and self.aws_secret_access_key:
+                session_kwargs["aws_access_key_id"] = self.aws_access_key_id
+                session_kwargs["aws_secret_access_key"] = self.aws_secret_access_key
+            session = boto3.Session(**session_kwargs)
+            return session.client("bedrock-runtime")
 
         loop = asyncio.get_running_loop()
         self._client = await loop.run_in_executor(None, _create_client)

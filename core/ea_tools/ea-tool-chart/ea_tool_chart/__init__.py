@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_chart
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_chart
 
 Public entry points for the ``ea-tool-chart`` plugin.
 
@@ -32,7 +34,6 @@ matplotlib eagerly; the heavy plotting library is imported lazily inside
 import cost when it is never actually invoked.
 """
 
-from __future__ import annotations
 
 from ea_tool_chart.tool import chart_tool
 from ea_tool_chart.plugin import create_plugin

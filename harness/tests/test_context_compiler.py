@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Context compiler provenance, trust and snapshot coverage."""
 
-from __future__ import annotations
 
 from encre.context_compiler import (
     ContextCompiler,
@@ -32,8 +33,11 @@ from encre.context_compiler import (
     ContextSnapshot,
     ContextTrust,
     RetrievedFragment,
+    adjust_context_usage_for_messages,
     compile_context,
+    compute_context_usage,
 )
+from encre.utils.tokens import count_conversation_tokens
 
 
 def _inputs() -> ContextInputs:
@@ -70,17 +74,31 @@ def test_compile_is_deterministic_and_hashes_snapshot() -> None:
 
 def test_provenance_labels_and_untrusted_blocks() -> None:
     compiled = compile_context(_inputs())
-    assert compiled.block_provenance["Soul"].trust is ContextTrust.SYSTEM
+    assert compiled.block_provenance["Soul"].trust is ContextTrust.USER
     recall = compiled.block_provenance["Memory Recall"]
     assert recall.trust is ContextTrust.RETRIEVED
     assert recall.source == "memory.session_recall"
     assert recall.timestamp == 123.0
     assert recall.freshness == "recent"
-    trusted_names = [name for name, _ in compiled.trusted_blocks()]
-    untrusted_names = [name for name, _ in compiled.untrusted_blocks()]
-    assert "Soul" in trusted_names
-    assert "Memory Recall" in untrusted_names
-    assert "Memory Recall" not in trusted_names
+    system_names = [name for name, _ in compiled.system_blocks()]
+    context_names = [name for name, _ in compiled.context_blocks()]
+    assert "Soul" in context_names
+    assert "Soul" not in system_names
+    assert "Memory Recall" in context_names
+    assert "Memory Recall" not in system_names
+
+
+def test_system_trust_blocks_are_the_only_ones_baked() -> None:
+    inputs = _inputs()
+    inputs.block_provenance["Skills"] = ContextProvenance(
+        source="context.system",
+        trust=ContextTrust.SYSTEM,
+        scope="session",
+        provenance="skills",
+    )
+    compiled = compile_context(inputs)
+    assert [name for name, _ in compiled.system_blocks()] == ["Skills"]
+    assert {name for name, _ in compiled.context_blocks()} == {"Soul", "User Rules", "Memory Recall"}
 
 
 def test_custom_provenance_survives_compile() -> None:
@@ -110,7 +128,7 @@ def test_compiler_snapshot_restore_suppresses_reemit() -> None:
 
     assert snapshot.token_estimate == first.token_estimate > 0
     assert snapshot.budget == first.budget > 0
-    assert snapshot.block_provenance["Soul"]["trust"] == "system"
+    assert snapshot.block_provenance["Soul"]["trust"] == "user"
     assert snapshot.block_provenance["Memory Recall"]["source"] == "memory.session_recall"
 
     restored = ContextCompiler()
@@ -141,3 +159,32 @@ def test_compaction_boundary_participates_in_snapshot() -> None:
     snapshot = compiler.snapshot()
     assert snapshot.compaction_boundary == boundary
     assert ContextSnapshot.from_dict(snapshot.to_dict()).compaction_boundary == boundary
+
+
+def test_usage_counts_system_prompt_once() -> None:
+    """The frozen system message inside the context list is not counted twice."""
+    system_prompt = "SYSTEM PROMPT " * 50
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": "hello"},
+    ]
+    usage = compute_context_usage(
+        system_prompt, messages, None, model="test-model", context_window=1000,
+    )
+    assert usage["messages_tokens"] == count_conversation_tokens(messages)
+    assert usage["system_prompt_tokens"] > 0
+    assert usage["messages_tokens"] < usage["system_prompt_tokens"]
+
+    updated = adjust_context_usage_for_messages(
+        usage,
+        messages + [{"role": "assistant", "content": "hi"}],
+        "test-model",
+    )
+    assert updated is not None
+    new_conversation = count_conversation_tokens(
+        messages + [{"role": "assistant", "content": "hi"}],
+    )
+    assert updated["messages_tokens"] == new_conversation
+    assert updated["total_tokens"] == usage["total_tokens"] + (
+        new_conversation - usage["messages_tokens"]
+    )

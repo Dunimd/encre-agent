@@ -21,7 +21,11 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""The evolution port: one seam, one lifecycle, one safety gate.
+from __future__ import annotations
+
+from encre.utils.task_tracking import track_task
+
+__doc__ = """The evolution port: one seam, one lifecycle, one safety gate.
 
 Before this module the turn engine called concrete learners directly and the
 memory graph had no notion of a node the machine may not rewrite.  Now every
@@ -43,7 +47,6 @@ The port is deliberately synchronous: ``observe`` is called from the hot
 path and must never block, while ``reflect`` runs while the user is idle.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -59,8 +62,8 @@ from encre.contracts.evolution import (
     SleepBudget,
 )
 from encre.logging_config import get_logger
-from encre.paths import get_data_dir
 from encre.storage.io import read_json, write_json
+from encre.storage.keys import storage_key
 
 logger = get_logger(__name__)
 
@@ -87,7 +90,7 @@ __all__ = [
     "DefaultEvolutionPort",
     "EvolutionWriteGate",
     "FeedbackStrategy",
-    "MemoryDreamStrategy",
+    "MemoryConsolidationStrategy",
     "ProbationLedger",
     "SkillCrystallisationStrategy",
     "StrategyBase",
@@ -99,7 +102,7 @@ class StrategyBase:
     """No-op defaults for :class:`~encre.contracts.ports.EvolutionStrategy`.
 
     Each adapter overrides only the half it owns: a signal adapter leaves
-    ``reflect`` empty, a dream adapter leaves ``observe`` / ``recall`` empty.
+    ``reflect`` empty, a consolidation adapter leaves ``observe`` / ``recall`` empty.
     """
 
     #: Registry key; ``DefaultEvolutionPort.register`` is idempotent by it.
@@ -223,7 +226,7 @@ class SkillCrystallisationStrategy(StrategyBase):
         self._tasks: set[Any] = set()
         self._ledger_path = (
             Path(ledger_path) if ledger_path is not None
-            else get_data_dir(*_SKILL_CANDIDATES_PATH[:-1]) / _SKILL_CANDIDATES_PATH[-1]
+            else Path(storage_key(*_SKILL_CANDIDATES_PATH))
         )
         self._counts: dict[str, int] = self._load()
 
@@ -232,7 +235,7 @@ class SkillCrystallisationStrategy(StrategyBase):
         try:
             data = read_json(str(self._ledger_path), default=None)
         except Exception:
-            logger.debug("[evolution.skill] ledger load failed", exc_info=True)
+            logger.debug("ledger load failed", exc_info=True)
             return {}
         counts = data.get("counts") if isinstance(data, dict) else None
         if not isinstance(counts, dict):
@@ -248,7 +251,7 @@ class SkillCrystallisationStrategy(StrategyBase):
         try:
             write_json(str(self._ledger_path), {"counts": self._counts})
         except Exception:
-            logger.warning("[evolution.skill] ledger save failed", exc_info=True)
+            logger.warning("ledger save failed", exc_info=True)
 
     @staticmethod
     def _signature(tools: list[str]) -> str:
@@ -278,8 +281,7 @@ class SkillCrystallisationStrategy(StrategyBase):
         except RuntimeError:
             return
         task = loop.create_task(self._run(list(signal.tools), signal.intent))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        track_task(task, self._tasks)
 
     async def _run(self, tools: list[str], prompt: str) -> None:
         engine = self._get_engine()
@@ -293,20 +295,19 @@ class SkillCrystallisationStrategy(StrategyBase):
             await engine.analyze_run(tools, prompt)
 
 
-class MemoryDreamStrategy(StrategyBase):
-    """The dream: decay, pruning, gray zone, distillation.
+class MemoryConsolidationStrategy(StrategyBase):
+    """The consolidation: decay, pruning, gray zone, distillation.
 
     Delegates to the existing
-    :class:`~encre.memdir.consolidation.NightlyConsolidator` so there is one
+    :class:`~encre.memdir.consolidation.ConsolidationPass` so there is one
     consolidation implementation; the tool host it already owns remains the
     only way the pass may touch the filesystem.
     """
 
-    name = "memory_dream"
+    name = "memory_consolidation"
 
-    def __init__(self, consolidator: Any, tool_host: Any = None) -> None:
+    def __init__(self, consolidator: Any) -> None:
         self._consolidator = consolidator
-        self._tool_host = tool_host
 
     def reflect(self, budget: SleepBudget) -> EvolutionReport:
         report = EvolutionReport(strategies=[self.name])
@@ -385,7 +386,7 @@ class DefaultEvolutionPort:
                 strategy.observe(signal)
             except Exception:
                 logger.warning(
-                    "[evolution.port] observe failed for %s",
+                    "observe failed for %s",
                     getattr(strategy, "name", "?"),
                     exc_info=True,
                 )
@@ -416,7 +417,7 @@ class DefaultEvolutionPort:
                 produced = strategy.recall(query, limit=limit)
             except Exception:
                 logger.warning(
-                    "[evolution.port] recall failed for %s",
+                    "recall failed for %s",
                     getattr(strategy, "name", "?"),
                     exc_info=True,
                 )
@@ -452,7 +453,7 @@ class DefaultEvolutionPort:
             try:
                 ingested = int(mirror(force=(depth == "deep")) or 0)
             except Exception:
-                logger.warning("[evolution.port] session digest failed", exc_info=True)
+                logger.warning("session digest failed", exc_info=True)
         return {
             "session_id": session_id,
             "depth": depth,
@@ -478,7 +479,7 @@ class DefaultEvolutionPort:
             try:
                 queued = int(scheduler(manual=manual) or 0)
             except Exception:
-                logger.warning("[evolution.port] grooming failed", exc_info=True)
+                logger.warning("grooming failed", exc_info=True)
         return {"queued": queued, "applied": 0}
 
     # -- reflection ----------------------------------------------------
@@ -502,7 +503,7 @@ class DefaultEvolutionPort:
                 share = strategy.reflect(plan)
             except Exception:
                 logger.warning(
-                    "[evolution.port] reflect failed for %s", name, exc_info=True
+                    "reflect failed for %s", name, exc_info=True
                 )
                 report.notes.append("reflect failed: {0}".format(name))
                 continue
@@ -522,7 +523,7 @@ class DefaultEvolutionPort:
         if report.candidates and not report.rolled_back:
             self._ledger.open(
                 task_class="memory",
-                target="dream:{0}".format(report.snapshot_id or "pass"),
+                target="consolidation:{0}".format(report.snapshot_id or "pass"),
                 snapshot_id=report.snapshot_id,
                 evidence={
                     "candidates": report.candidates,
@@ -575,7 +576,7 @@ class DefaultEvolutionPort:
         try:
             return list(reader(limit=limit) or [])
         except Exception:
-            logger.debug("[evolution.port] curve read failed", exc_info=True)
+            logger.debug("curve read failed", exc_info=True)
             return []
 
     def _metrics(self) -> dict[str, float]:
@@ -595,7 +596,7 @@ class DefaultEvolutionPort:
                 attempts = int(data.get("attempts", 0) or 0)
                 interventions = int(data.get("interventions", 0) or 0)
             except Exception:
-                logger.debug("[evolution.port] competence summary failed", exc_info=True)
+                logger.debug("competence summary failed", exc_info=True)
         rate = (interventions / attempts) if attempts > 0 else 0.0
         evidence = self.evidence()
         restatement = evidence.get("restatement_rate")
@@ -631,7 +632,7 @@ class DefaultEvolutionPort:
         try:
             return dict(reader() or {})
         except Exception:
-            logger.debug("[evolution.port] evidence read failed", exc_info=True)
+            logger.debug("evidence read failed", exc_info=True)
             return {}
 
     def status(self) -> dict[str, Any]:

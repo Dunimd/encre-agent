@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Product storage assembly.
+__doc__ = """Product storage assembly.
 
 The durable :class:`FileStore` and :class:`CryptoSecretCodec` implementations
 live in :mod:`encre.storage.file_store` so the harness owns the storage seam.
@@ -42,9 +42,10 @@ from encre.storage.file_store import (
     CryptoSecretCodec,
     FileStore,
     _configure_storage_backend,
-    install_storage,
+    install_storage as _install_base_storage,
 )
 from encre_agent import crypto as _crypto
+from encre_agent.paths import get_data_dir
 
 __all__ = ["CryptoSecretCodec", "FileStore", "install_storage"]
 
@@ -53,6 +54,22 @@ def _make_session_db(session_dir: Any) -> Any:
     from encre_agent.session_db import SessionDB
 
     return SessionDB(session_dir=session_dir)
+
+
+def install_storage() -> None:
+    """Install the product FileStore with the product-owned data root.
+
+    The harness keeps logical keys only; the root callback resolves them
+    dynamically against the product data directory so tests and portable
+    installs can redirect the tree through ``ENCRE_DATA_DIR`` or
+    :func:`encre_agent.paths.set_data_root`.
+    """
+    _install_base_storage(root=lambda: get_data_dir(ensure=False))
+    from encre import set_user_commands_dirs_provider
+
+    set_user_commands_dirs_provider(
+        lambda: [get_data_dir(ensure=False) / "commands"]
+    )
 
 
 _configure_storage_backend(cipher=_crypto, session_db_factory=_make_session_db)

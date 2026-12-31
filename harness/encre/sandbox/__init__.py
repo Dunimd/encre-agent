@@ -23,97 +23,12 @@
 
 from __future__ import annotations
 
-"""Encre Sandbox Isolation System.
+"""In-process runtime audit guard (``encre.sandbox.guard``).
 
-Three-layer sandbox architecture:
-
-1. **Path isolation** (``_sandbox.py``)
-   Remaps file paths into a per-session sandbox directory.
-   Prevents path traversal attacks and symlink escapes.
-
-2. **Container sandbox** (``container.py``)
-   Docker-based isolation with seccomp, capability drop,
-   read-only rootfs, and resource limits.  Supports both
-   ephemeral (one-shot ``docker run --rm``) and persistent
-   (session container) modes.
-
-3. **Permission system** (``safety.py``)
-   Static analysis + ML classification of commands before
-   execution.  Routes dangerous commands through the
-   container sandbox when enabled.
-
-Usage::
-
-    from encre.sandbox.types import SandboxConfig, SandboxMode, NetworkPolicy
-    from encre.sandbox.container import EncreContainerSandbox
-
-    # Ephemeral sandbox
-    with EncreContainerSandbox("/path/to/workspace") as sb:
-        result = sb.execute("ls -la")
-        print(result.stdout)
-
-    # With custom config
-    config = SandboxConfig(
-        mode=SandboxMode.CONTAINER,
-        image="python:3.11-slim",
-        timeout=60,
-    )
-    sb = EncreContainerSandbox("/path/to/workspace", config)
-    sb.run_container()
-    sb.exec_in_container("npm test")
-    sb.stop_container()
+OS-level confinement lives in exactly one place: the Rust
+``SandboxPolicy`` invoked through :mod:`encre.capabilities.process.sandbox`
+(selected by :class:`encre.capabilities.process.sandbox.SandboxPosture`).
+This package keeps only the ContextVar-scoped Python audit guard
+(``encre.sandbox.guard``) that enforces writable roots and network policy
+for code executed inside :meth:`EncreSafetyEngine.runtime_guard_scope`.
 """
-
-from encre.sandbox.container import EncreContainerSandbox as EncreContainerSandbox
-from encre.sandbox.types import (
-    CGroupLimit as CGroupLimit,
-)
-from encre.sandbox.types import (
-    EnvConfig as EnvConfig,
-)
-from encre.sandbox.types import (
-    FileProtection as FileProtection,
-)
-from encre.sandbox.types import (
-    FileProtectionConfig as FileProtectionConfig,
-)
-from encre.sandbox.types import (
-    NetworkConfig as NetworkConfig,
-)
-from encre.sandbox.types import (
-    NetworkPolicy as NetworkPolicy,
-)
-from encre.sandbox.types import (
-    ResourceConfig as ResourceConfig,
-)
-from encre.sandbox.types import (
-    SandboxConfig as SandboxConfig,
-)
-from encre.sandbox.types import (
-    SandboxMode as SandboxMode,
-)
-from encre.sandbox.types import (
-    SandboxResult as SandboxResult,
-)
-from encre.sandbox.types import (
-    SeccompConfig as SeccompConfig,
-)
-from encre.sandbox.types import (
-    SeccompProfile as SeccompProfile,
-)
-
-__all__ = [
-    "CGroupLimit",
-    "EncreContainerSandbox",
-    "EnvConfig",
-    "FileProtection",
-    "FileProtectionConfig",
-    "NetworkConfig",
-    "NetworkPolicy",
-    "ResourceConfig",
-    "SandboxConfig",
-    "SandboxMode",
-    "SandboxResult",
-    "SeccompConfig",
-    "SeccompProfile",
-]

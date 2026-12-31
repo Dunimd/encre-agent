@@ -18,6 +18,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """The capability seams are the only way to reach the machine.
 
 Base and product code call ``encre.capabilities.{fs,net,host,process}``
@@ -32,7 +34,6 @@ This module proves the three layers of enforcement actually bite:
   is rejected before it is loaded.
 """
 
-from __future__ import annotations
 
 import sys
 

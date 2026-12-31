@@ -77,11 +77,12 @@ Environment variables:
                                 model-picker prompts; default 300
 """
 
-import logging
 
 from encre.pluginapi import Platform, PlatformConfig
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 from .common import (
     DEFAULT_MAX_MESSAGE_LENGTH,

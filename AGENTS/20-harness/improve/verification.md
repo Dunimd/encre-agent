@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.improve` |
-| Size | 1103 lines |
+| Size | 1097 lines |
 | Tag | — |
 | `__all__` | SkillArtifact, SkillStatus, SkillVerifier, VerificationCheck, VerificationRecord, VerificationResult |
 | Source | [verification.py](../../../harness/encre/improve/verification.py) |
@@ -151,7 +151,7 @@ Visibility: **EXPOSED** · Verification gate that promotes or rejects generated 
 | `_skill_registry` | `def _skill_registry() -> Any` | Return the agent's skill registry, if any. | INTERNAL |
 | `_get_bus` | `def _get_bus() -> Any` | Return (creating if needed) the event backbone to publish on. | INTERNAL |
 | `_publish` | `def _publish(kind: str, artifact: SkillArtifact, extra: dict[str, Any] \| None=None) -> None` | Publish a lifecycle event for ``artifact`` on the event backbone. | INTERNAL |
-| `_build_bundled_skill` | `def _build_bundled_skill(artifact: SkillArtifact) -> Any` | Build a registered skill definition from an active artifact. | INTERNAL |
+| `_build_bundled_skill` | `def _build_bundled_skill(artifact: SkillArtifact) -> Any` | Build a registered skill definition from an active artifact using the shared `render_prompt_template` renderer. | INTERNAL |
 | `_register_skill` | `def _register_skill(artifact: SkillArtifact) -> None` | Register an active artifact with the agent's skill registry. | INTERNAL |
 | `_unregister_skill` | `def _unregister_skill(artifact: SkillArtifact) -> None` | Remove an artifact's skill from the registry, if registered. | INTERNAL |
 | `_render_md` | `def _render_md(artifact: SkillArtifact, status: SkillStatus) -> str` | Render an artifact as a YAML-frontmatter markdown document. | INTERNAL |

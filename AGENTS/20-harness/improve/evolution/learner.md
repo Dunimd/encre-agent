@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.improve.evolution` |
-| Size | 455 lines |
+| Size | 454 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [learner.py](../../../../harness/encre/improve/evolution/learner.py) |

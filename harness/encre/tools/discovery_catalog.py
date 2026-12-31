@@ -21,14 +21,17 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Search hints and the default visible tool set for tool discovery.
-
-Split out of :mod:`encre.tools.discovery` (which re-exports both names): the
-keyword triggers the BM25 index searches and ``BASE_TOOLS`` -- the tools that
-are always visible to the model.  Pure data; no imports beyond typing.
-"""
-
 from __future__ import annotations
+
+__doc__ = """Search hints and the default model-facing tool set for tool discovery.
+
+Split out of :mod:`encre.tools.discovery` (which re-exports the names): the
+keyword triggers the BM25 index searches, ``BASE_TOOLS`` -- the built-in
+plugin tools always listed in the default request payload -- and
+``CONTROL_TOOLS`` -- the harness loop-control tools that join the same
+default payload whenever the loop registers them.  Pure data; no imports
+beyond typing.
+"""
 
 from typing import Any
 
@@ -190,6 +193,10 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
         "category": "memory",
         "triggers": ["search memory", "find note", "memory semantic"],
     },
+    "memory_link": {
+        "category": "memory",
+        "triggers": ["link memory", "connect memories", "memory relation", "supersede memory"],
+    },
     "memory_fade": {
         "category": "memory",
         "triggers": ["fade memory", "forget", "archive memory", "restore memory"],
@@ -197,6 +204,10 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
     "memory_merge": {
         "category": "memory",
         "triggers": ["merge memory", "dedupe memory", "combine notes"],
+    },
+    "memory_status": {
+        "category": "memory",
+        "triggers": ["memory status", "memory health", "memory graph stats"],
     },
     "memory_profile": {
         "category": "memory",
@@ -252,7 +263,6 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
             "dag",
             "orchestration",
             "complex goal",
-            "swarm",
         ],
     },
     # Self
@@ -481,11 +491,11 @@ _TOOL_HINTS: dict[str, dict[str, Any]] = {
 }
 
 
-# -- Default visible tool set --------------------------------------------------
-# Every tool of the eight built-in plugin groups: file read/write/edit, the
-# terminal primitives, web search, manage, the Plugin API and memory.  This is
-# the whole model-facing surface until something else is activated; optional
-# plugins, connectors, skills and MCP tools stay hidden behind manage.
+# -- Default model-facing tool set ---------------------------------------------
+# The default request payload carries only these host built-in tools, as bare
+# definitions (name + argument structure, no usage prose).  Every other
+# registered tool (plugin, MCP, bundled agent/skill, ...) stays active and
+# callable and is explored through manage(action="discover").
 
 BASE_TOOLS: frozenset[str] = frozenset(
     {
@@ -516,6 +526,15 @@ BASE_TOOLS: frozenset[str] = frozenset(
         "memory_profile",
         "memory_fade",
         "memory_merge",
+    }
+)
+
+#: Harness loop-control tools (registered by ``encre.tools.builtin``): they join
+#: the default model-facing payload whenever the loop registers them.
+CONTROL_TOOLS: frozenset[str] = frozenset(
+    {
+        "goal_complete",
+        "submit_review",
     }
 )
 

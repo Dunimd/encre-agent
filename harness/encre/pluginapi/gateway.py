@@ -1,13 +1,34 @@
-"""Gateway SDK facade (explicit export map).
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
 
-Every product backing symbol resolves through the ``gateway`` source registry
-that :mod:`encre_agent.gateway` populates via ``register_sources("gateway", ...)``
-when the product gateway package loads.  The harness module therefore carries
-**no** product imports or product module names -- in a harness-only install
-those symbols raise ``AttributeError``/``ImportError`` instead of reaching into
-``encre_agent``.  Pure harness helpers (UTF-16 budgeting, redirect SSRF guard,
-process liveness/cmdline, text-inject extensions) live here as the single
-implementation and are delegated to by the product gateway helpers.
+from __future__ import annotations
+
+__doc__ = """Gateway SDK facade (explicit export map).
+
+Every host-provided symbol resolves through the ``gateway`` source group that
+the host layer registers on ``encre.contracts.host_extensions`` when it loads.
+The harness module therefore carries no product imports or product module
+names -- in a harness-only session those symbols raise ``AttributeError``
+instead of reaching into the product layer. Canonical UTF-16 and SSRF helpers
+live in the base (``encre.utils.text`` / ``encre.ssrf``); this facade only
+re-exports them to plugins alongside the process-capability wrappers.
 """
 
 from encre.pluginapi._resolver import install_facade
@@ -18,7 +39,6 @@ _CONFIG_EXPORTS: tuple[str, ...] = ('AgentConfig',
  'ProviderConfig',
  'SubAgentConfig',
  'cfg_get',
- 'get_data_dir',
  'get_env_value',
  'load_env_store',
  'model_pool_key',
@@ -30,7 +50,6 @@ _REGISTERED_EXPORTS: tuple[str, ...] = (
     'DEFAULT_STREAMING_BUFFER_THRESHOLD',
     'DEFAULT_STREAMING_CURSOR',
     'DEFAULT_STREAMING_EDIT_INTERVAL',
-    'DIRECTORY_PATH',
     'GatewayConfig',
     'HomeChannel',
     'MEDIA_EXTENSIONLESS_TAG_RE',
@@ -96,7 +115,6 @@ _REGISTERED_EXPORTS: tuple[str, ...] = (
     'get_document_cache_dir',
     'get_encre_dir',
     'get_image_cache_dir',
-    'get_process_start_time',
     'get_video_cache_dir',
     'has_blocking_approval',
     'is_host_excluded_by_no_proxy',
@@ -135,6 +153,7 @@ _REGISTERED_EXPORTS: tuple[str, ...] = (
 )
 _LOCAL_EXPORTS: tuple[str, ...] = (
     'TEXT_INJECT_EXTENSIONS',
+    'get_process_start_time',
     'pid_exists',
     'prefix_within_utf16_limit',
     'read_process_cmdline',
@@ -145,6 +164,7 @@ _LOCAL_EXPORTS: tuple[str, ...] = (
 _EXPORTS: dict[str, object] = {
     **{name: "encre.config" for name in _CONFIG_EXPORTS},
     **{name: ("@registered", "gateway") for name in _REGISTERED_EXPORTS},
+    "get_data_dir": ("@registered", "system"),
     **{name: ("encre.pluginapi.gateway", name) for name in _LOCAL_EXPORTS},
     # Product alias: `host_tools.slash_confirm` exports the resolver as `resolve`.
     "resolve_slash_confirm": ("@registered", "gateway", "resolve"),
@@ -158,33 +178,8 @@ TEXT_INJECT_EXTENSIONS: tuple[str, ...] = (
 )
 
 
-def utf16_len(text: str) -> int:
-    """Count UTF-16 code units (vendor message-length unit)."""
-    return len(text.encode("utf-16-le")) // 2
-
-
-def prefix_within_utf16_limit(text: str, limit: int) -> str:
-    """Return the longest prefix of *text* within *limit* UTF-16 code units."""
-    if limit <= 0:
-        return ""
-    encoded = text.encode("utf-16-le")
-    if len(encoded) // 2 <= limit:
-        return text
-    lo, hi = 0, len(text)
-    while lo < hi:
-        mid = (lo + hi + 1) // 2
-        if len(text[:mid].encode("utf-16-le")) // 2 <= limit:
-            lo = mid
-        else:
-            hi = mid - 1
-    return text[:lo]
-
-
-def ssrf_redirect_guard(url: str) -> str:
-    """Return *url* when it passes SSRF validation, else ``""``."""
-    from encre import EncreSSRFGuard
-
-    return url if EncreSSRFGuard().validate_url(url) else ""
+from encre.ssrf import ssrf_redirect_guard  # noqa: F401
+from encre.utils.text import prefix_within_utf16_limit, utf16_len  # noqa: F401
 
 
 def pid_exists(pid: int) -> bool:
@@ -199,6 +194,13 @@ def read_process_cmdline(pid: int) -> str | None:
     from encre.capabilities.process import read_process_cmdline as _read_cmdline
 
     return _read_cmdline(pid)
+
+
+def get_process_start_time(pid: int) -> float | None:
+    """Return *pid*'s epoch start time, or ``None`` (capability seam)."""
+    from encre.capabilities.process import read_process_start_time
+
+    return read_process_start_time(pid)
 
 
 install_facade(globals(), _EXPORTS, __all__)

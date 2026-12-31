@@ -23,20 +23,20 @@
 
 from __future__ import annotations
 
-"""Session domain handlers: list, new, delete, archive, export, rename.
+__doc__ = """Session domain handlers: list, new, delete, archive, export, rename.
 
 Owns the client-visible session catalogue and is one of the mixin families
-composed into :class:`encre.transport.ws.EncreWSHandler` (mapped into
+composed into :class:`encre_agent.transport.ws.EncreWSHandler` (mapped into
 ``_DISPATCH`` under ``ClientListSessions``, ``ClientNewSession``,
 ``ClientDeleteSession``, ``ClientArchiveSession``, ``ClientUnarchiveSession``,
 ``ClientListArchivedSessions``, ``ClientExportSession``,
 ``ClientExportSessionsBatch`` and ``ClientRenameSession``).
 
-Every operation routes through :class:`encre.server.session_manager.
+Every operation routes through :class:`encre_agent.server.session_manager.
 SessionManager`, which owns the in-memory session table, the on-disk
 index under ``data/sessions/index.json`` and the workspace tree under
 ``data/workspaces/<ws_id>/sessions/``. Sessions that live inside the gateway's
-:class:`encre.gateway.event_router.EventRouter` session manager (IM
+:class:`encre_agent.gateway.event_router.EventRouter` session manager (IM
 adapters) are merged in by this module, so the desktop sidebar is a single
 view over two independent managers.
 
@@ -48,21 +48,19 @@ session is rendered identically wherever it appears.
 import asyncio
 import base64
 import contextlib
-import json
-import logging
 import os
-from encre.capabilities.fs import remove_tree
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any
 
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
 from encre_agent.protocol.handlers.workspace_store import (
     _get_workspace_dir,
     _load_workspaces,
     _make_workspace_id,
     _remove_session_from_workspace_indices,
 )
+from encre.logging_config import get_logger
 from encre_agent.server.protocol import (
     ClientArchiveSession,
     ClientClearAllSessions,
@@ -76,15 +74,14 @@ from encre_agent.server.protocol import (
     ClientRenameSession,
     ClientUnarchiveSession,
 )
-from encre_agent.server.session_manager import FIRMIANA_SESSION_ID
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 
 class SessionsHandlers:
     """Session lifecycle and snapshot mixin.
 
-    Composed into :class:`encre.transport.ws.EncreWSHandler`; every method
+    Composed into :class:`encre_agent.transport.ws.EncreWSHandler`; every method
     assumes the host provides ``_manager``, ``_info``, ``_current_session_id``,
     ``_workspace_path``, ``_adapter_manager``, ``_connections``, ``_tasks``,
     ``_client_encrypted``, ``_spec_engines``, ``_scheduler`` and the shared
@@ -109,256 +106,91 @@ class SessionsHandlers:
     def _list_all_sessions(self, channel_filter: str | None = None) -> list[dict[str, Any]]:
         """Build the unified session snapshot for one channel view.
 
-        Merges four independent stores so the sidebar never shows a partial
-        picture:
-
-        1. Resident sessions from
-           :meth:`encre.server.session_manager.SessionManager.list_sessions`.
-        2. The on-disk session index via ``query_index`` (covers sessions not
-           currently loaded in memory).
-        3. The gateway EventRouter's manager and index (IM adapter
-           sessions).
-        4. Per-workspace index files under
-           ``data/workspaces/<ws_id>/sessions/index.json`` for the workspace channel,
-           plus the global session index when the handler is in workspace
-           mode -- ``_manager`` only sees the workspace tree in that mode, so
-           the global tree has to be read directly.
-
-        Args:
-            channel_filter: The channel to keep (``"normal"`` or ``"workspace"``).
-                ``None`` selects the channel implied by the current workspace
-                mode; the tray popup passes an explicit value to fetch both
-                groups.
-
-        Returns:
-            Session dicts sorted by recency, newest first, each already
-            annotated with the workspace attribution the renderer uses for
-            icons.
-
-        Invariant:
-            The workspace view deliberately spans every registered workspace rather
-            than filtering by the active one, so a workspace picker never hides
-            history. Routing channels (``automation``, ``sub_agent``), archived
-            sessions, temp chats and orphan index rows are all excluded here.
+        Every sessions directory (global, each workspace, and the IM router's
+        store) is read through ``SessionManager.query_index_for_dir`` -- the
+        same reconciliation and projection pipeline parameterized only by
+        directory.  This handler only merges live resident rows, deduplicates
+        after channel filtering, and applies workspace attribution.
         """
         channel = channel_filter
         if channel is None:
             channel = "workspace" if self._workspace_path else "normal"
 
         def _matches(s: dict[str, Any]) -> bool:
-            """Return ``True`` when a row belongs to the requested view.
-
-            Only the channel is compared. workspace sessions are not filtered by
-            workspace: the sidebar shows every un-archived workspace's history
-            at once, each row carrying its owning ``workspace_path`` so the
-            renderer can draw the right icon.
-            """
-            sch = s.get("channel", "normal")
-            if sch != channel:
+            """One visibility gate shared by resident and on-disk rows."""
+            sch = s.get("channel", "normal") or "normal"
+            if sch != channel or sch in ("automation", "sub_agent"):
+                return False
+            if s.get("archived"):
                 return False
             return True
 
-        result = [s for s in self._manager.list_sessions() if _matches(s)]
-        active_ids = {s["session_id"] for s in result}
-        for entry in self._manager.query_index():
-            if entry["session_id"] in active_ids:
-                continue
-            if not _matches(entry):
-                continue
-            result.append(entry)
-            active_ids.add(entry["session_id"])
+        result: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
 
-        # Merge the gateway-managed sessions: IM adapter conversations live in
-        # the EventRouter's own manager, so both its live list and its on-disk
-        # index have to be consulted.
+        def _take(rows: list[dict[str, Any]]) -> None:
+            for row in rows:
+                sid = row.get("session_id")
+                if not sid or sid in seen_ids or not _matches(row):
+                    continue
+                seen_ids.add(sid)
+                result.append(row)
+
+        # 1. Live resident rows (already carry state and workspace metadata).
+        _take([dict(s) for s in self._manager.list_all_resident_sessions()])
+
+        # 2. Gateway IM router sessions (its own manager, same query API).
         if self._adapter_manager and self._adapter_manager.router:
-            router = self._adapter_manager.router
-            for s in router.session_manager.list_sessions():
-                if s["session_id"] in active_ids:
+            rsm = self._adapter_manager.router.session_manager
+            _take([dict(s) for s in rsm.list_sessions()])
+            disk_router: list[dict[str, Any]] = []
+            for entry in rsm.query_index():
+                if (entry.get("message_count") or 0) <= 0:
                     continue
-                if not _matches(s):
-                    continue
-                result.append(s)
-                active_ids.add(s["session_id"])
-            for entry in router.session_manager.query_index():
-                if entry["session_id"] in active_ids:
-                    continue
-                if not _matches(entry):
-                    continue
-                result.append(entry)
-                active_ids.add(entry["session_id"])
+                row = dict(entry)
+                row.setdefault("state", self._manager.get_session_state(row["session_id"]))
+                row.setdefault("metadata", {})
+                disk_router.append(row)
+            _take(disk_router)
 
-        # Walk each registered workspace's own session index. The index may be
-        # encrypted at rest, so a payload that does not begin with "{" is
-        # tried as ciphertext first; any decode or parse failure skips that
-        # workspace instead of aborting the whole listing.
-        # Per-workspace reads run on a small thread pool: each workspace needs
-        # an encrypted-file read plus a per-session meta probe, and with many
-        # workspaces the serial walk dominated the snapshot's build time (the
-        # sidebar's "workspaces appearing one by one" lag).
+        # 3. Directory-scoped canonical index queries: only the target
+        #    sessions_dir differs between general and workspace views.
+        targets: list[tuple[str, str, str]] = []
         if channel == "workspace":
-            workspaces = _load_workspaces()
-
-            def _read_ws_index(ws: dict[str, Any]) -> list[tuple[str, str, dict[str, Any], str, dict[str, Any]]]:
-                """Read a workspace's session index into candidate rows.
-
-                Runs on a worker thread. Returns ``(sid, channel, ws_record,
-                sessions_dir, index_entry)`` tuples; unreadable or partial
-                indexes contribute nothing instead of failing the snapshot.
-                """
+            for ws in _load_workspaces():
                 ws_id = ws.get("id") or _make_workspace_id(ws["path"])
-                ws_dir = _get_workspace_dir(ws_id)
-                sess_dir = os.path.join(ws_dir, "sessions")
-                idx_file = os.path.join(sess_dir, "index.json")
-                if not os.path.isfile(idx_file):
-                    return []
-                try:
-                    with open(idx_file, encoding="utf-8") as f:
-                        raw = f.read().strip()
-                    if raw and not raw.startswith("{"):
-                        from encre_agent.crypto import decrypt as _decrypt
-                        with contextlib.suppress(Exception):
-                            raw = _decrypt(raw)
-                    ws_index = json.loads(raw)
-                    if not isinstance(ws_index, dict):
-                        return []
-                except Exception:
-                    return []
-                candidates: list[tuple[str, str, dict[str, Any], str, dict[str, Any]]] = []
-                for sid, entry in ws_index.items():
-                    if sid == FIRMIANA_SESSION_ID:
-                        continue
-                    ech = entry.get("channel", "workspace") or "workspace"
-                    if ech in ("automation", "sub_agent"):
-                        continue
-                    # Skip orphan index rows whose session directory does not
-                    # exist in this workspace. A row written into the wrong
-                    # workspace's index before a fix would otherwise hijack the
-                    # session's workspace attribution and render the wrong icon.
-                    if not os.path.isdir(os.path.join(sess_dir, sid)):
-                        continue
-                    # Archived sessions appear only in the archive manager.
-                    if entry.get("archived"):
-                        continue
-                    candidates.append((sid, ech, ws, sess_dir, entry))
-                return candidates
+                targets.append((os.path.join(_get_workspace_dir(ws_id), "sessions"), ws.get("path", ""), "workspace"))
+        else:
+            targets.append((str(get_data_dir("sessions", ensure=False)), "", "normal"))
 
-            max_workers = min(8, max(1, len(workspaces)))
-            if max_workers > 0:
-                with ThreadPoolExecutor(max_workers=max_workers) as _pool:
-                    per_ws_rows = list(_pool.map(_read_ws_index, workspaces))
-                from encre import EncreSession as _EncreSession
-                for rows in per_ws_rows:
-                    for sid, ech, ws, sess_dir, entry in rows:
-                        if sid in active_ids:
-                            continue
-                        active_ids.add(sid)
-                        ws_path = ws.get("path", "")
-                        # meta.json's last_message_at is the canonical "when
-                        # was this conversation last active" value, not the
-                        # index row, so rendering a sidebar entry never
-                        # rewrites the displayed timestamp.
-                        last_active = _EncreSession.read_meta_last_active(
-                            os.path.join(sess_dir, sid),
-                            entry.get("last_active", 0),
-                        )
-                        result.append({
-                            "session_id": sid,
-                            "created_at": entry.get("created_at", 0),
-                            "last_active": last_active,
-                            "state": self._manager.get_session_state(sid),
-                            "metadata": {"workspace": ws_path, "workspace_path": ws_path},
-                            "preview": entry.get("preview", ""),
-                            "name": entry.get("name", ""),
-                            "channel": ech,
-                            "message_count": entry.get("message_count", 0),
-                        })
+        def _read_target(target: tuple[str, str, str]) -> tuple[str, str, list[dict[str, Any]]]:
+            sess_dir, workspace_path, default_ch = target
+            rows = self._manager.query_index_for_dir(sess_dir, default_channel=default_ch)
+            return sess_dir, workspace_path, rows
 
-        # In workspace mode the normal-channel sessions live in the GLOBAL
-        # session directory rather than the workspace one, and ``_manager``
-        # only points at the workspace tree, so the global index must be read
-        # directly.
-        if self._workspace_path:
-            # ensure=False is required: index.json is a FILE, and the default
-            # ensure=True would mkdir() it, which raises WinError 183 once the
-            # file exists.
-            global_idx = str(get_data_dir("sessions", "index.json", ensure=False))
-            if os.path.isfile(global_idx):
-                try:
-                    with open(global_idx, encoding="utf-8") as f:
-                        raw = f.read().strip()
-                    if raw and not raw.startswith("{"):
-                        from encre_agent.crypto import decrypt as _decrypt
-                        with contextlib.suppress(Exception):
-                            raw = _decrypt(raw)
-                    g_index = json.loads(raw)
-                    if isinstance(g_index, dict):
-                        global_sess_dir = str(get_data_dir("sessions"))
-                        for sid, entry in g_index.items():
-                            if sid == FIRMIANA_SESSION_ID:
-                                continue
-                            if sid in active_ids:
-                                continue
-                            ech = entry.get("channel", "normal") or "normal"
-                            if ech in ("automation", "sub_agent"):
-                                continue
-                            # Skip orphan rows whose session directory is not
-                            # actually in the global dir (same reasoning as the
-                            # workspace branch above).
-                            if not os.path.isdir(os.path.join(global_sess_dir, sid)):
-                                continue
-                            # Archived rows belong solely to the archive manager.
-                            if entry.get("archived"):
-                                continue
-                            active_ids.add(sid)
-                            # Same reasoning as the workspace branch: always
-                            # take the canonical last_message_at from meta.json
-                            # so clicking a sidebar entry cannot rewrite the
-                            # timestamp to "now".
-                            from encre import EncreSession as _EncreSession
-                            fallback_active = entry.get("last_active", 0)
-                            last_active = _EncreSession.read_meta_last_active(
-                                os.path.join(global_sess_dir, sid),
-                                fallback_active,
-                            )
-                            result.append({
-                                "session_id": sid,
-                                "created_at": entry.get("created_at", 0),
-                                "last_active": last_active,
-                                "state": self._manager.get_session_state(sid),
-                                "metadata": {},
-                                "preview": entry.get("preview", ""),
-                                "name": entry.get("name", ""),
-                                "channel": ech,
-                                "message_count": entry.get("message_count", 0),
-                            })
-                except Exception:
-                    pass
+        if len(targets) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(targets))) as pool:
+                fetched = list(pool.map(_read_target, targets))
+        else:
+            fetched = [_read_target(t) for t in targets]
 
-        result.sort(key=lambda s: s.get("last_active", s.get("created_at", 0)), reverse=True)
-        # Brand-new sessions with zero messages must still appear in the
-        # sidebar (that is part of _make_index_entry's contract), so only
-        # routing channels are dropped here -- never empty sessions.
-        result = [s for s in result if s.get("channel", "normal") not in ("automation", "sub_agent")]
+        disk_rows: list[dict[str, Any]] = []
+        for _sess_dir, workspace_path, rows in fetched:
+            for entry in rows:
+                if (entry.get("message_count") or 0) <= 0:
+                    continue
+                row = dict(entry)
+                meta = dict(row.get("metadata") or {}) if isinstance(row.get("metadata"), dict) else {}
+                if workspace_path:
+                    meta["workspace"] = workspace_path
+                    meta["workspace_path"] = workspace_path
+                row["metadata"] = meta
+                row["state"] = self._manager.get_session_state(row["session_id"])
+                disk_rows.append(row)
+        _take(disk_rows)
 
-        # ==== Workspace-channel filter =====================================
-        expected_channel = ("workspace" if self._workspace_path else "normal") if channel_filter is None else channel_filter
-        result = [s for s in result if s.get("channel", "normal") == expected_channel]
-
-        # ==== Exclude temp chats from the sidebar ============================
-        result = [s for s in result if not s.get("temp_chat") and not s.get("metadata", {}).get("temp_chat")]
-
-        # ==== Exclude archived sessions (archive view only) ===================
-        result = [s for s in result if not s.get("archived")]
-
-        # ==== Workspace attribution fallback (icon stability) ================
-        # A session's workspace is resolved from its physical directory, which
-        # is the only authoritative source. In-memory metadata and meta.json
-        # can both be missing for archived sessions, and an unreliable value
-        # made the sidebar icon flicker between different list paths for the
-        # same conversation. Any workspace row that still has no workspace path is
-        # resolved by mapping the ws_id component of its directory back to a
-        # registered path.
+        # Workspace attribution fallback (icon stability) for legacy rows whose
+        # metadata never recorded the workspace path.
         ws_id_to_path: dict[str, str] = {}
         try:
             for _w in _load_workspaces():
@@ -375,13 +207,13 @@ class SessionsHandlers:
             _p = None
             try:
                 _d = self._manager._session_dir_path(_s["session_id"])
-                # <data>/workspace/{ws_id}/sessions/{sid}; ws_id = parent.parent.name
                 _p = ws_id_to_path.get(_d.parent.parent.name)
             except Exception:
                 _p = None
             if _p:
                 _s["metadata"] = {**_meta, "workspace": _p, "workspace_path": _p}
 
+        result.sort(key=lambda s: s.get("last_active", s.get("created_at", 0)), reverse=True)
         return result
 
     def _list_archived_sessions(self) -> list[dict[str, Any]]:
@@ -390,7 +222,7 @@ class SessionsHandlers:
         Archived rows are excluded from :meth:`_list_all_sessions`, so this
         method is the sole source for the archive manager view in the
         workspace management dialog. Both the local
-        :class:`encre.server.session_manager.SessionManager` and the gateway
+        :class:`encre_agent.server.session_manager.SessionManager` and the gateway
         EventRouter's manager are consulted, deduplicated by id, enriched with
         workspace attribution and sorted by last activity.
 
@@ -453,16 +285,15 @@ class SessionsHandlers:
                         state.ws, "archived_sessions_list", "sessions", sessions)
                 )
             except Exception as exc:
-                logger.warning("[broadcast] archived schedule send failed: %s", exc)
+                logger.warning("archived schedule send failed: %s", exc)
                 continue
-            state.tasks.add(_t)
-            _t.add_done_callback(state.tasks.discard)
+            self._track_task(_t, state.tasks)
 
     def _broadcast_sessions(self) -> None:
         """Broadcast the updated session snapshot to every connected client.
 
         Registered as a callback on
-        :class:`encre.server.session_manager.SessionManager`, so it fires
+        :class:`encre_agent.server.session_manager.SessionManager`, so it fires
         whenever any session is created, updated or deleted -- including from
         gateway adapters (QQ/Telegram) that never touch this
         handler directly.
@@ -480,7 +311,7 @@ class SessionsHandlers:
         """
         groups = self._collect_session_broadcast_groups()
         if not groups:
-            logger.info("[broadcast] skipping -- no connections")
+            logger.info("skipping -- no connections")
             return
         # Coalesce bursts: a session-change callback fires several times during
         # boot/warmup and each build scans the whole session tree. One deferred
@@ -491,9 +322,26 @@ class SessionsHandlers:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            # No running loop (tests/tools): publish immediately.
-            self._schedule_sessions_broadcast(groups)
+            # Called from a worker thread (session manager persistence/delete
+            # dispatched through asyncio.to_thread).  Hop onto the main loop
+            # thread before touching the timer or scheduling the fan-out;
+            # asyncio.ensure_future from a foreign thread cannot see the loop
+            # and silently loses the broadcast.
+            loop = getattr(self, "_sessions_broadcast_loop", None)
+            if loop is None or loop.is_closed():
+                return
+
+            def _schedule_from_thread() -> None:
+                if getattr(self, "_sessions_broadcast_timer", None) is not None:
+                    return
+                self._sessions_broadcast_timer = loop.call_later(
+                    0.12, self._flush_sessions_broadcast,
+                )
+
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(_schedule_from_thread)
             return
+        self._sessions_broadcast_loop = loop
         self._sessions_broadcast_timer = loop.call_later(
             0.12, self._flush_sessions_broadcast,
         )
@@ -574,8 +422,7 @@ class SessionsHandlers:
         # Pinned to the first live connection purely so the fan-out is
         # cancelled when every client disconnects mid-build.
         for state in self._connections_state.states():
-            state.tasks.add(_t)
-            _t.add_done_callback(state.tasks.discard)
+            self._track_task(_t, state.tasks)
             break
 
     async def _send_session_snapshot(
@@ -597,7 +444,7 @@ class SessionsHandlers:
                 ws, f"sessions:list:{channel}", {"channel": channel}, sessions,
             )
         except Exception as exc:
-            logger.warning("[broadcast] sessions send failed: %s", exc)
+            logger.warning("sessions send failed: %s", exc)
             self._drop_connection(ws)
 
     async def _send_sessions_all_sharded(
@@ -677,9 +524,10 @@ class SessionsHandlers:
     async def _h_new_session(self, ws: Any, msg: ClientNewSession) -> None:
         """Create a fresh session in the current channel context.
 
-        An existing handler session that contains no real (non-system)
-        messages is discarded first, so repeatedly clicking "new chat" does
-        not accumulate empty rows in the on-disk index.
+        An existing handler session that contains no real user message (system
+        and synthetic/plumbing user turns do not count) is discarded first, so
+        repeatedly clicking "new chat" does not accumulate empty rows in the
+        on-disk index.
 
         The new session is created with the workspace-scoped config when in
         workspace mode, tagged with its channel immediately, and its mode/command
@@ -691,11 +539,20 @@ class SessionsHandlers:
             msg: The :class:`ClientNewSession` request; ``request_id`` is
                 echoed back so the client can correlate the reply.
         """
+        from encre.utils.msg_shape import is_synthetic_user_message
         from encre_agent.protocol.handlers.workspace_store import _apply_workspace_config
         if self._info:
-            real_msgs = [m for m in self._info.agent.session.messages if m.get("role") != "system"]
-            if not real_msgs:
-                await self._manager.remove_session(self._info.session_id)
+            has_real_user = any(
+                m.get("role") == "user" and not is_synthetic_user_message(m)
+                for m in self._info.agent.session.messages
+            )
+            if not has_real_user:
+                old_sid = self._info.session_id
+                self._spec_engines.pop(old_sid, None)
+                # Evicting an empty placeholder must not persist it: the
+                # manager's save path skips zero-message sessions and removes
+                # any legacy empty row/shell for this id.
+                await self._manager.remove_session(old_sid)
         # Use workspace config if currently in workspace mode, so the new
         # session inherits the project's overrides from the start.
         if self._workspace_path and os.path.isdir(self._workspace_path):
@@ -709,11 +566,14 @@ class SessionsHandlers:
         # filters it into the correct sidebar view instead of falling back to
         # the default "normal".
         self._info.agent.session.metadata["channel"] = "workspace" if self._workspace_path else "normal"
+        from encre import get_session_files_dir
+
         await self._send(ws, "session_ready", session_id=self._info.session_id, plan_items=[],
                          request_id=msg.request_id,
                          active_model_index=getattr(
                              self._info.agent.config, "active_model_index", 0),
                          context_usage=self.context_usage_payload(self._info),
+                         session_files_dir=str(get_session_files_dir(self._info.session_id)),
                          **self._session_mode_payload(self._info))
         # Authoritatively clear chip state for the brand-new session. The
         # frontend clears its chips optimistically on session_ready, but this
@@ -732,7 +592,7 @@ class SessionsHandlers:
         1. The local :class:`SessionManager` (directory + index).
         2. The gateway EventRouter's manager, for IM adapter sessions.
         3. The per-workspace session index files in
-           :mod:`encre.protocol.handlers.workspace_store`.
+           :mod:`encre_agent.protocol.handlers.workspace_store`.
         4. The ``data/sub_agents/<sid>`` tree plus any scheduler entry, for
            automation history rows.
 
@@ -781,24 +641,35 @@ class SessionsHandlers:
             ``(removed, had_sub_agent)``. ``had_sub_agent`` tells the caller
             whether the automation history needs a refresh.
         """
-        ok = await asyncio.to_thread(self._manager.delete_session_from_disk, session_id)
+        # Stop/close/purge all through the manager's canonical async delete
+        # entry: the live loop is closed and all storage I/O stays off-loop.
+        ok = await self._manager.delete_session(session_id)
         # Reflect the deletion in the EventRouter's manager so adapter
         # sessions cannot resurface in a subsequent list_sessions call.
-        if self._adapter_manager and self._adapter_manager.router:
-            await asyncio.to_thread(
-                self._adapter_manager.router.session_manager.delete_session_from_disk,
-                session_id,
-            )
+        adapter_manager = self._adapter_session_manager()
+        if adapter_manager is not None and adapter_manager is not self._manager:
+            adapter_ok = await adapter_manager.delete_session(session_id)
+            ok = ok or adapter_ok
         # Also clean up the workspace session indices so the session does not
         # reappear when the sidebar reloads from workspace dirs.
         await asyncio.to_thread(_remove_session_from_workspace_indices, session_id)
         # Also clean up the sub-agent session directory, which backs the
         # automation history entries rather than the sidebar.
-        sub_agent_dir = get_data_dir() / "sub_agents" / session_id
-        had_sub_agent = await asyncio.to_thread(sub_agent_dir.is_dir)
+        from encre.kernel.services import get_store
+        from encre.storage.keys import storage_key
+
+        sub_agent_key = storage_key("sub_agents", session_id)
+        had_sub_agent = await asyncio.to_thread(get_store().is_dir, sub_agent_key)
         if had_sub_agent:
-            await asyncio.to_thread(remove_tree, str(sub_agent_dir))
+            await asyncio.to_thread(get_store().delete_tree, sub_agent_key)
             ok = True
+        # The deleted conversation also owns at most one persistent team record.
+        try:
+            from encre.team.runtime import delete_team
+
+            await asyncio.to_thread(delete_team, session_id)
+        except Exception:
+            pass
         # Also clean up the scheduler's automation history entry if one was
         # recorded for this session.
         if self._scheduler:
@@ -817,11 +688,11 @@ class SessionsHandlers:
         session id that no longer exists.
         """
         ids: set[str] = set()
-        for info in self._manager.list_sessions():
-            ids.add(info.session_id)
+        for row in self._manager.list_all_resident_sessions():
+            ids.add(row.get("session_id", ""))
         if self._adapter_manager and self._adapter_manager.router:
-            for info in self._adapter_manager.router.session_manager.list_sessions():
-                ids.add(info.session_id)
+            for row in self._adapter_manager.router.session_manager.list_all_resident_sessions():
+                ids.add(row.get("session_id", ""))
         archived = await asyncio.to_thread(self._list_archived_sessions)
         ids.update(row.get("session_id", "") for row in archived if isinstance(row, dict))
         for channel in ("normal", "workspace"):
@@ -836,7 +707,7 @@ class SessionsHandlers:
             try:
                 ok, had_sub_agent = await self._delete_session_now(session_id)
             except Exception:
-                logger.exception("[clear_all_sessions] failed to delete %s", session_id)
+                logger.exception("failed to delete %s", session_id)
                 continue
             removed += 1 if ok else 0
             had_any_sub_agent = had_any_sub_agent or had_sub_agent
@@ -855,6 +726,21 @@ class SessionsHandlers:
             ClientNewSession(type="new_session", request_id=msg.request_id),
         )
 
+    def _adapter_session_manager(self) -> Any | None:
+        """Return the EventRouter session manager, or ``None`` when unbound."""
+        if self._adapter_manager and self._adapter_manager.router:
+            return self._adapter_manager.router.session_manager
+        return None
+
+    def _distinct_session_managers(self, adapter_manager: Any = None) -> list[Any]:
+        """Return local + adapter session managers without duplicates."""
+        if adapter_manager is None:
+            adapter_manager = self._adapter_session_manager()
+        managers = [self._manager]
+        if adapter_manager is not None and adapter_manager is not self._manager:
+            managers.append(adapter_manager)
+        return managers
+
     async def _h_archive_session(self, ws: Any, msg: ClientArchiveSession) -> None:
         """Archive a session so it disappears from the sidebar but stays on disk.
 
@@ -871,16 +757,18 @@ class SessionsHandlers:
         if not msg.session_id:
             await self._send(ws, "error", message="No session_id provided", code="invalid_request")
             return
-        # Archiving rewrites the disk-backed session index; keep that off the
-        # dispatch loop.
-        ok = await asyncio.to_thread(self._manager.archive_session, msg.session_id)
-        # Keep the EventRouter's manager in sync so adapter-owned sessions are
-        # archived on that side too.
-        if self._adapter_manager and self._adapter_manager.router:
-            await asyncio.to_thread(
-                self._adapter_manager.router.session_manager.archive_session,
-                msg.session_id,
-            )
+        managers = self._distinct_session_managers()
+        # Drop any queued debounced save before rewriting the archive flag so
+        # the older snapshot cannot race the index/meta update.
+        for manager in managers:
+            cancel_pending = getattr(manager, "_cancel_pending_save", None)
+            if callable(cancel_pending):
+                await cancel_pending(msg.session_id)
+            await asyncio.to_thread(manager.force_kill_session, msg.session_id, 3.0)
+        ok = False
+        for manager in managers:
+            if await asyncio.to_thread(manager.archive_session, msg.session_id):
+                ok = True
         # Refresh both views: the archived session drops out of the sidebar
         # list and into the archive list.
         self._broadcast_sessions()
@@ -902,13 +790,11 @@ class SessionsHandlers:
         if not msg.session_id:
             await self._send(ws, "error", message="No session_id provided", code="invalid_request")
             return
-        # Same disk-backed index rewrite as archiving: offload it.
-        ok = await asyncio.to_thread(self._manager.unarchive_session, msg.session_id)
-        if self._adapter_manager and self._adapter_manager.router:
-            await asyncio.to_thread(
-                self._adapter_manager.router.session_manager.unarchive_session,
-                msg.session_id,
-            )
+        managers = self._distinct_session_managers()
+        ok = False
+        for manager in managers:
+            if await asyncio.to_thread(manager.unarchive_session, msg.session_id):
+                ok = True
         # The session re-enters the sidebar and leaves the archive view, so
         # both broadcasts are required.
         self._broadcast_sessions()
@@ -957,7 +843,7 @@ class SessionsHandlers:
             md = await asyncio.to_thread(EncreSession.export_to_markdown, str(dir_path), name)
             await self._send(ws, "session_exported", session_id=msg.session_id, markdown=md, filename=filename)
         except Exception as e:
-            logger.error(f"Export session failed: {e}")
+            logger.warning("export session failed: %s", e)
             await self._send(ws, "error", message=str(e), code="export_error")
 
     async def _h_export_sessions_batch(self, ws: Any, msg: ClientExportSessionsBatch) -> None:

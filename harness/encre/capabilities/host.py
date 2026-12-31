@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Host seam: the only place the project asks the machine who it is.
+from __future__ import annotations
+
+__doc__ = """Host seam: the only place the project asks the machine who it is.
 
 A container sees the host through a narrow set of interfaces; everything
 else is invisible.  The same rule applies here: three primitives that used
@@ -42,7 +44,6 @@ implementation of those probes.  This module covers host identity and the
 console encoding contract only.
 """
 
-from __future__ import annotations
 
 import socket
 import sys
@@ -85,6 +86,6 @@ def system_ansi_codepage() -> str | None:
 
         code_page = int(ctypes.windll.kernel32.GetACP())
     except Exception:
-        logger.debug("[capabilities.host] GetACP unavailable", exc_info=True)
+        logger.debug("GetACP unavailable", exc_info=True)
         return None
     return f"cp{code_page}" if code_page else None

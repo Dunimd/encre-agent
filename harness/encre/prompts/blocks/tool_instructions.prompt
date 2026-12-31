@@ -1,10 +1,12 @@
-## Available Tools
+---
+name: tool_instructions
+version: 0.5.1
+---
 
-Every tool below is **active and callable right now** — the list is rendered from the exact tool payload sent with each request, so it can never drift from what you can actually invoke:
+## Default Tools
+
+The request's default tool payload carries the host built-in tools below (bare definitions: name + argument structure, no usage notes):
 
 {{tools_list}}
 
-This is the complete surface for this session. Registration IS activation: there is no deferred zone, no hidden tools waiting to be unlocked.
-
-- A tool **not** in this list is **not available**. If a task seems to need one (or another prompt section references a tool you don't see), call `manage(action="discover", query="...")` to search the tool index — it reports whether a matching tool exists (discover is informational; it activates nothing). If no match exists, achieve the goal with the closest listed tool or plain text instead. Never invent arguments or assume a schema you have not seen.
-- `manage(action="plugin_...")` can change this list mid-session (install/enable/activate a plugin): after such a call, the new tools join your payload on the **next** turn.
+Installed plugin, MCP and bundled tools beyond this list are active and callable too — explore them with `manage(action="discover", query="...")` and call them directly by name using the schema the discovery card returns. Discovery is lookup only: it never installs, enables or activates anything.

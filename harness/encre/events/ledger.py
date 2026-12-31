@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Append-only event ledger and event-sourced bus.
+from __future__ import annotations
+
+__doc__ = """Append-only event ledger and event-sourced bus.
 
 This module provides the single, system-wide *event backbone* for Encre.  Every
 notable thing that happens inside the agent -- a lifecycle phase firing, a turn
@@ -30,7 +32,7 @@ starting, a compaction state change, a tool call -- can be written as a
 
 * **Persisted.**  When a ``ledger_path`` is supplied, the bus appends each
   event (in ``seq`` order) to an encrypted JSONL file via
-  :mod:`encre.secure_io`, so the full history survives a crash.
+  the storage seam ``encre.storage.io``, so the full history survives a crash.
 * **Replayed.**  :meth:`EventSourcedBus.replay` reads the persisted records
   back off disk in ascending ``seq`` order, which lets long-lived sessions be
   reconstructed after a restart.
@@ -61,7 +63,6 @@ Design invariants
   objects; it never runs observers and never publishes a new event.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -434,7 +435,7 @@ def _observer_task_done(task: asyncio.Future[Any], *, observer: Observer, event:
     exc = task.exception()
     if exc is not None:
         logger.warning(
-            "[ledger] async observer raised kind=%s observer=%s event_id=%s",
+            "async observer raised kind=%s observer=%s event_id=%s",
             event.kind,
             getattr(observer, "__qualname__", observer),
             event.event_id,
@@ -472,11 +473,9 @@ class EventSourcedBus:
         flush_batch: int = 1,
     ) -> None:
         self.name = name
-        self._ledger_path = Path(ledger_path) if ledger_path is not None else None
+        self._ledger_path = str(ledger_path) if ledger_path is not None else None
         self._persist = bool(persist) and self._ledger_path is not None
         self._flush_batch = max(1, int(flush_batch))
-        if self._persist:
-            self._ledger_path.parent.mkdir(parents=True, exist_ok=True)
 
         self._lock = threading.Lock()
         # In-memory retention.  When the ledger is persisted, replay reads
@@ -579,7 +578,7 @@ class EventSourcedBus:
         with self._lock:
             if self._closed:
                 logger.warning(
-                    "[ledger:%s] publish ignored -- bus is closed kind=%s",
+                    '%s publish ignored -- bus is closed kind=%s',
                     self.name,
                     kind,
                 )
@@ -643,7 +642,7 @@ class EventSourcedBus:
                 result = observer(event)
             except Exception:
                 logger.warning(
-                    "[ledger:%s] observer failed kind=%s observer=%s",
+                    '%s observer failed kind=%s observer=%s',
                     self.name,
                     event.kind,
                     getattr(observer, "__qualname__", observer),
@@ -662,7 +661,7 @@ class EventSourcedBus:
             loop = None  # type: ignore[assignment]
         if loop is None:
             logger.warning(
-                "[ledger] async observer dropped -- no running loop kind=%s observer=%s event_id=%s",
+                "async observer dropped -- no running loop kind=%s observer=%s event_id=%s",
                 event.kind,
                 getattr(observer, "__qualname__", observer),
                 event.event_id,
@@ -799,7 +798,7 @@ class EventSourcedBus:
         entry.failures += 1
         if entry.source == "builtin":
             logger.error(
-                "[ledger:%s] builtin phase handler failed phase=%s handler=%s failures=%d error=%s",
+                '%s builtin phase handler failed phase=%s handler=%s failures=%d error=%s',
                 self.name,
                 phase,
                 entry.label,
@@ -812,7 +811,7 @@ class EventSourcedBus:
             entry.disabled = True
             entry.disabled_reason = f"{entry.failures} consecutive failures: {error!s:.200}"
             logger.error(
-                "[ledger:%s] plugin phase handler disabled phase=%s handler=%s source=%s failures=%d error=%s",
+                '%s plugin phase handler disabled phase=%s handler=%s source=%s failures=%d error=%s',
                 self.name,
                 phase,
                 entry.label,
@@ -833,7 +832,7 @@ class EventSourcedBus:
             )
         else:
             logger.warning(
-                "[ledger:%s] plugin phase handler failed phase=%s handler=%s source=%s failures=%d error=%s",
+                '%s plugin phase handler failed phase=%s handler=%s source=%s failures=%d error=%s',
                 self.name,
                 phase,
                 entry.label,
@@ -858,7 +857,7 @@ class EventSourcedBus:
         for k, v in result.items():
             if k in merged and merged[k] != v:
                 logger.warning(
-                    "[ledger:%s] phase handler conflict phase=%s key=%s winner=%s",
+                    '%s phase handler conflict phase=%s key=%s winner=%s',
                     self.name,
                     phase,
                     k,
@@ -915,7 +914,7 @@ class EventSourcedBus:
             or ``None`` (also ``None`` when the bus is closed).
         """
         if self._closed:
-            logger.warning("[ledger:%s] emit ignored -- bus is closed phase=%s", self.name, phase)
+            logger.warning('%s emit ignored -- bus is closed phase=%s', self.name, phase)
             return None
         self.publish(
             f"phase:{phase}",
@@ -974,7 +973,7 @@ class EventSourcedBus:
                 append_jsonl(self._ledger_path, event.to_dict())
             except Exception:
                 logger.warning(
-                    "[ledger:%s] failed to persist seq=%s kind=%s",
+                    '%s failed to persist seq=%s kind=%s',
                     self.name,
                     event.seq,
                     event.kind,
@@ -1028,7 +1027,7 @@ class EventSourcedBus:
             try:
                 event = LedgerEvent.from_dict(record)
             except (KeyError, TypeError, ValueError):
-                logger.warning("[ledger:%s] skipping malformed record", self.name)
+                logger.warning("skipping malformed record", self.name)
                 continue
             if event.event_id in seen:
                 continue
@@ -1124,4 +1123,4 @@ class EventSourcedBus:
                 return
             self._closed = True
             self._flush_pending_locked()
-        logger.info("[ledger:%s] closed", self.name)
+        logger.info("closed", self.name)

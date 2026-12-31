@@ -2,6 +2,7 @@
 
 | File | Purpose |
 |---|---|
+| [compact.md](compact.md) | 7 exports |
 | [crypto.md](crypto.md) | 6 exports |
 | [extensions.md](extensions.md) | 8 exports |
 | [format.md](format.md) | 8 exports |
@@ -17,7 +18,7 @@
 | [plugin_runtime.md](plugin_runtime.md) | 4 exports |
 | [plugin_surface.md](plugin_surface.md) | 8 exports |
 | [render_scheduler.md](render_scheduler.md) | 9 exports |
-| [scope.md](scope.md) | 19 exports |
+| [scope.md](scope.md) | 20 exports |
 | [server_signals.md](server_signals.md) | 2 exports |
 | [state.md](state.md) | 150 exports |
 | [stream.md](stream.md) | 20 exports |

@@ -23,20 +23,23 @@
 
 from __future__ import annotations
 
-"""Authority for data-root statistics and data-center record views.
+__doc__ = """Authority for data-root statistics and data-center record views.
 
 Encre keeps all state as files under the data root (``data/`` or
 ``~/.dunimd/encre`` -- no database).  This module is the single place that
 inspects that tree, serving the desktop data-center page's data plane over
 the unified WebSocket protocol through the
-:class:`encre.protocol.handlers.datacenter.DataCenterHandlers` domain:
+:class:`encre_agent.protocol.handlers.datacenter.DataCenterHandlers` domain:
 
 * ``datacenter_survey`` -> :func:`survey` -- file/byte counts grouped by
   category and module.  This backs the desktop data-center overview page, and
-  it counts *files and bytes only*.  Encrypted stores (``*.enc``) cannot be
-  counted record-by-record without decrypting them, which the survey refuses to
-  do: every number it reports is directly observable on disk, so the page can
-  never display a fabricated count.
+  it counts *files and bytes only*.  The module table is a complete, disjoint
+  partition of the data root (:func:`_owner`): every file has one owner, so the
+  category sums add up to ``total_bytes`` and ``total_bytes`` equals the real
+  size of the data root.  Encrypted stores (``*.enc``) cannot be counted
+  record-by-record without decrypting them, which the survey refuses to do:
+  every number it reports is directly observable on disk, so the page can never
+  display a fabricated count.
 * ``datacenter_module`` -> :func:`module_rows` -- the records behind one
   store.  Here the browser stores are deliberately decrypted, because the
   data-center module page is the operator's inspection surface for exactly
@@ -48,20 +51,21 @@ id, so renaming one side silently breaks the join rather than failing loudly.
 """
 
 import json
-import logging
 import os
 import re
 import time
 from pathlib import Path
 from typing import Any
 
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
 from encre.capabilities.fs import write_bytes
+from encre.utils.loop_helpers import tool_call_name
 from encre_agent.secure_io import read_json
 from encre_agent.server.session_manager import FIRMIANA_SESSION_ID
 from encre_agent.session_inventory import is_autonomy_session_meta, iter_session_records
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.server.datacenter")
+logger = get_logger("encre_agent.server.datacenter")
 
 # Short-lived result caches. The data root is written concurrently by the
 # live backend, so the TTL is deliberately brief: these only smooth repeat
@@ -78,139 +82,126 @@ _trace_cache_payload: dict[str, Any] | None = None
 # hard cap keeps a pathological directory from pinning a worker thread.
 _MAX_ENTRIES = 50_000
 
+# Category -> module ids in display order.  Every file under the data root is
+# owned by exactly one (category, module); the module ids are a wire contract
+# with the renderer's registry
+# (``desktop/renderer/src/features/datacenter/registry.ts``).
+_CATEGORY_MODULES: dict[str, tuple[str, ...]] = {
+    "runtime": (
+        "sessions",
+        "workspaces",
+        "subagents",
+        "autohistory",
+        "memory",
+        "documents",
+        "firmiana",
+        "runtime_state",
+    ),
+    "logs": ("runlog", "telemetry", "events", "audit"),
+    "browser": (
+        "logins",
+        "cookies",
+        "storage",
+        "bookmarks",
+        "history",
+        "downloads",
+    ),
+    "system": (
+        "keyfile",
+        "rollback",
+        "safety",
+        "device",
+        "gateway",
+        "cache",
+        "config",
+        "plugins",
+        "plugin_data",
+        "plugin_trust",
+        "skills",
+        "backups",
+        "tmp",
+        "other",
+    ),
+}
 
-def _walk_stats(path: Path) -> tuple[int, int]:
-    """Return ``(files, bytes)`` for *path*, recursing into subdirectories.
+# Browser stores are one encrypted file each, written by the desktop main
+# process.  ``browser/key`` is the browser AES key and belongs with the key
+# store; anything else under ``browser/`` falls through to ``system/other``.
+_BROWSER_STORE_MODULES: dict[str, str] = {
+    "passwords.enc": "logins",
+    "cookies.enc": "cookies",
+    "localstorage.enc": "storage",
+    "bookmarks.enc": "bookmarks",
+    "history.enc": "history",
+    "downloads.enc": "downloads",
+}
 
-    An iterative ``os.scandir`` walk rather than ``os.walk``: the explicit
-    stack keeps memory flat on deep trees and lets the :data:`_MAX_ENTRIES`
-    cap interrupt the walk mid-traversal instead of after it.  Symlinks are
-    never followed in either test, so a planted symlink farm cannot be
-    counted as local state or used to escape the data root.
+# Single-module top-level directories: directory name -> (category, module).
+# ``browser/`` and ``telemetry/`` are split per entry in :func:`_owner`; every
+# other top-level entry is owned by the module named here, and anything not
+# named at all lands in ``system/other``.
+_TREE_MODULES: dict[str, tuple[str, str]] = {
+    "sessions": ("runtime", "sessions"),
+    "workspaces": ("runtime", "workspaces"),
+    "sub_agents": ("runtime", "subagents"),
+    "execution": ("runtime", "autohistory"),
+    "memory": ("runtime", "memory"),
+    "documents": ("runtime", "documents"),
+    "firmiana": ("runtime", "firmiana"),
+    "runtime": ("runtime", "runtime_state"),
+    "keys": ("system", "keyfile"),
+    "rollback": ("system", "rollback"),
+    "safety": ("system", "safety"),
+    "device_context": ("system", "device"),
+    "gateway": ("system", "gateway"),
+    "cache": ("system", "cache"),
+    "config": ("system", "config"),
+    "plugins": ("system", "plugins"),
+    "plugin_data": ("system", "plugin_data"),
+    "plugin_trust": ("system", "plugin_trust"),
+    "skills": ("system", "skills"),
+    "backups": ("system", "backups"),
+    "tmp": ("system", "tmp"),
+}
 
-    Args:
-        path: The root of the tree to measure.
-
-    Returns:
-        ``(file_count, total_bytes)``.  Missing paths report ``(0, 0)``;
-        unreadable entries are skipped rather than raised, because a data
-        directory is written by other processes and may be mid-rotation.
-    """
-    files = 0
-    total = 0
-    stack = [path]
-    while stack and files < _MAX_ENTRIES:
-        current = stack.pop()
-        try:
-            with os.scandir(current) as it:
-                for entry in it:
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            stack.append(Path(entry.path))
-                        elif entry.is_file(follow_symlinks=False):
-                            files += 1
-                            total += entry.stat(follow_symlinks=False).st_size
-                    except OSError:
-                        continue
-        except OSError:
-            continue
-    return files, total
-
-
-def _dir_tree_stats(path: Path) -> tuple[int, int]:
-    """Return ``(child_dirs, bytes)`` for a directory-shaped store in one pass.
-
-    Directory stores (``sessions/``, ``workspace/``, ``sub_agents/``,
-    ``rollback/``) report child directories as their record unit *and* their
-    bytes via a single walk.  The root's direct child directories are
-    counted while the stack descent collects bytes, under the same
-    :data:`_MAX_ENTRIES` cap and symlink rules as :func:`_walk_stats`.
-
-    Args:
-        path: The root of the tree to measure.
-
-    Returns:
-        ``(direct_child_dir_count, total_bytes)``. Missing paths report
-        ``(0, 0)``; unreadable entries are skipped rather than raised.
-    """
-    child_dirs = 0
-    files = 0
-    total = 0
-    stack: list[Path] = []
-    try:
-        with os.scandir(path) as it:
-            for entry in it:
-                try:
-                    if entry.is_dir(follow_symlinks=False):
-                        child_dirs += 1
-                        stack.append(Path(entry.path))
-                    elif entry.is_file(follow_symlinks=False):
-                        files += 1
-                        total += entry.stat(follow_symlinks=False).st_size
-                except OSError:
-                    continue
-    except OSError:
-        return 0, 0
-    while stack and files < _MAX_ENTRIES:
-        current = stack.pop()
-        try:
-            with os.scandir(current) as it:
-                for entry in it:
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            stack.append(Path(entry.path))
-                        elif entry.is_file(follow_symlinks=False):
-                            files += 1
-                            total += entry.stat(follow_symlinks=False).st_size
-                    except OSError:
-                        continue
-        except OSError:
-            continue
-    return child_dirs, total
+# Root-level log files: the active log, its compressed rotation, and the
+# timestamped rotated archives (``encre.<stamp>.log.gz``).
+_LOG_FILE_RE = re.compile(r"^encre.*\.log(\.gz)?$")
 
 
-def _file_stats(path: Path) -> tuple[int, int]:
-    """Return ``(1, size)`` for an existing file, else ``(0, 0)``.
+def _owner(rel: str) -> tuple[str, str]:
+    """Return the ``(category, module)`` owning one data-root-relative file.
 
-    On-demand stores are absent until first use, so a missing path is a
-    truthful zero rather than an error.
-    """
-    try:
-        if path.is_file():
-            return 1, path.stat().st_size
-    except OSError:
-        pass
-    return 0, 0
-
-
-def _module(mid: str, paths: list[tuple[Path, str]]) -> dict[str, Any]:
-    """Aggregate one module over its on-disk locations.
-
-    *paths* is a list of ``(path, kind)`` where *kind* is ``"file"``,
-    ``"tree"`` or ``"dirs"``.  The ``"dirs"`` kind counts child directories
-    (session stores) instead of individual files.
+    Ownership is a total function over the whole data root: every path matches
+    exactly one rule (first match wins), so no file is counted twice and none
+    is silently dropped -- the sum of every module equals the real tree.
 
     Args:
-        mid: The module id reported to the renderer.
-        paths: Storage locations, each with the counting unit to apply.
+        rel: File path relative to the data root, ``/``-separated.
 
     Returns:
-        ``{"id", "files", "bytes"}`` summed over every location.  A module
-        whose locations all miss reports zeros, which is the correct signal
-        for "not yet created".
+        ``(category_id, module_id)``.
     """
-    files = 0
-    total = 0
-    for path, kind in paths:
-        if kind == "file":
-            f, b = _file_stats(path)
-        elif kind == "dirs":
-            f, b = _dir_tree_stats(path)
-        else:
-            f, b = _walk_stats(path)
-        files += f
-        total += b
-    return {"id": mid, "files": files, "bytes": total}
+    parts = rel.split("/")
+    head = parts[0]
+    if head == "browser":
+        if len(parts) == 2:
+            module = _BROWSER_STORE_MODULES.get(parts[1])
+            if module:
+                return "browser", module
+        if rel == "browser/key":
+            return "system", "keyfile"
+        return "system", "other"
+    if head == "telemetry":
+        if len(parts) >= 2 and parts[1] in ("events", "audit"):
+            return "logs", parts[1]
+        return "logs", "telemetry"
+    if len(parts) == 1 and _LOG_FILE_RE.match(head):
+        return "logs", "runlog"
+    owner = _TREE_MODULES.get(head)
+    if owner is not None:
+        return owner
+    return "system", "other"
 
 
 def survey() -> dict[str, Any]:
@@ -233,9 +224,9 @@ def survey() -> dict[str, Any]:
     (``desktop/renderer/src/features/datacenter/registry.ts``).
 
     Returns:
-        The payload above, with ``total_bytes`` as the sum of category bytes
-        (not of the whole tree -- some subtrees are not covered by any module
-        and are intentionally not double-counted).
+        The payload above.  Every file under the data root is owned by exactly
+        one module (:func:`_owner`), so ``total_bytes`` is both the sum of the
+        category bytes and the real size of the data root.
 
     Note:
         Runs inside a worker thread off the event loop; see the
@@ -255,66 +246,53 @@ def survey() -> dict[str, Any]:
 
 
 def _survey_uncached() -> dict[str, Any]:
-    """Run the uncached scan behind :func:`survey` (same scan, same contract)."""
+    """Run the uncached scan behind :func:`survey` (same scan, same contract).
+
+    One walk over the data root attributes every file to its single owning
+    module (see :func:`_owner`); directory entries are skipped.  ``total_bytes``
+    is therefore the exact sum of all files under the data root.
+    """
     root = get_data_dir(ensure=False)
 
-    # Inline location builder keeps the spec table below legible: the table
-    # is the actual contract with the renderer.
-    root_tree = lambda name: (root / name, "tree")  # noqa: E731
-
-    module_specs: dict[str, dict[str, list[tuple[Path, str]]]] = {
-        # Browser stores are one encrypted file each, created on demand --
-        # a missing file is a truthful zero rather than an error.
-        "browser": {
-            "logins": [(root / "browser" / "passwords.enc", "file")],
-            "cookies": [(root / "browser" / "cookies.enc", "file")],
-            "storage": [(root / "browser" / "localstorage.enc", "file")],
-            "bookmarks": [(root / "browser" / "bookmarks.enc", "file")],
-            "history": [(root / "browser" / "history.enc", "file")],
-            # Permissions live in the main process, not on disk under this tree.
-            "perms": [],
-        },
-        "logs": {
-            "runlog": [(root / "encre.log", "file")],
-            "events": [root_tree("telemetry/events")],
-            "telemetry": [root_tree("telemetry")],
-            "audit": [root_tree("telemetry/audit")],
-            "evolution": [root_tree("memory/evolution")],
-            "fillaudit": [(root / "telemetry" / "fill.jsonl", "file")],
-        },
-        "runtime": {
-            "sessions": [(root / "sessions", "dirs")],
-            "workspaces": [(root / "workspaces", "dirs")],
-            "subagents": [(root / "sub_agents", "dirs")],
-            # Automation history is the scheduler's durable run ledger: one
-            # ``scheduler_run`` record per firing.  The legacy
-            # ``runtime/automation_history.json`` document is migrated into it
-            # and deleted, so counting the old file would report a permanent
-            # zero.  The ledger also carries other execution kinds, so this is
-            # an upper bound on the module's row count, never a fabricated one.
-            "autohistory": [root_tree("execution")],
-        },
-        "system": {
-            "keyfile": [(root / "keys" / "keyfile", "file")],
-            "rollback": [(root / "rollback", "dirs")],
-            "safety": [root_tree("safety")],
-            "device": [root_tree("device_context")],
-            "bridge": [root_tree("gateway/connectors/weixin")],
-            "cache": [root_tree("cache"), root_tree("config"), root_tree("gateway")],
-        },
+    counts: dict[tuple[str, str], list[int]] = {
+        (cat_id, mid): [0, 0]
+        for cat_id, mods in _CATEGORY_MODULES.items()
+        for mid in mods
     }
+    files_seen = 0
+    stack: list[tuple[Path, str]] = [(root, "")]
+    while stack and files_seen < _MAX_ENTRIES:
+        directory, prefix = stack.pop()
+        try:
+            with os.scandir(directory) as it:
+                for entry in it:
+                    try:
+                        rel = f"{prefix}{entry.name}"
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append((Path(entry.path), f"{rel}/"))
+                        elif entry.is_file(follow_symlinks=False):
+                            files_seen += 1
+                            slot = counts[_owner(rel)]
+                            slot[0] += 1
+                            slot[1] += entry.stat(follow_symlinks=False).st_size
+                            if files_seen >= _MAX_ENTRIES:
+                                break
+                    except OSError:
+                        continue
+        except OSError:
+            continue
 
     categories: list[dict[str, Any]] = []
     grand_total = 0
-    for cat_id, modules in module_specs.items():
+    for cat_id, mods in _CATEGORY_MODULES.items():
         cat_files = 0
         cat_bytes = 0
         out_modules: list[dict[str, Any]] = []
-        for mid, paths in modules.items():
-            m = _module(mid, paths)
-            cat_files += m["files"]
-            cat_bytes += m["bytes"]
-            out_modules.append(m)
+        for mid in mods:
+            files, total = counts[(cat_id, mid)]
+            cat_files += files
+            cat_bytes += total
+            out_modules.append({"id": mid, "files": files, "bytes": total})
         grand_total += cat_bytes
         categories.append(
             {
@@ -691,7 +669,7 @@ def _rows_for_sessions(root: Path) -> list[dict[str, Any]]:
     One row per conversation in every store :func:`_iter_sessions_stores`
     yields, **archived sessions included** -- the data center is the
     inspection surface where a hidden session must still be visible.  Which
-    directories count as conversations (no empty shells, no temp chats, no
+    directories count as conversations (no empty shells, no
     machine-initiated runs) is decided by
     :func:`encre.session_inventory.iter_session_records` -- the same authority
     behind every other session figure in the app, so the data center can never
@@ -771,8 +749,8 @@ def _rows_for_workspaces(root: Path) -> list[dict[str, Any]]:
 
     ``messages`` is how many messages that workspace really holds: the sum over
     the sessions :func:`_rows_for_sessions` accepted, grouped by the workspace
-    path it recorded.  That reader drops empty shells, temp chats and
-    machine-initiated runs, so a workspace whose ``sessions`` tree only holds
+    path it recorded.  That reader drops empty shells and machine-initiated
+    runs, so a workspace whose ``sessions`` tree only holds
     never-used directories reports ``0`` -- the figure is messages, never a
     folder count.  ``updated`` is the newest activity among those conversations,
     so a workspace with no conversation sorts last.  ``created`` is the
@@ -1029,6 +1007,160 @@ def _rows_for_autohistory(root: Path) -> list[dict[str, Any]]:
     return rows
 
 
+# ---------------------------------------------------------------------------
+# Log rows
+# ---------------------------------------------------------------------------
+#
+# The telemetry subtree is encrypted at rest by the harness FileStore, so the
+# readers go through the same storage seam the writers use (``read_json`` /
+# ``read_jsonl_lines`` + logical ``storage_key``) instead of decoding bytes
+# here.  Every record shown is the real persisted document -- no synthetic rows.
+
+#: How many of the newest session state ledgers the events table inspects.
+_EVENT_LEDGER_FILES = 300
+
+
+def _rows_for_telemetry(root: Path) -> list[dict[str, Any]]:
+    """One row per model from ``telemetry/cumulative.json``.
+
+    The cumulative counter is the same document the usage panel reads; the
+    table shows the persisted per-model token and cost breakdown.
+    """
+    try:
+        from encre.storage.io import read_json
+        from encre.storage.keys import storage_key
+
+        cumulative = read_json(storage_key("telemetry", "cumulative.json"), default={})
+    except Exception:
+        logger.warning("datacenter: failed to read telemetry cumulative counter", exc_info=True)
+        return []
+    if not isinstance(cumulative, dict):
+        return []
+    breakdown = cumulative.get("model_cost_breakdown")
+    if not isinstance(breakdown, dict):
+        return []
+    rows: list[dict[str, Any]] = []
+    for model, info in breakdown.items():
+        if not isinstance(info, dict):
+            continue
+        inp = int(info.get("input_tokens") or 0)
+        out = int(info.get("output_tokens") or 0)
+        cost = float(info.get("cost_usd") or 0.0)
+        rows.append(
+            {
+                "id": str(model),
+                "model": str(model),
+                "inputTokens": inp,
+                "outputTokens": out,
+                "cost": f"{cost:.4f}",
+            }
+        )
+    rows.sort(key=lambda r: r["inputTokens"] + r["outputTokens"], reverse=True)
+    return rows
+
+
+def _rows_for_events(root: Path) -> list[dict[str, Any]]:
+    """One row per session state ledger under ``telemetry/events/``.
+
+    Reads the newest :data:`_EVENT_LEDGER_FILES` ledgers through the harness
+    storage seam and reports the real line count, last event kind and last
+    event time of each.
+    """
+    store_dir = root / "telemetry" / "events"
+    try:
+        files = sorted(
+            (p for p in store_dir.iterdir() if p.is_file() and p.suffix == ".jsonl"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )[:_EVENT_LEDGER_FILES]
+    except OSError:
+        return []
+    try:
+        from encre.storage.io import read_jsonl_lines
+        from encre.storage.keys import storage_key
+    except Exception:
+        logger.warning("datacenter: event ledger reader unavailable", exc_info=True)
+        return []
+    rows: list[dict[str, Any]] = []
+    for path in files:
+        sid = path.name[: -len(".jsonl")]
+        try:
+            lines = read_jsonl_lines(storage_key("telemetry", "events", path.name))
+        except Exception:
+            continue
+        records = []
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                parsed = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(parsed, dict):
+                records.append(parsed)
+        if not records:
+            continue
+        last = records[-1]
+        try:
+            updated = int(float(last.get("ts") or 0))
+        except (TypeError, ValueError):
+            updated = 0
+        rows.append(
+            {
+                "id": sid,
+                "session": sid,
+                "events": len(records),
+                "lastEvent": str(last.get("kind") or ""),
+                "updated": updated,
+            }
+        )
+    rows.sort(key=lambda r: r["updated"], reverse=True)
+    return rows
+
+
+def _rows_for_audit(root: Path) -> list[dict[str, Any]]:
+    """Read the builtin/plugin tool-call audit stream, newest first."""
+    try:
+        from encre.storage.io import read_jsonl_lines
+        from encre.storage.keys import storage_key
+
+        lines = read_jsonl_lines(
+            storage_key("telemetry", "audit", "plugins", "audit.jsonl")
+        )
+    except Exception:
+        logger.warning("datacenter: failed to read the audit stream", exc_info=True)
+        return []
+    from datetime import datetime
+
+    rows: list[dict[str, Any]] = []
+    for idx, line in enumerate(lines):
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        stamp = entry.get("timestamp") or ""
+        try:
+            ts = int(datetime.fromisoformat(str(stamp)).timestamp())
+        except (ValueError, TypeError, OSError):
+            ts = 0
+        rows.append(
+            {
+                "id": str(idx),
+                "time": ts,
+                "plugin": str(entry.get("plugin") or ""),
+                "tool": str(entry.get("tool") or ""),
+                "ok": bool(entry.get("ok", False)),
+                "durationMs": f"{float(entry.get('duration_ms') or 0.0):.1f}",
+            }
+        )
+    rows.reverse()
+    return rows
+
+
 _ROW_READERS = {
     **_BROWSER_ROW_READERS,
     # The cached reader: the workspaces list projects the very same rows, so
@@ -1037,22 +1169,26 @@ _ROW_READERS = {
     "workspaces": _rows_for_workspaces,
     "subagents": _rows_for_subagents,
     "autohistory": _rows_for_autohistory,
+    "telemetry": _rows_for_telemetry,
+    "events": _rows_for_events,
+    "audit": _rows_for_audit,
 }
 
 
 def module_rows(module_id: str) -> dict[str, Any]:
     """Serve one module's records for the data-center module page.
 
-    The browser stores, the sessions list and the two runtime record stores
-    (sub-agent runs, automation history) have readers; every other module
-    returns ``unsupported: true`` and the page keeps its open-folder action
-    until its reader lands.  A missing store yields an empty row set -- it is a
-    truthful zero, never fabricated data.
+    The browser stores, sessions, workspaces, sub-agents, automation history and
+    the three telemetry logs readers (events ledgers, cumulative usage, plugin
+    audit) have readers; every other module returns ``unsupported: true`` and
+    the page keeps its open-folder action until its reader lands.  A missing
+    store yields an empty row set -- it is a truthful zero, never fabricated
+    data.
 
     Args:
         module_id: Registry id from the ``datacenter_module`` frame, already
             validated as alphanumeric by the handler in
-            :mod:`encre.protocol.handlers.datacenter`.
+            :mod:`encre_agent.protocol.handlers.datacenter`.
 
     Returns:
         ``{"id", "rows", "total", "truncated"}`` for a supported module,
@@ -1093,14 +1229,9 @@ _SESSION_ID_RE = re.compile(r"^[0-9a-fA-F][0-9a-zA-Z-]{7,63}$")
 #: Presentation clips.  Previews stay summary-sized; the detail payload
 #: clips per-field so one huge tool result cannot stall the renderer, and
 #: the omission is declared rather than left silent.
-_TRACE_PREVIEW_CLIP = 160
 _TRACE_CONTENT_CLIP = 100_000
 
-#: Overview cap.  A pathological session with thousands of turn files
-#: receives a truncated overview (flagged) rather than an unbounded response.
-_TRACE_MAX_TURNS = 500
-
-#: The flat event stream's caps and preview width.  One event per message
+#: The flat event stream's cap and preview width.  One event per message
 #: (or per tool call with its result folded in), each carrying a short
 #: preview so the renderer paints the whole stream in one response.
 _TRACE_EVENT_PREVIEW_CLIP = 100
@@ -1205,13 +1336,13 @@ def _tool_call_items(msg: dict[str, Any]) -> list[dict[str, Any]]:
         if not isinstance(tc, dict):
             continue
         fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
-        args = fn.get("arguments", "")
+        args = fn.get("arguments", tc.get("arguments", ""))
         if isinstance(args, str) and len(args) > _TRACE_CONTENT_CLIP:
             args = args[:_TRACE_CONTENT_CLIP] + (f"…[+{len(args) - _TRACE_CONTENT_CLIP} chars omitted]")
         out.append(
             {
                 "id": str(tc.get("id") or ""),
-                "name": str(fn.get("name") or ""),
+                "name": tool_call_name(tc),
                 "arguments": args if isinstance(args, str) else json.dumps(args, ensure_ascii=False),
             }
         )
@@ -1392,10 +1523,8 @@ def session_trace(sid: str, turn: int | None = None) -> dict[str, Any]:
 
     Two modes are served through one wire message (``datacenter_session``):
 
-    * overview (``turn`` omitted) -- the session's meta plus one summary
-      per turn file: message count, tool-call names, a first-prose preview,
-      the failure flag, and whether the turn carries the assembled system
-      prompt (turn 0 usually does).
+    * overview (``turn`` omitted) -- the session name plus the flat event
+      stream projected from every turn file.
     * detail (``turn`` given) -- every message of that one turn, full body:
       text, block list (image payloads omitted, stated), tool calls with
       the model's raw arguments, and the tool results.
@@ -1429,7 +1558,12 @@ def session_trace(sid: str, turn: int | None = None) -> dict[str, Any]:
         idx = raw_idx
 
     try:
-        turn_files = sorted(p for p in d.iterdir() if p.name.startswith("turn_") and p.suffix == ".json" and p.is_file())
+        from encre import is_turn_filename
+
+        turn_files = sorted(
+            p for p in d.iterdir()
+            if p.is_file() and is_turn_filename(p.name)
+        )
     except OSError:
         turn_files = []
 
@@ -1438,58 +1572,15 @@ def session_trace(sid: str, turn: int | None = None) -> dict[str, Any]:
         sig = _trace_signature(sid, d, turn_files)
         if _trace_cache_sig is not None and _trace_cache_sig == sig and _trace_cache_payload is not None:
             return _trace_cache_payload
-        turns: list[dict[str, Any]] = []
         events: list[dict[str, Any]] = []
-        for i, fp in enumerate(turn_files[:_TRACE_MAX_TURNS]):
-            msgs = _read_turn_messages(fp)
-            tools: list[str] = []
-            error = False
-            has_system = False
-            preview = ""
-            ts = 0
-            for m in msgs:
-                if not isinstance(m, dict):
-                    continue
-                role = str(m.get("role") or "")
-                text = _message_text(m.get("content"))
-                calls = _tool_call_items(m)
-                tools.extend(c["name"] for c in calls)
-                if role == "tool" and _tool_errored(text):
-                    error = True
-                if role == "system":
-                    has_system = True
-                if not preview and role in ("user", "assistant") and text:
-                    preview = text[:_TRACE_PREVIEW_CLIP]
-                mts = m.get("created_at") or m.get("timestamp") or 0
-                if mts:
-                    ts = mts
-            turns.append(
-                {
-                    "index": i,
-                    "file": fp.name,
-                    "count": len(msgs),
-                    "tools": tools,
-                    "tool_count": len(tools),
-                    "preview": preview,
-                    "ts": ts,
-                    "error": error,
-                    "has_system": has_system,
-                }
-            )
-            events.extend(_trace_turn_events(i, msgs))
-        event_cap = len(events) > _TRACE_MAX_EVENTS
+        for i, fp in enumerate(turn_files):
+            if len(events) >= _TRACE_MAX_EVENTS:
+                break
+            events.extend(_trace_turn_events(i, _read_turn_messages(fp)))
         payload = {
             "id": sid,
             "name": str(md.get("name") or idx.get("name") or sid[:12]),
-            "channel": str(md.get("channel") or idx.get("channel") or "normal"),
-            "created": meta.get("created_at") or idx.get("created_at") or 0,
-            "updated": meta.get("updated_at") or idx.get("last_active") or 0,
-            "messages": meta.get("message_count") or idx.get("message_count") or 0,
-            "turn_count": len(turn_files),
-            "truncated": len(turn_files) > _TRACE_MAX_TURNS,
-            "turns": turns,
             "events": events[:_TRACE_MAX_EVENTS],
-            "events_truncated": event_cap,
             "error": "no_turns" if not turn_files else "",
         }
         _trace_cache_sig = sig
@@ -1518,4 +1609,4 @@ def session_trace(sid: str, turn: int | None = None) -> dict[str, Any]:
         if isinstance(content, list):
             entry["blocks"] = _clip_blocks(content)
         entries.append(entry)
-    return {"id": sid, "turn": turn, "file": turn_files[turn].name, "entries": entries}
+    return {"id": sid, "turn": turn, "entries": entries}

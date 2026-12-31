@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Shared constants for the ``ea-tool-notify`` plugin."""
-
 from __future__ import annotations
+
+__doc__ = """Shared constants for the ``ea-tool-notify`` plugin."""
+
 
 SUPPORTED_ACTIONS = ("connector", "webhook", "desktop")
 

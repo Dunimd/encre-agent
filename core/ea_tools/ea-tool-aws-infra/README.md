@@ -22,4 +22,4 @@ Requires AWS credentials (the standard `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_
 
 ## Requirements
 
-Bundled with Encre Agent. The plugin declares `requires_bins = ["aws"]` and installs the AWS CLI automatically on activation when it is missing (`winget install --id Amazon.AWSCLI` on Windows, `brew install awscli` on macOS, `apt-get`/`dnf`/`pacman` on Linux). Verify with `aws --version`.
+Bundled with Encre Agent. The plugin declares `requires_bins = ["aws"]`; activation and the runtime CLI readiness gate bootstrap the AWS CLI when it is missing (`winget install --id Amazon.AWSCLI` on Windows, `brew install awscli` on macOS, `apt-get`/`dnf`/`pacman` on Linux).

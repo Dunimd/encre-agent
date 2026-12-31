@@ -1,6 +1,6 @@
 # Migration — replace, never stack
 
-Encre Agent must stay a single flagship implementation per capability. Adding a second
+Encre Agent must stay a single core implementation per capability. Adding a second
 implementation is a defect, not a feature. This page is the required protocol whenever a new
 implementation supersedes an existing one.
 

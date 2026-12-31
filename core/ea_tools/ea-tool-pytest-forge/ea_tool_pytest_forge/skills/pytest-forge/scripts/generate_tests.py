@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Automated unit-test generator (pytest-forge core generator).
+from __future__ import annotations
+
+__doc__ = """Automated unit-test generator (pytest-forge core generator).
 
 Consumes a Python source file path and produces a pytest test file, a
 Markdown report, and optionally the pytest run result.
@@ -34,7 +36,6 @@ Design principles:
   crashing, so the generated suite never raises a collection error.
 """
 
-from __future__ import annotations
 
 import ast
 import argparse

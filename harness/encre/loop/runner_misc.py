@@ -21,18 +21,19 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Auxiliary run-loop methods split out of :mod:`encre.loop.runner`.
+from __future__ import annotations
+
+__doc__ = """Auxiliary run-loop methods split out of :mod:`encre.loop.runner`.
 
 Composed into ``EncreLoop`` as ``RunnerMiscMixin``: heartbeat, phase-pipeline driving, session-end recording, short-error formatting and delegation entry points."""
 
-from __future__ import annotations
 
 import os
 from encre.logging_config import get_logger
 import asyncio
 import contextlib
 from collections.abc import AsyncGenerator
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any
 from encre.contracts.delegation import DelegationRequest
 from encre.execution import ExecutionClaim, LostExecutionOwnership
@@ -71,7 +72,7 @@ class RunnerMiscMixin:
                     fence_ctx.update_claim(claim)
             except LostExecutionOwnership as exc:
                 logger.error(
-                    "[run] execution fence lost during active run: %s",
+                    "execution fence lost during active run: %s",
                     claim.execution_id,
                 )
                 if fence_ctx is not None:
@@ -80,7 +81,7 @@ class RunnerMiscMixin:
                 return
             except Exception:
                 logger.warning(
-                    "[run] execution heartbeat failed: %s",
+                    "execution heartbeat failed: %s",
                     claim.execution_id,
                     exc_info=True,
                 )
@@ -172,25 +173,138 @@ class RunnerMiscMixin:
                     payload["reason"] = "model_error"
                     payload["detail"] = self._short_detail(hint) or "run ended"
         except Exception:
-            logger.debug("[run] session end attribution failed", exc_info=True)
+            logger.debug("session end attribution failed", exc_info=True)
             return
         # Persist 1: state-ledger entry (never breaks the loop).
         try:
             self._state_mgr.record("session_ended", payload)
         except Exception:
-            logger.debug("[run] session_ended event failed", exc_info=True)
-        # Persist 2: end_reason in meta.json via the session's own writer.
+            logger.debug("session_ended event failed", exc_info=True)
+        # Persist 2: end_reason in the session's own meta.json.  The durable
+        # key is owned by the session (set by save_to_dir/load_from_dir or the
+        # loop's logical session key); the harness must never assume a
+        # product data-root layout or touch a path relative to the process
+        # cwd -- the injected store resolves the key to the host directory.
         try:
-            meta_dir = Path(
-                "data",
-                "sessions",
-                getattr(self.session, "id", "") or "unknown",
-            )
-            if meta_dir.is_dir():
+            meta_key = str(getattr(self.session, "store_key", "") or "").strip()
+            if meta_key:
                 self.session.metadata["end_reason"] = payload
-                self.session._save_meta_file(meta_dir)
+                self.session._save_meta_file(
+                    PurePosixPath(meta_key.replace("\\", "/"))
+                )
         except Exception:
-            logger.debug("[run] end_reason meta write failed", exc_info=True)
+            logger.debug("end_reason meta write failed", exc_info=True)
+
+    async def _resolve_structured_output(
+        self,
+        text: str,
+        schema_dict: dict[str, Any],
+        schema_type: Any,
+        prompt: str,
+    ) -> tuple[Any, str, str]:
+        """Validate final answer and run at most ONE corrective model call.
+
+        Returns ``(value, error_text, canonical_json)``.  ``error_text`` is empty
+        on success (either initial or corrected).  Never loops more than once.
+        """
+        from encre.backends.structured import (
+            schema_system_instruction,
+            validate_structured_text,
+        )
+
+        value, error_text, cjson = validate_structured_text(
+            text, schema_dict, schema_type=schema_type
+        )
+        if not error_text:
+            return value, "", cjson
+
+        first_error = error_text
+        gateway = self._get_model_port(self.backend)
+        correction_messages = [
+            {"role": "system", "content": schema_system_instruction(schema_dict)},
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": text or "(empty response)"},
+            {
+                "role": "user",
+                "content": (
+                    "Your previous answer failed JSON Schema validation with the "
+                    f"following specific errors:\n{error_text}\n"
+                    "Return ONLY the corrected JSON value that fixes these errors. "
+                    "Do not include markdown fences or explanations."
+                ),
+            },
+        ]
+        try:
+            corrected = await asyncio.wait_for(
+                gateway.complete(
+                    correction_messages,
+                    max_tokens=4096,
+                    output_schema=schema_dict,
+                ),
+                timeout=120.0,
+            )
+        except Exception as exc:
+            msg = (
+                f"Structured output correction call failed ({type(exc).__name__}: {exc}); "
+                f"initial validation errors: {first_error}"
+            )
+            return None, msg[:1500], ""
+
+        value2, error2, cjson2 = validate_structured_text(
+            corrected, schema_dict, schema_type=schema_type
+        )
+        if not error2:
+            return value2, "", cjson2
+        msg = (
+            "Structured output failed schema validation after one corrective attempt.\n"
+            f"Final validation errors:\n{error2}"
+        )
+        return None, msg[:1500], ""
+
+    async def _finalize_exit_turn(self, t: TurnContext) -> None:
+        """Converge bookkeeping when a phase ends a run with ``TurnExit``.
+
+        ``PostStreamPhase`` raises ``TurnExit`` for the normal text-only
+        finish (and error/cancel stops) before the pipeline reaches
+        ``EndOfTurnPhase``; this runs the skipped turn tail exactly once,
+        records the phase journal / post-tools checkpoint, finalizes orphan
+        tools and attributes the session end.
+        """
+        from encre.events.lifecycle import CheckpointCreated
+        from encre.loop.state import TURN_COMPLETED_EVENT_TYPE
+
+        if not getattr(t, "end_of_turn_done", False) and not self._cancelled():
+            await self._phase_end_of_turn(t, final_exit=True)
+            self._emit_plugin_event("turn_end")
+        self._state_mgr.record(
+            TURN_COMPLETED_EVENT_TYPE,
+            {"turn": self.session.turn_count},
+        )
+        if self._writes_this_turn:
+            self._writes_this_turn = False
+            label = f"post_tools_{self.session.turn_count}"
+            self.session.checkpoint(label)
+            await self.hook_system.emit_checkpoint(label)
+            self.event_stream.publish(
+                CheckpointCreated(turn=self.session.turn_count, label=label)
+            )
+        self._finalize_cancelled_turn()
+        exit_hint = (
+            "error"
+            if getattr(t, "error_consumed", False)
+            else (getattr(t, "slot_finish_reason", "") or "turn_exit")
+        )
+        self._record_session_end(hint=exit_hint)
+
+    async def _emit_session_end_once(self) -> None:
+        """Fire the ``on_session_end`` hook once per run (idempotent)."""
+        if getattr(self, "_session_end_hook_fired", False):
+            return
+        self._session_end_hook_fired = True
+        try:
+            await self.hook_system.emit_session_end()
+        except Exception:
+            logger.warning("session_end hook failed", exc_info=True)
 
     def _recent_run_error(self) -> bool:
         """Return True when a recent persisted message carries an error.
@@ -322,10 +436,11 @@ class RunnerMiscMixin:
         model_index: int | None = None,
         mode: Any = None,
         isolated: bool = False,
+        origin_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Delegate one unit of work to a child agent (public entry).
 
-        Every delegation in the harness -- tool dispatch, swarm nodes, DAG
+        Every delegation in the harness -- tool dispatch, workflow nodes, DAG
         nodes, tracked tasks, autonomy self-runs -- goes through this method,
         which submits a :class:`DelegationRequest` to the single delegation
         engine.  The returned mapping keeps the historical sub-agent result
@@ -351,6 +466,7 @@ class RunnerMiscMixin:
                 model_index=model_index,
                 mode=mode,
                 isolated=isolated,
+                origin_metadata=origin_metadata,
             )
         )
         return result.as_mapping()

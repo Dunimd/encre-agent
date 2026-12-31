@@ -2,8 +2,10 @@
 
 | Field | Value |
 |---|---|
-| Size | 3968 lines |
+| Size | 4194 lines |
 | Source | [stream.ts](../../../../desktop/renderer/src/core/stream.ts) |
+
+`handleEvent` forwards server frame `plugin_auth_required` as DOM event `encre-plugin-auth-required` (`detail: {name, display_name, stage, message}`), consumed by `features/plugin_auth.ts` to open the shared login card.
 
 ## Exports
 
@@ -18,7 +20,8 @@
 | `onAutomationJobCancelled` | function | `export function onAutomationJobCancelled(cb: (jobId: string) => void): void {` | PUBLIC |
 | `onAutomationStreamEvent` | function | `export function onAutomationStreamEvent(cb: (event: import("./types.js").AutomationStreamEvent) => void): void {` | PUBLIC |
 | `setRequestedSessionId` | function | `export function setRequestedSessionId(sid: string, requestId = ""): void {` | PUBLIC |
-| `isResumePending` | function | `export function isResumePending(sid: string): boolean {` | PUBLIC |
+| `getSessionLoadPhase` | function | `export function getSessionLoadPhase(sid: string = state.getState().sessionId): SessionLoadPhase {` | PUBLIC |
+| `onSessionLoadChange` | function | `export function onSessionLoadChange(cb: () => void): void {` | PUBLIC |
 | `refreshAllData` | function | `export function refreshAllData(): void {` | PUBLIC |
 | `pullBootData` | function | `export function pullBootData(): void {` | PUBLIC |
 | `init` | function | `export function init(c: Chat, t: Tools, p: Permissions, s?: Settings): void {` | PUBLIC |
@@ -32,7 +35,27 @@
 
 ## INTERNAL — non-exported functions
 
-`resyncActiveSession`, `handlePluginConfirmQueue`, `handleDataBegin`, `handleDataShard`, `handleDataEnd`, `resolveActiveModelIndex`, `applyConfigSnapshot`, `normalizePermissionPolicies`, `normalizePolicyValue`, `markArrived`, `_adoptWireVersion`, `_flushFirmianaPendingText`, `_hasSessionId`, `_pluginStatesSignature`, `_shouldRejectSessionScopedEvent`, `_isSessionBoundStreamEvent`, `_requiresExplicitSessionId`, `_ensureAssistantMessage`, `_eventSessionId`, `_planePriority`, `_scheduleColdDrain`, `_drainColdPlanes`, `_hasOtherActiveAgentCall`, `_syncSubAgentView`, `_syncSessionEntry`
+`resyncActiveSession`, `handlePluginConfirmQueue`, `handleDataBegin`, `handleDataShard`, `handleDataEnd`, `resolveActiveModelIndex`, `applyConfigSnapshot`, `normalizePermissionPolicies`, `normalizePolicyValue`, `markArrived`, `_adoptWireVersion`, `_flushFirmianaPendingText`, `_hasSessionId`, `_pluginStatesSignature`, `_shouldRejectSessionScopedEvent`, `_isSessionBoundStreamEvent`, `_requiresExplicitSessionId`, `_ensureAssistantMessage`, `_eventSessionId`, `_planePriority`, `_scheduleColdDrain`, `_drainColdPlanes`, `_hasOtherActiveAgentCall`, `_syncSubAgentView`, `_syncSessionEntry`, `_markResumePending`
+
+## Unbound new-chat run adoption and deletion recovery
+
+`code === "busy"` frames without an `operation` are prompt-queue notices and stay silent; any operation-tagged busy frame (`delete_message`, `edit_message`, …) is surfaced as an error and triggers authoritative resync like other operation-level failures.
+
+Before `_shouldRejectSessionScopedEvent` runs in `handleEvent`, any session-bound stream frame (`_isSessionBoundStreamEvent`, e.g. `run_started` / text / `finish`) arriving for a non-empty `session_id` while the UI is on the empty `""` slot **and locally running** is adopted via `state.adoptSessionId(sid)` + `state.setSessionState("running", sid)`. This keeps a server-resolved first run painting into the active transcript instead of being dropped as background traffic; idle empty chats never adopt. In the `session_deleted` handler, after requesting the automation history refresh, `_requestFreshSessionIfUnbound()` sends a `new_session` with a fresh `request_id` whenever the viewed slot is unbound and no other session request is in flight, so post-delete empty chats are bound to a real backend-announced session. Backed by `_touch_active_session()` in protocol handlers: automation CRUD/history only touches the resident session and never mints a hidden persisted session.
+
+## Sidebar live sync
+
+`_syncSessionEntry` counts only real user messages for `message_count`/preview. Existing rows preserve their count when a partial snapshot has no user turns; a previously unseen session with zero real user messages is never inserted into the sidebar, and deleted-session tombstones are never re-added by late stream events. `sessions_all` always replaces the sidebar list for the current mode (even when authoritative slice is empty) so stale/deleted rows cannot linger.
+
+## Session loading phase (single source of truth)
+
+`_pendingResumes` is the only resume handshake state, mutated only through `_markResumePending(sid, pending)`. `getSessionLoadPhase(sid)` is the single derived query consumed by both App and Chat: `"ready"` (no pending resume), `"loading"` (pending and no cached transcript snapshot), or `"refreshing"` (pending but a cached snapshot exists, or the freshly loaded transcript is waiting to be painted). `setRequestedSessionId` writes the pending entry and `onSessionLoadChange(cb)` notifies App whenever the set changes; Chat and App share this one query with no duplicate predicates. Firmiana (`firmiana-main`) is deliberately never marked pending because its direct-send frames are suppressed.
+
+`session_ready` clears the pending marker only **after** the resolved transcript is ready for paint, so the whole-content overlay can never uncover a blank frame: empty sessions clear before `chat.renderForce()` paints the welcome screen; restored transcripts with ≤20 messages `renderForce()` synchronously then clear; larger transcripts schedule `requestRender()` (the scheduler's rAF) and clear in a follow-up `requestAnimationFrame`, after that paint has committed. Failed resumes clear the marker and force a render so the cleared tape becomes the welcome screen instead of staying blank.
+
+## History backfill pages
+
+Tail-first opens keep the recent tail in `session_ready` and stream older history over `session:<sid>:history-backfill` in newest-page-first pages (`meta.page`, `meta.pages`, `meta.user_index_offset`). `handleDataShard` accumulates only the current page's shards; `handleDataEnd` queues each completed page and `_scheduleBackfillDrain` applies **one page per animation frame** through `state.prependSessionMessages(items, sid, { userIndexOffset })`, then calls `chat.render()` so `renderImpl`'s incremental prepend fast path inserts just that page's nodes above the already-painted transcript (the same incremental-insertion approach as the plugin market grid). Queued pages are dropped on session switches via `_resetBackfill` (also called from `setRequestedSessionId` and `session_ready`); the last page triggers `chat.beginMarkdownUpgrade()` so older blocks upgrade to markdown in idle slices without blocking the open. `state.prependSessionMessages` transforms each page silently (no intermediate emit / summary-plane reset), splices it in front of the cached snapshot with its absolute user ordinal, and emits once; the Chat incremental prepend fast path owns viewport anchoring (no state-level scroll microtask). The old wait-for-whole-topic-then-prepend-and-rerender path is gone.
 
 ## Sub-agent stream updates
 
@@ -84,6 +107,14 @@ snapshot) and also includes every key in the `plugin_config` group. Consequently
 settings through the same path. A missing or non-object `ui_settings` value is a no-op,
 and `null` entries are skipped.
 
+## Plugin auth frames
+
+`plugin_auth_loaded`, `plugin_auth_saved`, `plugin_auth_cleared` and
+`plugin_auth_error` are re-dispatched as a single DOM event
+`encre-plugin-auth` (`detail: { type, name, status, message }`). The pending
+request map stays in `features/plugin_auth.ts`, so the stream layer resolves
+credential saves/clears and masked status reads without importing UI code.
+
 ## Firmiana frames
 
 Firmiana (`firmiana-main`) is an ordinary conversation, so `handleEvent()` applies the
@@ -119,4 +150,19 @@ panels refresh together through the normal `config_data` path.
 - Connector install replies (`plugin_installed_connector`, `plugin_install_connector_error`) ride the same lifecycle DOM events as other plugin installs (`encre-plugin-lifecycle-ok` / `-error`).
 
 
-Workflow and team `agent` calls are the exception to breadcrumb auto-open: with `sub_agent_auto_open_view` enabled the first call of a batch opens the right-hand Workflow/Team sidebar tab (`__openOrchestrationSidebar(id)`) instead of pushing a breadcrumb entry.
+`tool_call_delta` events arrive before `tool_call_start`, leaving the raw JSON under `params.arguments`; `tool_call_start` parses that before rendering or auto-open, so workflow/team mode is known immediately. Orchestration calls render no Agent strip and never auto-open a breadcrumb or sidebar. Auto-open is reserved for ordinary sub-agents and remains gated by `sub_agent_auto_open_view` plus one call per batch. If streamed params later reveal orchestration mode, the provisional Agent strip is removed with `renderForce`. `team_state` replies and live Team pushes are forwarded as the `encre:team-state` DOM event for the session-inner Team roster. A `session_ready` that matches `window.__pendingTeamMemberView` is handed to that sidebar callback and never touches main-state session/breadcrumb; ordinary sub-agent resumes keep the breadcrumb-only path. `setRequestedSessionId(sid, requestId, markPending)` accepts `markPending=false` for sidebar-only transcript loads so they register the request without triggering the whole-content loading overlay.
+
+## `agent_tasks` frame
+
+`case "agent_tasks"` re-dispatches the snapshot as the `encre:agent-tasks` DOM event consumed by `features/agents.ts`.
+
+## Notification and error routing
+
+- Explicit `notification` frames (`NotificationEvent`: `level`, `title`, `message`, `source`,
+  optional `session_id`/`request_id`/`details`) are the only frames that call
+  `state.addNotification`. `qa_notification` is removed.
+- `error` frames never auto-notify. `scope === "internal"` (and `handler_error` / `parse_error` /
+  `unhandled`) are logged to the console and ignored by the UI; `scope === "turn"` attaches to the
+  active assistant message; request-scoped failures keep the existing special paths
+  (`busy`, `no_session`, `api_error`, data export/import, resync codes) without entering the bell
+  panel.

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Encre hook system package.
+__doc__ = """Encre hook system package.
 
 Hooks let external command / python scripts observe and (optionally) block or
 modify agent behaviour across the full lifecycle -- before/after tool execution,

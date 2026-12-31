@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""``encre-plugin.json`` declarative manifest support.
+from __future__ import annotations
+
+__doc__ = """``encre-plugin.json`` declarative manifest support.
 
 VSCode-style plugins ship a JSON manifest describing their static
 contributions (skills, slash commands, templates) and their activation
@@ -390,6 +392,8 @@ class DeclarativePlugin(EncrePlugin):
     host activates it, and its code (if any) is only imported when an
     activation event fires (lazy activation, 9.4).
     """
+
+    _declarative_static = True
 
     def __init__(self, manifest: PluginManifest, plugin_dir: Path) -> None:
         self.manifest = manifest

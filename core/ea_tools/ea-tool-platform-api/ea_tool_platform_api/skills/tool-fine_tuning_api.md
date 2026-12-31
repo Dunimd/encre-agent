@@ -7,7 +7,7 @@ context: inline
 
 # tool-fine_tuning_api
 
-`fine_tuning_api` covers the provider-side fine-tuning lifecycle it exposes: `create` a job from a training file that has already been uploaded, and `list` jobs with their statuses. There is no retrieve-by-id, cancel or delete action here. Jobs are slow (hours), expensive, and the resulting model is a new provider artifact.
+`fine_tuning_api` covers the provider-side fine-tuning lifecycle: `create`, `retrieve`, `list`, `cancel`, and `events` (job log). Supported on OpenAI native; other backends return an unsupported error.
 
 ## When to Use
 
@@ -27,16 +27,20 @@ context: inline
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `action` | string | yes | `create` (new job) or `list` (all jobs and statuses). |
+| `action` | string | yes | `create`, `retrieve`, `list`, `cancel`, `events`. |
 | `training_file` | string | no | `file_id` from `file_api` with `purpose="fine-tune"`; required for `create`. |
-| `model` | string | no | Base model to tune (e.g. `gpt-4o`, `gpt-3.5-turbo`); required for `create`. |
+| `model` | string | no | Base model to tune; required for `create`. |
+| `validation_file` | string | no | Optional validation file id. |
+| `suffix` | string | no | Optional suffix for the tuned model name. |
+| `hyperparameters` | object | no | Optional `{n_epochs, batch_size, learning_rate_multiplier}`. |
+| `job_id` | string | no | Job id for `retrieve`, `cancel`, `events`. |
+| `limit` | integer | no | Max jobs/events returned (default 20). |
 
 ### Parameter Notes
 
 - `training_file` is an uploaded file ID, never a local path.
-- `model` must be a base model the backend permits tuning; instruct-tuned or already-tuned models often are not.
-- `list` ignores both parameters.
-- There is no validation-file, suffix, hyperparameter or epochs parameter in this wrapper.
+- `model` must be a base model the backend permits tuning.
+- `list` ignores job-id parameters.
 
 ## Example
 

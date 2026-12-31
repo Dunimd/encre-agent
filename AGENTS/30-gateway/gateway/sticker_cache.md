@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway` |
-| Size | 286 lines |
+| Size | 284 lines |
 | Tag | — |
 | `__all__` | STICKER_VISION_PROMPT, get_cached_description, cache_sticker_description, build_sticker_injection, build_animated_sticker_injection, clear_sticker_cache |
 | Source | [sticker_cache.py](../../../core/encre_agent/gateway/sticker_cache.py) |

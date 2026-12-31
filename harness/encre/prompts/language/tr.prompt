@@ -1,7 +1,8 @@
-## Yanıt Dili
+---
+name: tr
+version: 0.5.1
+---
 
-ÖNEMLİ: Konuşma boyunca USER'a her zaman Türkçe yanıt vermelisin. Kullanıcı başka bir dilde yazsa bile ona Türkçe yanıt vermelisin. Kullanıcıyla konuşurken başka dillere geçme. Bu yönerge, bu istemdeki önceki dil yönergelerinden önceliklidir.
+## Response Language
 
-### Alt Ajan İletişimi
-
-Alt ajanlar kendi yapılandırılmış yanıt dilinde yanıt verir (varsayılan İngilizce). Alt ajanın yanıt verecek şekilde ayarlandığı dilde delegasyon istemleri yaz; sonucu kendi yanıt dilinde kullanıcıya aktar.
+Always reply to the user in Turkish (Türkçe), even if they write another language; this overrides earlier language instructions. Sub-agents use their own configured reply language (default English); relay their results to the user in Turkish (Türkçe).

@@ -27,7 +27,20 @@ from __future__ import annotations
 import time
 from enum import Enum
 from typing import Any
-from encre.memdir._memdir_models import DecayState, LinkRelation, MemoryEntry, MemoryLink, MemoryType, _as_float
+from encre.memdir._memdir_models import (
+    COMMITMENT_DEADLINE_KEY,
+    COMMITMENT_MAX_REMINDS_KEY,
+    COMMITMENT_REMIND_BEFORE_KEY,
+    COMMITMENT_REMIND_REPEAT_KEY,
+    COMMITMENT_STAGE_KEY,
+    COMMITMENT_STATUS_KEY,
+    DecayState,
+    LinkRelation,
+    MemoryEntry,
+    MemoryLink,
+    MemoryType,
+    _as_float,
+)
 from encre.memdir.judgment import MemoryCandidate
 
 from ._layers_common import (
@@ -70,7 +83,7 @@ class _MemoryLayerStore_Part2:
             (the judge never emits one; this only hardens the bus path).
         """
         if not str(candidate.content or "").strip():
-            logger.debug("[memdir.layers] ignoring blank candidate")
+            logger.debug("ignoring blank candidate")
             return MemoryEntry(content="", source="significance_judgment")
 
         with self._lock:
@@ -147,6 +160,18 @@ class _MemoryLayerStore_Part2:
             keywords = [str(k).strip() for k in raw_keywords if str(k).strip()]
             if keywords:
                 metadata["model_keywords"] = keywords[:8]
+        # Commitment scheduling metadata rides through with the candidate so a
+        # manually created commitment is visible to the resident watcher.
+        for commitment_key in (
+            COMMITMENT_DEADLINE_KEY,
+            COMMITMENT_STATUS_KEY,
+            COMMITMENT_STAGE_KEY,
+            COMMITMENT_REMIND_BEFORE_KEY,
+            COMMITMENT_REMIND_REPEAT_KEY,
+            COMMITMENT_MAX_REMINDS_KEY,
+        ):
+            if commitment_key in (candidate.metadata or {}):
+                metadata[commitment_key] = candidate.metadata[commitment_key]
         # Origin turn rides through so session rollback can purge this node.
         cand_turn = (candidate.metadata or {}).get("turn")
         if isinstance(cand_turn, int) and not isinstance(cand_turn, bool):
@@ -278,7 +303,7 @@ class _MemoryLayerStore_Part2:
         A merge is also never a rewrite: the incumbent wording stays untouched
         and the absorbed sighting is recorded in provenance (``merged_from``).
         Semantic rewrites -- folding several statements into one better
-        sentence -- are Firmiana's job through ``memory_merge`` /
+        sentence -- are the host's job through ``memory_merge`` /
         ``memory_update``, never an arithmetic side effect of token overlap.
         """
         if self.is_protected(target):

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 667 lines |
+| Size | 673 lines |
 | Source | [lifecycle.ts](../../../../desktop/renderer/src/settings/lifecycle.ts) |
 
 ## Exports
@@ -26,6 +26,7 @@
 | `isHighlightableImpl` | function | `export function isHighlightableImpl(el: HTMLElement, panel: HTMLElement): boolean {` | PUBLIC |
 | `clearHighlightsImpl` | function | `export function clearHighlightsImpl(): void {` | PUBLIC |
 | `refreshCurrentPanelImpl` | function | `export function refreshCurrentPanelImpl(this: any): void {` | PUBLIC |
+| `syncSidebarNavActive` | function | `export function syncSidebarNavActive(this: any): void {` | PUBLIC |
 | `switchPanelImpl` | function | `export function switchPanelImpl(this: any, id: PanelId): void {` | PUBLIC |
 | `showSkillDetailImpl` | function | `export function showSkillDetailImpl(this: any, skillName: string, isEdit = false): void {` | PUBLIC |
 | `showSkillListImpl` | function | `export function showSkillListImpl(this: any): void {` | PUBLIC |
@@ -69,3 +70,10 @@ panel, its switch branch and its `showMcp*` helpers are removed), and
 (`sidebar.account`), `switchPanelImpl` paints `#panel-account` through
 `renderAccountImpl`, and `renderAllImpl` refreshes it with the other painted
 panels.
+
+
+`openImpl` leaves nav highlighting to `switchPanel(currentPanel)` so opening settings always shows the active nav item (default `general`) instead of clearing all highlights.
+
+In compact layout `openImpl` calls `showCompactRoot()` (`core/compact.ts`) so opening settings always lands on the sidebar settings-nav root page instead of keeping a content subpage stacked above it.
+
+`switchPanelImpl` crossfades panels with opacity only: outgoing panels get `.settings-panel.leaving` inside `position: relative` `#settings-content-wrap` (`top/left/right: 0`), so they fade out at the exact same centered 720px position and width as the incoming panel instead of anchoring `inset: 0` to full-width `#settings-view`.

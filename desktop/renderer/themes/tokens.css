@@ -55,14 +55,16 @@
 /* ── Surface roles ───────────────────────────────────────────────────
    --paper-primary is the CONTENT PAPER: the background of chat, settings,
    session panels and editors. It is a GLOBAL invariant — pure white in light
-   mode, #0e0e0e in dark mode — and NO skin overrides it, so the content-area
+   mode, #0c0c0c (pure neutral near-black, just barely lifted off #000) in dark mode — and NO skin overrides it, so the content-area
    background never takes a themed tint. Everything layered on that paper
    (controls, cards, inputs, text, borders, segments, accents) IS skinned:
    each skin overrides those tokens in its own file; the values below are the
    neutral ink fallback before a skin is applied. */
 :root[data-theme="light"] {
   --paper-primary: #ffffff;
-  --surface-chassis: #f4f4f4;
+  --surface-chassis: #f2f2f2;
+  --glass-tint: rgba(228, 227, 224, 0.88);
+  --glass-tint-menu: rgba(228, 227, 224, 0.88);
   --surface-secondary: #f7f7f7;
   --surface-input: #ffffff;
   --surface-tertiary: #e6e6e6;
@@ -84,6 +86,7 @@
   --seg-hover-text: #1c1c1c;
   --seg-active-text-color: #1c1c1c;
   --bg-primary: var(--paper-primary);
+  --card-surface: var(--paper-primary);
   --bg-secondary: var(--surface-secondary);
   --bg-input: var(--surface-input);
   --bg-tertiary: var(--surface-tertiary);
@@ -100,28 +103,27 @@
      visible in every skin. Concrete colors, never a colour-mix chain, so a
      missing token can never resolve to a transparent bubble. */
   --bubble-bg: #ececec;
-  /* Glass fallback before a skin is restored (matches ink's neutral material).
-     Every skin declares its own accent-tinted --glass-tint. */
-  --glass-tint: rgba(250, 250, 250, 0.56);
 }
 
 :root[data-theme="dark"] {
-  --paper-primary: #0e0e0e;
-  --surface-chassis: #121212;
-  --surface-secondary: #262626;
-  --surface-input: #262626;
-  --surface-tertiary: #303030;
-  --text-primary: #ededed;
-  --text-secondary: #b3b3b3;
+  --paper-primary: #0c0c0c;
+  --surface-chassis: #1b1b1b;
+  --glass-tint: rgba(44, 44, 46, 0.88);
+  --glass-tint-menu: rgba(44, 44, 46, 0.88);
+  --surface-secondary: #151515;
+  --surface-input: #101010;
+  --surface-tertiary: #1f1f1f;
+  --text-primary: #e5e5e5;
+  --text-secondary: #b8b8b8;
   --text-tertiary: #8f8f8f;
   --text-muted: #757575;
   --tool-text: #ededed;
-  --border: #383838;
-  --border-light: #2d2d2d;
-  --card-border: #383838;
+  --border: rgba(255, 255, 255, 0.11);
+  --border-light: rgba(255, 255, 255, 0.07);
+  --card-border: rgba(255, 255, 255, 0.10);
   --card-fill: rgba(255, 255, 255, 0.035);
-  --border-control: #484848;
-  --checkbox-border: #5e5e5e;
+  --border-control: rgba(255, 255, 255, 0.18);
+  --checkbox-border: rgba(255, 255, 255, 0.28);
   --selection-bg: rgba(194, 194, 194, 0.20);
   --seg-track: #262626;
   --seg-pill: #333333;
@@ -129,6 +131,7 @@
   --seg-hover-text: #ededed;
   --seg-active-text-color: #ededed;
   --bg-primary: var(--paper-primary);
+  --card-surface: #151515;
   --bg-secondary: var(--surface-secondary);
   --bg-input: var(--surface-input);
   --bg-tertiary: var(--surface-tertiary);
@@ -142,7 +145,6 @@
   --shadow-lg: var(--elev-lg, 0 8px 30px rgba(0, 0, 0, 0.25));
   --shadow-xl: var(--elev-xl, 0 16px 48px rgba(0, 0, 0, 0.40));
   --bubble-bg: #242424;
-  --glass-tint: rgba(67, 67, 67, 0.56);
 }
 
 html:root[data-theme="light"] {
@@ -169,17 +171,13 @@ html:root[data-theme="dark"] {
 html:root {
   --control-on-accent: var(--accent-contrast, #fff);
   --control-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
-  /* Filled accent surfaces (primary buttons, selected pills) blend the skin's
-     two neighbouring accent tones across one axis instead of sitting on a
-     single flat pigment. Tiny indicators and color-mix tints keep using the
-     flat --accent token. */
+  /* Filled accent surfaces blend ONLY neighbouring analogous hues of the skin
+     accent (--accent-from -> --accent-to) — never white, never black. Hover
+     stays on the same gradient family for smooth non-flashing transitions. */
   --accent-fill: linear-gradient(90deg, var(--accent-from, var(--accent)), var(--accent-to, var(--accent)));
-  /* Hover keeps the gradient shape on purpose: switching from a gradient to a
-     flat background-color made the image vanish for one frame, revealing the
-     paper under the button (a white flash) while the colour transitioned. */
   --accent-fill-hover: linear-gradient(90deg,
-    color-mix(in srgb, var(--accent-from, var(--accent)) 60%, var(--accent-hover)),
-    color-mix(in srgb, var(--accent-to, var(--accent)) 60%, var(--accent-hover)));
+    color-mix(in srgb, var(--accent-from, var(--accent)) 60%, var(--accent-to, var(--accent))),
+    var(--accent-to, var(--accent)));
 }
 html:root[data-theme="dark"] {
   --control-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);

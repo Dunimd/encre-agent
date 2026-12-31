@@ -19,100 +19,96 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
-/* Theme skin "indigo" (潮汐 / Tide) — seawater from shallows to depth: cool
- * sea-salt chassis, deep-sea ink controls and text, and a muted blue accent
- * blended only between neighbouring sea tones. The content paper itself is a
- * global white / #0e0e0e invariant owned by tokens.css and never set here;
- * the skin styles the chassis, controls, text, status tones and glass. One
- * file per skin; the mode ("light" / "dark") stays on [data-theme], the skin
- * on [data-skin]. */
+/* Theme skin "indigo" (潮汐 / Tide) — sea-jade green-teal water accent with sea-salt foam mist chassis (distinctly green-teal, not sky blue).
+ * Placement of colour: the environment atmosphere lives on the chassis (--surface-chassis),
+ * primary actions and selection/focus accents; input wells (--surface-input) and inner
+ * secondary plates stay clean neutral in dark mode, and --paper-primary is never set here
+ * (pure #ffffff in light, #0c0c0c in dark, owned by tokens.css). */
 
-/* ═══ 潮汐 · 浅（海盐白 / 海水蓝）═══ */
+/* ═══ 潮汐 · 浅（海盐青沫 / 海水翡翠青） ═══ */
 html[data-skin="indigo"]:not([data-theme="dark"]) {
-  --surface-chassis: #f1f4f6;
-  --surface-secondary: #f6f9fb;
+  --surface-chassis: #e1f0eb;
+  --glass-tint: rgba(225, 240, 235, 0.88);
+  --glass-tint-menu: rgba(225, 240, 235, 0.88);
+  --surface-secondary: #f8fcfb;
   --surface-input: #ffffff;
-  --surface-tertiary: #e9eff3;
-  --text-primary: #122736;
-  --text-secondary: #48606e;
-  --text-tertiary: #566d7c;
-  --text-muted: #788c99;
-  --tool-text: #48606e;
-  --accent: #3b6478;
-  --accent-from: #3e6679;
-  --accent-to: #386074;
-  --accent-hover: #33596c;
-  --accent-light: rgba(59, 100, 120, 0.11);
-  --accent-contrast: #f5fbfd;
-  --success: #42715c;
-  --error: #9f4b44;
-  --warning: #886330;
-  --info-accent: #3b6478;
-  --focus-ring-accent: rgba(59, 100, 120, 0.55);
-  --focus-ring-halo-accent: rgba(59, 100, 120, 0.22);
+  --surface-tertiary: #edf6f3;
+  --text-primary: #122a28;
+  --text-secondary: #405d5b;
+  --text-tertiary: #556f6d;
+  --text-muted: #76918f;
+  --tool-text: #405d5b;
+  --accent: #0c7f74;
+  --accent-from: #0c7f74;
+  --accent-to: #189a8a;
+  --accent-hover: #0a665d;
+  --accent-light: rgba(12, 127, 116, 0.11);
+  --accent-contrast: #f4fffd;
+  --success: #2e7858;
+  --error: #b53a36;
+  --warning: #9a6a19;
+  --info-accent: #26889e;
+  --focus-ring-accent: rgba(12, 127, 116, 0.58);
+  --focus-ring-halo-accent: rgba(12, 127, 116, 0.17);
   --page: var(--surface-chassis);
-  --border: #d6e1e8;
-  --border-light: #e3ebf0;
-  --card-border: #dde6ec;
-  --card-fill: rgba(255, 255, 255, 0.66);
-  --border-control: #c5d2db;
-  --checkbox-border: #afbfc9;
-  --selection-bg: rgba(59, 100, 120, 0.15);
-  --seg-track: #e9eff3;
+  --border: #d2e5e0;
+  --border-light: #e3f0ed;
+  --card-border: #d8eae5;
+  --card-fill: rgba(255, 255, 255, 0.72);
+  --border-control: #bad4cd;
+  --checkbox-border: #a4c1ba;
+  --selection-bg: rgba(12, 127, 116, 0.19);
+  --seg-track: #e2f0ec;
   --seg-pill: #ffffff;
-  --seg-inactive-text: #48606e;
-  --seg-hover-text: #122736;
-  --seg-active-text-color: #122736;
-  --elev-sm: 0 1px 2px hsl(220 15% 8% / 0.06), 0 1px 1px hsl(220 15% 8% / 0.04);
-  --elev-md: 0 2px 4px hsl(220 15% 8% / 0.05), 0 8px 24px -8px hsl(220 15% 8% / 0.12);
-  --elev-lg: 0 4px 8px hsl(220 15% 8% / 0.04), 0 20px 48px -16px hsl(220 15% 8% / 0.18);
-  --elev-xl: 0 8px 16px hsl(220 15% 8% / 0.05), 0 32px 80px -24px hsl(220 15% 8% / 0.24);
-  /* ONE tint for every pane: sea-salt light warmed by the blue accent, so
-     glass keeps a faint cool cast instead of collapsing into neutral grey. */
-  --glass-tint: rgba(249, 250, 251, 0.56);
+  --seg-inactive-text: #405d5b;
+  --seg-hover-text: #122a28;
+  --seg-active-text-color: #122a28;
+  --elev-sm: 0 1px 2px hsl(30 12% 12% / 0.06), 0 1px 1px hsl(30 12% 12% / 0.04);
+  --elev-md: 0 2px 4px hsl(30 12% 12% / 0.05), 0 8px 24px -8px hsl(30 12% 12% / 0.11);
+  --elev-lg: 0 4px 8px hsl(30 12% 12% / 0.04), 0 20px 48px -16px hsl(30 12% 12% / 0.16);
+  --elev-xl: 0 8px 16px hsl(30 12% 12% / 0.05), 0 32px 80px -24px hsl(30 12% 12% / 0.22);
 }
 
-/* ═══ 潮汐 · 深（深海炭黑 / 浅海蓝）═══ */
+/* ═══ 潮汐 · 深（深海碧渊 / 浅滩翡翠青） ═══ */
 html[data-skin="indigo"][data-theme="dark"] {
-  --surface-chassis: #131619;
-  --surface-secondary: #262d32;
-  --surface-input: #262d32;
-  --surface-tertiary: #30383e;
-  --text-primary: #ecf0f3;
-  --text-secondary: #b2bbc1;
-  --text-tertiary: #8b959c;
-  --text-muted: #717b82;
-  --tool-text: #ecf0f3;
-  --accent: #7fb1cb;
-  --accent-from: #87b6ce;
-  --accent-to: #76acc9;
-  --accent-hover: #8fbbd2;
-  --accent-light: rgba(127, 177, 203, 0.16);
-  --accent-contrast: #061b27;
-  --success: #84ab9b;
-  --error: #c7968e;
-  --warning: #c5a576;
-  --info-accent: #7fb1cb;
-  --focus-ring-accent: rgba(127, 177, 203, 0.55);
-  --focus-ring-halo-accent: rgba(127, 177, 203, 0.24);
+  --surface-chassis: #112321;
+  --glass-tint: rgba(17, 35, 33, 0.92);
+  --glass-tint-menu: rgba(17, 35, 33, 0.92);
+  --surface-secondary: #252527;
+  --surface-input: #101010;
+  --surface-tertiary: #303034;
+  --text-primary: #e5e5e5;
+  --text-secondary: #b8b8b8;
+  --text-tertiary: #949494;
+  --text-muted: #7c7c7c;
+  --tool-text: #e5e5e5;
+  --accent: #4ec8b2;
+  --accent-from: #4ec8b2;
+  --accent-to: #6ad4b6;
+  --accent-hover: #6fd8c4;
+  --accent-light: rgba(78, 200, 178, 0.14);
+  --accent-contrast: #052420;
+  --success: #63bf94;
+  --error: #e3807d;
+  --warning: #deb16c;
+  --info-accent: #62c4d4;
+  --focus-ring-accent: rgba(78, 200, 178, 0.58);
+  --focus-ring-halo-accent: rgba(78, 200, 178, 0.22);
   --page: var(--surface-chassis);
-  --border: #323b41;
-  --border-light: #283036;
-  --card-border: #323b41;
-  --card-fill: rgba(255, 255, 255, 0.03);
-  --border-control: #404b53;
-  --checkbox-border: #54626b;
-  --selection-bg: rgba(127, 177, 203, 0.18);
-  --seg-track: #262d32;
-  --seg-pill: #323e46;
-  --seg-inactive-text: #b2bbc1;
-  --seg-hover-text: #ecf0f3;
-  --seg-active-text-color: #ecf0f3;
-  --elev-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --elev-md: 0 2px 6px rgba(0, 0, 0, 0.35), 0 10px 28px -10px rgba(0, 0, 0, 0.55);
-  --elev-lg: 0 4px 10px rgba(0, 0, 0, 0.35), 0 22px 52px -16px rgba(0, 0, 0, 0.65);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-light: rgba(255, 255, 255, 0.07);
+  --card-border: rgba(255, 255, 255, 0.10);
+  --card-fill: rgba(255, 255, 255, 0.035);
+  --border-control: rgba(255, 255, 255, 0.18);
+  --checkbox-border: rgba(255, 255, 255, 0.28);
+  --selection-bg: rgba(78, 200, 178, 0.25);
+  --seg-track: #222222;
+  --seg-pill: #333333;
+  --seg-inactive-text: #b2cac6;
+  --seg-hover-text: #ecf6f4;
+  --seg-active-text-color: #ecf6f4;
+  --elev-sm: 0 1px 2px rgba(0, 0, 0, 0.38);
+  --elev-md: 0 2px 6px rgba(0, 0, 0, 0.36), 0 10px 28px -10px rgba(0, 0, 0, 0.55);
+  --elev-lg: 0 4px 10px rgba(0, 0, 0, 0.36), 0 22px 52px -16px rgba(0, 0, 0, 0.65);
   --elev-xl: 0 10px 24px rgba(0, 0, 0, 0.40), 0 36px 88px -24px rgba(0, 0, 0, 0.75);
-  /* Dark glass carries the sea accent as a faint tint, like light bleeding
-     through frosted glass, so it never settles into a dead grey slab. */
-  --glass-tint: rgba(49, 65, 75, 0.56);
 }

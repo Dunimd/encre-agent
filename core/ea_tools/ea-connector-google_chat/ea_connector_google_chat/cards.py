@@ -196,7 +196,7 @@ class _GoogleChatCardsMixin:
                 retryable=status in _RETRYABLE_HTTP_STATUSES,
             )
         except Exception as exc:
-            logger.debug("[GoogleChat] send_card failed", exc_info=True)
+            logger.debug("send_card failed", exc_info=True)
             return SendResult(
                 success=False,
                 error=_redact_sensitive(str(exc)),

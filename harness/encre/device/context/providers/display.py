@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Display info provider — resolution, refresh rate, DPI.
+__doc__ = """Display info provider — resolution, refresh rate, DPI.
 
 Returns only the **active** display(s) (not all enumerated modes).
 """

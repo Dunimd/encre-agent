@@ -3,9 +3,10 @@
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0 (the "License").
 
+from __future__ import annotations
+
 """Round-4 audit regressions: WinAPI copy/create events, HMAC trust secrecy, root floor, P2 fixes."""
 
-from __future__ import annotations
 
 import asyncio
 import json
@@ -17,8 +18,8 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
-from encre import paths as encre_paths
 from encre.capabilities import fs
+from encre.kernel import services as kernel_services
 from encre.plugins import _transport_part as transport_part
 from encre.plugins import _trust_store, audit as audit_mod, sdk_guard
 from encre.plugins.registry import PluginRegistry
@@ -26,6 +27,7 @@ from encre.plugins.state import plugin_data_dir
 from encre.plugins.transport import LocalTransport
 from encre.plugins.types import PluginManifest, PluginSource
 from encre.sandbox import guard
+from encre.storage.file_store import FileStore
 
 _HARNESS_DIR = str(Path(__file__).resolve().parents[1])
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -35,7 +37,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 def r5_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     data_root = tmp_path / "data_root"
     (data_root / "plugins").mkdir(parents=True)
-    monkeypatch.setattr(encre_paths, "_INJECTED_ROOT", data_root)
     monkeypatch.setenv("ENCRE_DATA_DIR", str(data_root))
     monkeypatch.setenv("ENCRE_AUDIT_DIR", str(tmp_path / "audit"))
     monkeypatch.setattr(audit_mod, "_AUDIT_FILE", None)
@@ -46,7 +47,12 @@ def r5_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     )
     monkeypatch.setattr(transport_part, "_LOCAL_POLICY_OVERRIDE", None)
     monkeypatch.delenv("ENCRE_ALLOW_LOCAL_PLUGINS", raising=False)
-    return data_root
+    prev_store = kernel_services.get_store()
+    kernel_services.set_store(FileStore(root=data_root))
+    try:
+        yield data_root
+    finally:
+        kernel_services.set_store(prev_store)
 
 
 class _ProbeTool:
@@ -287,6 +293,7 @@ def test_worker_startup_hook_blocks_os_open_winapi_copy_ctypes_and_hmac(
         "PYTHONPATH": _HARNESS_DIR,
         "PYTHONDONTWRITEBYTECODE": "1",
         "ENCRE_DATA_DIR": str(r5_env),
+        "ENCRE_STORAGE_ROOT": str(r5_env),
         "ENCRE_PLUGIN_NAME": "ea-r5-worker",
         "ENCRE_PLUGIN_PKG_DIR": str(own_pkg),
         "ENCRE_PLUGIN_DATA_DIR": str(own_dir),
@@ -636,6 +643,8 @@ def test_manifest_cache_atexit_flush_writes_without_stderr(tmp_path: Path) -> No
     script = (
         "import os\n"
         "from pathlib import Path\n"
+        "from encre.storage.file_store import install_storage\n"
+        "install_storage(root=os.environ['MC_DATA_DIR'])\n"
         "from encre.plugins import manifest_cache\n"
         "p = Path(os.environ['MC_PYPROJECT'])\n"
         "data = manifest_cache.parse_pyproject_cached(p)\n"
@@ -647,6 +656,7 @@ def test_manifest_cache_atexit_flush_writes_without_stderr(tmp_path: Path) -> No
         "PYTHONPATH": _HARNESS_DIR,
         "PYTHONDONTWRITEBYTECODE": "1",
         "ENCRE_DATA_DIR": str(data_dir),
+        "MC_DATA_DIR": str(data_dir),
         "MC_PYPROJECT": str(pyproject),
     })
     proc = subprocess.run(

@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 
 
-import logging
 
 
 import os
@@ -112,13 +111,14 @@ from .common import (
 from .store import (
     save_weixin_account,
 )
+from encre.pluginapi.system import get_logger
 from .setup import (
     _check_requirements,
     qr_login,
     send_weixin_direct,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 __all__ = [
     "ContextTokenStore",

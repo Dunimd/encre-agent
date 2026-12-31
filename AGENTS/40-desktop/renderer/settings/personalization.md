@@ -23,7 +23,7 @@
   `SKIN_SWATCHES` (one accent mid tone plus its left/right neighbours and the
   page/chassis swatch per `THEME_SKINS` id in both modes) and call `saveSkin`
   directly. The preview paper is never per skin: it is `#ffffff` in light mode
-  and `#0e0e0e` in dark mode, matching the global neutral content-area background
+  and `#000000` in dark mode, matching the global neutral content-area background
   in `themes/tokens.css`. Labels come from `theme.skin_<id>` in the locale bundles.
 - Interface size has two options only: `medium` (host zoom 0.85) and `large`
   (0.95, i.e. +10 points). `applyInterfaceSizeImpl` sends

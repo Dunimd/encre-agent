@@ -7,13 +7,13 @@
 | Module dir | `ea_tool_agent` |
 | Source | [ea-tool-agent/](../../../core/ea_tools/ea-tool-agent) |
 
-The single delegation and orchestration entry point (`agent` tool): single and parallel sub-agent runs, detached background runs, DAG workflow mode (`workflow`) and swarm team mode (`team`). The package is split by responsibility:
+The single delegation and orchestration entry point (`agent` tool): single and parallel sub-agent runs, detached background runs, DAG workflow mode (`workflow`) and team team mode (`team`). The package is split by responsibility:
 
 - `tool.py` — tool contract (description, schema, provider-format adapters, `build_tool`); keeps the model-facing schema compact and points to the packaged `tool-agent` skill via `skill(name="tool-agent")` for full parameter guidance, timing, limits, and pitfalls.
 - `constants.py` — shared concurrency caps and default orchestration budgets.
-- `roles.py` — sub-agent roster lookups, role profiles and roster description.
+- `roles.py` — sub-agent roster lookups, role profiles, unknown-role validation and roster description. Built-in roles come from the host's unified `RoleRegistry` (`architect`, `coder`, `reviewer`, `tester`, `researcher`, `debugger`, `general`); omitting `agent_name` gives the unrestricted general profile, while an explicit unknown role returns an error instead of silently degrading.
 - `delegation.py` — execution engine (single, parallel `tasks`, detached `async`, mode dispatch).
-- `workflow/` — `light.py` (DAG), `team.py` (swarm), `progress.py` (live transcript tracker), `__init__.py` (dispatcher).
+- `workflow/` — `light.py` (DAG), `team.py` (team), `progress.py` (live transcript tracker), `__init__.py` (dispatcher).
 
 ## Files and symbols
 
@@ -41,7 +41,7 @@ The single delegation and orchestration entry point (`agent` tool): single and p
 ### `roles.py`
 
 - PUBLIC classes: —
-- PUBLIC functions: `agent_roster`, `find_sub_agent`, `resolve_agent_role`, `role_display_name`, `build_agents_list`
+- PUBLIC functions: `agent_roster`, `find_sub_agent`, `resolve_agent_role`, `role_error`, `role_display_name`, `build_agents_list`
 - INTERNAL symbols: —
 
 ### `delegation.py`
@@ -72,11 +72,11 @@ The single delegation and orchestration entry point (`agent` tool): single and p
 ### `workflow/team.py`
 
 - PUBLIC classes: —
-- PUBLIC functions: `run_team_workflow`
+- PUBLIC functions: `run_team_session`
 - INTERNAL symbols: —
 
 ## Host access
 
-- SDK-only through `encre.pluginapi.orchestration` (`submit_delegation`, `spawn_background_sub_agent`, `list_sub_agents`, `get_sub_agent_depth`, `get_parent_cache_context`, `create_sub_agent_task_divider`, `DelegationRequest`, `CacheContext`, `DagExecutor`, `EncreSwarmSession`, `EncreTaskPlanner`, `NodeResult`, `TaskNode`), `encre.pluginapi.runtime` (`MAX_SUB_AGENT_DEPTH`, `get_session_id`, `get_workspace`), `encre.pluginapi.system` (`get_logger`, `is_contract_role`, `save_architecture_contract`) and `encre.pluginapi.tools` (`build_tool`).
-- No `loop` attribute access, direct filesystem/network/subprocess calls, or product-layer imports; every node (single, parallel, DAG, swarm) delegates through `submit_delegation` and carries a role identity in `origin_metadata` so it joins the host peer-dialogue channel.
+- SDK-only through `encre.pluginapi.orchestration` (`submit_delegation`, `spawn_background_sub_agent`, `list_sub_agents`, `get_sub_agent_depth`, `is_team_leader`, `get_parent_cache_context`, `create_sub_agent_task_divider`, `DelegationRequest`, `CacheContext`, `DagExecutor`, `run_team_task`, `EncreTaskPlanner`, `NodeResult`, `TaskNode`), `encre.pluginapi.runtime` (`MAX_SUB_AGENT_DEPTH`, `get_session_id`, `get_workspace`), `encre.pluginapi.system` (`get_logger`, `is_contract_role`, `save_architecture_contract`) and `encre.pluginapi.tools` (`build_tool`).
+- No `loop` attribute access, direct filesystem/network/subprocess calls, or product-layer imports; every node (single, parallel, DAG, team) delegates through `submit_delegation` and carries a role identity in `origin_metadata` so it joins the host peer-dialogue channel.
 - Manifest permissions: `tools:register`, `skills:register`. Manifest resources: `network: ["*"]`, `file_read: ["**"]`, `file_write: ["**"]`, `process_spawn: ["*"]` — the capability envelope required by delegated sub-agents (model calls, workspace reads/writes, local commands). List wildcards now compile to effective in-process guard policy (`network_default="allow"`, `allowed_commands=("*",)`); delegated sub-agent runs and watchers execute under the host guard boundary, while plugin callbacks re-enter the plugin guard.

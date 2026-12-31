@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Loop runtime state machine on the unified session state ledger.
+from __future__ import annotations
+
+__doc__ = """Loop runtime state machine on the unified session state ledger.
 
 This module answers a single question: *what is the loop currently waiting
 on?*  It is deliberately orthogonal to the per-run ephemeral
@@ -50,7 +52,6 @@ log the recovery and resume cleanly.  Reads tolerate a damaged crash tail:
 the bus replays only healthy, decrypted records.
 """
 
-from __future__ import annotations
 
 import threading
 from enum import Enum
@@ -217,7 +218,7 @@ class LoopStateMachine:
                 return current
             if new_state not in _ALLOWED_TRANSITIONS.get(current, frozenset()):
                 exc = LoopTransitionError(f"illegal loop transition {current.value} -> {new_state.value}")
-                logger.warning("[loop-state] %s", exc)
+                logger.warning("%s", exc)
                 raise exc
             self._state = new_state
         # Append outside the lock: ledger observers must never re-enter (or
@@ -273,7 +274,7 @@ class LoopStateMachine:
             {"reason": "stale state from a previous process"},
         )
         logger.warning(
-            "[loop-state] recovered stale state '%s' after restart -> running",
+            "recovered stale state '%s' after restart -> running",
             stale.value,
         )
         return {"from": stale.value, "to": LoopState.RUNNING.value}

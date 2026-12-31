@@ -21,46 +21,13 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 from typing import Any
-
-from encre.logging_config import get_logger
-
-logger = get_logger(__name__)
 
 # --- Recovery limits ---
 MAX_OUTPUT_TOKENS_RECOVERY_LIMIT = 3
 ESCALATED_MAX_TOKENS = 64_000
-
-
-def is_withheld_max_output_tokens(event: Any) -> bool:
-    try:
-        from encre.utils.types import BackendFinish
-
-        if isinstance(event, BackendFinish):
-            return event.reason in ("max_tokens", "length")
-    except Exception:
-        logger.debug("exception suppressed", exc_info=True)
-    return False
-
-
-def yield_missing_tool_result_blocks(
-    assistant_tool_calls: list[dict[str, Any]],
-    error_message: str,
-) -> list[dict[str, Any]]:
-    results: list[dict[str, Any]] = []
-    for tc in assistant_tool_calls:
-        tc_id = tc.get("id", "") or tc.get("_client_id", "")
-        if not tc_id:
-            continue
-        entry = {
-            "role": "tool",
-            "tool_call_id": tc_id,
-            "name": tc.get("function", {}).get("name", tc.get("name", "")),
-            "content": error_message,
-            "is_error": True,
-        }
-        results.append(entry)
-    return results
 
 
 def build_max_tokens_recovery_message() -> str:
@@ -106,5 +73,3 @@ def can_fallback(config: Any) -> bool:
     return False
 
 
-def build_fallback_system_message(original_model: str, fallback_model: str) -> str:
-    return f"Switched to {fallback_model} due to high demand for {original_model}"

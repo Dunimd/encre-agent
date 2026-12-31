@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 249 lines |
+| Size | 248 lines |
 | Source | [keybind-scope.ts](../../../../desktop/renderer/src/ui/keybind-scope.ts) |
 
 ## Exports

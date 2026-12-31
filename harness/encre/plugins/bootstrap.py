@@ -17,7 +17,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Declarative environment provisioning for plugins.
+from __future__ import annotations
+
+__doc__ = """Declarative environment provisioning for plugins.
 
 A plugin declares its runtime environment in three complementary surfaces:
 ``requires_bins`` / ``binaries`` for external CLIs (resolved from PATH, the
@@ -29,7 +31,6 @@ activation even when the plugin requires no executable.  ``bin_probes`` lets
 a developer customise how a CLI's version is probed for presentation.
 """
 
-from __future__ import annotations
 
 import hashlib
 import json
@@ -366,21 +367,9 @@ def _refresh_process_path() -> None:
     """Merge the persisted Windows PATH into this process after an install."""
     if os.name != "nt":
         return
-    try:
-        import winreg
-    except ImportError:
-        return
-    persisted: list[str] = []
-    for hive, subkey in (
-        (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
-        (winreg.HKEY_CURRENT_USER, "Environment"),
-    ):
-        try:
-            with winreg.OpenKey(hive, subkey) as key:
-                value, _ = winreg.QueryValueEx(key, "Path")
-                persisted.extend(str(value).split(os.pathsep))
-        except OSError:
-            continue
+    from encre.capabilities.os_probe import windows_persisted_path_entries
+
+    persisted = windows_persisted_path_entries()
     current = os.environ.get("PATH", "").split(os.pathsep)
     merged: list[str] = []
     seen: set[str] = set()

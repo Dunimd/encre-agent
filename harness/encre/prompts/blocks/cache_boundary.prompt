@@ -1,6 +1,6 @@
 ---
 name: cache_boundary
-version: 1
+version: 0.5.1
 priority: 999
 condition: ~
 ---

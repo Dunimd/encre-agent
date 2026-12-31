@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.session` |
-| Size | 192 lines |
+| Size | 175 lines |
 | `__all__` | — |
 | Source | [persistence_export.py](../../../harness/encre/session/persistence_export.py) |
 
@@ -22,5 +22,5 @@ module re-exports every name below, so import from there.
 
 | Member | Signature | Purpose |
 |---|---|---|
-| `search_turns` | `@staticmethod def search_turns(dirpath: str, query_lower: str) -> list[dict[str, Any]]` | Search all turn files in a session directory for a query string. |
-| `export_to_markdown` | `@staticmethod def export_to_markdown(dirpath: str, session_name: str \| None=None) -> str` | Export a session directory as a clean Markdown conversation transcript. |
+| `search_turns` | `@staticmethod def search_turns(dirpath: str, query_lower: str) -> list[dict[str, Any]]` | Search the canonical transcript (turn files, or `view.json` fallback) for a query string. |
+| `export_to_markdown` | `@staticmethod def export_to_markdown(dirpath: str, session_name: str \| None=None) -> str` | Export a session directory as a clean Markdown conversation transcript using the canonical transcript loader. |

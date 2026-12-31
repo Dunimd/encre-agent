@@ -365,7 +365,7 @@ export function renderWebResults(result: string): string {
     const entries = splitMarkdownEntries(result);
     if (entries.length > 0) {
       for (const entry of entries) {
-        html += renderWebEntry(num, entry.title, entry.url, entry.snippet);
+        html += renderWebEntry(num, entry.title, entry.url);
         num++;
       }
     }
@@ -381,14 +381,13 @@ export function renderWebResults(result: string): string {
         const rest = parts.slice(1).join(" - ").trim();
         const urlMatch = rest.match(/^(https?:\/\/\S+)(?:\s+(.+))?$/);
         const url = urlMatch ? urlMatch[1] : "";
-        const snip = urlMatch && urlMatch[2] ? urlMatch[2] : (url ? "" : rest);
-        html += renderWebEntry(num, title, url, snip);
+        html += renderWebEntry(num, title, url);
         num++;
       } else {
         // Catch inline URLs
         const urlMatch = trimmed.match(/^(.*?)\s*(https?:\/\/\S+)\s*(.*)$/);
         if (urlMatch) {
-          html += renderWebEntry(num, urlMatch[1] || trimmed, urlMatch[2], urlMatch[3]);
+          html += renderWebEntry(num, urlMatch[1] || trimmed, urlMatch[2]);
           num++;
         } else {
           html += `<div class="web-item"><span class="web-num">${num}</span><span class="web-snip">${escapeHtml(trimmed)}</span></div>`;
@@ -423,20 +422,16 @@ export function splitMarkdownEntries(text: string): { title: string; url: string
   return entries;
 }
 
-export function renderWebEntry(num: number, title: string, url: string, snippet: string): string {
+export function renderWebEntry(num: number, title: string, url: string): string {
   const displayTitle = title || url || "(untitled)";
-  // Clickable title if URL present, otherwise plain text
+  // The result row shows ONLY the clickable title link; the raw URL and the
+  // page title/snippet duplicates beside it are deliberately not rendered.
   const titleHtml = url
     ? `<a class="web-title" href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(displayTitle)}</a>`
     : `<span class="web-title">${escapeHtml(displayTitle)}</span>`;
-  const shortUrl = url ? url.replace(/^https?:\/\//, "").replace(/\/$/, "").slice(0, 50) : "";
-  const urlHtml = shortUrl ? `<span class="web-url">${escapeHtml(shortUrl)}</span>` : "";
-  const snipHtml = snippet ? `<span class="web-snip">${escapeHtml(snippet)}</span>` : "";
   return `<div class="web-item">
     <span class="web-num">${num}</span>
     ${titleHtml}
-    ${urlHtml}
-    ${snipHtml}
   </div>`;
 }
 

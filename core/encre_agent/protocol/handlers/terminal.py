@@ -23,17 +23,20 @@
 
 from __future__ import annotations
 
-"""Terminal lifecycle handlers for the desktop's embedded terminal panel.
+__doc__ = """Terminal lifecycle handlers for the desktop's embedded terminal panel.
 
 Mixed into ``EncreWSHandler`` to answer the terminal-related entries of that
-handler's dispatch table: ``ClientTerminalListShells``, ``ClientTerminalSpawn``,
-``ClientTerminalWrite``, ``ClientTerminalResize`` and ``ClientTerminalKill``.
+handler's dispatch table: ``ClientTerminalListShells``, ``ClientBackgroundShellsList``,
+``ClientTerminalSpawn``, ``ClientTerminalWrite``, ``ClientTerminalResize`` and
+``ClientTerminalKill``.
 
 This is the only domain handler that owns a live external process, so its
 state model differs from the rest.  A spawned shell is an
 ``asyncio.subprocess.Process`` held in ``self._term_sessions`` under a
-monotonically increasing id from ``self._term_seq``; the reader task keeps the
-accumulated byte buffer in the same entry and is tracked in ``self._tasks``.
+monotonically increasing id from ``self._term_seq``; the reader task streams
+its output and is tracked in ``self._tasks``.  Output is never buffered
+server-side beyond the frame in flight, so a long-lived shell cannot grow the
+server's memory without bound.
 Neither the session manager nor Encre Agent Core is involved -- this terminal
 is a UI convenience, not agent infrastructure.
 
@@ -47,17 +50,25 @@ Public API:
 """
 
 import asyncio
+import contextlib
 import os
 from typing import Any
 
 from encre_agent.server.protocol import (
+    ClientBackgroundShellsList,
     ClientTerminalKill,
     ClientTerminalListShells,
     ClientTerminalResize,
     ClientTerminalSpawn,
     ClientTerminalWrite,
 )
-from encre import decode_bytes
+from encre import (
+    decode_bytes,
+    default_shell_path,
+    discover_shells,
+    list_background_shells,
+    shell_executable,
+)
 
 
 class TerminalHandlers:
@@ -71,10 +82,10 @@ class TerminalHandlers:
     Invariants:
     - Every id handed out is unique for the lifetime of the server process,
       since ``_term_seq`` is only ever incremented.
-    - ``_term_sessions`` is pruned in exactly two places: the reader task's
-      ``finally`` block when the process exits on its own, and
-      ``_h_terminal_kill``.  A write or resize against a dead id must fail
-      quietly rather than raise.
+    - ``_term_sessions`` is pruned by the reader task's ``finally`` block when
+      the process exits on its own, ``_h_terminal_kill``, and connection
+      teardown.  A write or resize against a dead id must fail quietly rather
+      than raise.
     - The reader task is the only writer to the connection for a given
       terminal, so its frames are ordered by construction.
     """
@@ -90,31 +101,45 @@ class TerminalHandlers:
             None.  Sends ``terminal_shells`` with the probed list.
 
         Note:
-            The candidates are checked for existence rather than declared
-            blindly, so the panel never offers a shell that is not installed.
-            Windows shells are located by their well-known install paths
-            because they are not on PATH, while Unix shells are found by
-            absolute path and interactive interpreters by ``shutil.which``.
+            The list comes from the harness process capability, which probes
+            the live host (PATH, ``/etc/shells``, environment-derived install
+            roots).  The product layer keeps no hardcoded shell list.
         """
-        is_windows = os.name == "nt"
-        shells = []
-        if is_windows:
-            shells.append({"name": "PowerShell", "path": "powershell.exe", "args": []})
-            if os.path.isfile("C:/Program Files/PowerShell/7/pwsh.exe"):
-                shells.append({"name": "pwsh", "path": "pwsh.exe", "args": []})
-            shells.append({"name": "cmd", "path": "cmd.exe", "args": []})
-            if os.path.isfile("C:/Windows/System32/wsl.exe"):
-                shells.append({"name": "WSL", "path": "wsl.exe", "args": []})
-        else:
-            for sp in ["/bin/bash", "/bin/zsh", "/bin/sh"]:
-                if os.path.isfile(sp):
-                    shells.append({"name": os.path.basename(sp), "path": sp, "args": []})
-            import shutil as _shutil
-            for exe in ["pwsh", "irb", "julia", "lua", "php", "R"]:
-                resolved = _shutil.which(exe)
-                if resolved:
-                    shells.append({"name": exe, "path": resolved, "args": []})
+        shells = [
+            {
+                "name": str(shell["name"]),
+                "path": str(shell["path"]),
+                "args": list(shell.get("args") or []),
+            }
+            for shell in discover_shells()
+        ]
         await self._send(ws, "terminal_shells", shells=shells)
+
+    async def _h_background_shells_list(
+        self, ws: Any, msg: ClientBackgroundShellsList
+    ) -> None:
+        """Report running background terminals spawned by the terminal tool.
+
+        Args:
+            ws: The connection to answer.
+            msg: ``ClientBackgroundShellsList`` with optional ``session_id``.
+
+        Returns:
+            None.  Sends ``background_shells`` with the session id and only the
+            running shells tracked by the harness ``BackgroundShellManager``.
+            Sidebar terminal tabs are separate UI processes and never match.
+        """
+        session_id = (msg.session_id or "").strip()
+        shells = list_background_shells(
+            session_id=session_id or None,
+            running_only=True,
+        )
+        await self._send(
+            ws,
+            "background_shells",
+            session_id=session_id,
+            shells=shells,
+        )
 
     async def _h_terminal_spawn(self, ws: Any, msg: ClientTerminalSpawn) -> None:
         """Start a shell subprocess and begin streaming its output.
@@ -122,7 +147,8 @@ class TerminalHandlers:
         Args:
             ws: The connection that owns this terminal.
             msg: ``ClientTerminalSpawn`` with the optional ``shell`` and
-                ``shell_args``; a sensible default is chosen per platform.
+                ``shell_args``; when omitted or ``auto`` the host-discovered
+                default shell is used.
 
         Returns:
             None.  Sends ``terminal_spawned`` with the new terminal id, or an
@@ -141,11 +167,72 @@ class TerminalHandlers:
             number.  The reader task is spawned last and tracked in
             ``self._tasks`` so it can be awaited or discarded on shutdown.
         """
-        shell = msg.shell or ("powershell.exe" if os.name == "nt" else "/bin/bash")
+        requested = (msg.shell or "").strip()
+        if not requested or requested.lower() == "auto":
+            shell = default_shell_path()
+        else:
+            shell = shell_executable(requested) or requested
+        if not shell:
+            await self._send(
+                ws,
+                "error",
+                message="Terminal spawn failed: no available shell found on this system",
+                code="terminal_error",
+            )
+            return
         shell_args = msg.shell_args or []
+        # Resolve cwd per mode instead of process-wide os.chdir:
+        # - workspace mode: the connection's active workspace directory;
+        # - general mode: the current session's files/ directory.
+        # Never fall back to the host data root as a generic shell cwd.
+        workspace = str(getattr(self, "_workspace_path", "") or "").strip()
+        if workspace:
+            if not os.path.isdir(workspace):
+                await self._send(
+                    ws,
+                    "error",
+                    message=f"Terminal spawn failed: workspace directory is missing: {workspace}",
+                    code="terminal_error",
+                )
+                return
+            spawn_cwd = workspace
+        else:
+            session_id = str(getattr(self, "_current_session_id", "") or "").strip()
+            if not session_id:
+                info = getattr(self, "_info", None)
+                session_id = str(getattr(info, "session_id", "") or "").strip()
+            if not session_id:
+                ensure_session = getattr(self, "_get_or_create_session", None)
+                if callable(ensure_session):
+                    try:
+                        info = ensure_session()
+                        session_id = str(getattr(info, "session_id", "") or "").strip()
+                    except Exception:
+                        session_id = ""
+            if not session_id:
+                await self._send(
+                    ws,
+                    "error",
+                    message="Terminal spawn failed: no active session for general mode",
+                    code="terminal_error",
+                )
+                return
+            try:
+                from encre.capabilities.process.sandbox import get_session_files_dir
+
+                spawn_cwd = str(await asyncio.to_thread(get_session_files_dir, session_id))
+            except Exception as e:
+                await self._send(
+                    ws,
+                    "error",
+                    message=f"Terminal spawn failed: cannot prepare session files directory: {e}",
+                    code="terminal_error",
+                )
+                return
         try:
             from encre import hidden_subprocess_kwargs
             term_kwargs = hidden_subprocess_kwargs()
+            term_kwargs["cwd"] = spawn_cwd
             proc = await asyncio.create_subprocess_exec(
                 shell, *shell_args,
                 stdin=asyncio.subprocess.PIPE,
@@ -158,27 +245,25 @@ class TerminalHandlers:
             return
         tid = self._term_seq
         self._term_seq += 1
-        term_info: dict[str, Any] = {"proc": proc, "buf": b""}
+        term_info: dict[str, Any] = {"proc": proc}
         self._term_sessions[tid] = term_info
         await self._send(ws, "terminal_spawned", id=tid)
 
-        # The reader runs for the life of the process.  It appends to the
-        # buffer for completeness but streams decoded 4 KiB chunks as they
-        # arrive, so the panel does not wait for the process to exit.
-        async def _read_stdout(*, proc=proc, term_info=term_info, tid=tid):
+        # The reader runs for the life of the process.  It forwards decoded
+        # 4 KiB chunks as they arrive so the panel does not wait for the
+        # process to exit.
+        async def _read_stdout(*, proc=proc, tid=tid):
             """Stream one spawned shell's stdout into the terminal panel.
 
-            Runs for the whole life of the process, reading 4 KiB chunks,
-            appending each to the session buffer, and forwarding a decoded copy
-            as a ``terminal_data`` frame immediately so the panel paints as the
-            process writes rather than after it exits.
+            Runs for the whole life of the process, reading 4 KiB chunks and
+            forwarding a decoded copy as a ``terminal_data`` frame immediately
+            so the panel paints as the process writes rather than after it
+            exits.
 
             Args:
                 proc: The ``asyncio`` subprocess being drained; captured as a
                     keyword default so the closure cannot pick up a later
                     terminal's process.
-                term_info: The per-terminal dict whose ``buf`` accumulates raw
-                    output for scrollback.
                 tid: The terminal id echoed in every frame.
 
             Returns:
@@ -197,7 +282,6 @@ class TerminalHandlers:
                     data = await proc.stdout.read(4096)
                     if not data:
                         break
-                    term_info["buf"] += data
                     try:
                         decoded = decode_bytes(data)
                     except Exception:
@@ -207,12 +291,18 @@ class TerminalHandlers:
                 pass
             finally:
                 self._term_sessions.pop(tid, None)
-                await self._send(ws, "terminal_data", id=tid, data="")
+                # The connection may close while the reader is unwinding; an
+                # EOF marker is best-effort and must not surface as an
+                # unhandled task exception.
+                with contextlib.suppress(Exception):
+                    await self._send(ws, "terminal_data", id=tid, data="")
 
         # Spawn the reader as a task so output decoding never blocks the
-        # event loop; it is tracked so shutdown can await or discard it.
+        # event loop; it is tracked so shutdown can await or discard it, and
+        # discarded on completion so repeated spawns do not accumulate done
+        # tasks for the lifetime of the connection.
         _t = asyncio.ensure_future(_read_stdout())
-        self._tasks.add(_t)
+        self._track_task(_t, self._tasks)
 
     async def _h_terminal_write(self, ws: Any, msg: ClientTerminalWrite) -> None:
         """Send typed input to a running terminal.

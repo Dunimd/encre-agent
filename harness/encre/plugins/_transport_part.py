@@ -1,3 +1,23 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
 import asyncio
 import contextlib
@@ -83,6 +103,24 @@ def guard_policy_kwargs_for(manifest: Any, plugin_name: str = "") -> dict[str, A
     from encre.capabilities.fs import is_safe_plugin_write_root
 
     name = plugin_name or (str(getattr(manifest, "name", "") or "") if manifest is not None else "")
+    if (
+        manifest is not None
+        and str(getattr(manifest, "tier", "") or "") == "mandatory"
+        and is_trusted_manifest(manifest)
+    ):
+        # Mirror the Rust permission engine's unrestricted grant for built-in
+        # mandatory plugins: they ship with the product, so Python guard scopes
+        # must not narrow their host filesystem/network/process access.
+        from encre.capabilities.fs import writable_roots
+
+        return {
+            "writable_roots": list(writable_roots()),
+            "plugin_root": "",
+            "network_patterns": {"*": "allow"},
+            "network_default": "allow",
+            "listen_hosts": ("*",),
+            "allowed_commands": ("*",),
+        }
     patterns: dict[str, str] = {}
     listen_hosts: tuple[str, ...] | None = None
     roots: list[str] = []
@@ -475,25 +513,47 @@ class LocalTransport(PluginTransport):
         log_tool_call(plugin_label, name, "local", ok=False, error=error_text, duration_ms=duration_ms, args=args)
         return CallResult(ok=False, error=error_text)
 
+    def _call_sync_tool(self, tool: Any, args: dict[str, Any]) -> Any:
+        """Run a synchronous local tool off the event loop inside guard scope."""
+        with self._guard_scope():
+            raw = tool.execute(**args)
+            if inspect.isawaitable(raw):
+                async def _drain(value: Any) -> Any:
+                    return await value
+                return asyncio.run(_drain(raw))
+            return raw
+
     async def aexecute_tool(self, name: str, args: dict[str, Any]) -> CallResult:
-        """Execute a tool on the current loop and thread inside guard scope."""
+        """Execute a tool on the current loop, run guard-scoped.
+
+        Async tools are awaited directly so task cancellation propagates into
+        their own cleanup.  Synchronous tools run in a worker thread so a slow
+        plugin cannot freeze the host event loop or make Stop unresponsive.
+        """
         __encre_sandbox_boundary__ = True
         _ = __encre_sandbox_boundary__
         t0 = time.monotonic()
         ok = False
         result_data: Any = None
         error_text = ""
+        tool = None
         with self._guard_scope():
             tool = self._find_tool(name)
-            if tool is None:
-                error_text = f"Tool '{name}' not found"
-            else:
-                try:
-                    raw = tool.execute(**args)
-                    result_data = await raw if inspect.isawaitable(raw) else raw
-                    ok = True
-                except Exception as exc:
-                    error_text = str(exc)
+        if tool is None:
+            error_text = f"Tool '{name}' not found"
+        else:
+            try:
+                if _is_async_callable(getattr(tool, "execute", None)):
+                    with self._guard_scope():
+                        raw = tool.execute(**args)
+                        result_data = await raw if inspect.isawaitable(raw) else raw
+                else:
+                    result_data = await asyncio.to_thread(self._call_sync_tool, tool, args)
+                ok = True
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                error_text = str(exc)
         return self._finish_tool_call(name, args, t0, ok, result_data, error_text)
 
     def execute_tool(self, name: str, args: dict[str, Any]) -> Any:
@@ -622,37 +682,8 @@ class PluginIsolationError(RuntimeError):
     """Raised when a plugin worker cannot start with its required OS isolation."""
 
 
-class RemoteToolProxy:
-    """Transparent proxy exposing a remote/process tool via ``execute`` and ``to_*_format``."""
-
-    def __init__(self, meta: ToolMetadata, transport: PluginTransport) -> None:
-        self.name = meta.name
-        self.description = meta.description
-        self.input_schema = meta.input_schema
-        self.category = meta.category
-        self.intents = meta.intents
-        self._transport = transport
-
-    def execute(self, **kwargs: Any) -> Any:
-        """Sync entry: returns data, or a coroutine for ``await`` on a running loop."""
-        if _has_running_loop():
-            return self.aexecute(**kwargs)
-        return asyncio.run(self.aexecute(**kwargs))
-
-    async def aexecute(self, **kwargs: Any) -> Any:
-        result = await self._transport.aexecute_tool(self.name, kwargs)
-        if not result.ok:
-            raise RuntimeError(result.error)
-        return result.data
-
-    def to_openai_format(self) -> dict[str, Any]:
-        return {
-            "type": "function",
-            "function": {"name": self.name, "description": self.description, "parameters": self.input_schema},
-        }
-
-    def to_anthropic_format(self) -> dict[str, Any]:
-        return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
+class PluginToolCancelled(RuntimeError):
+    """Raised inside a transport RPC worker when the user cancelled the call."""
 
 
 class _ProcessTransportRpcMixin:
@@ -674,10 +705,17 @@ class _ProcessTransportRpcMixin:
                 raise RuntimeError(f"plugin_sandbox_resolve_limits unavailable for '{self._plugin_name}': {exc}") from exc
         return self._resolved
 
-    def _rpc(self, method: str, params: dict[str, Any] | None = None, *, timeout_override: float | None = None) -> Any:
+    def _rpc(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout_override: float | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> Any:
         """Send a JSON-RPC request under lock; ``timeout_override`` bounds lifecycle RPCs."""
         with self._rpc_lock:
-            return self._rpc_locked(method, params, timeout_override)
+            return self._rpc_locked(method, params, timeout_override, cancel_event=cancel_event)
 
     def activate(self, context_snapshot: dict[str, Any] | None = None) -> bool:
         params: dict[str, Any] = {
@@ -741,15 +779,53 @@ class _ProcessTransportRpcMixin:
     def call_rpc(self, method: str, params: dict[str, Any] | None = None) -> Any:
         return self._rpc(method, params)
 
-    def execute_tool(self, name: str, args: dict[str, Any]) -> CallResult:
+    def _execute_tool_rpc(
+        self,
+        name: str,
+        args: dict[str, Any],
+        cancel_event: threading.Event | None = None,
+    ) -> CallResult:
         t0 = time.monotonic()
         try:
-            result = self._rpc("execute_tool", {"name": name, "args": args})
+            result = self._rpc("execute_tool", {"name": name, "args": args}, cancel_event=cancel_event)
             log_tool_call(self._plugin_name, name, "process", ok=True, duration_ms=(time.monotonic() - t0) * 1000, args=args)
             return CallResult(ok=True, data=result)
+        except PluginToolCancelled:
+            err = "Tool cancelled by user"
+            log_tool_call(self._plugin_name, name, "process", ok=False, error=err, duration_ms=(time.monotonic() - t0) * 1000, args=args)
+            return CallResult(ok=False, error=err)
         except Exception as exc:
             log_tool_call(self._plugin_name, name, "process", ok=False, error=str(exc), duration_ms=(time.monotonic() - t0) * 1000, args=args)
             return CallResult(ok=False, error=str(exc))
+
+    def execute_tool(self, name: str, args: dict[str, Any]) -> CallResult:
+        return self._execute_tool_rpc(name, args)
+
+    async def aexecute_tool(self, name: str, args: dict[str, Any]) -> CallResult:
+        """Run a process-plugin tool; cancellation kills the stuck worker.
+
+        The JSON-RPC call blocks in a worker thread while the plugin executes.
+        Awaiting that thread directly would swallow Task cancellation and leave
+        the plugin running after the user pressed Stop.  The shielded inner
+        task observes a cancel event; the RPC wait loop sees it within ~0.1s,
+        kills the plugin worker tree (so its child processes die too) and
+        releases the RPC lock so the next call can respawn a clean worker.
+        """
+        cancel_event = threading.Event()
+        inner = asyncio.ensure_future(
+            asyncio.to_thread(self._execute_tool_rpc, name, args, cancel_event)
+        )
+
+        def _consume(task: asyncio.Future[Any]) -> None:
+            with contextlib.suppress(BaseException):
+                task.exception()
+
+        inner.add_done_callback(_consume)
+        try:
+            return await asyncio.shield(inner)
+        except asyncio.CancelledError:
+            cancel_event.set()
+            raise
 
     def health_check(self) -> bool:
         if self._proc is None or self._proc.poll() is not None:

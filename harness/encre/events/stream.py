@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Typed event stream: a projection over the append-only backbone.
+__doc__ = """Typed event stream: a projection over the append-only backbone.
 
 :class:`EventStream` is the single contract between the agent loop and every
 consumer of agent events (frontend transport, plugin taps, telemetry).  The
@@ -63,7 +63,11 @@ from typing import TYPE_CHECKING, Generic, TypeVar
 
 from encre.events.lifecycle import (
     CheckpointCreated,
+    CompactionCompleted,
     ConfigReloaded,
+    EffectIntentRecorded,
+    EffectObservationRecorded,
+    PromptCacheReported,
     SessionEnded,
     SessionStarted,
     TurnEnded,
@@ -88,6 +92,10 @@ _LIFECYCLE_TYPES = (
     CheckpointCreated,
     UserMessagePersisted,
     ConfigReloaded,
+    CompactionCompleted,
+    EffectIntentRecorded,
+    EffectObservationRecorded,
+    PromptCacheReported,
 )
 
 
@@ -241,7 +249,7 @@ class EventStream(Generic[T]):
                 tap(event)
             except Exception:
                 logger.warning(
-                    "[event_stream:%s] tap raised -- observer skipped (type=%s)",
+                    '%s tap raised -- observer skipped (type=%s)',
                     self.name,
                     type(event).__name__,
                     exc_info=True,
@@ -251,8 +259,7 @@ class EventStream(Generic[T]):
         for sub in list(self._subs):
             if not sub._deliver(event):
                 logger.warning(
-                    "[event_stream:%s] subscriber queue full -- event dropped "
-                    "(type=%s)",
+                    '%s subscriber queue full -- event dropped (type=%s)',
                     self.name, type(event).__name__,
                 )
         return True

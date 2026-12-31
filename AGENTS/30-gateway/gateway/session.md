@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway` |
-| Size | 1001 lines |
+| Size | 997 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [session.py](../../../core/encre_agent/gateway/session.py) |

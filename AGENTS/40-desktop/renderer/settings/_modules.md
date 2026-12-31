@@ -7,6 +7,7 @@
 | [assist.md](assist.md) | 22 exports |
 | [browser-surface.md](browser-surface.md) | 3 exports |
 | [firmiana.md](firmiana.md) | 6 exports |
+| [firmiana-scene.md](firmiana-scene.md) | 1 exports |
 | [events_bind.md](events_bind.md) | 1 exports |
 | [general.md](general.md) | 14 exports |
 | [hooks-panel.md](hooks-panel.md) | 2 exports |

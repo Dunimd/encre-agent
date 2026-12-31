@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_archive.actions.list
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_archive.actions.list
 
 ``list`` action: return an archive's entry metadata as pretty JSON.
 
@@ -35,7 +37,6 @@ All blocking I/O runs on the thread-pool executor through
 :func:`ea_tool_archive._shared.run_blocking`.
 """
 
-from __future__ import annotations
 
 import json
 import tarfile

@@ -18,9 +18,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """PolicyDecision: fail-closed semantics for every permission answer."""
 
-from __future__ import annotations
 
 import pytest
 

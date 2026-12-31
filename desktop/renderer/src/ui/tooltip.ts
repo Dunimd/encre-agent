@@ -353,11 +353,22 @@ function syncBackground(): void {
   );
 }
 
+function clampTip(tip: HTMLElement, left: number, top: number): void {
+  // Measure the live border box after content/layout settled (fractional px
+  // included) so viewport clamping matches what is actually painted.
+  const rect = tip.getBoundingClientRect();
+  const maxLeft = window.innerWidth - rect.width - 4;
+  const maxTop = window.innerHeight - rect.height - 4;
+  tip.style.left = `${Math.max(4, Math.min(left, maxLeft))}px`;
+  tip.style.top = `${Math.max(4, Math.min(top, maxTop))}px`;
+}
+
 function position(el: HTMLElement): void {
   const tip = tooltipEl!;
   const rect = el.getBoundingClientRect();
-  const tw = tip.offsetWidth;
-  const th = tip.offsetHeight;
+  const tipRect = tip.getBoundingClientRect();
+  const tw = tipRect.width;
+  const th = tipRect.height;
 
   let left = rect.left + rect.width / 2 - tw / 2;
   let top = rect.bottom + OFFSET;
@@ -366,17 +377,14 @@ function position(el: HTMLElement): void {
     top = rect.top - th - OFFSET;
   }
 
-  left = Math.max(4, Math.min(left, window.innerWidth - tw - 4));
-  top = Math.max(4, Math.min(top, window.innerHeight - th - 4));
-
-  tip.style.left = `${left}px`;
-  tip.style.top = `${top}px`;
+  clampTip(tip, left, top);
 }
 
 function positionAt(x: number, y: number): void {
   const tip = tooltipEl!;
-  const tw = tip.offsetWidth;
-  const th = tip.offsetHeight;
+  const tipRect = tip.getBoundingClientRect();
+  const tw = tipRect.width;
+  const th = tipRect.height;
 
   let left = x - tw / 2;
   let top = y + OFFSET;
@@ -385,11 +393,7 @@ function positionAt(x: number, y: number): void {
     top = y - th - OFFSET;
   }
 
-  left = Math.max(4, Math.min(left, window.innerWidth - tw - 4));
-  top = Math.max(4, Math.min(top, window.innerHeight - th - 4));
-
-  tip.style.left = `${left}px`;
-  tip.style.top = `${top}px`;
+  clampTip(tip, left, top);
 }
 
 function show(el: HTMLElement, info: { text: string; icon?: string; model?: TooltipModel }): void {

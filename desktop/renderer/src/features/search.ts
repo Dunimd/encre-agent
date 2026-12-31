@@ -38,7 +38,7 @@
  */
 
 import MiniSearch from "minisearch";
-import { getState, subscribe, setSearchResults, addAttachments, getAppliedSearchSeq } from "../core/state.js";
+import { getState, subscribe, setSearchResults, getAppliedSearchSeq } from "../core/state.js";
 import { pluginAgentsCatalog, pluginSkillsCatalog } from "../core/plugin_info.js";
 import { send } from "../core/ws.js";
 import { setRequestedSessionId } from "../core/stream.js";
@@ -49,8 +49,8 @@ import { t, onLocaleChange } from "./i18n.js";
 import { pluginSearchModes, sendPluginUiAction, onPluginUiResult } from "./plugin_contributions.js";
 import { CONNECTOR_ICON, emptyCenter, emptyTitle, isCustomIcon, lucideIcon, spinnerHtml } from "../ui/primitives.js";
 import { CONTRIBUTIONS_CHANGED } from "../core/plugin_events.js";
-import { matchingSlashCommands, SLASH_COMMANDS } from "../ui/slash-commands.js";
-import { getFileIcon } from "./files.js";
+import { matchingSlashCommands, isSlashCommandAvailable, SLASH_COMMANDS } from "../ui/slash-commands.js";
+import { getFileIcon, attachFilePaths } from "./files.js";
 import { isDemoMode, demoTaskName, demoModelName, demoWorkspaceName, demoAgentName, demoFileName, demoPreviewText } from "./demo_mode.js";
 import { hideAnimated, showAnimated } from "../ui/animate.js";
 
@@ -606,7 +606,14 @@ export function runLocalSearch(q: string, filter: SearchFilter): SearchResultEnt
 
   for (const f of cachedWorkspaceFiles) items.push(f);
 
-  const cmds = matchingSlashCommands(query, st.workspaceMode);
+  const runtime = {
+    running: !!st.running,
+    pendingPermission: !!(st.pendingPermission && st.pendingPermission.trim()),
+    hasMessages: st.messages.some((m) => m.role === "user" || m.role === "assistant"),
+    workspaceMode: st.workspaceMode || "normal",
+  };
+  const cmds = matchingSlashCommands(query, st.workspaceMode)
+    .filter((cmd) => isSlashCommandAvailable(cmd, runtime));
   for (const cmd of cmds) {
     items.push({ kind: "slash_command", name: `/${cmd.name}`, snippet: cmd.title, preview: cmd.description, icon: cmd.icon });
   }
@@ -906,9 +913,9 @@ export class Search {
       case "conversation":
       case "session_header":
         if (r.session_id) {
-          const requestId = crypto.randomUUID();
-          setRequestedSessionId(r.session_id, requestId);
-          send({ type: "resume", session_id: r.session_id, request_id: requestId });
+          // Same contract as a sidebar task row: close the other sidebar views
+          // and open the conversation through the app's single session entry.
+          (window as any).__appResumeSession?.(r.session_id);
         }
         break;
       case "file":
@@ -1026,20 +1033,9 @@ export class Search {
     }
     if (window.electronAPI) {
       try {
-        const result = await window.electronAPI.readFile(fullPath);
-        if (result?.content && result.size > 0) {
-          const name = fullPath.split("/").pop() ?? fullPath;
-          addAttachments([{
-            name,
-            path: fullPath,
-            content: result.content,
-            mime_type: result.mime_type || "",
-            size: result.size,
-            is_binary: result.is_binary,
-          }]);
-        }
+        await attachFilePaths([fullPath]);
       } catch (e) {
-        console.warn("[search] readFile failed:", e);
+        console.warn("[search] attach failed:", e);
       }
     }
     this.insertPromptText(t("search.readFile", { path: fullPath }));

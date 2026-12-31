@@ -20,29 +20,34 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Composition bridge from loop/agent to swarm orchestration helpers.
-
-Keeps ``loop`` and ``agent.py`` free of direct ``encre.swarm`` / ``encre.dag``
-imports while preserving a single assembly point for orchestrator tools,
-peer dialogue, and ``EncreSwarmSession`` construction.
-"""
-
 from __future__ import annotations
 
-from encre.swarm.dialogue import (
+__doc__ = """Composition bridge from loop/agent to peer-dialogue and orchestration helpers.
+
+Keeps ``loop`` and ``agent.py`` free of direct ``encre.team`` / ``encre.dag``
+imports while preserving a single assembly point for orchestrator tools,
+peer dialogue.  Persistent team execution lives in :mod:`encre.team.runtime`.
+"""
+
+
+from encre.delegation.dialogue import (
     ORCHESTRATOR_TOOL_NAMES,
+    SHARED_COLLAB_TOOL_NAMES,
+    TEAM_LEADER_TOOL_NAMES,
     build_peer_tools,
+    build_team_leader_tools,
     ensure_orchestrator_tools,
     get_directory,
     render_notice_block,
     render_peer_message,
 )
-from encre.swarm.session import EncreSwarmSession
 
 __all__ = [
     "ORCHESTRATOR_TOOL_NAMES",
-    "EncreSwarmSession",
+    "SHARED_COLLAB_TOOL_NAMES",
+    "TEAM_LEADER_TOOL_NAMES",
     "build_peer_tools",
+    "build_team_leader_tools",
     "ensure_orchestrator_tools",
     "get_directory",
     "render_notice_block",

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.modes` |
-| Size | 77 lines |
+| Size | 78 lines |
 | Tag | — |
 | `__all__` | RunMode |
 | Source | [run_mode.py](../../../harness/encre/modes/run_mode.py) |

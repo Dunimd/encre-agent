@@ -14,9 +14,7 @@ Create MCP servers that enable LLMs to interact with external services through w
 
 ## Availability
 
-- `ea-skill-mcp-builder` declares `npm` (Node.js) as a required binary and installs Node.js/npm automatically on activation (`winget` on Windows, `brew` on macOS, `apt-get`/`dnf`/`pacman` on Linux).
-- Verify once with `npm --version`. If `npm` is still missing, report the missing CLI and the manual fallback (`winget install --id OpenJS.NodeJS.LTS` / `brew install node` / `sudo apt-get install -y nodejs npm` or the Node.js LTS installer from https://nodejs.org) — never fabricate build, test, or Inspector output.
-- The Python stack (`python -m py_compile your_server.py`) works without `npm`; the TypeScript build (`npm run build`) and MCP Inspector (`npx`) need Node.js.
+- The Python stack (`python -m py_compile your_server.py`) works without Node.js; the TypeScript build (`npm run build`) and MCP Inspector (`npx`) need Node.js. Report real command output; never fabricate build, test, or Inspector output.
 
 ## Process: 4 Phases
 

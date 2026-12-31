@@ -551,6 +551,13 @@ class _RecordingManager:
         """Record one state write keyed by session id for later inspection."""
         self.states.append((sid, state))
 
+    def get_session_state(self, sid: str | None) -> Any:
+        """Return the last recorded state for *sid* (None when unset)."""
+        for recorded_sid, state in reversed(self.states):
+            if recorded_sid == sid:
+                return state
+        return None
+
     def _schedule_save(self, info: Any) -> None:
         """Record one deferred save request for later inspection."""
         self.saved.append(info)
@@ -925,6 +932,81 @@ async def test_headless_reports_an_exhausted_retry_as_an_error_finish(data_root)
     assert finishes[-1]["reason"] == "error"
     assert "provider is down" in finishes[-1]["error"]
     await session._shutdown()
+
+
+def test_sdk_storage_root_installs_durable_store_under_caller_directory(tmp_path):
+    """An embedder chooses the directory; the harness never picks one itself."""
+    from encre.kernel.services import get_store, set_store
+    from encre.storage.file_store import FileStore
+
+    set_store(None)
+    root = tmp_path / "my-app-data"
+    with patch("encre.loop.create_backend", return_value=_ScriptedBackend()):
+        sdk = EncreSDK(
+            EncreSession(_config()),
+            ToolRegistry(),
+            register_builtins=False,
+            storage_root=root,
+        )
+    assert sdk.durable_storage is True
+    assert isinstance(get_store(), FileStore)
+    get_store().write("probe.txt", b"ok")
+    assert get_store().read("probe.txt") == b"ok"
+    assert (root / "probe.txt").exists()
+
+
+def test_sdk_accepts_host_supplied_store(tmp_path):
+    """A host store (custom StorePort) is used verbatim instead of disk layout."""
+    from encre.kernel.services import get_store, set_store
+    from encre.storage.file_store import FileStore
+
+    set_store(None)
+    host_store = FileStore(root=tmp_path / "host-store")
+    with patch("encre.loop.create_backend", return_value=_ScriptedBackend()):
+        sdk = EncreSDK(
+            EncreSession(_config()),
+            ToolRegistry(),
+            register_builtins=False,
+            store=host_store,
+        )
+    assert sdk.durable_storage is True
+    assert get_store() is host_store
+
+
+def test_sdk_warns_loudly_when_only_ephemeral_storage_is_active(monkeypatch):
+    """No silent data loss: an unconfigured embedder is told exactly how to fix it."""
+    import encre.sdk as sdk_mod
+    from encre.kernel.services import set_store
+
+    set_store(None)
+    warnings: list[str] = []
+
+    class _RecordingLogger:
+        def warning(self, msg, *args, **kwargs):
+            warnings.append(str(msg))
+
+    monkeypatch.setattr(sdk_mod, "logger", _RecordingLogger())
+    with patch("encre.loop.create_backend", return_value=_ScriptedBackend()):
+        sdk = EncreSDK(
+            EncreSession(_config()),
+            ToolRegistry(),
+            register_builtins=False,
+        )
+    assert sdk.durable_storage is False
+    assert any("ephemeral storage active" in msg for msg in warnings)
+
+
+def test_sdk_rejects_store_and_storage_root_together(tmp_path):
+    """Two storage sources are ambiguous; fail at construction instead of guessing."""
+    with patch("encre.loop.create_backend", return_value=_ScriptedBackend()):
+        with pytest.raises(ValueError, match="either store or storage_root"):
+            EncreSDK(
+                EncreSession(_config()),
+                ToolRegistry(),
+                register_builtins=False,
+                store=object(),
+                storage_root=tmp_path / "data",
+            )
 
 
 if __name__ == "__main__":

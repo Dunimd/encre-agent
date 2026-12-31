@@ -29,7 +29,6 @@ Matrix outbound text delivery: send, edit and typing notices.
 """
 
 import asyncio
-import logging
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
@@ -38,12 +37,13 @@ from mautrix.types import (
     RoomID,
 )
 
+from encre.pluginapi.system import get_logger
 from encre.pluginapi.gateway import (
     SendResult,
 )
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _MatrixOutboundMixin:

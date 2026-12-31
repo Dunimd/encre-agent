@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Built-in plugin-management tool."""
-
 from __future__ import annotations
+
+__doc__ = """Built-in plugin-management tool."""
+
 
 from encre.builtin_plugins.manage.tool import manage_tool
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource

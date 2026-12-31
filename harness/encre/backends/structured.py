@@ -18,7 +18,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Structured-output schema normalization, native payload mapping and validation.
+from __future__ import annotations
+
+__doc__ = """Structured-output schema normalization, native payload mapping and validation.
 
 Pure, synchronous, zero-loop-coupling helpers used by ``ModelGateway`` (per-call
 native ``response_format`` / prompt constraint) and ``EncreLoop.run`` (final-answer
@@ -32,7 +34,6 @@ Supported schema inputs (``dict | type | TypeAdapter``):
   (``str``, ``int``, ``float``, ``bool``, ``list[T]``, ``dict[str, T]``).
 """
 
-from __future__ import annotations
 
 import copy
 import dataclasses

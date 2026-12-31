@@ -383,9 +383,8 @@ async def test_long_turn_300_iterations_linear_bounded_correct(tmp_path, monkeyp
         "the final text turn's assistant message is only persisted AFTER this "
         "request returns, and is asserted on the session transcript below)"
     )
-    # The run-scoped checkpoint hard-gate may add ONE extra user message for
-    # the remainder of the run; the original prompt is always present.
-    assert 1 <= final_roles.count("user") <= 2, (
+    # The original user prompt is the only user message in the run.
+    assert final_roles.count("user") == 1, (
         f"final request carries {final_roles.count('user')} user messages"
     )
     # Every request of the run must carry exactly one system message.

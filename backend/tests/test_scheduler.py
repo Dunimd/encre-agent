@@ -54,7 +54,9 @@ from encre.scheduler import (
 @pytest.fixture(autouse=True)
 def isolate_default_scheduler_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep default scheduler instances independent across tests."""
-    monkeypatch.setattr("encre.config.get_data_dir", lambda: tmp_path)
+    import encre.storage.keys as storage_keys
+
+    monkeypatch.setattr(storage_keys, "storage_key", lambda *parts: str(tmp_path.joinpath(*parts)))
 
 
 # ===========================================================================

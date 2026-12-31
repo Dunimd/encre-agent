@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 783 lines |
+| Size | 756 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [transport.py](../../../harness/encre/plugins/transport.py) |

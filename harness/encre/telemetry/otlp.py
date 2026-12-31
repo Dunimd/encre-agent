@@ -12,29 +12,30 @@
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
 
-"""Official OpenTelemetry OTLP bridge for session telemetry (SPEC I.1).
+from __future__ import annotations
+
+__doc__ = """Official OpenTelemetry OTLP bridge for session telemetry (SPEC I.1).
 
 All serialization and wire transport are delegated to the official
 ``opentelemetry.exporter.otlp.proto.http`` exporters and the official OTel SDK
 (``LoggerProvider`` / ``BatchLogRecordProcessor`` / ``MeterProvider``).  There is
 no hand-written OTLP JSON serializer and no custom flush thread in this module.
 
-Opt-in via ``telemetry_otlp_*`` config or ``ENCRE_OTEL_ENDPOINT``.  Install the
-``encre-harness[otlp]`` extra for network export; when the extra is not
-installed every function degrades to a safe local no-op (telemetry summaries
+Opt-in via ``telemetry_otlp_*`` config or ``ENCRE_OTEL_ENDPOINT``.  The
+opentelemetry packages are declared harness dependencies; without an endpoint
+configured every function degrades to a safe local no-op (telemetry summaries
 are still recorded locally in JSONL by ``EncreTelemetry``).
 """
 
-from __future__ import annotations
 
 import atexit
-import logging
 import os
 from typing import Any
 
 from encre.contracts.version import HARNESS_VERSION
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _OTLP_TIMEOUT_S = 5.0
 _MAX_QUEUE = 2048
@@ -119,7 +120,7 @@ class OTLPExporter:
         if not endpoint or not _otlp_sdk_available():
             if endpoint and not _otlp_sdk_available():
                 logger.info(
-                    "[otlp] official opentelemetry-exporter-otlp package not installed; "
+                    "official opentelemetry-exporter-otlp package not installed; "
                     "OTLP export disabled (telemetry continues locally in JSONL)"
                 )
             return
@@ -145,7 +146,7 @@ class OTLPExporter:
             ))
             self._logger = self._provider.get_logger("encre.telemetry", HARNESS_VERSION)
         except Exception as exc:
-            logger.warning("[otlp] failed to initialize official OTLP log provider: %s", exc)
+            logger.warning("failed to initialize official OTLP log provider: %s", exc)
             self._provider = None
             self._logger = None
 
@@ -168,7 +169,7 @@ class OTLPExporter:
                 severity_text=sev_text,
             )
         except Exception as exc:
-            logger.debug("[otlp] append failed: %s", exc)
+            logger.debug("append failed: %s", exc)
 
     def flush(self) -> bool:
         """Flush the official batch processor; returns True on success."""
@@ -178,7 +179,7 @@ class OTLPExporter:
             self._provider.force_flush(timeout_millis=10000)
             return True
         except Exception as exc:
-            logger.debug("[otlp] flush failed: %s", exc)
+            logger.debug("flush failed: %s", exc)
             return False
 
     def close(self) -> None:
@@ -189,12 +190,12 @@ class OTLPExporter:
         try:
             atexit.unregister(self.close)
         except Exception as exc:
-            logger.debug("[otlp] unregister atexit hook failed: %s", exc)
+            logger.debug("unregister atexit hook failed: %s", exc)
         try:
             if self._provider is not None:
                 self._provider.shutdown()
         except Exception as exc:
-            logger.debug("[otlp] shutdown failed: %s", exc)
+            logger.debug("shutdown failed: %s", exc)
 
     def export_summary(self, summary: dict[str, Any], session_id: str = "") -> bool:
         """Export session-summary metrics via official OTLP metric exporter."""
@@ -206,7 +207,7 @@ class OTLPExporter:
                 service_name=self._service_name,
             )
         except Exception as exc:
-            logger.debug("[otlp] summary export failed: %s", exc)
+            logger.debug("summary export failed: %s", exc)
             return False
 
 
@@ -260,13 +261,13 @@ def _export_summary_with_official_sdk(
         try:
             exporter.shutdown()
         except Exception as exc:
-            logger.debug("[otlp] metric exporter shutdown failed: %s", exc)
+            logger.debug("metric exporter shutdown failed: %s", exc)
         return result == MetricExportResult.SUCCESS
     finally:
         try:
             provider.shutdown()
         except Exception as exc:
-            logger.debug("[otlp] meter provider shutdown failed: %s", exc)
+            logger.debug("meter provider shutdown failed: %s", exc)
 
 
 def export_session_summary(
@@ -288,14 +289,14 @@ def export_session_summary(
     if not metrics_url:
         return False
     if not _otlp_sdk_available():
-        logger.info("[otlp] official OTLP exporter not installed; summary kept locally")
+        logger.info("official OTLP exporter not installed; summary kept locally")
         return False
     try:
         return bool(_export_summary_with_official_sdk(
             summary, metrics_url, service_name or "encre", session_id,
         ))
     except Exception as exc:
-        logger.debug("[otlp] session summary export failed: %s", exc)
+        logger.debug("session summary export failed: %s", exc)
         return False
 
 
@@ -325,5 +326,5 @@ def build_otlp_exporter(config: Any, session_id: str = "") -> OTLPExporter | Non
         atexit.register(exporter.close)
         return exporter
     except Exception as exc:
-        logger.debug("[otlp] exporter build failed: %s", exc)
+        logger.debug("exporter build failed: %s", exc)
         return None

@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA Web Fetch Plugin."""
-
 from __future__ import annotations
+
+__doc__ = """EA Web Fetch Plugin."""
+
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin manifest and factory for the ``ea-skill-xlsx`` system-default skill.
+from __future__ import annotations
+
+__doc__ = """Plugin manifest and factory for the ``ea-skill-xlsx`` system-default skill.
 
 This module registers the ``xlsx`` skill, a system-default office capability
 shipped with Encre Agent that teaches the model how to read, write, and shape
@@ -34,7 +36,6 @@ context once the ``xlsx`` skill becomes relevant to a turn. Listing the skill in
 distribution so the offline plugin market neither installs nor uninstalls it.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

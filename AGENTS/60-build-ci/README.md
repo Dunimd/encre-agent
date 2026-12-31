@@ -54,7 +54,7 @@ regenerated, and it is git-ignored.
 4. `build_wheels()` —build `encre-harness` first, then `encre-agent` (product; depends on the harness wheel).
    Both wheels install into the shared `encre` namespace. `harness/pyproject.toml` lists
    `_native.pyd` / `_native.pyi` as package data so a plain wheel install still has the kernel;
-   `encre/spec.py` is shipped only by `encre-harness` (the core duplicate was removed), so the
+   `encre/modes/spec` is shipped only by `encre-harness` (the core duplicate was removed), so the
    agent wheel must never re-introduce it.
 5. `build_server()` —PyInstaller bundle of `encre_agent.server.app` →`build/server/encre-server/`.
 6. `build_cli()` —PyInstaller `encre-plugin`.
@@ -67,7 +67,9 @@ regenerated, and it is git-ignored.
 12. Optional `publish_vendor_registry()` (only network step).
 
 Env: `TARGET_ARCH` (`x64`/`arm64`), `ENCRE_EA_SECRET` (baked into the native extension at
-compile time), `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1` (set internally).
+compile time), `ENCRE_EXA_API_KEY` (the only supported Exa search key variable; required by
+the full build and baked into the packaged server's `_internal/encre/search/_build_baked.py`),
+`PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1` (set internally).
 
 Prerequisite checks: Python ≥.14, Node, Rust, and platform toolchain; `check_prerequisites()`
 installs deps for the `build` command.
@@ -82,10 +84,10 @@ merge blocker:
 | Job | Runner | Gates |
 |---|---|---|
 | `harness` | `ubuntu-latest`, Python matrix **3.11 / 3.12 / 3.13 / 3.14** | harness standalone `pytest tests` (product layer absent) → install `core` → `ruff check --config pyproject.toml harness/encre core harness/tools harness/evals sdk backend/tests harness/tests build.py` → `mypy --config-file pyproject.toml harness/encre/contracts harness/encre/kernel` → `harness/tools/arch_check.py`, `async_block_check.py`, `concurrency_audit.py`, `api_snapshot.py` → `harness/evals/run_evals.py` → full root `pytest` → runtime benchmark record (`harness/benchmarks/bench_runtime.py`, Python 3.14 only, uploaded as `runtime-bench-<run>`) |
-| `ts-sdk` | `ubuntu-latest`, Node 22, Python 3.12 | `npm run build --prefix sdk`, `node sdk/check.mjs --list`, then `pytest harness/tests/test_sdk_checker_flagship.py` (non-vacuous plugin frontend gate) |
+| `ts-sdk` | `ubuntu-latest`, Node 22, Python 3.12 | `npm run build --prefix sdk`, `node sdk/check.mjs --list`, then `pytest harness/tests/test_sdk_checker_core.py` (non-vacuous plugin frontend gate) |
 | `native` | `ubuntu-latest` + `windows-latest` | `cargo test -p encre --lib`, `cargo test -p encre --test ssrf_guard`, `cargo test -p encre --test bash_safety_guard`, `cargo check -p encre-py` (in `native/`) |
 
-## CI — `.github/workflows/benchmark-flagship.yml`
+## CI — `.github/workflows/benchmark-core.yml`
 
 Manual-only (`workflow_dispatch`) benchmark pipeline; never runs on untrusted PRs.
 Inputs select the benchmark (`swebench` / `terminal-bench`), instance limits, dataset
@@ -116,7 +118,7 @@ Steps: checkout →Python **3.14** →Node **20** →Rust stable →`python buil
 | `encre-server-<target>` | `build/server/encre-server/` |
 | `encre-cli-<target>` | `build/cli/encre-plugin*` |
 
-Required secret: `ENCRE_EA_SECRET` (never printed).
+Required secrets: `ENCRE_EA_SECRET`, `ENCRE_EXA_API_KEY` (never printed).
 
 ## Versioning
 
@@ -171,7 +173,7 @@ by `ENCRE_TRUSTED_PLUGIN_KEYS`. Digest and signature algorithms live only in
 - Generated trees (`build/`, `dist/`, `node_modules/`, `desktop/dist/`), caches, and
   `docs/help/node_modules` are never hand-edited.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Architecture gates (2026-12-27): `arch_check.py` adds `wheel_namespace_violations()` / report key `wheel_namespace` (J.2 cross-wheel `encre` namespace isolation), recognizes literal dynamic imports for package edges, removes the `observe.py`/`tool_host.py` seam-owner exemptions in favor of `capabilities/os_probe.py`, and keeps `files_over_800_lines` at 28 after splitting `sdk_guard.py` (385 lines) and moving `_Analyzer` to `_sdk_guard_analyzer.py` (505 lines). Deterministic non-target package SCCs are now zero (events/utils/storage/capabilities cycles broken by lazy imports and canonical `RetryObservation`); `silent_excepts` is 0.
 - Harness extras include `otlp` and `a2a`; `_native` is built and deployed in CI before installing harness (`harness/pyproject.toml` package-data still ships `_native.pyd` / `_native.so` / `_native.pyi`).
@@ -179,7 +181,7 @@ by `ENCRE_TRUSTED_PLUGIN_KEYS`. Digest and signature algorithms live only in
 
 ## 2026-12-27 CI + benchmark workflow hardening
 
-CI push/PR path filters now include `cli/**`, `ea-cwh/**` and `desktop/**`; the Python ruff gate also covers `cli` and `ea-cwh`. `.github/workflows/benchmark-flagship.yml` no longer interpolates `inputs.*` directly into `run:` shell: all user inputs flow through step `env` variables (and run-info metadata reads `os.environ`), eliminating expression/script injection. `tb_version` is now forwarded via `--tb-version` to `terminal_bench_agent.py` and recorded in its trajectory payload (and in `run-info.json`); `EncreTerminalBenchAgent` accepts `tb_version` / `ENCRE_TB_VERSION`.
+CI push/PR path filters now include `cli/**`, `ea-cwh/**` and `desktop/**`; the Python ruff gate also covers `cli` and `ea-cwh`. `.github/workflows/benchmark-core.yml` no longer interpolates `inputs.*` directly into `run:` shell: all user inputs flow through step `env` variables (and run-info metadata reads `os.environ`), eliminating expression/script injection. `tb_version` is now forwarded via `--tb-version` to `terminal_bench_agent.py` and recorded in its trajectory payload (and in `run-info.json`); `EncreTerminalBenchAgent` accepts `tb_version` / `ENCRE_TB_VERSION`.
 
 ## 2026-12-27 CI job additions
 
@@ -190,3 +192,5 @@ CI push/PR path filters now include `cli/**`, `ea-cwh/**` and `desktop/**`; the 
 ## Native extension shadow copies
 
 `build.py` (`build_native`) and `desktop/build.js` both deploy the release artifact to `harness/encre/_native.pyd` / `.so` and then best-effort delete stale ABI-tagged siblings such as `_native.cp314-win_amd64.pyd`. Python prefers those suffixes, so a leftover copy would silently shadow the freshly built extension; a running process can hold one, in which case both scripts warn and the instance must be closed and the build re-run.
+
+- Architecture gates (2026-12-30): `forbidden_package_edges()` now enforces the one-way SDK boundary (harness core and `core/encre_agent` never import `encre.pluginapi`; only SDK facades and concrete plugins do) and `imports_of()` reads sources as UTF-8 with BOM tolerance. The base plugin guard parses SDK facade export tables statically instead of importing the SDK, and host-backed facade sources/namespaces are registered through `encre.contracts.host_extensions`.

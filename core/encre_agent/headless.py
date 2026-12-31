@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Headless JSONL transport: one JSON object per line over stdin/stdout.
+__doc__ = """Headless JSONL transport: one JSON object per line over stdin/stdout.
 
 The desktop client drives the agent over a WebSocket, which needs a
 listening port, a handshake, and a client library.  A script or a CI job
@@ -94,6 +94,7 @@ from encre import EncreConfig
 from encre import SessionSnapshot, project_event, session_snapshot_need
 from encre.logging_config import get_logger
 from encre_agent.protocol.render import renderer_session_messages
+import encre_agent.firmiana  # noqa: F401 - registers the Firmiana host hooks before any engine start
 from encre import EncreSDK
 from encre import get_engine_requester, set_engine_requester
 from encre import BackendError, create_finish
@@ -724,56 +725,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         prog="python -m encre.headless",
         description="Drive the Encre agent runtime over JSONL stdin/stdout.",
     )
-    parser.add_argument("--config", default=None,
-                        help="Config file to load (default: the standard location).")
-    parser.add_argument("--model", default=None, help="Override the model name.")
-    parser.add_argument("--backend-type", default=None,
-                        help="Override the backend type (e.g. openai, anthropic).")
-    parser.add_argument("--api-key", default=None, help="Override the API key.")
-    parser.add_argument("--base-url", default=None, help="Override the API base URL.")
-    parser.add_argument("--workspace", default=None, help="Set the workspace root.")
-    parser.add_argument("--permission-mode", default=None,
-                        choices=["default", "accept_edits", "bypass", "dont_ask",
-                                 "goal", "spec", "auto", "blacklist", "custom"],
-                        help="How tool permissions are gated.")
+    from encre_agent.cli_config import add_runtime_arguments
+
+    add_runtime_arguments(parser)
     parser.add_argument("--mode", default=None,
                         help="Capability profile to run under.")
     parser.add_argument("--no-builtins", action="store_true",
                         help="Do not register the harness's six builtin tools.")
     return parser
-
-
-def _load_config(args: argparse.Namespace) -> EncreConfig:
-    """Load the configuration for a headless run.
-
-    A config load failure is degraded to defaults with a warning rather
-    than aborting, because a missing config file should never block a
-    caller that passed every setting on the command line.
-
-    Args:
-        args: Parsed CLI arguments.
-
-    Returns:
-        The configuration, with any command-line overrides applied.
-    """
-    try:
-        config = EncreConfig.from_file(args.config)
-    except Exception as exc:
-        logger.warning("config load failed (%s); using defaults", exc)
-        config = EncreConfig()
-    if args.model:
-        config.model = args.model
-    if args.backend_type:
-        config.backend_type = args.backend_type
-    if args.api_key:
-        config.api_key = args.api_key
-    if args.base_url:
-        config.base_url = args.base_url
-    if args.workspace:
-        config.workspace = args.workspace
-    if args.permission_mode:
-        config.permission_mode = args.permission_mode
-    return config
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -785,9 +744,13 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         The process exit code.
     """
+    from encre_agent.cli_config import load_runtime_config
+    from encre_agent.file_store import install_storage
+
+    install_storage()
     args = build_arg_parser().parse_args(argv)
     session = HeadlessSession(
-        _load_config(args),
+        load_runtime_config(args),
         mode=args.mode,
         register_builtins=not args.no_builtins,
     )

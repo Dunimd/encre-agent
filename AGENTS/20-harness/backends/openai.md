@@ -13,7 +13,7 @@ no implicit downgrade.
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 126 lines |
+| Size | 175 lines |
 | Tag | — |
 | Source | [openai.py](../../../harness/encre/backends/openai.py) |
 
@@ -34,3 +34,12 @@ Visibility: **PUBLIC** · OpenAI protocol backend (Responses / Chat Completions)
 | `__init__` | `def __init__(api_key: str='', base_url: str='', model: str='', **kwargs: Any) -> None` | Initialise the OpenAI backend. | PUBLIC |
 | `_thinking_request_param` | `def _thinking_request_param() -> dict[str, Any] \| None` | OpenAI chat completions uses ``reasoning_effort``. | INTERNAL |
 | `context_window_size` | `def context_window_size() -> int` | Return the context window size for the current model. | PUBLIC |
+
+## Extended capability declarations
+
+`OpenAIBackend` explicitly opts in to the official OpenAI endpoints:
+`supports_image_generation`, `supports_image_edit`, `supports_image_variation`,
+`supports_embeddings`, `supports_moderation`, `supports_files`, `supports_batch`,
+`supports_fine_tuning`, `supports_responses_api`, `supports_realtime`,
+`supports_audio_transcription`, `supports_audio_translation`, `supports_text_to_speech`,
+`supports_video_generation`, and `supports_decisions`. `supports_rerank` stays `False`.

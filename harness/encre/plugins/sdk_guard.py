@@ -4,7 +4,9 @@
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 # See the LICENSE file in the project root for license information.
 
-"""Plugin SDK conformance: plugins use the SDK, never the internals.
+from __future__ import annotations
+
+__doc__ = """Plugin SDK conformance: plugins use the SDK, never the internals.
 
 Three layers enforce the boundary with explicitly distinct scopes:
 
@@ -16,7 +18,7 @@ Three layers enforce the boundary with explicitly distinct scopes:
   tables) and non-capability standard library modules may be imported.  Raw
   capability modules/clients (``socket``, ``subprocess``, ``ctypes``,
   ``smtplib``, ``httpx``, ``urllib.request``, ...), internal
-  ``encre.*``/``encre_agent.*`` modules, private SDK helper modules
+  internal harness modules and non-SDK product modules, private SDK helper modules
   (``encre.pluginapi._*``), non-exported SDK names
   (``from encre.pluginapi import os as po``), non-literal dynamic imports,
   non-literal or underscore ``getattr`` probing and frame/function
@@ -32,7 +34,7 @@ Three layers enforce the boundary with explicitly distinct scopes:
   is the single place that applies the ``standalone_script=True`` rule to
   those files: raw process/network libraries are permitted for the child
   script, while internal ``encre.*`` (outside public ``encre.pluginapi``
-  exports) and ``encre_agent`` imports, private ``encre.pluginapi._*``
+  exports) and internal product imports, private ``encre.pluginapi._*``
   submodules, non-exported pluginapi names, non-literal dynamic imports (in
   ``strict`` mode), dangerous introspection attributes/subscript keys and
   non-literal/underscore ``getattr`` remain forbidden.  Third-party plugin
@@ -46,7 +48,6 @@ Three layers enforce the boundary with explicitly distinct scopes:
   operation is denied at the audit hook.
 """
 
-from __future__ import annotations
 
 import ast
 import os
@@ -62,10 +63,10 @@ from encre.plugins._sdk_guard_ast import (
     FORBIDDEN_CALLS,
     FORBIDDEN_FROM_OS,
     FORBIDDEN_MODULES,
-    INTERNAL_PACKAGES,
     SDK_PACKAGE,
     PluginRejected,
     SdkViolation,
+    register_internal_packages,
 )
 from encre.plugins._sdk_guard_analyzer import _Analyzer
 
@@ -76,12 +77,12 @@ __all__ = [
     "FORBIDDEN_CALLS",
     "FORBIDDEN_FROM_OS",
     "FORBIDDEN_MODULES",
-    "INTERNAL_PACKAGES",
     "SDK_PACKAGE",
     "PluginRejected",
     "SdkViolation",
     "enforce",
     "is_bundled_skill_cli_script",
+    "register_internal_packages",
     "scan_bundled_skill_scripts",
     "scan_source",
     "scan_tree",
@@ -118,7 +119,7 @@ def scan_source(
             non-literal/underscore ``getattr`` probing are rejected; literal
             dangerous import/call targets are rejected in both modes.
         standalone_script: When ``True``, raw process/network libraries are
-            allowed while internal ``encre.*``/``encre_agent`` imports,
+            allowed while internal harness and product imports,
             private/non-exported ``pluginapi`` names, introspection
             attributes/subscript keys and non-literal/underscore ``getattr``
             stay forbidden.  Reserved for :func:`scan_bundled_skill_scripts`
@@ -154,20 +155,19 @@ def _iter_python_files(root: Path, *, include_skills: bool) -> Iterable[Path]:
         yield file
 
 
-def is_bundled_skill_cli_script(path: str | os.PathLike[str], root: str | os.PathLike[str] | None = None) -> bool:
+def is_bundled_skill_cli_script(
+    path: str | os.PathLike[str],
+    root: str | os.PathLike[str],
+) -> bool:
     """True only for a CLI script inside a trusted bundled skill/tool bundle.
 
-    The first path component below *root* (default: the repository
-    ``core/ea_tools`` checkout) must be an ``ea-skill-*`` or ``ea-tool-*``
-    plugin package and the file must live under a ``skills/`` subtree of that
-    package.  Third-party plugin trees never qualify.
+    The first path component below *root* must be an ``ea-skill-*`` or
+    ``ea-tool-*`` plugin package and the file must live under a ``skills/``
+    subtree of that package.  The caller supplies the bundle root explicitly;
+    the base never resolves a product checkout path.  Third-party plugin trees
+    never qualify.
     """
     p = Path(path)
-    if root is None:
-        candidate = Path(__file__).resolve().parents[3] / "core" / "ea_tools"
-        if not candidate.is_dir():
-            return False
-        root = candidate
     base = Path(root)
     try:
         rel = p.resolve().relative_to(base.resolve())
@@ -353,7 +353,7 @@ def enforce(
             f"Import {SDK_PACKAGE} instead of internal or raw-capability modules."
         )
     logger.debug(
-        "[plugins.sdk_guard] {} bundled SDK violation(s) in {}",
+        "{} bundled SDK violation(s) in {}",
         len(violations),
         plugin or target.name,
     )

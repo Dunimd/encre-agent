@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre_agent.hooks` |
-| Size | 683 lines |
+| Size | 684 lines |
 | Tag | — |
 | `__all__` | MODE_SCOPES, PROJECT_HOOK_SOURCE, PROJECT_SCOPE, SIMPLE_SCOPES, WORKSPACE_SCOPE, add_workspace, apply_hooks_for_mode, clear_mode_hooks, clear_workspace_hooks, delete_mode_hook, delete_workspace_hook, empty_store, hooks_for_mode, hooks_for_workspace, list_workspaces, load_mode_hooks, normalize_entry, project_hook_file, read_project_hooks, remove_workspace, set_workspace_enabled, upsert_mode_hook, upsert_workspace_hook, workspace_name |
 | Source | [store.py](../../../harness/encre/hooks/store.py) |

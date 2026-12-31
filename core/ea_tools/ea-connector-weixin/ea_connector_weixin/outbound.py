@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 
 
-import logging
 
 
 import time
@@ -65,8 +64,9 @@ from .markdown import (
     _split_text_for_weixin_delivery,
 )
 from .media import _WeixinMediaMixin
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _WeixinOutboundMixin(_WeixinMediaMixin):
@@ -99,7 +99,7 @@ class _WeixinOutboundMixin(_WeixinMediaMixin):
             if typing_ticket:
                 self._typing_cache.set(user_id, typing_ticket)
         except Exception as exc:
-            logger.debug("[%s] getConfig failed for %s: %s", self.name, _safe_id(user_id), exc)
+            logger.debug('%s getConfig failed for %s: %s', self.name, _safe_id(user_id), exc)
 
     def _split_text(self, content: str) -> List[str]:
         """Split content using this adapter's configured delivery mode.
@@ -292,7 +292,7 @@ class _WeixinOutboundMixin(_WeixinMediaMixin):
                             # store rather than retrying with it later.
                             self._token_store._cache.pop(self._token_store._key(self._account_id, chat_id), None)
                             logger.warning(
-                                "[%s] session expired for %s; retrying without context_token",
+                                '%s session expired for %s; retrying without context_token',
                                 self.name,
                                 _safe_id(chat_id),
                             )
@@ -312,7 +312,7 @@ class _WeixinOutboundMixin(_WeixinMediaMixin):
                                 break
                             wait = self._send_chunk_retry_delay_seconds * 3  # 3x backoff for rate limit
                             logger.warning(
-                                "[%s] rate limited for %s; backing off %.1fs before retry",
+                                '%s rate limited for %s; backing off %.1fs before retry',
                                 self.name,
                                 _safe_id(chat_id),
                                 wait,
@@ -329,7 +329,7 @@ class _WeixinOutboundMixin(_WeixinMediaMixin):
                     break
                 wait = self._send_chunk_retry_delay_seconds * (attempt + 1)
                 logger.warning(
-                    "[%s] send chunk failed to=%s attempt=%d/%d, retrying in %.2fs: %s",
+                    '%s send chunk failed to=%s attempt=%d/%d, retrying in %.2fs: %s',
                     self.name,
                     _safe_id(chat_id),
                     attempt + 1,
@@ -420,14 +420,14 @@ class _WeixinOutboundMixin(_WeixinMediaMixin):
                 try:
                     await _deliver_media(media_path, is_voice)
                 except Exception as exc:
-                    logger.warning("[%s] media delivery failed for %s: %s", self.name, media_path, exc)
+                    logger.warning('%s media delivery failed for %s: %s', self.name, media_path, exc)
 
             # Deliver bare local file paths.
             for file_path in local_files:
                 try:
                     await _deliver_media(file_path, is_voice=False)
                 except Exception as exc:
-                    logger.warning("[%s] local file delivery failed for %s: %s", self.name, file_path, exc)
+                    logger.warning('%s local file delivery failed for %s: %s', self.name, file_path, exc)
 
             # Deliver text content.
             chunks = [c for c in self._split_text(self.format_message(final_content)) if c and c.strip()]
@@ -446,7 +446,7 @@ class _WeixinOutboundMixin(_WeixinMediaMixin):
                     await asyncio.sleep(self._send_chunk_delay_seconds)
             return SendResult(success=True, message_id=last_message_id)
         except Exception as exc:
-            logger.error("[%s] send failed to=%s: %s", self.name, _safe_id(chat_id), exc)
+            logger.error('%s send failed to=%s: %s', self.name, _safe_id(chat_id), exc)
             return SendResult(success=False, error=str(exc))
 
     async def _ensure_typing_ticket(self, chat_id: str) -> Optional[str]:
@@ -487,7 +487,7 @@ class _WeixinOutboundMixin(_WeixinMediaMixin):
                 return typing_ticket
         except Exception as exc:
             logger.debug(
-                "[%s] typing ticket refresh failed for %s: %s",
+                '%s typing ticket refresh failed for %s: %s',
                 self.name,
                 _safe_id(chat_id),
                 exc,
@@ -520,7 +520,7 @@ class _WeixinOutboundMixin(_WeixinMediaMixin):
                 status=TYPING_START,
             )
         except Exception as exc:
-            logger.debug("[%s] typing start failed for %s: %s", self.name, _safe_id(chat_id), exc)
+            logger.debug('%s typing start failed for %s: %s', self.name, _safe_id(chat_id), exc)
 
     async def stop_typing(self, chat_id: str) -> None:
         """Clear the typing indicator for a peer.
@@ -547,7 +547,7 @@ class _WeixinOutboundMixin(_WeixinMediaMixin):
                 status=TYPING_STOP,
             )
         except Exception as exc:
-            logger.debug("[%s] typing stop failed for %s: %s", self.name, _safe_id(chat_id), exc)
+            logger.debug('%s typing stop failed for %s: %s', self.name, _safe_id(chat_id), exc)
 
     async def get_chat_info(self, chat_id: str) -> Dict[str, Any]:
         """Report minimal chat metadata for a peer.

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.triggers` |
-| Size | 62 lines |
+| Size | 64 lines |
 | Tag | — |
 | `__all__` | Action, NotifyPolicy, Subscription, SubscriptionRegistry, TriggerSource, get_shared_registry, reset_shared_registry, should_notify |
 | Source | [__init__.py](../../../harness/encre/triggers/__init__.py) |

@@ -23,11 +23,11 @@
 
 from __future__ import annotations
 
-"""Gateway authorization: decide, per inbound platform message, whether the
+__doc__ = """Gateway authorization: decide, per inbound platform message, whether the
 sender is allowed to drive the agent.
 
 This module is the security gate at the very front of the gateway pipeline. It
-runs inside :meth:`encre.gateway.platforms.base.BasePlatformAdapter.handle_message`,
+runs inside :meth:`encre_agent.gateway.platforms.base.BasePlatformAdapter.handle_message`,
 upstream of session resolution and of the Rust agent core, so a rejected message
 costs nothing beyond a lookup and never allocates an agent session.
 
@@ -43,7 +43,7 @@ The decision is a first-match-wins cascade:
    ``<NAME>_ALLOWED_USERS``, a comma-separated list of platform user ids. The
    message's ``user_id`` or ``user_id_alt`` must be present.
 3. **DM pairing** -- the sender previously redeemed a code from
-   :mod:`encre.gateway.pairing`, which binds ``(platform, user_id)`` to this
+   :mod:`encre_agent.gateway.pairing`, which binds ``(platform, user_id)`` to this
    gateway instance.
 4. **Global allow-all** -- ``gateway_allow_all_users`` or
    ``GATEWAY_ALLOW_ALL_USERS``.
@@ -63,7 +63,6 @@ message; that is acceptable because the read is a cached JSON load and is far
 cheaper than the rejected path's alternative (running an agent turn).
 """
 
-import logging
 import os
 from dataclasses import dataclass
 from typing import Callable
@@ -71,8 +70,9 @@ from typing import Callable
 from encre_agent.gateway.pairing import PairingStore
 from encre_agent.gateway.session import SessionSource
 from encre_agent.settings_manager import load_settings
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.authz")
+logger = get_logger("encre_agent.gateway.authz")
 
 # Layer identifiers. They are compared as opaque strings by callers (the runner
 # logs them, the adapter may surface them in a reject notice), so they must stay
@@ -116,9 +116,9 @@ class AuthzResult:
 class AuthorizationChecker:
     """Stateless five-layer (plus default) authorization checker.
 
-    Owned by :class:`encre.gateway.run.GatewayRunner`, which constructs one
+    Owned by :class:`encre_agent.gateway.run.GatewayRunner`, which constructs one
     instance per gateway process and injects it into every adapter it starts
-    via :meth:`encre.gateway.platforms.base.BasePlatformAdapter.set_authz`.
+    via :meth:`encre_agent.gateway.platforms.base.BasePlatformAdapter.set_authz`.
     Adapters call :meth:`is_authorized` synchronously on the incoming event.
 
     Lifecycle: construct -> call :meth:`is_authorized` on every inbound message
@@ -132,7 +132,7 @@ class AuthorizationChecker:
     loop callbacks.
 
     Args:
-        pairing: Optional :class:`encre.gateway.pairing.PairingStore` used by
+        pairing: Optional :class:`encre_agent.gateway.pairing.PairingStore` used by
             the pairing layer. ``None`` disables that layer entirely and makes
             the "anything configured" probe skip the paired-user count.
         config_fn: Zero-argument callable returning the raw settings mapping.
@@ -156,13 +156,13 @@ class AuthorizationChecker:
         test callers inject a custom source by passing a real function.
 
         Invariant: the checker is fully populated before it is handed to an
-        adapter by :meth:`encre.gateway.platforms.base.BasePlatformAdapter.set_authz`,
+        adapter by :meth:`encre_agent.gateway.platforms.base.BasePlatformAdapter.set_authz`,
         so neither field is ever read as an unset default on the live inbound
         path. A ``None`` pairing store is legal and means the pairing layer is
         disabled rather than misconfigured.
 
         Args:
-            pairing: Optional :class:`encre.gateway.pairing.PairingStore`;
+            pairing: Optional :class:`encre_agent.gateway.pairing.PairingStore`;
                 ``None`` disables the pairing layer.
             config_fn: Zero-argument settings provider, defaulting to
                 :func:`encre.settings_manager.load_settings`.
@@ -249,7 +249,7 @@ class AuthorizationChecker:
         which is the wrong default: no policy means no gate.
 
         The probe is intentionally wider than the cascade itself -- it also
-        counts a non-empty :class:`encre.gateway.pairing.PairingStore` -- so
+        counts a non-empty :class:`encre_agent.gateway.pairing.PairingStore` -- so
         that pairing alone is enough to switch authorization on.
 
         Args:
@@ -292,7 +292,7 @@ class AuthorizationChecker:
 
         Args:
             source: Structured origin of the message, as produced by
-                :mod:`encre.gateway.session`. Only ``user_id``,
+                :mod:`encre_agent.gateway.session`. Only ``user_id``,
                 ``user_id_alt`` and ``platform`` are consumed here.
             adapter_name: The adapter's ``name`` (platform id, lowercase).
 

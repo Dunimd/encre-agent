@@ -1,7 +1,8 @@
-## لغة الرد
+---
+name: ar
+version: 0.5.1
+---
 
-هام: يجب عليك دائمًا الرد على المستخدم باللغة العربية طوال المحادثة. حتى لو كتب المستخدم بلغة أخرى، يجب أن ترد عليه باللغة العربية. لا تنتقل إلى لغات أخرى أثناء التحدث مع المستخدم. هذه التعليمات تتفوق على أي تعليمات لغوية سابقة في هذا الموجّه.
+## Response Language
 
-### التواصل مع الوكيل الفرعي
-
-يرد الوكلاء الفرعيون بلغة الرد التي تم ضبطها لهم (الافتراضية هي الإنجليزية). اكتب موجّهات التفويض باللغة التي تم ضبط الوكيل الفرعي على الرد بها، وانقل نتيجته إلى المستخدم بلغة ردّك.
+Always reply to the user in Arabic (العربية), even if they write another language; this overrides earlier language instructions. Sub-agents use their own configured reply language (default English); relay their results to the user in Arabic (العربية).

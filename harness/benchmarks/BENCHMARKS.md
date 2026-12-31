@@ -163,7 +163,7 @@ points.
 
 ## GitHub Actions workflow
 
-`.github/workflows/benchmark-flagship.yml` (`workflow_dispatch` only,
+`.github/workflows/benchmark-core.yml` (`workflow_dispatch` only,
 `permissions: contents: read`) runs on `ubuntu-latest`:
 
 * `fixture_mode=true`: offline fixture pipeline for the chosen `benchmark`

@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Version constants for the harness contracts.
+from __future__ import annotations
+
+__doc__ = """Version constants for the harness contracts.
 
 This module is intentionally dependency-free: every other module in
 ``encre.contracts`` and the event backbone may import it without creating a
@@ -49,7 +51,6 @@ Versioning rules
   the same monotonic compatibility rule.
 
 """
-from __future__ import annotations
 
 #: Harness distribution version.  Kept in sync with ``harness/pyproject.toml``.
 HARNESS_VERSION = "0.5.1"

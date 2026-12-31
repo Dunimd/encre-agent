@@ -23,13 +23,13 @@
 
 from __future__ import annotations
 
-"""Repository inspection wrapper for the Encre agent.
+__doc__ = """Repository wrapper for the Encre agent.
 
-This module provides :class:`EncreGitRepo`, a thin, read-mostly wrapper around
-the ``git`` command-line tool that lets the agent reason about a working tree
-before and after editing files. It never performs destructive operations on its
-own -- stash/pop helpers exist but are best-effort and only invoked by callers
-that explicitly ask for them.
+This module provides :class:`EncreGitRepo`, a thin wrapper around the ``git``
+command-line tool that lets the agent and the desktop review panel inspect and
+manage a workspace repository: reading status/diffs/branches, initializing a
+repository, staging/unstaging/discarding changes, and the VS Code-style branch,
+remote, tag, stash and clone commands.
 
 Key responsibilities:
     * Locate the enclosing ``.git`` root by walking up from a workspace.
@@ -38,6 +38,8 @@ Key responsibilities:
       worktree count, recent commits).
     * Produce unified diffs for the review panel, including synthesizing a diff
       for brand-new untracked files that ``git diff HEAD`` cannot see.
+    * Run explicit working-tree / history operations requested by callers
+      (init, stage, unstage, discard, commit helpers, fetch, stash, tag, clone).
     * Detect transient in-progress operations (merge/rebase/cherry-pick/...).
 
 All git invocation output is decoded as UTF-8 with byte replacement so a
@@ -46,43 +48,17 @@ request.
 """
 
 import contextlib
-from dataclasses import dataclass, field
 
 from encre.capabilities.process import create_subprocess_run
 from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
 
-
-@dataclass
-class GitState:
-    """Snapshot of a git repository's status at a point in time.
-
-    Attributes:
-        in_repo: Whether the workspace is inside a git repository.
-        commit_hash: Current HEAD commit hash (empty if unavailable).
-        branch: Current branch name (empty if detached/unavailable).
-        remote_url: URL of the ``origin`` remote (empty if none).
-        is_clean: True when the working tree has no changes.
-        changed_files: Tracked files with modifications.
-        untracked_files: Files not yet tracked by git.
-        has_unpushed: True when local commits are ahead of upstream.
-        worktree_count: Number of linked worktrees (>= 1).
-        recent_commits: Recent commit subjects (short hash + first line), newest first.
-    """
-    in_repo: bool
-    commit_hash: str = ""
-    branch: str = ""
-    remote_url: str = ""
-    is_clean: bool = True
-    changed_files: list[str] = field(default_factory=list)
-    untracked_files: list[str] = field(default_factory=list)
-    has_unpushed: bool = False
-    worktree_count: int = 1
-    recent_commits: list[str] = field(default_factory=list)
+from encre.git.repo_state import GitState as GitState
+from encre.git.repo_stash import GitStashMixin
 
 
-class EncreGitRepo:
+class EncreGitRepo(GitStashMixin):
     """Thin wrapper around the ``git`` CLI for inspecting a workspace repo."""
 
     def __init__(self, workspace: str) -> None:
@@ -101,6 +77,27 @@ class EncreGitRepo:
     def is_in_repo(self) -> bool:
         """Return True if the workspace lies within a git repository."""
         return self._in_repo
+
+    def init(self) -> str:
+        """Create a git repository in the workspace (``git init``).
+
+        Mirrors VS Code's "Initialize Repository": creates ``.git`` in the
+        workspace directory without staging, committing, or touching any
+        existing file.  A workspace already inside a repository is left
+        untouched (no re-init, no error).
+
+        Returns:
+            The ``git init`` stdout, or an empty string when the workspace
+            already belongs to a repository.
+        """
+        if self._in_repo:
+            return ""
+        output = self._run_git(["git", "init"], timeout=30.0)
+        # Refresh the cached repo detection so subsequent calls on this
+        # instance see the repository that was just created.
+        self._git_dir = self._find_git_root()
+        self._in_repo = self._git_dir is not None
+        return output
 
     def get_state(self) -> GitState:
         """Collect a full :class:`GitState` snapshot of the repository."""
@@ -131,66 +128,36 @@ class EncreGitRepo:
             recent_commits=recent_commits,
         )
 
-    def get_diff(self, file_path: str | None = None) -> str:
-        """Return the diff against HEAD, optionally scoped to one file.
+    def get_diff(
+        self,
+        file_path: str | None = None,
+        old_path: str | None = None,
+        filter_type: str = "all",
+    ) -> str:
+        """Return the working-tree diff, optionally filtered and narrowed.
 
         Args:
-            file_path: Optional path to limit the diff to a single file.
+            file_path: Optional path to limit the diff to a single file (for a
+                rename/copy this is the destination path).
+            old_path: Optional HEAD-side path of a rename/copy entry.  Passing
+                both sides lets git pair them into a rename diff; limited to
+                the destination alone it would print the whole file as new.
+            filter_type: ``"all"`` reviews every uncommitted change versus HEAD
+                (staged + unstaged), ``"unstaged"`` diffs the worktree against
+                the index (``git diff --``), ``"staged"`` diffs the index
+                against HEAD (``git diff --staged --``).
 
         Returns:
             The unified diff text, or an empty string when not in a repo.
         """
         if not self._in_repo:
             return ""
-        args = ["git", "diff", "HEAD", "--"]
-        if file_path:
-            args.append(file_path)
-        return self._run_git(args)
-
-    def get_porcelain_status(self) -> str:
-        """Return ``git status --porcelain -b`` output (branch + file entries).
-
-        ``--untracked-files=all`` expands untracked directories so every new
-        file is listed individually (``?? path/to/file``) instead of being
-        collapsed into a single ``?? dir/`` entry. The review panel skips
-        entries that end with ``/``, so without this flag newly created files
-        inside untracked directories never appear in the review tree.
-        """
-        if not self._in_repo:
-            return ""
-        # `core.quotepath=false` keeps non-ASCII paths verbatim instead of
-        # C-quoting them, so status parsing and diff pathspecs see real names.
-        return self._run_git(
-            ["git", "-c", "core.quotepath=false", "status", "--porcelain", "-b", "--untracked-files=all"]
-        )
-
-    def get_diff_ex(
-        self,
-        filter_type: str = "all",
-        file_path: str | None = None,
-        old_path: str | None = None,
-    ) -> str:
-        """Return diff for a specific filter type, with untracked file support.
-
-        Args:
-            filter_type: One of "all", "unstaged", "staged", "branch", "commit".
-            file_path: Optional path to limit the diff to a single file (for a
-                rename/copy this is the destination path).
-            old_path: Optional HEAD-side path of a rename/copy entry.  Passing
-                both sides lets git pair them into a rename diff; limited to
-                the destination alone it would print the whole file as new.
-
-        Returns:
-            The unified diff text, or an empty string.
-        """
-        if not self._in_repo:
-            return ""
         if filter_type == "staged":
             args = ["git", "diff", "--staged", "--"]
-        elif filter_type == "branch":
-            args = ["git", "diff", "main...HEAD", "--"]
-        elif filter_type == "commit":
-            args = ["git", "diff", "HEAD~1..HEAD", "--"]
+        elif filter_type == "unstaged":
+            # Unstaged-only worktree changes vs the index; falling through to
+            # ``git diff HEAD`` wrongly includes already-staged mutations.
+            args = ["git", "diff", "--"]
         else:
             # "all" reviews every uncommitted change versus HEAD (staged +
             # unstaged). ``git diff --`` alone only shows unstaged changes,
@@ -228,6 +195,284 @@ class EncreGitRepo:
                         return ""
         return output
 
+    def get_porcelain_status(self) -> str:
+        """Return ``git status --porcelain -b`` output (branch + file entries).
+
+        ``--untracked-files=all`` expands untracked directories so every new
+        file is listed individually (``?? path/to/file``) instead of being
+        collapsed into a single ``?? dir/`` entry. The review panel skips
+        entries that end with ``/``, so without this flag newly created files
+        inside untracked directories never appear in the review tree.
+        """
+        if not self._in_repo:
+            return ""
+        # `core.quotepath=false` keeps non-ASCII paths verbatim instead of
+        # C-quoting them, so status parsing and diff pathspecs see real names.
+        return self._run_git(
+            ["git", "-c", "core.quotepath=false", "status", "--porcelain", "-b", "--untracked-files=all"]
+        )
+
+    def list_branches(self) -> list[dict[str, object]]:
+        """Return local branches as ``[{name, current, upstream}]``.
+
+        ``current`` marks the checked-out branch; ``upstream`` is the tracked
+        remote ref (empty when the branch has none).
+        """
+        if not self._in_repo:
+            return []
+        try:
+            output = self._run_git([
+                "git", "-c", "core.quotepath=false", "for-each-ref",
+                "--format=%(HEAD)%09%(refname:short)%09%(upstream:short)",
+                "refs/heads",
+            ])
+        except RuntimeError:
+            return []
+        branches: list[dict[str, object]] = []
+        for line in output.splitlines():
+            parts = line.split("\t")
+            if len(parts) < 2 or not parts[1]:
+                continue
+            branches.append({
+                "name": parts[1],
+                "current": parts[0].strip() == "*",
+                "upstream": parts[2] if len(parts) > 2 else "",
+            })
+        return branches
+
+    def resolve_base_branch(self) -> str:
+        """Default local branch to compare the current branch against.
+
+        Prefers the remote's default branch (``origin/HEAD``), then ``main`` /
+        ``master`` (as long as it is not the checked-out branch itself), then
+        any other local branch.  Falls back to the current branch.
+        """
+        if not self._in_repo:
+            return ""
+        names = [str(b["name"]) for b in self.list_branches()]
+        try:
+            ref = self._run_git(
+                ["git", "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]
+            ).strip()
+        except RuntimeError:
+            ref = ""
+        if ref:
+            head = ref.split("/", 1)[1] if "/" in ref else ref
+            if head in names:
+                return head
+        current = self._get_branch()
+        for cand in ("main", "master"):
+            if cand in names and cand != current:
+                return cand
+        for name in names:
+            if name != current:
+                return name
+        return current
+
+    def switch_branch(self, name: str, create: bool = False) -> str:
+        """Check out the local branch ``name``, optionally creating it.
+
+        Args:
+            name: Branch name to check out (or create with ``create=True``).
+            create: When True run ``git checkout -b <name>`` (the branch must
+                not exist yet); otherwise check out the existing local branch.
+
+        Raises:
+            RuntimeError: If the workspace is not a repo, the branch does not
+                exist locally (or already exists when creating), or
+                ``git checkout`` fails (e.g. dirty conflicts).
+        """
+        if not self._in_repo:
+            raise RuntimeError("not a git repository")
+        name = (name or "").strip()
+        if not name:
+            raise RuntimeError("branch name required")
+        existing = [str(b["name"]) for b in self.list_branches()]
+        if create:
+            if name in existing:
+                raise RuntimeError(f"branch already exists: {name}")
+            return self._run_git(["git", "checkout", "-b", name], timeout=30.0)
+        if name not in existing:
+            raise RuntimeError(f"branch not found: {name}")
+        return self._run_git(["git", "checkout", name], timeout=30.0)
+
+    # ── Staging / working-tree operations (VS Code Source Control parity) ──
+
+    def stage(self, paths: list[str] | None = None) -> str:
+        """Stage working-tree changes with ``git add -A``.
+
+        Args:
+            paths: Repo-relative paths to stage; empty/None stages everything
+                (server-side equivalent of VS Code's "Stage All Changes").
+        """
+        if not self._in_repo:
+            raise RuntimeError("not a git repository")
+        args = ["git", "add", "-A"]
+        if paths:
+            args += ["--", *paths]
+        return self._run_git(args, timeout=30.0)
+
+    def unstage(self, paths: list[str] | None = None) -> str:
+        """Move staged changes back to the working tree (``git reset HEAD``).
+
+        On an unborn branch (no commit yet) the index is cleared instead via
+        ``git rm --cached`` so unstage works right after ``init`` as well.
+        """
+        if not self._in_repo:
+            raise RuntimeError("not a git repository")
+        if self._has_head():
+            args = ["git", "reset", "-q", "HEAD"]
+            if paths:
+                args += ["--", *paths]
+            return self._run_git(args, timeout=30.0)
+        args = ["git", "rm", "-r", "--cached", "-q"]
+        args += ["--", *paths] if paths else ["."]
+        return self._run_git(args, timeout=30.0)
+
+    def discard(self, paths: list[str] | None = None) -> str:
+        """Discard working-tree changes for ``paths`` (all when empty/None).
+
+        Tracked files are restored to HEAD (index + worktree); untracked files
+        are deleted — mirroring VS Code's "Discard Changes" / "Discard All
+        Changes".  On an unborn branch staged new files are removed from the
+        index and from disk.
+        """
+        if not self._in_repo:
+            raise RuntimeError("not a git repository")
+        import os
+        import shutil
+
+        has_head = self._has_head()
+        if paths:
+            untracked = set(self._get_untracked_files())
+            for path in paths:
+                if path in untracked:
+                    self._run_git(["git", "clean", "-f", "-d", "-q", "--", path], timeout=30.0)
+                    continue
+                if has_head:
+                    self._run_git(
+                        ["git", "restore", "--source=HEAD", "--staged", "--worktree", "--", path],
+                        timeout=30.0,
+                    )
+                    continue
+                self._run_git(
+                    ["git", "rm", "-r", "--cached", "-q", "--ignore-unmatch", "--", path],
+                    timeout=30.0,
+                )
+                full = os.path.join(self.workspace, path)
+                if os.path.isdir(full):
+                    shutil.rmtree(full, ignore_errors=True)
+                elif os.path.exists(full):
+                    with contextlib.suppress(OSError):
+                        os.remove(full)
+            return ""
+        if has_head:
+            self._run_git(
+                ["git", "restore", "--source=HEAD", "--staged", "--worktree", "--", "."],
+                timeout=30.0,
+            )
+        else:
+            self._run_git(
+                ["git", "rm", "-r", "--cached", "-q", "--ignore-unmatch", "--", "."],
+                timeout=30.0,
+            )
+        self._run_git(["git", "clean", "-f", "-d", "-q"], timeout=30.0)
+        return ""
+
+    def undo_last_commit(self) -> str:
+        """Undo the latest commit but keep its changes staged
+        (``git reset --soft HEAD~1``, VS Code's "Undo Last Commit")."""
+        if not self._in_repo:
+            raise RuntimeError("not a git repository")
+        if not self._has_head():
+            raise RuntimeError("no commit to undo")
+        return self._run_git(["git", "reset", "--soft", "HEAD~1"], timeout=30.0)
+
+    def fetch(self) -> str:
+        """Fetch from every remote and prune deleted refs
+        (``git fetch --all --prune``)."""
+        if not self._in_repo:
+            raise RuntimeError("not a git repository")
+        return self._run_git(["git", "fetch", "--all", "--prune"], timeout=90.0)
+
+    def list_remotes(self) -> list[dict[str, str]]:
+        """Return configured remotes as ``[{name, url}]`` (first URL each)."""
+        if not self._in_repo:
+            return []
+        try:
+            output = self._run_git(["git", "remote", "-v"])
+        except RuntimeError:
+            return []
+        remotes: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for line in output.splitlines():
+            parts = line.split()
+            if len(parts) < 2 or parts[0] in seen:
+                continue
+            seen.add(parts[0])
+            remotes.append({"name": parts[0], "url": parts[1]})
+        return remotes
+
+    def add_remote(self, name: str, url: str) -> str:
+        """Add a named remote (``git remote add <name> <url>``)."""
+        if not self._in_repo:
+            raise RuntimeError("not a git repository")
+        name = (name or "").strip()
+        url = (url or "").strip()
+        if not name or not url:
+            raise RuntimeError("remote name and URL are required")
+        return self._run_git(["git", "remote", "add", name, url], timeout=15.0)
+
+    def list_tags(self, limit: int = 50) -> list[str]:
+        """Return tag names, newest first (``git tag --list``)."""
+        if not self._in_repo:
+            return []
+        try:
+            output = self._run_git(["git", "tag", "--list", "--sort=-creatordate"])
+        except RuntimeError:
+            return []
+        return [line.strip() for line in output.splitlines() if line.strip()][:limit]
+
+    def create_tag(self, name: str, message: str = "") -> str:
+        """Create a tag (annotated when ``message`` is given)."""
+        if not self._in_repo:
+            raise RuntimeError("not a git repository")
+        name = (name or "").strip()
+        if not name:
+            raise RuntimeError("tag name required")
+        args = ["git", "tag"]
+        if message:
+            args += ["-a", name, "-m", message]
+        else:
+            args.append(name)
+        return self._run_git(args, timeout=15.0)
+
+    @staticmethod
+    def clone(url: str, dest: str) -> str:
+        """Clone ``url`` into the new directory ``dest`` (``git clone``).
+
+        Not workspace-scoped: cloning creates a brand-new repository elsewhere
+        on disk, mirroring VS Code's "Clone Repository" command.
+        """
+        url = (url or "").strip()
+        dest = (dest or "").strip()
+        if not url or not dest:
+            raise RuntimeError("repository URL and destination are required")
+        result = create_subprocess_run(
+            ["git", "clone", "--", url, dest],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip())
+        # `git clone` reports progress/fatal hints on stderr; return both
+        # streams so the UI output view is not blank after a successful clone.
+        return "\n".join(part for part in (result.stdout.strip(), result.stderr.strip()) if part)
+
+
     def get_diff_stats(self) -> dict[str, int]:
         """Return aggregate insertion/deletion/file counts against HEAD."""
         if not self._in_repo:
@@ -240,27 +485,6 @@ class EncreGitRepo:
         if not self._in_repo:
             return []
         return self._get_changed_files()
-
-    def stash_to_clean_state(self) -> str | None:
-        """Stash working changes to reach a clean tree.
-
-        Returns:
-            The stash message on success, or None if not in a repo or on error.
-        """
-        if not self._in_repo:
-            return None
-        try:
-            self._run_git(["git", "stash", "push", "-m", "encre-auto-stash"])
-            return "encre-auto-stash"
-        except Exception:
-            return None
-
-    def unstash(self) -> None:
-        """Restore the most recently stashed changes (best effort)."""
-        if not self._in_repo:
-            return
-        with contextlib.suppress(Exception):
-            self._run_git(["git", "stash", "pop"])
 
     def is_transient_state(self) -> bool:
         """Return True during an in-progress merge/rebase/cherry-pick/etc."""
@@ -398,6 +622,13 @@ class EncreGitRepo:
                 except ValueError:
                     logger.debug("exception suppressed", exc_info=True)
         return {"files": files, "insertions": insertions, "deletions": deletions}
+
+    def _has_head(self) -> bool:
+        """Return True when HEAD resolves to a commit (False on an unborn branch)."""
+        try:
+            return bool(self._run_git(["git", "rev-parse", "--verify", "--quiet", "HEAD"]).strip())
+        except Exception:
+            return False
 
     def _run_git(self, args: list[str], timeout: float = 15.0) -> str:
         """Run a git command in the workspace and return its stdout.

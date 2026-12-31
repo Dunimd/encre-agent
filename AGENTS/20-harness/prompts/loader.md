@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.prompts` |
-| Size | 197 lines |
+| Size | 201 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [loader.py](../../../harness/encre/prompts/loader.py) |
@@ -18,7 +18,13 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_parse_frontmatter`
+Do not import these across components: `_PROMPTS_ROOT`, `_CACHE`, `_parse_frontmatter`
+
+## Module constants
+
+| Name | Value |
+|---|---|
+| `PROMPT_VERSION` | `'0.5.1'` — single project-wide prompt version; every `.prompt` frontmatter `version` field uses it. |
 
 ## Classes
 

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_agent.delegation
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_agent.delegation
 
 Execution engine for the ``agent`` tool: single task, parallel ``tasks``
 batch, detached background run, and dispatch into the orchestration modes.
@@ -34,7 +36,6 @@ carries a role identity in ``origin_metadata`` so it joins the host's
 peer-dialogue channel.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -47,6 +48,8 @@ from encre.pluginapi.orchestration import (
     create_sub_agent_task_divider,
     get_parent_cache_context,
     get_sub_agent_depth,
+    is_team_leader,
+    record_team_member_attempt,
     spawn_background_sub_agent,
     submit_delegation,
 )
@@ -58,7 +61,7 @@ from encre.pluginapi.system import (
 )
 
 from ea_tool_agent.constants import MAX_PARALLEL_SUB_AGENTS
-from ea_tool_agent.roles import resolve_agent_role, role_display_name
+from ea_tool_agent.roles import resolve_agent_role, role_display_name, role_error
 from ea_tool_agent.workflow import run_workflow_goal
 
 logger = get_logger(__name__)
@@ -83,13 +86,25 @@ async def run_one_sub_agent(
     and the persisted sub-agent session both carry the role identity.
     """
     logger.info(
-        "[agent] agent_name=%s | prompt_len=%d | isolated=%s",
+        "agent_name=%s | prompt_len=%d | isolated=%s",
         agent_name,
         len(prompt),
         isolated,
     )
-    logger.info("[agent] prompt=%.300s", prompt)
+    logger.info("prompt=%.300s", prompt)
 
+    _role_error = role_error(agent_name)
+    if _role_error:
+        # Pre-spawn failure: no member session will exist, so without this
+        # record the Team history shows zero members even though the leader
+        # tried to delegate.
+        record_team_member_attempt(
+            role=agent_name or "member",
+            prompt=prompt,
+            content=_role_error,
+            failed=True,
+        )
+        return {"content": _role_error, "messages": [], "failed": True}
     profile = resolve_agent_role(agent_name)
     if cache_context is None:
         cache_context = get_parent_cache_context()
@@ -153,7 +168,7 @@ async def run_one_sub_agent(
                 sub_result["content"] = f"Error: sub-agent failed{': ' + reason if reason else ''}"
             sub_result["error"] = True
             sub_result["failed"] = True
-        # Persist planner/architect sub-agent output as a binding architecture
+        # Persist architect sub-agent output as a binding architecture
         # contract artifact so the parent stays anchored to the agreed design.
         if isinstance(sub_result, dict):
             content = str(sub_result.get("content", "") or "")
@@ -170,13 +185,13 @@ async def run_one_sub_agent(
                         )
                         if _saved:
                             logger.info(
-                                "[agent] saved %s contract artifact: %s",
+                                "saved %s contract artifact: %s",
                                 agent_name,
                                 _saved,
                             )
                 except Exception:
                     logger.warning(
-                        "[agent] failed to persist %s contract artifact",
+                        "failed to persist %s contract artifact",
                         agent_name,
                         exc_info=True,
                     )
@@ -193,7 +208,7 @@ async def run_one_sub_agent(
                     text_parts.append(c)
         content = "\n".join(text_parts) or f"(timed out after {timeout_seconds}s)"
         logger.info(
-            "[agent] sub-agent timed out after %ss; returning partial result",
+            "sub-agent timed out after %ss; returning partial result",
             timeout_seconds,
         )
         return {"content": content, "messages": list(captured), "timed_out": True}
@@ -214,7 +229,7 @@ async def run_one_sub_agent(
                     text_parts.append(c)
         content = "\n".join(text_parts)
         logger.warning(
-            "[agent] sub-agent raised %s: %s",
+            "sub-agent raised %s: %s",
             type(exc).__name__,
             exc,
             exc_info=True,
@@ -252,46 +267,50 @@ async def execute_agent(**kwargs: Any) -> Any:
        task independently.
 
     3. **Orchestration**: pass the complete goal as ``prompt`` with
-       ``mode="workflow"`` or ``mode="team"``. ``workflow`` plans a task DAG
-       (``EncreTaskPlanner``) and executes it over ``DagExecutor`` with
-       dependency-aware parallelism and retries; ``team`` runs the goal over
-       ``EncreSwarmSession`` with role-specialised teammates, a reviewer gate,
-       shared blackboard and proposal-vote consensus. ``tasks`` must not be
-       combined with these modes.
+       ``mode="workflow"`` or ``mode="team"``. ``workflow`` plans a one-shot
+       task DAG (``EncreTaskPlanner``) and executes it over ``DagExecutor``
+       with dependency-aware parallelism and retries; ``team`` sends the
+       task to this session's single persistent Team Leader (``agent_name``
+       chooses the leader role when the team is first created) and returns
+       the leader's result. ``tasks`` must not be combined with these modes.
 
     **Mode parameter** controls the sub-agent lifecycle or orchestration:
 
     - ``"sync"`` (default): the parent awaits the sub-agent inline.
     - ``"async"``: detached run owned by the active session's background
       sub-agent manager; returns immediately with a session ID.
-    - ``"background"``: same detached lifecycle as ``"async"``.
     - ``"isolated"``: runs the sub-agent in a temporary worktree so it
       cannot affect the parent's working directory.
     - ``"workflow"``: plan and execute a dependency-aware sub-agent DAG.
-    - ``"team"``: run a role-specialised swarm with review gate and consensus.
+    - ``"team"``: send the task to the session's persistent Team Leader, who
+      owns and manages the team's members across tasks.
 
-    In workflow/team modes ``agent_name``, ``resume_session_id`` and
-    ``isolated`` are ignored; ``timeout_seconds`` is the overall budget.
+    In workflow/team modes ``resume_session_id`` and ``isolated`` are ignored;
+    ``timeout_seconds`` is the overall budget. For ``team``, ``agent_name``
+    selects the leader role when the team is first created.
     """
     progress_callback = kwargs.get("progress_callback")
-    if get_sub_agent_depth() >= MAX_SUB_AGENT_DEPTH:
+    leader = is_team_leader()
+    if get_sub_agent_depth() >= MAX_SUB_AGENT_DEPTH and not leader:
         return {
             "content": "Error: Maximum sub-agent recursion depth reached",
             "messages": [],
         }
     # Resolve lifecycle/worktree flags once so the single path, the ``tasks``
-    # batch, and the detached path all observe the same values: "background"
-    # is the detached lifecycle (same as "async"); "isolated" requests a
-    # worktree, not a lifecycle.
+    # batch, and the detached path all observe the same values: "isolated"
+    # requests a worktree, not a lifecycle.
     mode = str(kwargs.get("mode", "sync") or "sync").strip().lower()
     isolated = bool(kwargs.get("isolated", False))
     if mode == "isolated":
         isolated = True
         mode = "sync"
-    if mode == "background":
-        mode = "async"
 
     if mode in ("workflow", "team"):
+        if leader:
+            return {
+                "content": "Error: the Team Leader cannot start another workflow or team; delegate to members with mode='sync' or tasks.",
+                "messages": [],
+            }
         if kwargs.get("tasks"):
             return {
                 "content": (f"Error: mode '{mode}' cannot be combined with 'tasks'; pass the complete goal in 'prompt'."),
@@ -309,7 +328,14 @@ async def execute_agent(**kwargs: Any) -> Any:
             timeout_seconds = float(kwargs.get("timeout_seconds") or 0)
         except (TypeError, ValueError):
             timeout_seconds = 0.0
-        return await run_workflow_goal(goal, mode, timeout_seconds, progress_callback)
+        return await run_workflow_goal(
+            goal,
+            mode,
+            timeout_seconds,
+            progress_callback,
+            agent_name=str(kwargs.get("agent_name", "") or "").strip(),
+            workflow_id=str(kwargs.get("workflow_id", "") or "").strip(),
+        )
 
     tasks = kwargs.get("tasks")
     if tasks:
@@ -508,6 +534,15 @@ async def execute_agent(**kwargs: Any) -> Any:
 
         resume_sid = str(kwargs.get("resume_session_id", "") or "").strip()
         session_id = "" if resume_sid else str(uuid.uuid4())
+        _role_error = role_error(agent_name)
+        if _role_error:
+            record_team_member_attempt(
+                role=agent_name or "member",
+                prompt=prompt_text,
+                content=_role_error,
+                failed=True,
+            )
+            return {"content": _role_error, "messages": [], "failed": True}
         profile = resolve_agent_role(agent_name)
         role_label = role_display_name(agent_name)
         origin_metadata = {
@@ -532,7 +567,13 @@ async def execute_agent(**kwargs: Any) -> Any:
                 origin_metadata=origin_metadata,
             )
         except Exception as exc:
-            logger.warning("[agent] background sub-agent launch failed: %s", exc, exc_info=True)
+            logger.warning("background sub-agent launch failed: %s", exc, exc_info=True)
+            record_team_member_attempt(
+                role=agent_name or "member",
+                prompt=prompt_text,
+                content=f"Error: failed to launch background sub-agent: {type(exc).__name__}: {exc}",
+                failed=True,
+            )
             return {
                 "content": f"Error: failed to launch background sub-agent: {type(exc).__name__}: {exc}",
                 "messages": [],
@@ -545,6 +586,12 @@ async def execute_agent(**kwargs: Any) -> Any:
                 "failed": True,
             }
         if getattr(record, "status", "") == "failed":
+            record_team_member_attempt(
+                role=agent_name or "member",
+                prompt=prompt_text,
+                content=f"Error: failed to launch background sub-agent: {getattr(record, 'error', 'unknown error')}",
+                failed=True,
+            )
             return {
                 "content": f"Error: failed to launch background sub-agent: {getattr(record, 'error', 'unknown error')}",
                 "messages": [],

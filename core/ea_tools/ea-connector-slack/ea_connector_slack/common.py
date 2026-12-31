@@ -29,7 +29,6 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
-import logging
 import os
 import time
 from dataclasses import dataclass, field
@@ -41,13 +40,14 @@ from slack_sdk.http_retry.builtin_async_handlers import (
     AsyncServerErrorRetryHandler,
 )
 
+from encre.pluginapi.system import get_logger
 from encre.pluginapi.gateway import (
     is_host_excluded_by_no_proxy,
     resolve_proxy_url,
     safe_url_for_log,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Carries the user_id of the user who invoked the current slash command.
 # Written by _handle_slash_command and read by send() so that, when several
@@ -358,13 +358,13 @@ def _resolve_slack_proxy_url() -> Optional[str]:
     normalized = proxy_url.lower()
     if not normalized.startswith(("http://", "https://")):
         logger.info(
-            "[Slack] Ignoring unsupported proxy scheme for Slack transport: %s",
+            "Ignoring unsupported proxy scheme for Slack transport: %s",
             safe_url_for_log(proxy_url),
         )
         return None
 
     if any(is_host_excluded_by_no_proxy(host) for host in _SLACK_PROXY_HOSTS):
-        logger.info("[Slack] NO_PROXY bypasses Slack proxy configuration")
+        logger.info("NO_PROXY bypasses Slack proxy configuration")
         return None
 
     return proxy_url

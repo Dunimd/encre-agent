@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.device.context` |
-| Size | 126 lines |
+| Size | 113 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [catalog.py](../../../../harness/encre/device/context/catalog.py) |

@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Nightly consolidation: the dream half of the memory graph.
+from __future__ import annotations
+
+__doc__ = """Nightly consolidation: the consolidation half of the memory graph.
 
 Biological analogy, mechanically literal: while the user sleeps, the graph
 does the deep housework the per-turn curator cannot afford to do in the
@@ -30,11 +32,11 @@ consolidation is *corpus-wide and slow*:
 * **Decay sweep** -- the store's freshness recomputation and archival run on
   a schedule instead of piggybacking on turns, so a machine that sat idle
   for a week still forgets correctly.
-* **Weak-link pruning** -- edge gates tighten over time; the nightly pass
+* **Weak-link pruning** -- edge gates tighten over time; the periodic pass
   re-runs the curator's pruning over the whole link set.
 * **Gray-zone report** -- nodes whose confidence sits in the undecided band
   (math could not settle them, the per-turn judge never saw a reason to
-  re-open them) are collected into ``dream_report.json``.  This file is the
+  re-open them) are collected into ``consolidation_report.json``.  This file is the
   hand-off point for model-assisted distillation: a follow-up model pass can
   re-arbitrate exactly these nodes and write its verdicts back through the
   regular supersede/feedback path.  The math decides *what is worth a second
@@ -43,20 +45,18 @@ consolidation is *corpus-wide and slow*:
   candidates are appended to the report, so the evolution surface can draw
   growth over time.
 
-The consolidator is clock-driven by the Firmiana governor (default 03:00 local,
+The consolidator is clock-driven by the background driver (default 03:00 local,
 configurable via ``evolution.json``'s ``autonomy_quiet_start``) and is fully
 exception-isolated: a failing pass is logged and retried the next window,
 never propagated.
 """
 
-from __future__ import annotations
 
 import re
 import time
 from datetime import datetime, timedelta
 from typing import Any
 from encre.logging_config import get_logger
-from encre.paths import get_data_dir
 from encre.storage.io import (
     read_json,
     read_jsonl,
@@ -80,7 +80,7 @@ from ._consolidation_common import (
 )
 
 from ._consolidation_part1 import (
-    NightlyConsolidator as NightlyConsolidator,
+    ConsolidationPass as ConsolidationPass,
     _belief_flow as _belief_flow,
     _config_path as _config_path,
     _local_midnight as _local_midnight,
@@ -96,7 +96,7 @@ _config_path.__module__ = 'encre.memdir.consolidation'
 load_evolution_config.__module__ = 'encre.memdir.consolidation'
 save_evolution_config.__module__ = 'encre.memdir.consolidation'
 resolve_evolution_model.__module__ = 'encre.memdir.consolidation'
-NightlyConsolidator.__module__ = 'encre.memdir.consolidation'
+ConsolidationPass.__module__ = 'encre.memdir.consolidation'
 _read_state.__module__ = 'encre.memdir.consolidation'
 _local_midnight.__module__ = 'encre.memdir.consolidation'
 _belief_flow.__module__ = 'encre.memdir.consolidation'
@@ -106,7 +106,7 @@ evolution_tree.__module__ = 'encre.memdir.consolidation'
 __all__ = [
     "GRAY_ZONE_HI",
     "GRAY_ZONE_LO",
-    "NightlyConsolidator",
+    "ConsolidationPass",
     "evolution_snapshot",
     "evolution_tree",
     "load_evolution_config",
@@ -118,7 +118,6 @@ __all__ = [
 _REEXPORTED_IMPORTS = (
     Any,
     datetime,
-    get_data_dir,
     get_logger,
     local_day_key,
     local_hour,

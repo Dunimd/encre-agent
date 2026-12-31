@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Coding prompt template.
+__doc__ = """Coding prompt template.
 
 Defines :class:`EncreCodingPrompt`, a
 :class:`~encre.prompts.base.EncrePromptTemplate` specialized for software

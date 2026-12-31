@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 594 lines |
+| Size | 657 lines |
 | Source | [app-summary-panel.ts](../../../desktop/renderer/src/app-summary-panel.ts) |
 
 ## Exports
@@ -25,8 +25,6 @@
 | `renderSummaryArtifactsImpl` | function | `export function renderSummaryArtifactsImpl(this: any, st: ReturnType<typeof getState>): void {` | PUBLIC |
 | `renderSummaryReferencesImpl` | function | `export function renderSummaryReferencesImpl(this: any, st: ReturnType<typeof getState>): void {` | PUBLIC |
 
-`renderSummaryReferencesImpl` always appends a `data-open-orchestration` row
-(`sessionInner.fromSubAgents`, with the workflow/team call count when present) at
-the bottom of References, even when the list is empty. Clicking it closes the
-summary panel and calls `window.__openOrchestrationSidebar()` to open the
-Workflow/Team sidebar tab index.
+The `#summary-subagents` section below References is a single entry row (`#summary-subagents-entry`) with the `sessionInner.fromSubAgents` title and the shared sidebar-entry `chevron-right` icon; it lists no runs inline. Clicking it closes the summary and opens the Sub-agents sidebar tab via `sessionInner.openOrchestrationTab()`.
+
+`renderSummaryContextDetailImpl` renders the latest turn's cache hit rate centered at the bottom of the context detail page as a labelled value (`summary.cacheHitRate` + percentage). Above it is a compact hero (large overall percentage plus used / window token figures), the composition bar, and one clean row per segment showing colour chip, label, concrete token count and percentage; the panel's own section header stays the single title. The cache hit rate uses the same row recipe as those lines (neutral chip, label, right-aligned value). `renderContextRingImpl` feeds the thin 1.5px session-bar context ring (`--ring-pct`, 14px matching Lucide icons); the ring button shares `.btn-icon` hover/active chrome with its neighbours.

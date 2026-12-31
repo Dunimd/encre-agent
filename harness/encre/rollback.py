@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Git‑style conversation rollback with SHA‑256 content‑addressable commits.
+__doc__ = """Git‑style conversation rollback with SHA‑256 content‑addressable commits.
 
 Layout
 ======
@@ -58,46 +58,51 @@ Usage::
 
 import hashlib
 import json
-import logging
 import pathlib
 import time
 from typing import Any
 
 from encre.kernel.services import get_store
 from encre.storage.io import read_json, read_text, write_json, write_text
+from encre.logging_config import get_logger
 
-_log = logging.getLogger("encre.rollback")
+_log = get_logger("encre.rollback")
 
 __all__ = ["CommitEntry", "EncreRollbackGit"]
 
 
 # ── storage layout ──────────────────────────────────────────────────────────
 
-def _resolve_base() -> pathlib.Path:
+def _join(base: Any, *parts: str) -> str:
+    """Join a logical base key or an explicit absolute path with *parts*."""
+    raw = str(base).replace("\\", "/").rstrip("/")
+    if pathlib.Path(str(base)).is_absolute():
+        return "/".join([raw, *parts])
+    from encre.storage.keys import storage_key
+
+    return storage_key(raw, *parts)
+
+
+def _resolve_base() -> str | pathlib.Path:
     """Rollback store root -- declared in ``encre.lifecycle``.
 
-    The root used to be a second, independent hard-coded path living under a
-    *different* data root (``~/.encre``) than everything else
-    (the product data root), which is why rollback survived session deletion
-    unnoticed.  Resolving it through the lifecycle module keeps the on-disk
-    layout defined in exactly one place.
+    The root used to be an independent hard-coded path outside the product
+    data root, which is why rollback survived session deletion unnoticed.
+    Resolving it through the lifecycle module keeps the storage layout
+    defined in exactly one place.
     """
     from encre.lifecycle import rollback_root
 
     return rollback_root()
 
 
-def _base() -> pathlib.Path:
-    """Resolve the rollback root dynamically for each operation.
-
-    Never freeze this at import time: hosts and tests may redirect the data
-    root via ``set_data_root`` or ``ENCRE_DATA_DIR`` after import.
-    """
+def _base() -> str | pathlib.Path:
+    """Resolve the rollback root dynamically for each operation."""
     return _resolve_base()
 
 
-def _index_file() -> pathlib.Path:
-    return _base() / "index.json"
+def _index_file() -> str:
+    return _join(_base(), "index.json")
 
 
 _HASH_LEN = 40  # characters -- like a full git hash
@@ -154,8 +159,8 @@ def _bounded_state(state: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     return state, trimmed
 
 
-def _session_dir(session_id: str) -> pathlib.Path:
-    return _base() / session_id
+def _session_dir(session_id: str) -> str:
+    return _join(_base(), session_id)
 
 
 def _read_file_b64(file_path: str) -> str:
@@ -182,24 +187,24 @@ def _record_state(session: Any, kind: str, payload: dict[str, Any]) -> None:
     try:
         state_mgr.record(kind, payload)
     except Exception:
-        _log.debug("[rollback] state marker failed kind=%s", kind, exc_info=True)
+        _log.debug("state marker failed kind=%s", kind, exc_info=True)
 
 
-def _objects_dir(session_id: str) -> pathlib.Path:
-    return _session_dir(session_id) / "objects"
+def _objects_dir(session_id: str) -> str:
+    return _join(_base(), session_id, "objects")
 
 
-def _refs_dir(session_id: str) -> pathlib.Path:
-    return _session_dir(session_id) / "refs" / "heads"
+def _refs_dir(session_id: str) -> str:
+    return _join(_base(), session_id, "refs", "heads")
 
 
-def _head_path(session_id: str) -> pathlib.Path:
-    return _refs_dir(session_id) / "master"
+def _head_path(session_id: str) -> str:
+    return _join(_base(), session_id, "refs", "heads", "master")
 
 
-def _obj_path(session_id: str, commit_hash: str) -> pathlib.Path:
+def _obj_path(session_id: str, commit_hash: str) -> str:
     """``objects/<hash[:2]>/<hash[2:]>``"""
-    return _objects_dir(session_id) / commit_hash[:2] / commit_hash[2:]
+    return _join(_base(), session_id, "objects", commit_hash[:2], commit_hash[2:])
 
 
 # ── commit object ───────────────────────────────────────────────────────────
@@ -379,13 +384,13 @@ class EncreRollbackGit:
             try:
                 get_store().delete(str(_obj_path(session_id, current)))
             except Exception:
-                _log.debug("[rollback] blob delete failed", exc_info=True)
+                _log.debug("blob delete failed", exc_info=True)
                 break
             removed += 1
             current = blob.get("parent")
         if removed:
             _log.info(
-                "[rollback] pruned %d commit blob(s) for %s", removed, session_id,
+                "pruned %d commit blob(s) for %s", removed, session_id,
             )
 
     def log(self, session_id: str, max_count: int = 50) -> list[CommitEntry]:
@@ -451,7 +456,7 @@ class EncreRollbackGit:
             ]
             removed_paths = _extract_file_paths_from_messages(removed_msgs, session)
         except Exception as exc:
-            _log.warning("[checkout] removed-path extraction failed: %s", exc)
+            _log.warning("removed-path extraction failed: %s", exc)
             removed_paths = set()
         # Content as of the target commit: walk the target's own ancestor
         # chain and keep the nearest (newest) file state per path.  Falls
@@ -469,7 +474,7 @@ class EncreRollbackGit:
             if apply_snapshot is not None and apply_snapshot(file_path, content):
                 restored += 1
         if restored:
-            _log.info("[checkout] restored %d file(s) from snapshots", restored)
+            _log.info("restored %d file(s) from snapshots", restored)
 
         # Restore session fields
         # Manage-tool lifecycle ops recorded after the target commit are
@@ -490,6 +495,8 @@ class EncreRollbackGit:
                 and len(current_ops) > len(target_ops):
             session.revert_manage_ops(keep=len(target_ops))
         session.messages = state.get("messages", [])
+        if hasattr(session, "allow_history_shrink"):
+            session.allow_history_shrink()
         session.turn_count = state.get("turn_count", 0)
         session.tool_call_count = state.get("tool_call_count", 0)
         session.metadata = state.get("metadata", {})
@@ -721,11 +728,11 @@ class EncreRollbackGit:
         """Return session IDs that have rollback history."""
         result: list[str] = []
         try:
-            for entry in _base().iterdir():
-                if entry.is_dir() and entry.name != "." and entry.name != "..":
+            for entry in get_store().list(str(_base())):
+                if entry.is_dir and entry.name not in (".", ".."):
                     h = self._read_head(entry.name)
                     if h:
                         result.append(entry.name)
-        except OSError:
+        except Exception:
             _log.debug("exception suppressed", exc_info=True)
         return result

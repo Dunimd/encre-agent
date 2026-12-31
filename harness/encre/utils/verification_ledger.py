@@ -17,7 +17,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Verification evidence ledger (port of Hermes verification_evidence.py).
+from __future__ import annotations
+
+__doc__ = """Verification evidence ledger (port of Hermes verification_evidence.py).
 
 Tracks which code files were edited this session and what verification evidence
 (existing lint/typecheck/test/LSP checks) has been recorded for them, so the
@@ -27,7 +29,6 @@ after their most recent edit.  Pure state, no loop coupling; independently
 testable.
 """
 
-from __future__ import annotations
 
 import json
 import time
@@ -310,7 +311,7 @@ class VerificationLedger:
         verification still failed.  This is the review stage of the
         implement -> verify -> review -> fix loop: instead of silently
         finishing, the agent is told to run a critical review (the
-        ``code-review`` skill or a ``critic`` sub-agent) over the failing
+        ``code-review`` skill or a ``reviewer`` sub-agent) over the failing
         change before it may stop."""
         shown = files[:10]
         _files = "\n".join(f"- `{f}`" for f in shown)
@@ -320,7 +321,7 @@ class VerificationLedger:
             "you attempted to finish without fixing them. The task is not "
             "complete until the failing change is reviewed and resolved.\n"
             "Run a critical code review over your changes (activate the "
-            "`code-review` skill, or delegate a `critic` sub-agent), address "
+            "`code-review` skill, or delegate a `reviewer` sub-agent), address "
             "every reported failure, re-run the failing check, and confirm it "
             "passes before you finish. Review the following files:\n"
             f"{_files}{_more}"

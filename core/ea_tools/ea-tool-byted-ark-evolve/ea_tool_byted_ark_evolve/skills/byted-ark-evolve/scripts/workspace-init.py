@@ -207,11 +207,11 @@ def get_runtime_version() -> str:
         otherwise "unknown" (the scripts also run standalone from a checkout).
     """
     try:
-        import encre
+        from importlib import metadata
 
-        return str(getattr(encre, "__version__", "") or "unknown")
+        return metadata.version("encre-harness")
     except Exception:
-        return "unknown"
+        return os.environ.get("ENCRE_VERSION") or "unknown"
 
 
 def classify_file(rel_path: str, full_path: Path) -> dict:

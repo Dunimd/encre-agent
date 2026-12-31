@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.improve.evolution` |
-| Size | 564 lines |
+| Size | 584 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_engine_profile_part.py](../../../../harness/encre/improve/evolution/_engine_profile_part.py) |
@@ -27,9 +27,9 @@ Do not import these across components: `_STABLE_TYPES`, `_STABLE_EXEMPT_ORIGIN`,
 | `_STABLE_EXEMPT_ORIGIN` | `'explicit_suggestion'` |
 | `_STABLE_MIN_CONFIDENCE` | `0.75` |
 | `_STABLE_MIN_CONFIRMATIONS` | `2` |
-| `_STABLE_MAX_ENTRIES` | `6` |
-| `_STABLE_MAX_CHARS` | `900` |
-| `_STABLE_ENTRY_CHARS` | `200` |
+| `_STABLE_MAX_ENTRIES` | `3` |
+| `_STABLE_MAX_CHARS` | `420` |
+| `_STABLE_ENTRY_CHARS` | `110` |
 
 ## Classes
 
@@ -43,7 +43,7 @@ Visibility: **INTERNAL**
 | `stable_profile_block` | `def stable_profile_block() -> str` | Render the stable profile as a prompt block (empty when none). | PUBLIC |
 | `note_turn_outcome` | `def note_turn_outcome(*, accepted: bool, correction: str='', session_id: str='') -> dict[str, int]` | Bind the turn that just ended to the memories it actually used. | PUBLIC |
 | `snapshot` | `def snapshot() -> dict[str, Any]` | The evolution surface's data (delegates to the one exporter). | PUBLIC |
-| `request_reflect` | `def request_reflect(reason: str='', scope: str='') -> dict[str, Any]` | Queue one reflect (dream consolidation) duty for the governor. | PUBLIC |
+| `request_reflect` | `def request_reflect(reason: str='', scope: str='') -> dict[str, Any]` | Queue one reflect (consolidation consolidation) duty for the governor. | PUBLIC |
 | `request_memory_review` | `def request_memory_review(reason: str='') -> dict[str, Any]` | Queue one model-driven memory review duty for the governor. | PUBLIC |
 | `request_verify` | `def request_verify(skill_id: str, reason: str='') -> dict[str, Any]` | Queue one skill-verification duty for the governor. | PUBLIC |
 | `_push_control_request` | `def _push_control_request(entry: dict[str, Any]) -> bool` | Append one control request, deduped and bounded. | INTERNAL |

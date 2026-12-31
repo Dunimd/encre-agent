@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Gateway configuration model and loader.
+__doc__ = """Gateway configuration model and loader.
 
 This module defines the typed shape of gateway configuration and resolves it
 from two sources, with the environment always winning:
@@ -35,12 +35,12 @@ from two sources, with the environment always winning:
 2. Process environment variables, applied last via
    :func:`_apply_env_overrides`.
 
-Position in the gateway: :class:`encre.gateway.run.GatewayRunner` calls
+Position in the gateway: :class:`encre_agent.gateway.run.GatewayRunner` calls
 :func:`load_gateway_config` once at startup. The resulting
 :class:`GatewayConfig` is then sliced per adapter -- each platform adapter
 receives its own :class:`PlatformConfig` and reads whatever it needs out of
 ``extra`` -- plus the global flags and streaming defaults that the runner and
-:class:`encre.gateway.stream_consumer.GatewayStreamConsumer` consume directly.
+:class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer` consume directly.
 
 Two layers of platform discovery coexist:
 
@@ -56,14 +56,14 @@ Public API:
     * :func:`load_gateway_config` -- the only entry point for building one.
 """
 
-import logging
 import os
 from dataclasses import dataclass, field
 from typing import Any
 
 from encre.contracts.gateway import HomeChannel, Platform, PlatformConfig
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.config")
+logger = get_logger("encre_agent.gateway.config")
 
 # --- Top-level gateway configuration ------------------------------------------
 
@@ -72,7 +72,7 @@ logger = logging.getLogger("encre.gateway.config")
 class GatewayConfig:
     """Top-level gateway configuration container.
 
-    Owned by :class:`encre.gateway.run.GatewayRunner` and read in three places:
+    Owned by :class:`encre_agent.gateway.run.GatewayRunner` and read in three places:
     the runner (which platforms to start, global flags), the adapters (their
     own :class:`PlatformConfig` slice), and the stream consumer (streaming
     defaults). The mappings are keyed by the platform *name string* (the
@@ -87,7 +87,7 @@ class GatewayConfig:
             :func:`load_gateway_config`; kept on the container so callers can
             attach them from their own source.
         allow_all_users: Global authorization override; the last allow layer
-            in :class:`encre.gateway.authz.AuthorizationChecker`.
+            in :class:`encre_agent.gateway.authz.AuthorizationChecker`.
         require_mention: Whether group messages must mention the bot to be
             processed. Consulted by adapters and the runner's group guard.
         multiplex_profiles: Whether a single platform connection is shared
@@ -196,7 +196,7 @@ def load_gateway_config() -> GatewayConfig:
 
     # Plugin-registered connectors: same adapter_<name>_ extraction, keyed by
     # the bridged entry name. The import is deferred because
-    # encre.gateway.platform_registry imports this module at load time; by the
+    # encre_agent.gateway.platform_registry imports this module at load time; by the
     # time this function runs, the registry module is fully initialised.
     try:
         from encre_agent.gateway.platform_registry import platform_registry
@@ -213,7 +213,7 @@ def load_gateway_config() -> GatewayConfig:
             )
             config.platforms[entry.name] = pc
     except Exception as e:
-        logger.warning("[gateway] plugin platform config load failed (non-fatal): %s", e)
+        logger.warning("plugin platform config load failed (non-fatal): %s", e)
 
     # Env-var overrides for the common platforms
     _apply_env_overrides(config)

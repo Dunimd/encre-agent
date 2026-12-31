@@ -3,17 +3,19 @@
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0.
 
-"""Directory, copy/move and temp-file primitives of the filesystem seam.
+from __future__ import annotations
+
+__doc__ = """Directory, copy/move and temp-file primitives of the filesystem seam.
 
 Re-exported verbatim from :mod:`encre.capabilities.fs` so ``fs.mkdirs``,
 ``fs.remove_tree`` etc. keep working; all root confinement and device checks
 still resolve through ``encre.capabilities.fs`` at call time.
 """
 
-from __future__ import annotations
 
 import contextlib
 import os
+import secrets
 import shutil
 import tempfile
 from collections.abc import Iterable, Iterator
@@ -49,7 +51,7 @@ def ensure_private_dir(path: str | os.PathLike[str], *, root: str | os.PathLike[
     except OSError as exc:
         # Windows ignores POSIX modes; the ACL inherited from the data dir
         # already restricts the store to the current user.
-        logger.debug("[capabilities.fs] private dir chmod skipped for %s: %s", real, exc)
+        logger.debug("private dir chmod skipped for %s: %s", real, exc)
     return real
 
 
@@ -99,9 +101,7 @@ def default_workspace() -> Path:
     return Path(_fs.writable_roots()[0])
 
 
-def iter_bytes(
-    path: str | os.PathLike[str], *, chunk_size: int = 65536
-) -> Iterator[bytes]:
+def iter_bytes(path: str | os.PathLike[str], *, chunk_size: int = 65536) -> Iterator[bytes]:
     """Stream *path* in bounded chunks (constant memory for large files)."""
     real = _fs._normalise(path)
     _fs._check_device(real)
@@ -183,6 +183,37 @@ def rename(
     return dst_real
 
 
+_TEMP_MAX_ATTEMPTS = 64
+
+
+class _TempFileHandle:
+    """Minimal owned temp-file handle with ``.name`` like NamedTemporaryFile."""
+
+    def __init__(self, file: object, name: str) -> None:
+        self._file = file
+        self.name = name
+
+    def __enter__(self) -> _TempFileHandle:
+        self._file.__enter__()  # type: ignore[attr-defined]
+        return self
+
+    def __exit__(self, *exc: object) -> object:
+        return self._file.__exit__(*exc)  # type: ignore[attr-defined]
+
+    def __iter__(self) -> object:
+        return iter(self._file)  # type: ignore[arg-type]
+
+    def __next__(self) -> object:
+        return next(self._file)  # type: ignore[call-overload]
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._file, name)
+
+
+def _temp_path(base: str, prefix: str, suffix: str = "") -> str:
+    return os.path.join(base, f"{prefix}{secrets.token_hex(4)}{suffix}")
+
+
 def temp_file(
     suffix: str = "",
     prefix: str = "tmp",
@@ -195,17 +226,26 @@ def temp_file(
 
     Same contract as ``tempfile.NamedTemporaryFile(delete=False)``: the
     caller owns the handle, ``handle.name`` is the real path, and the file
-    stays on disk after close so it can be handed to external tools.
+    stays on disk after close so it can be handed to external tools.  Unlike
+    stdlib ``tempfile`` on Windows, non-collision ``OSError`` denials are
+    raised immediately instead of retrying ``TMP_MAX`` (10,000) times.
     """
     base = _fs.confine(directory) if directory is not None else tempfile.gettempdir()
-    return tempfile.NamedTemporaryFile(
-        mode=mode,
-        delete=False,
-        suffix=suffix,
-        prefix=prefix,
-        dir=base,
-        encoding=encoding,
-    )
+    _fs._precheck_write_parent(base, base)
+    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    if "b" in mode and hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    for _ in range(_TEMP_MAX_ATTEMPTS):
+        path = _temp_path(base, prefix, suffix)
+        try:
+            fd = os.open(path, flags, 0o600)
+        except FileExistsError:
+            continue
+        file = os.fdopen(fd, mode, encoding=encoding if "b" not in mode else None)
+        return _TempFileHandle(file, path)
+    raise FileExistsError(f"no usable temporary file name found in {base}")
 
 
 def temp_dir(
@@ -215,7 +255,16 @@ def temp_dir(
 ) -> str:
     """Create a confined temporary directory and return its real path."""
     base = _fs.confine(directory) if directory is not None else tempfile.gettempdir()
-    return tempfile.mkdtemp(prefix=prefix, dir=base)
+    # Guard denials are deterministic; fail before any stdlib retry loop.
+    _fs._precheck_write_parent(base, base)
+    for _ in range(_TEMP_MAX_ATTEMPTS):
+        path = _temp_path(base, prefix)
+        try:
+            os.mkdir(path, 0o700)
+        except FileExistsError:
+            continue
+        return os.path.abspath(path)
+    raise FileExistsError(f"no usable temporary directory name found in {base}")
 
 
 def copy_file(

@@ -21,7 +21,11 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Starlette A2A JSON-RPC + SSE server for Encre.
+from __future__ import annotations
+
+from encre.utils.task_tracking import track_task
+
+__doc__ = """Starlette A2A JSON-RPC + SSE server for Encre.
 
 Lazily imported via ``encre.a2a``; never imported by the core loop.  Exposes
 ``create_agent_card`` and ``create_a2a_app`` with durable task storage,
@@ -29,7 +33,6 @@ bearer/OAuth-aware authentication, push notifications, task resubscription and
 authenticated extended Agent Cards.
 """
 
-from __future__ import annotations
 
 import asyncio
 import inspect
@@ -127,15 +130,9 @@ def create_a2a_app(
     ``tasks/cancel``, ``tasks/resubscribe``, ``tasks/pushNotificationConfig``
     ``set/get/list/delete`` and ``agent/getAuthenticatedExtendedCard``.
     """
-    try:
-        from starlette.applications import Starlette
-        from starlette.responses import JSONResponse, StreamingResponse
-        from starlette.routing import Route
-    except ImportError as exc:
-        raise RuntimeError(
-            "encre.a2a server requires the 'starlette' package. "
-            "Install it with `pip install starlette uvicorn`."
-        ) from exc
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse, StreamingResponse
+    from starlette.routing import Route
 
     resolved_card = AgentCard.from_dict(card) if isinstance(card, dict) else card
     if not isinstance(resolved_card, AgentCard):
@@ -271,8 +268,7 @@ def create_a2a_app(
                 await _deliver_push(config, payload)
 
         bg_push = asyncio.create_task(_run())
-        push_tasks.add(bg_push)
-        bg_push.add_done_callback(push_tasks.discard)
+        track_task(bg_push, push_tasks)
 
     def _set_status(
         task: Task,

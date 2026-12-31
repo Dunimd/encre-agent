@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Sandbox-aware SSH/SFTP capability SDK facade.
+from __future__ import annotations
+
+__doc__ = """Sandbox-aware SSH/SFTP capability SDK facade.
 
 The harness owns the asyncssh transport and applies the persisted SSH
 settings from ``config_store``; plugins call these high-level operations and

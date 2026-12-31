@@ -18,6 +18,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Characterization tests for the unified trigger subscription layer.
 
 Locks the contracts that end the wildcard-subscription era:
@@ -28,7 +30,6 @@ Locks the contracts that end the wildcard-subscription era:
 * wildcard subscriptions remain possible but are auditable;
 * notify policies decide voicing per the ``should_notify`` contract.
 """
-from __future__ import annotations
 
 from encre.triggers import (
     Action,

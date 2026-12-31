@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""User-configurable timezone and date/time display helpers.
+from __future__ import annotations
+
+__doc__ = """User-configurable timezone and date/time display helpers.
 
 The settings ``timezone``, ``date_format`` and ``time_format`` live in the
 flat UI overlay (``config/ui.json``) together with every other panel setting.
@@ -42,7 +44,6 @@ Public API:
     timezone-aware calendar buckets for backend logic.
 """
 
-from __future__ import annotations
 
 from datetime import UTC, datetime, tzinfo
 from typing import Any

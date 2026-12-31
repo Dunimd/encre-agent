@@ -23,8 +23,6 @@
 
 from __future__ import annotations
 
-import os
-
 """Load, store, and truncate the MEMORY.md entrypoint of a memory directory.
 
 The entrypoint is the user-facing anchor of an agent's long-term memory.
@@ -35,6 +33,7 @@ exceeding context limits.
 """
 
 from encre.kernel.services import get_store
+from encre.storage.keys import join_storage_path
 
 
 def _read_file(filepath: str) -> str:
@@ -67,7 +66,7 @@ def load_entrypoint_raw(memory_dir: str) -> dict:
         Dict with keys: content, line_count, byte_count,
         was_line_truncated, was_byte_truncated.
     """
-    file_path = os.path.join(memory_dir, "MEMORY.md")
+    file_path = join_storage_path(memory_dir, "MEMORY.md")
     raw = _read_file(file_path)
     if not raw:
         return {
@@ -106,5 +105,5 @@ def load_entrypoint_raw(memory_dir: str) -> dict:
 
 def write_entrypoint(memory_dir: str, content: str) -> None:
     """Persist entrypoint content to MEMORY.md through the active store."""
-    file_path = os.path.join(memory_dir, "MEMORY.md")
+    file_path = join_storage_path(memory_dir, "MEMORY.md")
     _write_file(file_path, content)

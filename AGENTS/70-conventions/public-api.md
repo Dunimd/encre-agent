@@ -7,10 +7,10 @@ harness. Internal modules may change freely; anything exported via
 The published `encre-harness` distribution (`harness/`) owns this surface. The
 product (`core/encre_agent`, `cli/`, `ea-cwh/`) installs it as a dependency and
 imports both the curated top-level names (`from encre import ...`) and harness
-submodules directly (`encre.agent`, `encre.paths`, `encre.kernel.services`,
+submodules directly (`encre.agent`, `encre.kernel.services`,
 `encre.backends.provider_*`, `encre.pluginapi.*`, ...). What the architecture
 gate does forbid for product code is bypassing the kernel seam: no direct
-`encre.native` / `encre._native` import (`product_kernel_imports()` in
+`encre._native` import (`product_kernel_imports()` in
 `harness/tools/arch_check.py`).
 
 ## Public surface
@@ -28,9 +28,8 @@ by `_LAZY_SUBMODULES` in `encre.__init__`.
 
 ## Kernel access
 
-`encre.native` and the compiled `encre._native` extension are **base
-internals** and are not part of the public surface. Product code reaches Rust
-only through `encre.native_api`, which re-exports the compiled extension's
+The compiled `encre._native` extension is **base internal** and is not part of
+the public surface. Product code reaches Rust only through `encre.native_api`, which re-exports the compiled extension's
 names (`SandboxSession`, `apply_diff`, `bash_analyze_command`, ...); the list is
 the module's `__all__`. Representative seam functions:
 
@@ -95,7 +94,8 @@ snapshot") on every platform. A failing gate means one of:
 - Prefer the top-level `encre` surface for stable capability access; plugins
   use `encre.pluginapi` only (enforced by `sdk_guard` in `arch_check.py`).
 - Product code must never import `encre._internal` (removed) or
-  `encre.native` / `encre._native` directly; kernel access goes through
-  `encre.native_api`.
+  `encre._native` directly; kernel access goes through `encre.native_api`. The
+  former `encre.native` compatibility forwarder has been removed; its names now
+  live only in `encre.native_api`.
 - Deprecation window: at least one minor release before deletion.
 - Never hand-edit the JSON snapshot; always regenerate with `--update`.

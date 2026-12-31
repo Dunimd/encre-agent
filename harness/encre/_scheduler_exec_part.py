@@ -1,4 +1,26 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
+
+from encre.utils.task_tracking import track_task
 import asyncio
 import contextlib
 import time
@@ -90,7 +112,7 @@ class _SchedulerExecMixin:
                                 # the durable schedule cursor past it so the
                                 # job is armed for the next future occurrence.
                                 logger.info(
-                                    "[scheduler] recurring job {} (name={}) skipped a missed"
+                                    "recurring job {} (name={}) skipped a missed"
                                     " occurrence at {} (scheduler was offline);"
                                     " will wait for the next scheduled time",
                                     job.id,
@@ -100,19 +122,19 @@ class _SchedulerExecMixin:
                                 job.last_fired = next_fire
                         else:
                             logger.debug(
-                                "[scheduler] recurring job {} not due yet: next_fire={} now={} last_fired={}",
+                                "recurring job {} not due yet: next_fire={} now={} last_fired={}",
                                 job.id,
                                 next_fire,
                                 now,
                                 cursor,
                             )
                     else:
-                        logger.debug("[scheduler] job {} skipped: type={} cron={}", job.id, job.schedule_type, job.cron)
+                        logger.debug("job {} skipped: type={} cron={}", job.id, job.schedule_type, job.cron)
 
-                logger.debug("[scheduler] poll: {} jobs, {} due", len(self._jobs), len(due_jobs))
+                logger.debug("poll: {} jobs, {} due", len(self._jobs), len(due_jobs))
 
                 for job in due_jobs:
-                    logger.info("[scheduler] executing job {} (name={})", job.id, job.name)
+                    logger.info("executing job {} (name={})", job.id, job.name)
                     # Automations are unrestricted: launch each due job as an
                     # independent background task so any number can run in
                     # parallel (limited only by the machine), instead of
@@ -124,7 +146,7 @@ class _SchedulerExecMixin:
 
                 await asyncio.sleep(self._poll_interval)
             except Exception as e:
-                logger.exception("[scheduler] _loop iteration crashed: {}", e)
+                logger.exception("_loop iteration crashed: {}", e)
                 await asyncio.sleep(self._poll_interval)
 
     def _spawn_job(self, job: ScheduledJob) -> None:
@@ -136,21 +158,12 @@ class _SchedulerExecMixin:
         mid-run) and so any unhandled exception is logged instead of lost.
         """
         task = asyncio.create_task(self._execute_job(job))
-        self._job_tasks.add(task)
-
-        def _done(t: asyncio.Task[Any]) -> None:
-            self._job_tasks.discard(t)
-            if not t.cancelled():
-                exc = t.exception()
-                if exc is not None:
-                    logger.error("[scheduler] job {} crashed: {}", job.id, exc)
-
-        task.add_done_callback(_done)
+        track_task(task, self._job_tasks, logger=logger, label=f"[scheduler] job {job.id}")
 
     async def _execute_job(self, job: ScheduledJob) -> None:
         """Claim one firing and own its durable execution lifecycle."""
         if self._agent_factory is None:
-            logger.warning("[scheduler] _agent_factory is none, cannot execute job {}", job.id)
+            logger.warning("_agent_factory is none, cannot execute job {}", job.id)
             return
         try:
             schedule_claim = self._execution_kernel.claim(
@@ -159,7 +172,7 @@ class _SchedulerExecMixin:
                 payload={"job_id": job.id, "name": job.name},
             )
         except ExecutionConflict as exc:
-            logger.warning("[scheduler] job {} already owned: {}", job.id, exc)
+            logger.warning("job {} already owned: {}", job.id, exc)
             return
 
         fired_at = time.time()
@@ -187,7 +200,7 @@ class _SchedulerExecMixin:
                 },
             )
         except ExecutionConflict as exc:
-            logger.warning("[scheduler] firing {} already owned: {}", execution_id, exc)
+            logger.warning("firing {} already owned: {}", execution_id, exc)
             self._settle_schedule_claim(schedule_claim, ExecutionStatus.FAILED, str(exc))
             return
         self._invalidate_execution_cache()
@@ -243,12 +256,12 @@ class _SchedulerExecMixin:
                     },
                 )
             except Exception:
-                logger.warning("[scheduler] progress callback failed for 'finish' event", exc_info=True)
+                logger.warning("progress callback failed for 'finish' event", exc_info=True)
         if self._on_complete:
             try:
                 self._on_complete(projected)
             except Exception:
-                logger.warning("[scheduler] on_complete callback failed for job {}", job.id, exc_info=True)
+                logger.warning("on_complete callback failed for job {}", job.id, exc_info=True)
         self._publish_completion(projected, execution)
 
     def _publish_completion(self, job: ScheduledJob, execution: JobExecution) -> None:
@@ -267,7 +280,7 @@ class _SchedulerExecMixin:
             policy = NotifyPolicy.ON_CHANGE
         changed = (execution.result or "") != (job.last_result or "")
         if not should_notify(policy, changed=changed, failed=failed):
-            logger.debug("[scheduler] job {} completion withheld by policy '{}'",
+            logger.debug("job {} completion withheld by policy '{}'",
                          job.id, policy.value)
             return
         try:
@@ -284,7 +297,7 @@ class _SchedulerExecMixin:
                 },
             )
         except Exception:
-            logger.warning("[scheduler] completion publish failed for job {}", job.id,
+            logger.warning("completion publish failed for job {}", job.id,
                            exc_info=True)
 
     def _settle_schedule_claim(self, claim: Any, status: ExecutionStatus, error: str) -> None:
@@ -293,7 +306,7 @@ class _SchedulerExecMixin:
             self._execution_kernel.settle(claim, status, error=error)
         except LostExecutionOwnership:
             logger.warning(
-                "[scheduler] lost schedule fence for {}",
+                "lost schedule fence for {}",
                 claim.execution_id,
             )
 
@@ -331,7 +344,7 @@ class _SchedulerExecMixin:
             )
         except LostExecutionOwnership:
             logger.warning(
-                "[scheduler] lost run fence for {}",
+                "lost run fence for {}",
                 claim.execution_id,
             )
 
@@ -345,12 +358,12 @@ class _SchedulerExecMixin:
                     await asyncio.to_thread(self._execution_kernel.heartbeat, claim)
                 except LostExecutionOwnership:
                     logger.error(
-                        "[scheduler] execution fence lost: {}",
+                        "execution fence lost: {}",
                         claim.execution_id,
                     )
                 except Exception:
                     logger.warning(
-                        "[scheduler] execution heartbeat failed: {}",
+                        "execution heartbeat failed: {}",
                         claim.execution_id,
                         exc_info=True,
                     )
@@ -378,13 +391,13 @@ class _SchedulerExecMixin:
         session.
         """
         if self._agent_factory is None:
-            logger.warning("[scheduler] _agent_factory is None, cannot execute job {}", job.id)
+            logger.warning("_agent_factory is None, cannot execute job {}", job.id)
             exec_entry.state = "FAILED"
             exec_entry.result = "agent factory is not configured"
             return ExecutionStatus.FAILED
 
         logger.debug(
-            "[scheduler] _execute_job {} (name={}) starting, state={}, cron={}, last_fired={}",
+            "_execute_job {} (name={}) starting, state={}, cron={}, last_fired={}",
             job.id,
             job.name,
             job.state,
@@ -405,7 +418,7 @@ class _SchedulerExecMixin:
             try:
                 self._on_complete(self.get_job(job.id) or job)
             except Exception:
-                logger.debug("[scheduler] start-state broadcast failed for job {}", job.id, exc_info=True)
+                logger.debug("start-state broadcast failed for job {}", job.id, exc_info=True)
 
         # Build an event translator that turns raw AgentEvents into the
         # existing automation_stream_event wire format. This is the only
@@ -464,7 +477,7 @@ class _SchedulerExecMixin:
                 try:
                     await self._on_progress(job, event_name, event_data)
                 except Exception:
-                    logger.warning("[scheduler] progress callback failed for '{}'", event_name, exc_info=True)
+                    logger.warning("progress callback failed for '{}'", event_name, exc_info=True)
 
         try:
             # Parent agent is a transport/config holder only. delegate
@@ -490,7 +503,7 @@ class _SchedulerExecMixin:
                         },
                     )
                 except Exception:
-                    logger.warning("[scheduler] progress callback failed for 'start' event", exc_info=True)
+                    logger.warning("progress callback failed for 'start' event", exc_info=True)
 
             if job.dag_definition:
                 # DAG path: each node is a sub-agent run.
@@ -531,7 +544,7 @@ class _SchedulerExecMixin:
                 sub_failed = bool(sub_result.get("error")) or final_content.startswith("Error:")
                 if sub_failed:
                     logger.warning(
-                        "[scheduler] sub-agent reported failure: job={} name={} result={:.200s}", job.id, job.name, final_content
+                        "sub-agent reported failure: job={} name={} result={:.200s}", job.id, job.name, final_content
                     )
                     exec_entry.state = "FAILED"
                     exec_entry.result = final_content[:5000]
@@ -542,7 +555,7 @@ class _SchedulerExecMixin:
                     exec_entry.fail_count = 0
 
         except Exception as e:
-            logger.exception("[scheduler] job execution failed: job={} name={} error={}", job.id, job.name, e)
+            logger.exception("job execution failed: job={} name={} error={}", job.id, job.name, e)
             # This execution is terminal even when the recurring job itself
             # remains pending for a later retry.
             exec_entry.state = "FAILED"

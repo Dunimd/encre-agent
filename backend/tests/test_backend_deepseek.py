@@ -138,7 +138,7 @@ class TestDeepSeekCapabilities:
         assert _backend().supports_prompt_caching() is True
 
     def test_verify_disabled_extensions(self):
-        """DeepSeek profile disables documented unsupported extensions."""
+        """DeepSeek profile disables undocumented extensions, but supports Responses."""
         be = _backend()
         assert be.supports_image_generation() is False
         assert be.supports_image_edit() is False
@@ -148,7 +148,7 @@ class TestDeepSeekCapabilities:
         assert be.supports_files() is False
         assert be.supports_batch() is False
         assert be.supports_fine_tuning() is False
-        assert be.supports_responses_api() is False
+        assert be.supports_responses_api() is True
         assert be.supports_realtime() is False
 
 

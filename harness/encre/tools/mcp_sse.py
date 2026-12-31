@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Incremental Server-Sent Events (SSE) block decoder for Streamable HTTP.
+from __future__ import annotations
+
+__doc__ = """Incremental Server-Sent Events (SSE) block decoder for Streamable HTTP.
 
 Implements the SSE field rules: ``data:`` lines accumulate (joined by ``\\n`` on
 event dispatch at a blank line), ``id:`` updates ``last_event_id`` (when non-empty
@@ -29,7 +31,6 @@ and free of NUL), ``event:``/``retry:`` fields and ``:`` comments are recognized
 and ``data:foo`` as well as ``data: foo`` forms are accepted.
 """
 
-from __future__ import annotations
 
 
 class MCPSSEDecoder:

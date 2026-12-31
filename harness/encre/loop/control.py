@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Control surface mixin: modes, permissions, commands, reviews.
+from __future__ import annotations
+
+__doc__ = """Control surface mixin: modes, permissions, commands, reviews.
 
 Holds the external control API of :class:`~encre.loop.runner.EncreLoop` --
 everything the desktop UI / protocol handlers drive: mode transitions,
@@ -36,10 +38,34 @@ from typing import Any
 
 from encre.logging_config import get_logger
 from encre.loop.stability import BACKGROUND_PRIORITY, INTERACTIVE_PRIORITY
+from encre.utils.loop_helpers import tool_call_name
 from encre.loop.state import LoopState as LoopRunState
 from encre.utils.types import GoalModeChanged, create_review_data
 
 logger = get_logger(__name__)
+
+
+def _resolve_loop_permission(
+    loop: Any,
+    decision: bool | None = None,
+    remember: bool = False,
+    *,
+    rule: str = "",
+    approve: bool | None = None,
+) -> None:
+    """Validate and forward a permission decision to *loop*'s single resolver.
+
+    Shared by ``EncreAgent.resolve_permission`` and
+    ``EncreSDK.resolve_permission`` so both callers adapt to the canonical
+    ``EncreLoop.resolve_permission(..., rule=...)`` contract instead of the
+    loop carrying compatibility branches for older entry-point shapes.
+    """
+    if decision is None and approve is None:
+        raise TypeError("resolve_permission requires a decision (or approve=)")
+    effective = approve if decision is None else decision
+    if not isinstance(effective, bool) or not isinstance(remember, bool):
+        raise TypeError("resolve_permission requires boolean decision and remember values")
+    loop.resolve_permission(effective, remember, rule=rule)
 
 
 def _plugin_hosts_for(reg: Any) -> list:
@@ -139,7 +165,7 @@ class LoopControlMixin:
         self._steer_queue.push(text, priority=priority)
         self._state_mgr.record("inbox_enqueue", {"source": tag, "preview": text[:200]})
         logger.info(
-            "[inbox] queued message from %s (priority=%d): %s",
+            "queued message from %s (priority=%d): %s",
             tag,
             priority,
             text[:80],
@@ -175,6 +201,11 @@ class LoopControlMixin:
         execution sites before each new tool starts.
         """
         self._tool_stop_event.set()
+        # A running terminal command is a detached subprocess that only
+        # watches its session abort event, so the stop must reach it directly.
+        # Only this loop's own event: a detached background sub-agent keeps
+        # running when the user stops the current tool.
+        self._signal_running_tool_abort(include_children=False)
         return True
 
     @property
@@ -321,7 +352,7 @@ class LoopControlMixin:
                 # see: tombstone every pending call in the batch, skip the batch
                 # records and abort the turn so no side effect can execute.
                 logger.exception(
-                    "[hitl] persist RunState before prompt failed; refusing batch "
+                    "persist RunState before prompt failed; refusing batch "
                     "(session=%s, tool_call_id=%s)",
                     rs.session_id,
                     tool_call_id,
@@ -378,7 +409,7 @@ class LoopControlMixin:
                         await asyncio.to_thread(save_run_state, rs)
                 except Exception as exc:
                     logger.exception(
-                        "[hitl] post-permission RunState update failed (session=%s, settled=%s)",
+                        "post-permission RunState update failed (session=%s, settled=%s)",
                         rs.session_id,
                         settled,
                     )
@@ -410,7 +441,7 @@ class LoopControlMixin:
                     "pending_tool_calls": rs.pending_tool_calls,
                 }))
             except Exception as exc:
-                logger.debug("[hitl] publish pending_approval failed: %s", exc)
+                logger.debug("publish pending_approval failed: %s", exc)
 
     def _build_approval_run_state(
         self,
@@ -486,7 +517,7 @@ class LoopControlMixin:
             rm = getattr(self, "run_mode", None)
             run_mode_wire = str(getattr(rm, "wire", rm) or "")
         except Exception as exc:
-            logger.debug("[hitl] read run_mode failed: %s", exc)
+            logger.debug("read run_mode failed: %s", exc)
         budget_state: dict[str, Any] = {}
         bs = getattr(self, "_budget_state", None)
         if bs is not None:
@@ -606,7 +637,7 @@ class LoopControlMixin:
                 await asyncio.to_thread(clear_run_state, self.session.id)
             except Exception as exc:
                 logger.exception(
-                    "[hitl] clear RunState before in-process resume failed (session=%s)",
+                    "clear RunState before in-process resume failed (session=%s)",
                     self.session.id,
                 )
                 raise RuntimeError(
@@ -658,6 +689,8 @@ class LoopControlMixin:
             snapshot and all(m.get("id") not in cur_ids for m in snapshot[-min(2, len(snapshot)):])
         ):
             self.session.messages[:] = snapshot
+            if hasattr(self.session, "allow_history_shrink"):
+                self.session.allow_history_shrink()
             self._rebuild_session_branch_cursors()
 
         assistant_tc_ids: set[str] = set()
@@ -701,7 +734,7 @@ class LoopControlMixin:
             await asyncio.to_thread(save_run_state, rs)
         except Exception as exc:
             logger.exception(
-                "[hitl] persist resuming RunState failed before side effects (session=%s)",
+                "persist resuming RunState failed before side effects (session=%s)",
                 rs.session_id,
             )
             raise RuntimeError(
@@ -732,7 +765,7 @@ class LoopControlMixin:
                     pol = normalize_policy_decision(pol)
                 except Exception as exc:
                     logger.warning(
-                        "[hitl] policy recheck failed for resumed tool %s: %s",
+                        "policy recheck failed for resumed tool %s: %s",
                         cname,
                         exc,
                         exc_info=True,
@@ -817,7 +850,7 @@ class LoopControlMixin:
                         content = outcome.result
                         is_error = outcome.is_error
                     except Exception as exc:
-                        logger.warning("[hitl] resumed tool %s failed: %s", cname, exc)
+                        logger.warning("resumed tool %s failed: %s", cname, exc)
                         is_error = True
                         content = f"Resumed tool {cname} failed: {type(exc).__name__}: {exc}"
 
@@ -837,7 +870,7 @@ class LoopControlMixin:
                 await asyncio.to_thread(save_run_state, rs)
             except Exception as exc:
                 logger.exception(
-                    "[hitl] checkpoint RunState after resumed tool result failed (session=%s)",
+                    "checkpoint RunState after resumed tool result failed (session=%s)",
                     rs.session_id,
                 )
                 raise RuntimeError(
@@ -855,7 +888,7 @@ class LoopControlMixin:
             if m.get("role") == "assistant":
                 for tc in m.get("tool_calls") or []:
                     if isinstance(tc, dict) and tc.get("id"):
-                        assistant_tc_all[str(tc["id"])] = str((tc.get("function") or {}).get("name") or "")
+                        assistant_tc_all[str(tc["id"])] = tool_call_name(tc)
             elif m.get("role") == "tool" and m.get("tool_call_id"):
                 answered_now.add(str(m["tool_call_id"]))
         for oid, oname in assistant_tc_all.items():
@@ -878,7 +911,7 @@ class LoopControlMixin:
             await asyncio.to_thread(save_run_state, rs)
         except Exception as exc:
             logger.exception(
-                "[hitl] persist pre-continuation RunState failed (session=%s)",
+                "persist pre-continuation RunState failed (session=%s)",
                 rs.session_id,
             )
             raise RuntimeError(
@@ -901,7 +934,7 @@ class LoopControlMixin:
                 try:
                     await asyncio.to_thread(clear_run_state, rs.session_id)
                 except Exception as exc:
-                    logger.warning("[hitl] clear RunState after resume completion failed: %s", exc)
+                    logger.warning("clear RunState after resume completion failed: %s", exc)
 
     def _rebuild_session_branch_cursors(self) -> None:
         """Rebuild branch seq/parent cursors after restoring transcript messages."""
@@ -947,7 +980,7 @@ class LoopControlMixin:
             try:
                 votes.extend(await host.collect_permission_votes(tool_name))
             except Exception:
-                logger.debug("[permission] plugin policy vote failed", exc_info=True)
+                logger.debug("plugin policy vote failed", exc_info=True)
         if any(v is False for v in votes):
             return "deny"
         if any(v is True for v in votes):
@@ -1033,16 +1066,36 @@ class LoopControlMixin:
         return self._mode_mgr.run_mode
 
     def set_run_mode(self, mode: Any) -> None:
-        """Set the run-mode axis (alias of :meth:`set_mode` accepting ``RunMode``)."""
-        self._mode_mgr.set_run_mode(mode)
-        wire = self._mode_mgr.slash_command_mode
-        self._auto_drive_sig = None
-        self._auto_drive_sigs = None
-        self._emit_plugin_event(f"mode_changed:{wire or 'normal'}")
+        """Set the run-mode axis (delegates to :meth:`set_mode`)."""
+        self.set_mode(mode)
 
     def set_permission_mode(self, mode: str) -> None:
         """Set the approval axis, forwarding legacy ``goal``/``spec`` to RunMode."""
         self._mode_mgr.set_permission_mode(mode)
+
+    def set_sandbox_posture(self, posture: str) -> str:
+        """Set this session's sandbox posture and record it in the session log.
+
+        The append-only ``events.jsonl`` record (``sandbox.posture``) is the
+        durable source: :meth:`_replay_sandbox_posture` re-applies the latest
+        recorded value when the session resumes after a restart.  Unknown
+        values raise ``ValueError``.
+
+        Args:
+            posture: ``read-only``, ``workspace-write`` or ``danger-full-access``.
+
+        Returns:
+            The normalized posture string applied to ``config.sandbox_posture``.
+        """
+        from encre.capabilities.process.sandbox import parse_sandbox_posture
+        from encre.loop.trajectory import EVENT_SANDBOX_POSTURE
+
+        value = parse_sandbox_posture(posture)
+        self.config.sandbox_posture = value.value
+        recorder = self._ensure_trajectory_recorder()
+        if recorder is not None:
+            recorder.record(EVENT_SANDBOX_POSTURE, posture=value.value)
+        return value.value
 
     def enter_goal_mode(self, reason: str = "") -> GoalModeChanged:
         """Enter goal mode, returning a ``GoalModeChanged`` event.
@@ -1108,9 +1161,9 @@ class LoopControlMixin:
         _channel = self.session.metadata.get("channel", "")
         if _workspace and _channel == "workspace":
             return os.path.join(_workspace, ".encre", mode, review_id)
-        from encre.paths import get_data_dir
+        from encre.storage.keys import storage_key
 
-        return str(get_data_dir("sessions", self.session.id or "default", "reviews", mode, review_id))
+        return storage_key("sessions", self.session.id or "default", "reviews", mode, review_id)
 
     # ── Review submission (submit_review tool) ──────────────────────────
 
@@ -1193,7 +1246,7 @@ class LoopControlMixin:
                         self.spec_engine.set_file(rel, Path(abs_path).read_text(encoding="utf-8"))
                 self.spec_engine.submit_for_review()
             except Exception as e:
-                logger.warning("[review] spec engine registration failed: %s", e)
+                logger.warning("spec engine registration failed: %s", e)
         return review
 
     def live_pending_review(self) -> dict | None:
@@ -1309,7 +1362,7 @@ class LoopControlMixin:
                 spec_sections=spec_items,
             )
         except Exception:
-            logger.warning("[goal] activation from review failed", exc_info=True)
+            logger.warning("activation from review failed", exc_info=True)
 
     def resolve_review(self, review_id: str, approved: bool, feedback: str = "") -> bool:
         """Apply a review decision made by the user.
@@ -1344,7 +1397,7 @@ class LoopControlMixin:
                 try:
                     self.spec_engine.approve()
                 except Exception:
-                    logger.debug("[review] spec approve failed", exc_info=True)
+                    logger.debug("spec approve failed", exc_info=True)
             elif mode == "goal":
                 # A goal needs no review, but if one is recorded (agent-initiated
                 # goal confirmed by the user) approval releases the per-write
@@ -1365,7 +1418,7 @@ class LoopControlMixin:
                 try:
                     self.spec_engine.reject(feedback=feedback)
                 except Exception:
-                    logger.debug("[review] spec reject failed", exc_info=True)
+                    logger.debug("spec reject failed", exc_info=True)
 
         event = getattr(self, "_review_event", None)
         if event is not None:

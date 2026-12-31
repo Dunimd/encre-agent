@@ -10,7 +10,7 @@ propagate downstream by marking dependents `skipped`.
 | Field | Value |
 |---|---|
 | Package | `harness.encre.dag` |
-| Size | 703 lines |
+| Size | 652 lines |
 | Tag | — |
 | Source | [executor.py](../../../harness/encre/dag/executor.py) |
 
@@ -80,7 +80,7 @@ is rebuilt from durable records; the queue is only this process's scheduling tra
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `__init__` | `def __init__(runner: NodeRunner, max_retries: int=2, retry_delay: float=1.0, fail_fast: bool=False, max_concurrent: int=0, blackboard: Any=None, reviewer_gate: ReviewerGate \| None=None, execution_kernel: Any=None) -> None` | Store the runner, retry/cancel policy, collaboration hooks and the execution kernel (defaults to `get_execution_kernel()`). | PUBLIC |
+| `__init__` | `def __init__(runner: NodeRunner, max_retries: int=2, retry_delay: float=1.0, fail_fast: bool=False, max_concurrent: int=0, execution_kernel: Any=None) -> None` | Store the runner, retry/cancel policy, and the execution kernel (defaults to `get_execution_kernel()`). | PUBLIC |
 | `cancel` | `def cancel() -> None` | Request cooperative cancellation. | PUBLIC |
 | `run` | `async def run(tree: TaskTree, context: dict[str, Any] \| None=None, progress_cb: Callable[[str, NodeResult], Any] \| None=None) -> DagExecutionResult` | Execute a `TaskTree` from root to leaves, excluding already-settled nodes. | PUBLIC |
 | `project` | `def project(tree: TaskTree) -> dict[str, NodeResult]` | Rebuild the node view from durable records for this run; only settled records are projected so a restart re-queues the rest. | PUBLIC |
@@ -91,7 +91,7 @@ is rebuilt from durable records; the queue is only this process's scheduling tra
 | `_run_node` | `async def _run_node(nid: str, node: TaskNode) -> NodeResult` | Claim the durable record, run the node, settle it, and project the settled record. | INTERNAL |
 | `_heartbeat_claim` | `async def _heartbeat_claim(claim: Any, nid: str) -> None` | Keep one node claim live while its runner is active. | INTERNAL |
 | `_settle_claim` | `def _settle_claim(claim: Any, status: ExecutionStatus, error: str='', result: NodeResult \| None=None) -> Any` | Settle one node claim, persisting the full node projection; returns the settled record or `None` on a stale fence. | INTERNAL |
-| `_execute_node` | `async def _execute_node(nid: str, node: TaskNode) -> NodeResult` | Run a single node with retry logic, the reviewer gate, and a blackboard write on success. | INTERNAL |
+| `_execute_node` | `async def _execute_node(nid: str, node: TaskNode) -> NodeResult` | Run a single node with retry logic and durable execution claim settlement. | INTERNAL |
 | `_schedule_pass` | `async def _schedule_pass(tree: TaskTree, enqueued: set[str], progress_cb: Callable[[str, NodeResult], Any] \| None) -> bool` | One scheduling pass over unresolved nodes. | INTERNAL |
 | `_deps_met` | `def _deps_met(node: TaskNode) -> bool` | Check whether all dependencies of *node* are completed (from the projection). | INTERNAL |
 | `_validate` | `def _validate(tree: TaskTree) -> str \| None` | Validate the DAG: check for missing deps and obvious cycles. | INTERNAL |

@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Shared SSH exception type."""
-
 from __future__ import annotations
+
+__doc__ = """Shared SSH exception type."""
+
 
 
 class SSHError(RuntimeError):

@@ -1,3 +1,8 @@
+---
+name: shell_linux
+version: 0.5.1
+---
+
 You are on **Linux**.  The DEFAULT shell is **bash** — use standard Unix
 commands.
 File paths use forward slashes (`/`).

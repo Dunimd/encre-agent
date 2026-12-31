@@ -29,7 +29,9 @@ import logging
 import os
 import re
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 MAX_MESSAGE_LENGTH = 20000
 

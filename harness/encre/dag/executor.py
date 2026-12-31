@@ -22,7 +22,7 @@
 
 from __future__ import annotations
 
-"""DAG workflow executor -- the single TaskTree execution engine.
+__doc__ = """DAG workflow executor -- the single TaskTree execution engine.
 
 Runs :class:`TaskTree` nodes (from ``encre.dag.model``) in dependency
 order.  Independent nodes execute concurrently via :func:`asyncio.gather`
@@ -30,16 +30,8 @@ order.  Independent nodes execute concurrently via :func:`asyncio.gather`
 downstream: any node whose dependency failed or was skipped is itself
 marked ``skipped`` so every node of the tree shows up in the results.
 
-Optional hooks integrate the multi-agent collaboration channel:
+Optional hooks:
 
-- ``blackboard``: a shared :class:`~encre.swarm.blackboard.EncreBlackboard`;
-  the executor publishes the goal and each completed node's result, and
-  exposes the instance to node runners via ``context["blackboard"]``.
-- ``context["mailboxes"]``: a per-node :class:`~encre.dag.mailbox.EncreMailbox`
-  registry created for every run, so sub-agent runners can send/receive
-  point-to-point messages between nodes.
-- ``reviewer_gate``: an async-or-sync ``(node, result) -> bool`` callback;
-  returning ``False`` fails the node with "Reviewer rejected the output".
 - ``progress_cb``: sync-or-async ``(node_id, NodeResult)`` notifications.
 
 Node runners may be plain callables (executed in a worker thread) or async
@@ -49,15 +41,14 @@ callables (awaited on the loop).
 import asyncio
 import contextlib
 import inspect
-import logging
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from encre.dag.mailbox import EncreMailbox
 from encre.dag.model import TaskNode, TaskTree
+from encre.logging_config import get_logger
 from encre.execution import (
     ExecutionConflict,
     ExecutionStatus,
@@ -65,18 +56,12 @@ from encre.execution import (
     get_execution_kernel,
 )
 
-logger = logging.getLogger("encre.dag.executor")
+logger = get_logger("encre.dag.executor")
 
 # Type alias: a node runner receives (node, context) and returns a result
 # string, either synchronously or as an awaitable.  ``context`` is a mutable
-# dict shared across all nodes in the workflow; the executor injects
-# ``context["blackboard"]`` (when a blackboard is configured) and
-# ``context["mailboxes"]`` (per-node mailboxes) so runners can coordinate.
+# dict shared across all nodes in the workflow.
 NodeRunner = Callable[[TaskNode, dict[str, Any]], Any]
-
-# Type alias: a reviewer gate receives (node, result) and returns -- directly
-# or as an awaitable -- whether the output is approved.
-ReviewerGate = Callable[..., Any]
 
 # Durable execution status -> node status label used by ``NodeResult``. The
 # label stored inside a node's durable result wins when present, because a
@@ -184,8 +169,6 @@ class DagExecutor:
         retry_delay: float = 1.0,
         fail_fast: bool = False,
         max_concurrent: int = 0,
-        blackboard: Any = None,
-        reviewer_gate: ReviewerGate | None = None,
         execution_kernel: Any = None,
     ) -> None:
         self._runner = runner
@@ -193,8 +176,6 @@ class DagExecutor:
         self._retry_delay = retry_delay
         self._fail_fast = fail_fast
         self._semaphore = asyncio.Semaphore(max_concurrent) if max_concurrent > 0 else None
-        self._blackboard = blackboard
-        self._reviewer_gate = reviewer_gate
         self._execution_kernel = execution_kernel or get_execution_kernel()
         self._run_id = ""
         # Node status is a projection of the durable kernel records, never a
@@ -248,16 +229,6 @@ class DagExecutor:
 
         if not tree.nodes:
             return self._build_result(success=True)
-
-        # Inter-agent collaboration channel: publish the goal on the shared
-        # blackboard, expose it to runners, and create one point-to-point
-        # mailbox per node so sub-agents can coordinate.
-        if self._blackboard is not None:
-            self._blackboard.put("__orchestrator__", "goal", tree.goal)
-            self._context["blackboard"] = self._blackboard
-        self._context["mailboxes"] = {
-            nid: EncreMailbox(owner_id=nid) for nid in tree.nodes
-        }
 
         # Validate DAG -- check for missing dependencies and cycles
         validation_error = self._validate(tree)
@@ -399,7 +370,7 @@ class DagExecutor:
             if record is not None:
                 return NodeResult.from_record(record)
         except Exception:
-            logger.warning("[dag] could not persist skipped node=%s", nid, exc_info=True)
+            logger.warning("could not persist skipped node=%s", nid, exc_info=True)
         return NodeResult(
             node_id=nid,
             node_name=node.name,
@@ -423,7 +394,7 @@ class DagExecutor:
             if inspect.isawaitable(outcome):
                 await outcome
         except Exception:
-            logger.warning("[dag] progress callback failed", exc_info=True)
+            logger.warning("progress callback failed", exc_info=True)
 
     async def _run_node(self, nid: str, node: TaskNode) -> NodeResult:
         """Run one node, bounded by the concurrency semaphore when set."""
@@ -498,10 +469,10 @@ class DagExecutor:
             try:
                 await asyncio.to_thread(self._execution_kernel.heartbeat, claim)
             except LostExecutionOwnership:
-                logger.error("[dag] execution fence lost for node=%s", nid)
+                logger.error("execution fence lost for node=%s", nid)
                 return
             except Exception:
-                logger.warning("[dag] execution heartbeat failed for node=%s", nid, exc_info=True)
+                logger.warning("execution heartbeat failed for node=%s", nid, exc_info=True)
 
     def _settle_claim(
         self,
@@ -533,12 +504,11 @@ class DagExecutor:
                 error=error,
             )
         except LostExecutionOwnership:
-            logger.warning("[dag] stale execution fence ignored for node=%s", claim.execution_id)
+            logger.warning("stale execution fence ignored for node=%s", claim.execution_id)
             return None
 
     async def _execute_node(self, nid: str, node: TaskNode) -> NodeResult:
-        """Run a single node with retry logic, the reviewer gate, and a
-        blackboard write on success."""
+        """Run a single node with retry logic."""
         node.status = "running"
         started = time.monotonic()
         last_error = ""
@@ -552,28 +522,7 @@ class DagExecutor:
                 node.error = ""
                 finished = time.monotonic()
 
-                # Reviewer gate (optional): a rejected output fails the node.
-                if self._reviewer_gate is not None:
-                    approved = self._reviewer_gate(node, result)
-                    if inspect.isawaitable(approved):
-                        approved = await approved
-                    if not approved:
-                        node.status = "failed"
-                        node.error = "Reviewer rejected the output"
-                        return NodeResult(
-                            node_id=nid,
-                            node_name=node.name,
-                            status="failed",
-                            result=result,
-                            error="Reviewer rejected the output",
-                            started_at=started,
-                            finished_at=finished,
-                            attempts=attempt,
-                        )
-
                 node.status = "completed"
-                if self._blackboard is not None:
-                    self._blackboard.put(f"task:{nid}", "result", result, owner=nid)
                 return NodeResult(
                     node_id=nid,
                     node_name=node.name,
@@ -596,7 +545,7 @@ class DagExecutor:
             except Exception as e:
                 last_error = str(e)
                 if attempt <= self._max_retries:
-                    logger.info("[dag] retrying node=%s attempt=%d/%d error=%s",
+                    logger.info("retrying node=%s attempt=%d/%d error=%s",
                                 nid, attempt, self._max_retries, last_error)
                     await asyncio.sleep(self._retry_delay * (2 ** (attempt - 1)))
                 continue

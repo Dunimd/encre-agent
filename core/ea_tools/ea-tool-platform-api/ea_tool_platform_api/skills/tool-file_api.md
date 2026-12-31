@@ -7,7 +7,7 @@ context: inline
 
 # tool-file_api
 
-`file_api` manages files that live on the model provider rather than on disk: it uploads a local file and returns a `file_id`, enumerates previously uploaded files, fetches metadata for one, and deletes by ID. Those IDs are the currency of the provider's downstream endpoints — Batch jobs and fine-tuning runs both take a `file_id`, not a path.
+`file_api` manages files that live on the model provider rather than on disk: it uploads a local file and returns a `file_id`, enumerates previously uploaded files, fetches metadata for one, downloads content, and deletes by ID.
 
 ## When to Use
 
@@ -28,10 +28,12 @@ context: inline
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `action` | string | yes | `upload`, `list`, `retrieve`, `delete`. |
-| `file` | string | no | Absolute local path (or base64 data) of the file to upload; required for `upload`. |
-| `file_id` | string | no | Target file ID for `retrieve` / `delete`. |
-| `purpose` | string | no | `assistants` (default), `batch`, `fine-tune`, `vision`; must match the downstream endpoint. |
+| `action` | string | yes | `upload`, `list`, `retrieve`, `delete`, `download`. |
+| `file` | string | no | Local path, URL, data URI or base64 for `upload`. |
+| `file_id` | string | no | Target file ID for `retrieve` / `delete` / `download`. |
+| `purpose` | string | no | `assistants` (default), `batch`, `fine-tune`, `vision`. |
+| `mime_type` | string | no | Optional MIME type override. |
+| `save_path` | string | no | For `download`: optional local path to write the decoded file. |
 
 ### Parameter Notes
 

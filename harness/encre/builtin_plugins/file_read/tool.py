@@ -21,21 +21,28 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA File Read Tool - mandatory builtin package."""
+from __future__ import annotations
+
+__doc__ = """EA File Read Tool - mandatory builtin package."""
 
 import base64
-import os
+import io
+import json
 from typing import Any
 
-from encre.pluginapi.fs import read_bytes
-from encre.pluginapi.media import image_mime_for_path
-from encre.pluginapi.native_glob import read_file as _native_read
+from encre.pluginapi.fs import exists, file_size, is_dir, read_bytes, read_text
+from encre.pluginapi.media import image_mime_for_path, normalize_image_payload
+from encre.pluginapi.runtime import (
+    get_current_tool_call_id,
+    get_session_id,
+    set_pending_tool_images,
+)
 from encre.pluginapi.tools import build_tool, guard_tool_path
 from encre.pluginapi.ui import ui_dict
 
 
 def _is_pdf(path: str) -> bool:
-    if os.path.splitext(path)[1].lower() == ".pdf":
+    if path.lower().endswith(".pdf"):
         return True
     try:
         return read_bytes(path)[:5] == b"%PDF-"
@@ -43,15 +50,22 @@ def _is_pdf(path: str) -> bool:
         return False
 
 
-def _read_pdf_text(path: str, max_pages: int | None) -> str:
-    try:
-        import pypdf
-    except ImportError:
-        try:
-            import PyPDF2 as pypdf
-        except ImportError as exc:
-            raise RuntimeError("PDF reading requires 'pypdf' or 'PyPDF2'. pip install pypdf") from exc
-    reader = pypdf.PdfReader(path)
+def _slice_lines(text: str, offset: int, limit: int) -> str:
+    start = max(offset - 1, 0)
+    if start == 0 and limit == 0:
+        return text
+    raw = text.split("\n")
+    if raw and raw[-1] == "":
+        raw.pop()
+    lines = [line[:-1] if line.endswith("\r") else line for line in raw]
+    end = start + limit if limit > 0 else len(lines)
+    return "\n".join(lines[start:end])
+
+
+def _read_pdf_text(data: bytes, max_pages: int | None) -> str:
+    import pypdf
+
+    reader = pypdf.PdfReader(io.BytesIO(data))
     out: list[str] = []
     total = len(reader.pages)
     limit = total if not max_pages else min(total, max_pages)
@@ -74,9 +88,9 @@ async def _file_read_execute(**kwargs: Any) -> str:
     if not guard.allowed:
         return f"Error: {guard.reason}"
     file_path = guard.resolved
-    if not os.path.exists(file_path):
+    if not exists(file_path):
         return f"Error: File not found: {file_path}"
-    if os.path.isdir(file_path):
+    if is_dir(file_path):
         return f"Error: Path is a directory, not a file: {file_path}"
 
     mime = image_mime_for_path(file_path)
@@ -87,7 +101,6 @@ async def _file_read_execute(**kwargs: Any) -> str:
             return f"Error: Permission denied: {file_path}"
         except Exception as e:
             return f"Error reading image: {e}"
-        import json
 
         # Project the image into the model context as a real image block when
         # the runtime exposes a tool-call slot; text-only models get a
@@ -95,13 +108,6 @@ async def _file_read_execute(**kwargs: Any) -> str:
         # dump.  The legacy envelope stays as a fallback (no slot, or an
         # image the normalizer rejects).
         try:
-            from encre.pluginapi.media import normalize_image_payload
-            from encre.pluginapi.runtime import (
-                get_current_tool_call_id,
-                get_session_id,
-                set_pending_tool_images,
-            )
-
             normalized = normalize_image_payload(data, mime)
             session_id = get_session_id()
             tool_call_id = get_current_tool_call_id()
@@ -128,16 +134,20 @@ async def _file_read_execute(**kwargs: Any) -> str:
                     ensure_ascii=False,
                 )
         except Exception:
-            return json.dumps({"type": "image", "path": file_path, "mime": mime,
-            "size_bytes": len(data), "base64": base64.b64encode(data).decode("ascii")},
-            ensure_ascii=False)
+            normalized = None
         return json.dumps({"type": "image", "path": file_path, "mime": mime,
                            "size_bytes": len(data), "base64": base64.b64encode(data).decode("ascii")},
                           ensure_ascii=False)
 
     if _is_pdf(file_path):
         try:
-            text = _read_pdf_text(file_path, kwargs.get("max_pages"))
+            data = read_bytes(file_path)
+        except PermissionError:
+            return f"Error: Permission denied: {file_path}"
+        except Exception as exc:
+            return f"Error reading PDF: {exc}"
+        try:
+            text = _read_pdf_text(data, kwargs.get("max_pages"))
         except RuntimeError as exc:
             return f"Error: {exc}"
         except Exception as exc:
@@ -147,37 +157,42 @@ async def _file_read_execute(**kwargs: Any) -> str:
     limit = int(kwargs.get("limit", 0) or 0)
     offset = int(kwargs.get("offset", 1) or 1)
     try:
-        content = _native_read(file_path, offset, limit)
+        content = _slice_lines(read_text(file_path), offset, limit)
     except FileNotFoundError:
         return f"Error: File not found: {file_path}"
     except PermissionError:
         return f"Error: Permission denied: {file_path}"
     except UnicodeDecodeError:
-        size = os.path.getsize(file_path) if os.path.exists(file_path) else -1
+        try:
+            size = file_size(file_path)
+        except OSError:
+            size = -1
         return f"Error: binary file ({size} bytes). Only images and PDFs have a text projection."
     except Exception as e:
         return f"Error reading file: {e}"
     if not content:
-        return f"(empty file, {os.path.getsize(file_path)} bytes)"
+        try:
+            size = file_size(file_path)
+        except OSError:
+            size = -1
+        return f"(empty file, {size} bytes)"
     return content
 
 
 file_read_tool = build_tool(
     name="file_read",
     description=(
-        "Read a file from the local filesystem. Text files return numbered lines; "
-        "images are attached as visual input for vision models (base64 envelope otherwise); "
-        "PDFs return extracted text. "
-        "Use instead of cat/head/tail in bash. Supports offset/limit pagination "
-        "and max_pages for PDF caps."
+        "Read a file from the local filesystem instead of cat/head/tail. Text files "
+        "return content (optional offset/limit line range); images are attached as "
+        "visual input for vision models; PDFs return extracted text (optional max_pages)."
     ),
     input_schema={
         "type": "object",
         "properties": {
             "file_path": {"type": "string", "description": "Path to the file to read (required)."},
-            "limit": {"type": "integer", "description": "Max lines to read (optional). Omit for full file."},
+            "limit": {"type": "integer", "description": "Max lines to return (optional; omit for full file)."},
             "offset": {"type": "integer", "description": "1-indexed line to start from (optional, default 1)."},
-            "max_pages": {"type": "integer", "description": "PDF page cap (optional)."},
+            "max_pages": {"type": "integer", "description": "Maximum PDF pages to extract (optional; default all)."},
         },
         "required": ["file_path"],
     },

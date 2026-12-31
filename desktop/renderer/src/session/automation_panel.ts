@@ -40,6 +40,10 @@ import { showViewAnimated, hideViewAnimated } from "../ui/animate.js";
 
 export class AutomationPanel {
   private _automationView: HTMLElement | null = null;
+  /** Logical visibility. The DOM keeps `.view-leaving` until its exit fade
+   *  ends, so reading `.hidden` alone left the page "active" for a few frames
+   *  after hide() — toggles and sibling-view switches raced against the fade. */
+  private _visible = false;
 
   /** Called each time the automation panel opens */
   public onShow: (() => void) | null = null;
@@ -48,14 +52,12 @@ export class AutomationPanel {
 
   constructor() {
     this._automationView = document.getElementById("automation-view");
+    this._visible = !!this._automationView && !this._automationView.classList.contains("hidden");
   }
 
   /** Whether the automation view is currently visible. */
   get isActive(): boolean {
-    return (
-      !!this._automationView &&
-      !this._automationView.classList.contains("hidden")
-    );
+    return this._visible;
   }
 
   /** Shows the automation view. No-op when already open.
@@ -64,7 +66,8 @@ export class AutomationPanel {
    *  plain content-area page (like settings), so the sidebar stays as-is.
    *  Entrance rides the shared sub-view opacity fade (`@starting-style`). */
   show(): void {
-    if (!this._automationView || this.isActive) return;
+    if (!this._automationView || this._visible) return;
+    this._visible = true;
     // The session width rules (transcript column, expanding composer) belong to
     // a conversation view; automation keeps its own layout.
     document.body.classList.remove("session-view");
@@ -73,12 +76,18 @@ export class AutomationPanel {
   }
 
   /** Hides the automation view. No-op when not open.
-   *  Exit fades through the shared `.view-leaving` step in ui/animate.ts. */
-  hide(): void {
-    if (!this._automationView || !this.isActive) return;
-    document.body.classList.add("session-view");
-    hideViewAnimated(this._automationView);
-    this.onHide?.();
+   *  Exit fades through the shared `.view-leaving` step in ui/animate.ts;
+   *  `immediate` hands the content slot to another view without a fade. */
+  hide(opts?: { immediate?: boolean }): void {
+    if (!this._automationView) return;
+    const immediate = !!opts?.immediate;
+    if (!this._visible && !immediate) return;
+    if (this._visible) {
+      this._visible = false;
+      document.body.classList.add("session-view");
+      this.onHide?.();
+    }
+    hideViewAnimated(this._automationView, { immediate, force: immediate });
   }
 
   /** Toggles automation panel visibility (show when hidden, hide when shown). */

@@ -3,13 +3,14 @@
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 # Licensed under the Apache License, Version 2.0.
 
-"""Shared per-request model attempt/deadline budget (SPEC C.3).
+from __future__ import annotations
+
+__doc__ = """Shared per-request model attempt/deadline budget (SPEC C.3).
 
 Lives in its own module so transport retry helpers and the model gateway share
 one counter type without bloating ``retry.py`` past the 800-line budget.
 """
 
-from __future__ import annotations
 
 import time
 from contextvars import ContextVar

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 241 lines |
+| Size | 248 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [turn_ctx.py](../../../harness/encre/loop/turn_ctx.py) |
@@ -35,3 +35,8 @@ Visibility: **PUBLIC** · Mutable state shared by all phases of one ``run()`` in
 | `bind_mode_manager` | `def bind_mode_manager(mode_mgr: Any) -> None` | Bind the loop's ``ModeManager`` so ``run_mode`` is live and single-source. | PUBLIC |
 | `run_mode` | `@property def run_mode() -> Any` | Live :class:`~encre.modes.run_mode.RunMode` from ``ModeManager``. | PUBLIC |
 | `slash_command_mode` | `@property def slash_command_mode() -> str` | Read-only compatibility view of ``run_mode.wire`` (never a second state). | PUBLIC |
+
+## Notes
+
+- Turn-scoped `end_of_turn_done` is reset by `reset_turn()` and set once `_phase_end_of_turn` runs; `_finalize_exit_turn` uses it to run the skipped tail exactly once on `TurnExit` without double-counting iterations that already completed `EndOfTurnPhase`.
+- `budget_usage_accounted` de-duplicates token-budget charging between the auto-continue gate in `PostStreamPhase` and `_phase_end_of_turn`.

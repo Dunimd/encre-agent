@@ -34,7 +34,6 @@ timeout/lifecycle constants.
 import asyncio
 import faulthandler
 import json
-import logging
 import os
 import re
 import threading
@@ -42,8 +41,9 @@ from contextvars import ContextVar
 from typing import Any, Optional
 
 from encre.pluginapi.fs import makedirs, write_text
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger("ea_connector_telegram.adapter")
+logger = get_logger(__name__)
 
 
 def _redact_telegram_error_text(error: object) -> str:
@@ -115,7 +115,7 @@ def _dump_loop_blocked_diagnostics(timeout: float, grace: float) -> None:
     for a loop stuck in a synchronous call.
     """
     logger.warning(
-        "[Telegram] init deadline (%.0fs) expired but the event loop has not "
+        "init deadline (%.0fs) expired but the event loop has not "
         "processed the expiry after a further %.0fs — the loop thread appears "
         "BLOCKED in a synchronous call, which is why no timeout fires (#63309). "
         "Dumping all thread stacks to stderr to identify the blocking frame.",

@@ -32,7 +32,7 @@
  */
 import { getState } from "../core/state.js";
 import { send } from "../core/ws.js";
-import type { UsageStatsSessionEntry } from "../core/types.js";
+import type { UsageStatsDailyEntry, UsageStatsData, UsageStatsSessionEntry } from "../core/types.js";
 import { t, getLocale, getIntlLocale } from "../features/i18n.js";
 import { isDemoMode, demoModelName } from "../features/demo_mode.js";
 import { lucideIcon, emptyState, spinnerHtml } from "../ui/primitives.js";
@@ -44,10 +44,85 @@ import {
   formatConfiguredDate,
   formatConfiguredTime,
   formatDayKey,
-  getTimeDisplaySettings,
-  localDateParts,
   localDayKey,
 } from "../core/format.js";
+
+/**
+ * Draws every day's usage as a single contiguous bar: all segments share one
+ * snapped rectangle and one cumulative boundary, differing only in fill
+ * colour.  Native Chart.js stacked datasets paint separate rectangles at
+ * fractional pixel offsets, which leaves hairline seams / shifted edges
+ * between colours; painting the whole stack ourselves removes that.
+ */
+const USAGE_STACKED_BARS_PLUGIN = {
+    id: "usageStackedBars",
+    afterDatasetsDraw(chart: any) {
+      const ctx = chart.ctx;
+      const chartArea = chart.chartArea;
+      const yScale = chart.scales?.y;
+      const datasets = chart.data?.datasets || [];
+      const labels = chart.data?.labels || [];
+      if (!ctx || !chartArea || !yScale) return;
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+      const snap = (v: number): number => Math.round(v * dpr) / dpr;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(chartArea.left, chartArea.top, chartArea.right - chartArea.left, chartArea.bottom - chartArea.top);
+      ctx.clip();
+      for (let di = 0; di < labels.length; di++) {
+        let left = 0;
+        let width = 0;
+        for (let si = 0; si < datasets.length; si++) {
+          const el = chart.getDatasetMeta(si)?.data?.[di];
+          if (el && Number.isFinite(el.x) && Number.isFinite(el.width) && el.width > 0) {
+            left = el.x - el.width / 2;
+            width = el.width;
+            break;
+          }
+        }
+        if (width <= 0) continue;
+        const xL = snap(left);
+        const barW = snap(left + width) - xL;
+        if (barW <= 0) continue;
+        let acc = 0;
+        for (let si = 0; si < datasets.length; si++) {
+          const ds = datasets[si];
+          const v = Number(ds.data?.[di]) || 0;
+          if (v <= 0) continue;
+          const y0 = snap(yScale.getPixelForValue(acc));
+          const y1 = snap(yScale.getPixelForValue(acc + v));
+          acc += v;
+          if (y0 <= y1) continue;
+          ctx.fillStyle = ds.usageColor || ds.backgroundColor;
+          ctx.fillRect(xL, y1, barW, y0 - y1);
+        }
+      }
+      ctx.restore();
+    },
+};
+
+/** Real per-turn daily buckets from the backend; older backends without
+ *  `daily_usage` fall back to the session summaries so the chart still renders. */
+function usageDailyEntries(stats: UsageStatsData): UsageStatsDailyEntry[] {
+    if (Array.isArray(stats.daily_usage)) return stats.daily_usage;
+    const derived: UsageStatsDailyEntry[] = [];
+    for (const s of stats.sessions || []) {
+      const ts = s.last_active || s.first_active;
+      const date = ts > 0 ? localDayKey(ts * 1000) : "";
+      if (!date) continue;
+      derived.push({
+        date,
+        model: s.model || "",
+        model_status: s.model_status,
+        channel: s.channel || "normal",
+        input_tokens: s.input_tokens || 0,
+        output_tokens: s.output_tokens || 0,
+        total_tokens: s.total_tokens || 0,
+        turns: s.turns || 0,
+      });
+    }
+    return derived;
+}
 
 export async function _renderUsageSectionImpl(this: any): Promise<void> {
     // Reentrancy guard: _renderUsageSection awaits `import("chart.js")`, so
@@ -143,44 +218,49 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
       }
 
       const groupBy = this._usageGroupBy;
-      const model = this._computeUsageChartModel(stats.sessions || [], groupBy);
+      const daily = usageDailyEntries(stats);
+      const model = this._computeUsageChartModel(daily, groupBy);
 
       // Build the static shell (title + icon + metrics container + activity
       // heatmap + chart box) only when it isn't already present.  A refresh /
-      // autorun / re-entry that finds an existing shell skips this and only
-      // updates the concrete data below — so the section title, its icon and
-      // the activity heatmap never re-render on refresh.
+      // autorun / re-entry that finds an existing shell skips the DOM rewrite
+      // and only updates the concrete data below — the chart instance is
+      // reused and only the heatmap section re-renders when data changes.
       const needsShell = !el.querySelector("#usage-metrics");
 
       if (needsShell) {
-        const heatmap = this._renderUsageHeatmap(stats.sessions || [], muted);
+        const heatmap = this._renderUsageHeatmap(daily, muted);
         const unifiedChart = this._renderUnifiedDailyBarChart(model, groupBy, muted);
         el.innerHTML = `
-          <div class="settings-section-title">
-            ${lucideIcon("chart-column", "lucide section-title-icon")}
-            <span class="section-title-text">${t("settings.usageStats")}</span>
-            <button class="btn-icon flex-spacer" id="btn-refresh-usage-chart" data-tooltip="${t("settings.refresh")}">
-              ${lucideIcon("refresh-cw")}
-            </button>
-          </div>
+          <div class="usage-dashboard">
+            <div class="settings-section-title usage-dashboard-title">
+              ${lucideIcon("chart-column", "lucide section-title-icon")}
+              <span class="section-title-text">${t("settings.usageStats")}</span>
+              <button class="btn-icon flex-spacer" id="btn-refresh-usage-chart" data-tooltip="${t("settings.refresh")}">
+                ${lucideIcon("refresh-cw")}
+              </button>
+            </div>
 
-          <div class="usage-metrics" id="usage-metrics">
-            ${this._metricHtml("usage-metric-sessions", stats.total_sessions, "settings.totalSessions")}
-            <div class="usage-metric-vr"></div>
-            ${this._metricHtml("usage-metric-tokens", this._formatNumber(stats.total_tokens), "settings.totalTokens")}
-            <div class="usage-metric-vr"></div>
-            ${this._metricHtml("usage-metric-input", this._formatNumber(stats.total_input_tokens), "settings.totalInputTokens")}
-            <div class="usage-metric-vr"></div>
-            ${this._metricHtml("usage-metric-output", this._formatNumber(stats.total_output_tokens), "settings.totalOutputTokens")}
-            <div class="usage-metric-vr"></div>
-            ${this._metricHtml("usage-metric-cache", this._formatCacheRate(stats.cache_hit_rate), "settings.cacheHitRate")}
-            <div class="usage-metric-vr"></div>
-            ${this._metricHtml("usage-metric-tools", stats.total_tool_calls, "settings.totalToolCalls")}
-          </div>
+            <div class="usage-metrics" id="usage-metrics">
+              ${this._metricHtml("usage-metric-sessions", stats.total_sessions, "settings.totalSessions")}
+              <div class="usage-metric-vr"></div>
+              ${this._metricHtml("usage-metric-tokens", this._formatNumber(stats.total_tokens), "settings.totalTokens")}
+              <div class="usage-metric-vr"></div>
+              ${this._metricHtml("usage-metric-input", this._formatNumber(stats.total_input_tokens), "settings.totalInputTokens")}
+              <div class="usage-metric-vr"></div>
+              ${this._metricHtml("usage-metric-output", this._formatNumber(stats.total_output_tokens), "settings.totalOutputTokens")}
+              <div class="usage-metric-vr"></div>
+              ${this._metricHtml("usage-metric-tools", stats.total_tool_calls, "settings.totalToolCalls")}
+            </div>
 
-          ${heatmap}
+            <section class="usage-section" id="usage-heatmap-section">
+              ${heatmap}
+            </section>
 
-          ${unifiedChart}`;
+            <section class="usage-section">
+              ${unifiedChart}
+            </section>
+          </div>`;
 
         document.getElementById("btn-refresh-usage-chart")?.addEventListener("click", () => {
           send({ type: "get_usage_stats" });
@@ -191,6 +271,37 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
             if (mode) this._applyUsageGrouping(mode);
           });
         });
+        // Legend pager: the dots below the six-card page switch pages on
+        // click, and a wheel glide over the legend flips them just like the
+        // sidebar home board's pager.
+        const legendEl = el.querySelector(".usage-legend") as HTMLElement | null;
+        if (legendEl) {
+          const redrawLegend = (page: number): void => {
+            this._usageLegendPage = page;
+            const st = getState().usageStats;
+            if (!st) return;
+            const next = this._computeUsageChartModel(usageDailyEntries(st), this._usageGroupBy);
+            legendEl.innerHTML = next.legendHtml;
+            this._usageLegendWheelAccum = 0;
+          };
+          legendEl.addEventListener("click", (e) => {
+            const dot = (e.target as HTMLElement).closest?.(".usage-legend-dot") as HTMLElement | null;
+            if (!dot) return;
+            const page = parseInt(dot.dataset.page || "0", 10) || 0;
+            redrawLegend(page);
+          });
+          legendEl.addEventListener("wheel", (e: WheelEvent) => {
+            const dots = legendEl.querySelectorAll(".usage-legend-dot").length;
+            if (dots <= 1) return;
+            e.preventDefault();
+            this._usageLegendWheelAccum += e.deltaY || e.deltaX;
+            if (Math.abs(this._usageLegendWheelAccum) < 50) return;
+            const dir = this._usageLegendWheelAccum > 0 ? 1 : -1;
+            this._usageLegendWheelAccum = 0;
+            const next = Math.max(0, Math.min(dots - 1, (Number(this._usageLegendPage) || 0) + dir));
+            if (next !== this._usageLegendPage) redrawLegend(next);
+          }, { passive: false });
+        }
         if (typeof (window as any).lucide !== "undefined") {
           (window as any).lucide.createIcons({ root: el });
         }
@@ -210,8 +321,19 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
       this._setMetricValue(el, "usage-metric-tokens", this._formatNumber(stats.total_tokens));
       this._setMetricValue(el, "usage-metric-input", this._formatNumber(stats.total_input_tokens));
       this._setMetricValue(el, "usage-metric-output", this._formatNumber(stats.total_output_tokens));
-      this._setMetricValue(el, "usage-metric-cache", this._formatCacheRate(stats.cache_hit_rate));
       this._setMetricValue(el, "usage-metric-tools", String(stats.total_tool_calls));
+
+      // Refresh the heatmap on subsequent data pushes so it never goes stale
+      // behind the updated KPI grid and daily chart.
+      if (!needsShell) {
+        const heatSection = el.querySelector("#usage-heatmap-section") as HTMLElement | null;
+        if (heatSection) {
+          heatSection.innerHTML = this._renderUsageHeatmap(usageDailyEntries(stats), muted);
+          if (typeof (window as any).lucide !== "undefined") {
+            (window as any).lucide.createIcons({ root: heatSection });
+          }
+        }
+      }
 
       // Legend + segment highlight follow the grouping silently.  The section
       // title is a static "Daily usage" — the By model / By mode toggle already
@@ -236,13 +358,17 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
         }
         if (canvas && this._usageBarChartData) {
           const data = this._usageBarChartData;
+          const usageStyle = getComputedStyle(el);
+          const gridColor = usageStyle.getPropertyValue("--border-light").trim() || "rgba(128,128,128,0.12)";
           this._usageBarChart = new Chart(canvas, {
             type: "bar",
             data: { labels: data.labels, datasets: data.datasets },
+            plugins: [USAGE_STACKED_BARS_PLUGIN],
             options: {
               responsive: true,
               maintainAspectRatio: false,
               interaction: { mode: "index", intersect: false },
+              layout: { padding: { top: 4 } },
               // The loading ring overlay already conveys "loading"; disable the
               // chart's own entry animation so switching/refreshing doesn't
               // re-flicker the bars.
@@ -279,16 +405,26 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
               scales: {
                 x: {
                   stacked: true,
-                  grid: { color: "rgba(224,226,242,0.08)" },
-                  ticks: { color: muted, font: { size: 10 } },
+                  grid: { display: false },
+                  border: { display: false },
+                  ticks: {
+                    color: muted,
+                    font: { size: 10 },
+                    maxRotation: 0,
+                    autoSkip: true,
+                    maxTicksLimit: 8,
+                    padding: 6,
+                  },
                 },
                 y: {
                   stacked: true,
                   beginAtZero: true,
-                  grid: { color: "rgba(224,226,242,0.08)" },
+                  grid: { color: gridColor, drawTicks: false },
+                  border: { display: false },
                   ticks: {
                     color: muted,
                     font: { size: 10 },
+                    padding: 8,
                     callback: (v: any) => this._formatNumber(Number(v)),
                   },
                 },
@@ -342,7 +478,7 @@ export function _setMetricValueImpl(this: any, root: HTMLElement, id: string, va
  * (somewhat heavy) aggregation is defined exactly once. */
 export function _computeUsageChartModelImpl(
     this: any,
-    sessions: UsageStatsSessionEntry[],
+    daily: UsageStatsDailyEntry[],
     groupBy: "model" | "channel",
   ): {
     days: string[];
@@ -355,35 +491,39 @@ export function _computeUsageChartModelImpl(
     datasets: any[];
     legendHtml: string;
   } {
-    // Collect every day that has any session, sorted ascending.
+    const entries = daily.filter((e) => (e.total_tokens || 0) > 0 && e.date);
+    // Collect every day that has real token usage, sorted ascending.
     const daySet = new Set<string>();
-    for (const s of sessions) {
-      const ts = s.last_active || s.first_active;
-      const dk = this._formatDayKey(ts);
-      if (dk) daySet.add(dk);
-    }
+    for (const e of entries) daySet.add(e.date);
     const allDays = Array.from(daySet).sort();
     // Cap the bar chart to the most recent 60 days so bars stay readable
-    // with many models.  Older days are still counted in metrics and
-    // shown in the heatmap; we just don't draw them in the daily chart.
+    // with many models.  Older days still feed the heatmap; the header total
+    // stays cumulative.
     const BAR_CHART_DAY_LIMIT = 60;
     const days = allDays.slice(-BAR_CHART_DAY_LIMIT);
 
     // Collect every group (model or channel) that appears, sort by total tokens descending.
     // Demo mode masks model group names (legend, chart tooltips, dataset labels
     // all render from the masked key); channel names are built-in mode labels.
-    const groupKeyOf = (s: UsageStatsSessionEntry): string => {
+    const groupKeyOf = (e: UsageStatsDailyEntry): string => {
       if (groupBy === "model") {
-        const raw = s.model || "(unknown model)";
-        return isDemoMode() ? demoModelName(raw) : raw;
+        const raw = (e.model || "").trim();
+        const name = (!raw || raw === "unknown" || raw === "(unknown model)")
+          ? (t("settings.unknownModel") || "Unknown model")
+          : raw;
+        return isDemoMode() ? demoModelName(name) : name;
       }
-      return this._channelDisplayName(s.channel || "normal");
+      return this._channelDisplayName(e.channel || "normal");
     };
     const groupTotals: Record<string, { tokens: number; status?: string }> = {};
-    for (const s of sessions) {
-      const g = groupKeyOf(s);
-      if (!groupTotals[g]) groupTotals[g] = { tokens: 0, status: s.model_status };
-      groupTotals[g].tokens += s.total_tokens || 0;
+    for (const e of entries) {
+      const g = groupKeyOf(e);
+      if (!groupTotals[g]) {
+        groupTotals[g] = { tokens: 0, status: e.model_status };
+      } else if (groupBy === "model" && e.model_status === "deleted") {
+        groupTotals[g].status = "deleted";
+      }
+      groupTotals[g].tokens += e.total_tokens || 0;
     }
     const groupOrder = Object.keys(groupTotals).sort(
       (a, b) => (groupTotals[b].tokens - groupTotals[a].tokens) || a.localeCompare(b)
@@ -395,18 +535,15 @@ export function _computeUsageChartModelImpl(
 
     // Build (day, group) → { tokens, count, turns, tools } matrix.
     const cellMap: Record<string, Record<string, { tokens: number; count: number; turns: number; tools: number }>> = {};
-    for (const s of sessions) {
-      const ts = s.last_active || s.first_active;
-      const dk = this._formatDayKey(ts);
-      if (!dk) continue;
-      const g = groupKeyOf(s);
+    for (const e of entries) {
+      const dk = e.date;
+      const g = groupKeyOf(e);
       if (!cellMap[dk]) cellMap[dk] = {};
       if (!cellMap[dk][g]) cellMap[dk][g] = { tokens: 0, count: 0, turns: 0, tools: 0 };
       const cell = cellMap[dk][g];
-      cell.tokens += s.total_tokens || 0;
+      cell.tokens += e.total_tokens || 0;
       cell.count += 1;
-      cell.turns += s.turns || 0;
-      cell.tools += s.tool_calls || 0;
+      cell.turns += e.turns || 0;
     }
 
     const truncated = allDays.length > days.length;
@@ -414,42 +551,53 @@ export function _computeUsageChartModelImpl(
     const datasets = groupOrder.map((g) => ({
       label: g,
       data: days.map((d) => cellMap[d]?.[g]?.tokens || 0),
-      backgroundColor: groupColor[g],
-      borderColor: groupColor[g],
+      // Native bars stay transparent; USAGE_STACKED_BARS_PLUGIN paints each
+      // day's full stack as one seamless, single-rectangle bar with these
+      // colours.  Geometry stays on the dataset for hover/tooltip hit testing.
+      backgroundColor: "transparent",
+      borderColor: "transparent",
       borderWidth: 0,
-      borderRadius: 2,
-      maxBarThickness: 28,
+      usageColor: groupColor[g],
+      borderRadius: 0,
+      maxBarThickness: 26,
       stack: "usage",
     }));
     this._usageBarChartData = { labels, datasets };
 
-    // Legend: top groups by tokens, one compact `dot + name` item each.
-    // Usage and deleted/unknown status live in the hover tooltip
-    // (`data-tooltip`, newlines honoured by the global tooltip) instead of
-    // inline tags after the name.  The global tooltip handler is delegated,
-    // so dynamically inserted items need no re-init.
-    const LEGEND_MAX = 8;
+    // Legend cards: six per page (the same pager dots used by the sidebar
+    // home board sit below the grid for the rest), sorted by token total,
+    // showing the exact colour swatch used by the stacked bars and its token
+    // total.  Removed models keep their real id and are marked by a slash
+    // across the colour dot; the hover tooltip carries only the name and
+    // token total.
+    const USAGE_LEGEND_PAGE_SIZE = 6;
     const legendEntries = groupOrder.filter((g) => (groupTotals[g]?.tokens || 0) > 0);
-    const legendHtml =
-      legendEntries
-        .slice(0, LEGEND_MAX)
-        .map((g) => {
-          const color = groupColor[g];
-          const total = groupTotals[g]?.tokens || 0;
-          const status = groupTotals[g]?.status;
-          const tipLines = [g, `${t("settings.usageTipTokens")}: ${this._formatNumber(total)}`];
-          if (groupBy === "model" && status === "deleted") tipLines.push(t("settings.deletedModel"));
-          else if (groupBy === "model" && status === "unknown") tipLines.push(t("settings.unknownModel"));
-          return `
+    const legendPageCount = Math.max(1, Math.ceil(legendEntries.length / USAGE_LEGEND_PAGE_SIZE));
+    const legendPage = Math.max(0, Math.min(legendPageCount - 1, Number(this._usageLegendPage) || 0));
+    this._usageLegendPage = legendPage;
+    const visibleEntries = legendEntries.slice(
+      legendPage * USAGE_LEGEND_PAGE_SIZE,
+      (legendPage + 1) * USAGE_LEGEND_PAGE_SIZE,
+    );
+    const legendItemsHtml = visibleEntries
+      .map((g) => {
+        const color = groupColor[g];
+        const total = groupTotals[g]?.tokens || 0;
+        const isDeleted = groupBy === "model" && groupTotals[g]?.status === "deleted";
+        const tipLines = [g, `${t("settings.usageTipTokens")}: ${this._formatNumber(total)}`];
+        return `
           <div class="usage-legend-item" data-tooltip="${this.esc(tipLines.join("\n"))}">
-            <span class="usage-model-dot" style="background:${color}"></span>
+            <span class="usage-model-dot${isDeleted ? " usage-model-dot--deleted" : ""}" style="background:${color}"></span>
             <span class="usage-legend-name">${this.esc(g)}</span>
+            <span class="usage-legend-value">${this._formatNumber(total)}</span>
           </div>`;
-        })
-        .join("") +
-      (legendEntries.length > LEGEND_MAX
-        ? `<div class="usage-legend-item usage-legend-item--more" data-tooltip="${this.esc(legendEntries.slice(LEGEND_MAX).join("\n"))}">+${legendEntries.length - LEGEND_MAX}</div>`
-        : "");
+      })
+      .join("");
+    const legendDotsHtml = legendPageCount > 1
+      ? `<div class="usage-legend-dots si-grid-dots">${Array.from({ length: legendPageCount }, (_, i) =>
+          `<button class="si-grid-dot usage-legend-dot${i === legendPage ? " active" : ""}" data-page="${i}" aria-label="${i + 1}"></button>`).join("")}</div>`
+      : "";
+    const legendHtml = legendItemsHtml + legendDotsHtml;
 
     return { days, groupOrder, cellMap, groupColor, groupTotals, truncated, labels, datasets, legendHtml };
 }
@@ -465,6 +613,7 @@ export function _applyUsageGroupingImpl(this: any, mode: "model" | "channel"): v
     if (!stats || stats.total_sessions === 0) return;
 
     this._usageGroupBy = mode;
+    this._usageLegendPage = 0;
     // Update the segment highlight immediately for responsiveness.
     el.querySelectorAll(".usage-groupby-seg .seg-item").forEach((b: Element) => {
       const isActive = (b as HTMLElement).getAttribute("data-groupby") === mode;
@@ -480,7 +629,7 @@ export function _applyUsageGroupingImpl(this: any, mode: "model" | "channel"): v
     this._usageRendering = true;
     try {
       const wrap = el.querySelector("#usage-chart-wrap") as HTMLElement | null;
-      const chartBox = el.querySelector(".usage-chart-box") as HTMLElement | null;
+      const chartBox = el.querySelector("#usage-daily-chart-box") as HTMLElement | null;
       const legendEl = el.querySelector(".usage-legend") as HTMLElement | null;
 
       // Cross-fade (by-model ⇄ by-channel) instead of a loading flicker: fade
@@ -494,7 +643,7 @@ export function _applyUsageGroupingImpl(this: any, mode: "model" | "channel"): v
 
       window.setTimeout(() => {
         const liveMode = this._usageGroupBy;
-        const model = this._computeUsageChartModel(stats.sessions || [], liveMode);
+        const model = this._computeUsageChartModel(usageDailyEntries(stats), liveMode);
         if (this._usageBarChart) {
           this._usageBarChart.data.labels = model.labels as any;
           this._usageBarChart.data.datasets = model.datasets as any;
@@ -579,10 +728,8 @@ export function _renderUnifiedDailyBarChartImpl(
           <button class="seg-item${groupBy === "channel" ? " active" : ""}" data-groupby="channel" aria-selected="${groupBy === "channel" ? "true" : "false"}">${t("settings.usageGroupByMode")}</button>
         </div>
       </div>
-      <div class="usage-chart-box">
-        <div class="usage-heatmap-stats">
-          ${model.truncated ? `<div class="usage-heatmap-stat"><span>${t("settings.olderDaysHidden")}</span></div>` : ""}
-        </div>
+      <div class="usage-chart-box" id="usage-daily-chart-box">
+        ${model.truncated ? `<div class="usage-chart-note">${t("settings.olderDaysHidden")}</div>` : ""}
         <div class="usage-chart-canvas-wrap" id="usage-chart-wrap">
           <canvas id="usage-bar-chart"></canvas>
           <div class="usage-chart-loading" aria-hidden="true">${spinnerHtml()}</div>
@@ -613,92 +760,53 @@ export function _shortDayImpl(this: any, iso: string): string {
  * the SVG total width grows with the day count so the container
  * scrolls horizontally for long histories.
  */
-export function _renderUsageHeatmapImpl(this: any, sessions: UsageStatsSessionEntry[], muted: string): string {
-    if (!sessions || sessions.length === 0) return "";
+/**
+ * Render a calendar activity heatmap (weeks × weekdays).  Each cell is one
+ * calendar day, coloured by total tokens consumed that day across all models;
+ * the grid spans the most recent 30 weeks ending on the latest active week.
+ * Empty cells stay neutral, activity ramps up in the theme accent, and today
+ * is ringed with the accent colour.
+ */
+export function _renderUsageHeatmapImpl(this: any, daily: UsageStatsDailyEntry[], _muted: string): string {
+    if (!daily || daily.length === 0) return "";
     const loc = getIntlLocale();
 
-    // Aggregate sessions by (day, 4-hour block).  Each day is one column
-    // with BLOCKS rows; every row spans 4 hours of the day so the chart
-    // stays compact (6 rows instead of 24 tiny hourly boxes).
-    const BLOCK_HOURS = 4;
-    const BLOCKS = Math.floor(24 / BLOCK_HOURS); // 6 rows
-    const cellTokens: Record<string, number> = {};
-    for (const s of sessions) {
-      const ts = s.last_active || s.first_active;
-      if (!ts) continue;
-      const dayKey = this._formatDayKey(ts);
-      if (!dayKey) continue;
-      const block = Math.floor(localDateParts(ts * 1000).hour / BLOCK_HOURS);
-      cellTokens[`${dayKey}|${block}`] = (cellTokens[`${dayKey}|${block}`] || 0) + (s.total_tokens || 0);
+    const dayTokens: Record<string, number> = {};
+    let latestKey = "";
+    for (const d of daily) {
+      const key = (d.date || "").trim();
+      const tokens = d.total_tokens || 0;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || tokens <= 0) continue;
+      dayTokens[key] = (dayTokens[key] || 0) + tokens;
+      if (key > latestKey) latestKey = key;
     }
+    if (!latestKey) return "";
 
-    // Determine the date range.  Always show at least MIN_DAYS of
-    // calendar so a user with one session doesn't see a single bar.
-    const MIN_DAYS = 30;    // minimum visible days (~1 month)
-    const MAX_DAYS = 60;    // cap at the recent ~2 months so it stays readable
-    const activeTs = sessions.map(s => (s.last_active || s.first_active) * 1000).filter(t => t);
-    const latestMs = Math.max(...activeTs);
-    const earliestMs = Math.min(...activeTs);
-    const utcDay = (ms: number): Date => {
-      const p = localDateParts(ms);
-      return new Date(Date.UTC(p.year, p.month - 1, p.day));
-    };
-    const earliestDate = utcDay(earliestMs);
-    const endDate = utcDay(latestMs);
-    let startDate = new Date(earliestDate);
-    const totalDays = Math.round((endDate.getTime() - startDate.getTime()) / 86400000) + 1;
-    let numDays = totalDays;
-    if (numDays < MIN_DAYS) {
-      // Pad backwards so we always show at least MIN_DAYS columns.
-      const newStart = new Date(endDate);
-      newStart.setUTCDate(newStart.getUTCDate() - (MIN_DAYS - 1));
-      startDate = newStart;
-      numDays = MIN_DAYS;
-    } else if (numDays > MAX_DAYS) {
-      // Crop to the most recent MAX_DAYS so the chart stays readable.
-      const newStart = new Date(endDate);
-      newStart.setUTCDate(newStart.getUTCDate() - (MAX_DAYS - 1));
-      startDate = newStart;
-      numDays = MAX_DAYS;
-    }
+    const dateParts = latestKey.split("-").map(Number);
+    const latestDay = new Date(Date.UTC(dateParts[0], dateParts[1] - 1, dateParts[2]));
+    const isoKey = (d: Date): string =>
+      `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+    // Monday = row 0 … Sunday = row 6.
+    const rowOf = (d: Date): number => (d.getUTCDay() + 6) % 7;
 
-    // Max value for color scaling.
+    const now = Date.now();
+    const endDate = new Date(latestDay);
+    endDate.setUTCDate(endDate.getUTCDate() + (6 - rowOf(endDate)));
+    const WEEKS = 30;
+    const numDays = WEEKS * 7;
+    const startDate = new Date(endDate);
+    startDate.setUTCDate(startDate.getUTCDate() - (numDays - 1));
+    const startKey = isoKey(startDate);
+    const endKey = isoKey(endDate);
+
     let maxCell = 0;
-    for (const k of Object.keys(cellTokens)) {
-      if (cellTokens[k] > maxCell) maxCell = cellTokens[k];
+    for (const key of Object.keys(dayTokens)) {
+      if (key >= startKey && key <= endKey && dayTokens[key] > maxCell) {
+        maxCell = dayTokens[key];
+      }
     }
-    if (maxCell <= 0) {
-      // No usage at all -- still render the grid so the user sees the shape.
-      maxCell = 1;
-    }
+    if (maxCell <= 0) maxCell = 1;
 
-    // Layout -- square cells that fill the panel width.  With only
-    // BLOCKS (6) rows the chart stays short; each cell spans 4 hours.
-    // The chart is capped at the recent 3 months (this month + the
-    // previous two) and scales to fit the panel (no horizontal scroll),
-    // so the cells spread out to fill the available width.
-    // Square cells with a UNIFORM gap in all four directions
-    // (left/right/top/bottom).  Every gap equals cellGap so the grid reads as
-    // a clean checkerboard rather than stretching the day columns to fill the
-    // panel width.  The scroll container has overflow-x:auto for long
-    // histories.
-    const cellW = 12, cellH = 12, cellGap = 4;
-    const cellRadius = 2;
-    const PL = 6, PR = 6, PT = 14, PB = 20;
-    const stride = cellW + cellGap; // uniform horizontal gap == cellGap
-    const W = PL + numDays * stride - cellGap + PR;
-    const H = PT + BLOCKS * (cellH + cellGap) - cellGap + PB;
-
-    // Today marker -- highlight the column for today.
-    const todayKey = this._formatDayKey(Math.floor(Date.now() / 1000));
-
-    // Color ramp: 5 stops.  Empty cell reads as "no colour" (the panel
-    // surface), and activity ramps up as a tint of the theme accent, so the
-    // chart visually inverts to "less = surface, more = accent".
-    //
-    // Everything comes from tokens, so the ramp follows the active skin:
-    // `--accent` is the brand hue and `--usage-hm-base` / `--usage-hm-empty`
-    // are the per-mode heatmap surfaces declared in styles.css.
     const baseBg = "var(--usage-hm-base, #ffffff)";
     const emptyColor = "var(--usage-hm-empty, #f3f4f6)";
     const ramp = [
@@ -710,154 +818,134 @@ export function _renderUsageHeatmapImpl(this: any, sessions: UsageStatsSessionEn
     ];
     const pickColor = (v: number): string => {
       if (v <= 0) return ramp[0];
-      const t = v / maxCell;
-      let idx = 1;
-      if (t > 0.75) idx = 4;
-      else if (t > 0.5) idx = 3;
-      else if (t > 0.25) idx = 2;
-      return ramp[idx];
+      const ratio = v / maxCell;
+      if (ratio > 0.75) return ramp[4];
+      if (ratio > 0.5) return ramp[3];
+      if (ratio > 0.25) return ramp[2];
+      return ramp[1];
     };
 
-    // No left-axis hour labels; cells start at the panel edge.
+    const cellSize = 14;
+    const cellGap = 4;
+    const stride = cellSize + cellGap;
+    const cellRadius = 4;
+    const PL = 34;
+    const PR = 6;
+    const PT = 22;
+    const PB = 6;
+    const W = PL + WEEKS * stride - cellGap + PR;
+    const H = PT + 7 * stride - cellGap + PB;
 
-    // Day labels along the bottom: only month names (e.g. "Jul"), shown once
-    // at the first column of each month.  No day numbers, no weekly ticks —
-    // month-only axis labels.  The first label is left-anchored and the last
-    // is right-anchored so the text never spills outside the SVG viewBox
-    // (which would clip it); a single month is centered.
-    // Labels live in the bottom padding band between the last cell row
-    // (cellsBottom) and the SVG bottom edge (H).  Center them vertically in
-    // that band via dominant-baseline so they never clip at the viewBox
-    // bottom.
-    const cellsBottom = PT + BLOCKS * (cellH + cellGap) - cellGap;
-    const labelY = (cellsBottom + H) / 2;
-    const labelInfos: { x: number; label: string }[] = [];
+    // Month labels along the top; one per month column, never two adjacent.
+    const monthLabels: string[] = [];
     let lastMonth = -1;
-    for (let d = 0; d < numDays; d++) {
+    let lastLabelCol = -99;
+    for (let w = 0; w < WEEKS; w++) {
       const colDate = new Date(startDate);
-      colDate.setUTCDate(colDate.getUTCDate() + d);
+      colDate.setUTCDate(colDate.getUTCDate() + w * 7);
       const m = colDate.getUTCMonth();
       if (m !== lastMonth) {
+        if (w === 0 || w - lastLabelCol >= 3) {
+          const nearEnd = w >= WEEKS - 2;
+          const tx = PL + w * stride + (nearEnd ? cellSize : 0);
+          monthLabels.push(
+            `<text x="${tx.toFixed(1)}" y="13" text-anchor="${nearEnd ? "end" : "start"}" ` +
+            `dominant-baseline="central" fill="var(--text-secondary)" ` +
+            `style="font-size:10px;font-weight:500;font-family:var(--font-sans);">` +
+            `${colDate.toLocaleDateString(loc, { month: "short", timeZone: "UTC" })}</text>`
+          );
+          lastLabelCol = w;
+        }
         lastMonth = m;
-        const x = PL + d * stride + cellW / 2;
-        const label = colDate.toLocaleDateString(loc, { month: "short", timeZone: "UTC" });
-        labelInfos.push({ x, label });
       }
     }
-    const dayLabels = labelInfos.map((info, i) => {
-      let anchor: string;
-      let tx: number;
-      if (labelInfos.length === 1) {
-        anchor = "middle";
-        tx = W / 2;
-      } else if (i === 0) {
-        anchor = "start";
-        tx = info.x;
-      } else if (i === labelInfos.length - 1) {
-        anchor = "end";
-        tx = info.x;
-      } else {
-        anchor = "middle";
-        tx = info.x;
-      }
-      return `<text x="${tx.toFixed(1)}" y="${labelY.toFixed(1)}" ` +
-        `text-anchor="${anchor}" dominant-baseline="central" ` +
-        `fill="var(--text-secondary)" ` +
-        `style="font-size:10px;font-weight:500;font-family:var(--font-sans);">` +
-        `${info.label}</text>`;
-    });
 
-    // Cells: one per (day, 4-hour block).  Only render cells inside the
-    // data range; padding cells stay empty (drawn with the empty color).
-    // The native SVG <title> is replaced by data-tooltip so our global
-    // custom tooltip (tooltip.ts) renders the hover hint instead.
+    // Weekday labels down the left edge (Mon / Wed / Fri).
+    const weekdayFmt = new Intl.DateTimeFormat(loc, { weekday: "short", timeZone: "UTC" });
+    const weekdayLabels: string[] = [];
+    for (const row of [0, 2, 4]) {
+      const ref = new Date(Date.UTC(2024, 0, 1 + row)); // 2024-01-01 is a Monday
+      const y = PT + row * stride + cellSize / 2;
+      weekdayLabels.push(
+        `<text x="${(PL - 8).toFixed(1)}" y="${y.toFixed(1)}" text-anchor="end" ` +
+        `dominant-baseline="central" fill="var(--text-muted)" ` +
+        `style="font-size:10px;font-weight:500;font-family:var(--font-sans);">` +
+        `${weekdayFmt.format(ref)}</text>`
+      );
+    }
+
+    const todayKey = this._formatDayKey(Math.floor(now / 1000));
+    let todayUtcMs = now;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(todayKey)) {
+      const tp = todayKey.split("-").map(Number);
+      todayUtcMs = Date.UTC(tp[0], tp[1] - 1, tp[2]);
+    }
     const cells: string[] = [];
-    const clockFormat = getTimeDisplaySettings().timeFormat;
-    const formatHour = (hour: number): string => {
-      if (clockFormat === "12h") {
-        return `${hour % 12 || 12}:00 ${hour < 12 ? "AM" : "PM"}`;
-      }
-      return `${String(hour).padStart(2, "0")}:00`;
-    };
-    for (let d = 0; d < numDays; d++) {
-      const colDate = new Date(startDate);
-      colDate.setUTCDate(colDate.getUTCDate() + d);
-      const dayKey = `${colDate.getUTCFullYear()}-${String(colDate.getUTCMonth() + 1).padStart(2, "0")}-${String(colDate.getUTCDate()).padStart(2, "0")}`;
-      const isToday = dayKey === todayKey;
-      const dayLabel = formatDayKey(dayKey);
-      for (let b = 0; b < BLOCKS; b++) {
-        const v = cellTokens[`${dayKey}|${b}`] || 0;
-        const x = PL + d * stride;
-        const y = PT + b * (cellH + cellGap);
-        const fill = pickColor(v);
-        const startH = b * BLOCK_HOURS;
-        const endH = startH + BLOCK_HOURS;
-        const rangeLabel = `${formatHour(startH)}–${formatHour(endH)}`;
+    for (let w = 0; w < WEEKS; w++) {
+      for (let row = 0; row < 7; row++) {
+        const d = new Date(startDate);
+        d.setUTCDate(startDate.getUTCDate() + w * 7 + row);
+        const dayKey = isoKey(d);
+        const v = dayTokens[dayKey] || 0;
+        const isToday = dayKey === todayKey;
+        const isFuture = d.getTime() > todayUtcMs;
+        const x = PL + w * stride;
+        const y = PT + row * stride;
+        const fill = isFuture ? ramp[0] : pickColor(v);
+        const dayLabel = formatDayKey(dayKey);
         const tooltip = v > 0
-          ? `${dayLabel} ${rangeLabel}\n${this._formatNumber(v)} tokens`
-          : `${dayLabel} ${rangeLabel}\n${t("settings.usageNoActivity")}`;
-        // Empty cells get a hairline border so the grid is visible
-        // even on a fully-empty day.  Today's column gets a slightly
-        // thicker green ring on the topmost block (b=0) to anchor the
-        // eye.
-        const stroke = isToday && b === 0
+          ? `${dayLabel}\n${t("settings.usageTipTokens")}: ${this._formatNumber(v)}`
+          : `${dayLabel}\n${t("settings.usageNoActivity")}`;
+        const stroke = isToday
           ? "var(--accent)"
           : "var(--usage-hm-border, rgba(15, 23, 42, 0.08))";
-        const strokeW = isToday && b === 0 ? 1 : 0.75;
+        const strokeW = isToday ? 1.25 : 0.75;
         cells.push(
-          `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cellW}" height="${cellH}" ` +
+          `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cellSize}" height="${cellSize}" ` +
           `rx="${cellRadius}" ry="${cellRadius}" fill="${fill}" ` +
-          `stroke="${stroke}" stroke-width="${strokeW}" class="usage-hm-cell" ` +
-          `data-day="${this.esc(dayKey)}" data-block="${b}" ` +
+          `stroke="${stroke}" stroke-width="${strokeW}"` +
+          `${isFuture ? ' opacity="0.45"' : ""} class="usage-hm-cell" ` +
+          `data-day="${this.esc(dayKey)}" ` +
           `data-tooltip="${this.esc(tooltip)}"></rect>`
         );
       }
     }
 
-    // Legend row at the bottom -- "Less" ... ramp swatches ... "More".
-    const legendCellSize = 12;
-    const legendGap = 3;
-    const legendW = ramp.length * legendCellSize + (ramp.length - 1) * legendGap;
-    const legendRects = ramp.map((c, i) =>
-      `<rect x="${i * (legendCellSize + legendGap)}" y="0" width="${legendCellSize}" height="${legendCellSize}" rx="0" ry="0" ` +
-      `fill="${c}" stroke="var(--usage-hm-border, rgba(15, 23, 42, 0.08))" stroke-width="0.75"/>`
-    ).join("");
-
-    // Aggregate stats for the caption row.
-    const daySet = new Set<string>();
-    for (const s of sessions) {
-      const ts = s.last_active || s.first_active;
-      if (!ts) continue;
-      const k = this._formatDayKey(ts);
-      if (k) daySet.add(k);
-    }
-    const activeDays = daySet.size;
-    const captionParts = [
-      `<span class="usage-heatmap-num">${activeDays}</span> <span>${t("settings.activeDays") || "active days"}</span>`,
-      `<span class="usage-heatmap-num">${numDays}</span> <span>${t("settings.days") || "days"}</span>`,
-      `<span class="usage-heatmap-num">24</span> <span>${t("settings.hoursPerDay") || "hours"}</span>`,
-    ];
-    const captionHtml = captionParts
-      .map(p => `<div class="usage-heatmap-stat">${p}</div>`)
-      .join('<div class="usage-heatmap-stat-divider"></div>');
+    const activeDays = Object.keys(dayTokens).filter(k => k >= startKey && k <= endKey).length;
+    const statsHtml = `
+      <div class="usage-heatmap-stats">
+        <span class="usage-heatmap-stat"><span class="usage-heatmap-num">${activeDays}</span> ${t("settings.activeDays") || "active days"}</span>
+        <span class="usage-heatmap-stat-divider"></span>
+        <span class="usage-heatmap-stat"><span class="usage-heatmap-num">${numDays}</span> ${t("settings.days") || "days"}</span>
+      </div>`;
+    const rampHtml = ramp
+      .map(c => `<span class="usage-hm-swatch" style="background:${c}"></span>`)
+      .join("");
+    const legendHtml = `
+      <div class="usage-heatmap-legend">
+        <span class="usage-heatmap-legend-label">${t("settings.less") || "Less"}</span>
+        <span class="usage-heatmap-ramp">${rampHtml}</span>
+        <span class="usage-heatmap-legend-label">${t("settings.more") || "More"}</span>
+      </div>`;
 
     return `
       <div class="settings-section-title">
         ${lucideIcon("calendar-days", "lucide section-title-icon")}
         <span class="section-title-text">${t("settings.activityHeatmap") || "Activity heatmap"}</span>
       </div>
-      <div class="usage-chart-box usage-chart-box--compact">
-        <div class="usage-heatmap-stats usage-heatmap-stats--compact">${captionHtml}</div>
+      <div class="usage-chart-box usage-heatmap-card">
         <div class="usage-heatmap-scroll">
-          <svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMinYMid meet" style="width:100%;height:auto;display:block">
+          <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img"
+            aria-label="${this.esc(t("settings.activityHeatmap") || "Activity heatmap")}"
+            xmlns="http://www.w3.org/2000/svg" style="width:${W}px;height:${H}px;display:block;margin-inline:auto">
+            ${monthLabels.join("")}
+            ${weekdayLabels.join("")}
             ${cells.join("")}
-            ${dayLabels.join("")}
           </svg>
         </div>
-        <div class="usage-heatmap-legend usage-heatmap-legend--compact">
-          <span class="usage-heatmap-legend-label">${t("settings.less") || "Less"}</span>
-          <svg width="${legendW}" height="${legendCellSize}" viewBox="0 0 ${legendW} ${legendCellSize}" xmlns="http://www.w3.org/2000/svg">${legendRects}</svg>
-          <span class="usage-heatmap-legend-label">${t("settings.more") || "More"}</span>
+        <div class="usage-heatmap-footer">
+          ${statsHtml}
+          ${legendHtml}
         </div>
       </div>`;
 }
@@ -1041,11 +1129,3 @@ export function _formatNumberImpl(this: any, n: number): string {
     return n.toLocaleString();
 }
 
-/** Format a prompt-cache hit rate (0–1) into a percentage string
- *  (e.g. "87.3%"). A rate of 0 renders as "0%".
- * @param rate Cache-hit ratio as reported by the usage aggregate.
- * @returns Percentage string. */
-export function _formatCacheRateImpl(this: any, rate: number | undefined): string {
-    if (!rate || rate <= 0) return "0%";
-    return (rate * 100).toFixed(1) + "%";
-}

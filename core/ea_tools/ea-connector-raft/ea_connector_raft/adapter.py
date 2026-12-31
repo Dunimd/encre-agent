@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Raft external-agent adapter for Encre Agent's gateway layer.
+from __future__ import annotations
+
+__doc__ = """Raft external-agent adapter for Encre Agent's gateway layer.
 
 Raft (https://raft.build/, docs https://docs.raft.build/) connects Encre to a
 Raft server as an *external agent*. The official integration is a local
@@ -67,12 +69,10 @@ Public API
 ``_build_adapter``              registry factory
 """
 
-from __future__ import annotations
 
 import asyncio
 import hmac
 import json
-import logging
 import os
 import secrets
 import shutil
@@ -101,8 +101,9 @@ from encre.pluginapi.system import (
 )
 
 from encre_agent.gateway.platforms.connector_common import BasePlatformConnector
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 DEFAULT_HOST = "127.0.0.1"
 
@@ -264,7 +265,7 @@ class RaftAdapter(BasePlatformConnector, BasePlatformAdapter):
 
         if not self._bridge_token:
             self._bridge_token = secrets.token_hex(32)
-            logger.info("[raft] Auto-generated bridge token")
+            logger.info("Auto-generated bridge token")
 
         self._bridge_stopping = False
         self._running = True
@@ -282,7 +283,7 @@ class RaftAdapter(BasePlatformConnector, BasePlatformAdapter):
             await runner.cleanup()
             self._running = False
             logger.error(
-                "[raft] Could not bind %s:%d: %s. Set a different platforms.raft.extra.host/port.",
+                "Could not bind %s:%d: %s. Set a different platforms.raft.extra.host/port.",
                 self._host,
                 self._port,
                 exc,
@@ -296,7 +297,7 @@ class RaftAdapter(BasePlatformConnector, BasePlatformAdapter):
             bound_port = server.sockets[0].getsockname()[1]
 
         self._mark_connected()
-        logger.info("[raft] Wake endpoint listening on %s:%d%s", self._host, bound_port, self._path)
+        logger.info("Wake endpoint listening on %s:%d%s", self._host, bound_port, self._path)
 
         self._bridge_task = self._spawn_task(self._bridge_loop(bound_port), name="raft-bridge")
         return True
@@ -323,7 +324,7 @@ class RaftAdapter(BasePlatformConnector, BasePlatformAdapter):
 
         self._seen_wakes.clear()
         self._mark_disconnected()
-        logger.info("[raft] Disconnected")
+        logger.info("Disconnected")
 
     # -- Bridge child process -----------------------------------------------
 
@@ -358,7 +359,7 @@ class RaftAdapter(BasePlatformConnector, BasePlatformAdapter):
             if time.monotonic() - started_at >= 60.0:
                 backoff_idx = 0
             delay = BRIDGE_RESTART_BACKOFF_SECONDS[min(backoff_idx, len(BRIDGE_RESTART_BACKOFF_SECONDS) - 1)]
-            logger.warning("[raft] Bridge exited with code %s; restarting in %.0fs", returncode, delay)
+            logger.warning("Bridge exited with code %s; restarting in %.0fs", returncode, delay)
             await asyncio.sleep(delay)
             backoff_idx += 1
 
@@ -366,10 +367,10 @@ class RaftAdapter(BasePlatformConnector, BasePlatformAdapter):
         """Launch ``raft agent bridge`` pointed at the local wake endpoint."""
         raft_bin = shutil.which("raft")
         if not raft_bin:
-            logger.warning("[raft] raft CLI not found in PATH; bridge not spawned (wake endpoint still serves)")
+            logger.warning("raft CLI not found in PATH; bridge not spawned (wake endpoint still serves)")
             return None
         if not self._profile:
-            logger.warning("[raft] RAFT_PROFILE not set; bridge not spawned (wake endpoint still serves)")
+            logger.warning("RAFT_PROFILE not set; bridge not spawned (wake endpoint still serves)")
             return None
 
         endpoint = f"http://{self._host}:{port}{self._path}"
@@ -393,10 +394,10 @@ class RaftAdapter(BasePlatformConnector, BasePlatformAdapter):
                 stderr=asyncio.subprocess.DEVNULL,
                 env=self._build_bridge_env(),
             )
-            logger.info("[raft] Spawned bridge pid=%s profile=%s endpoint=%s", proc.pid, self._profile, endpoint)
+            logger.info("Spawned bridge pid=%s profile=%s endpoint=%s", proc.pid, self._profile, endpoint)
             return proc
         except (FileNotFoundError, OSError) as exc:
-            logger.error("[raft] Failed to spawn bridge: %s", exc)
+            logger.error("Failed to spawn bridge: %s", exc)
             return None
 
     async def _stop_bridge(self) -> None:
@@ -410,15 +411,15 @@ class RaftAdapter(BasePlatformConnector, BasePlatformAdapter):
         try:
             proc.terminate()
             await asyncio.wait_for(proc.wait(), timeout=5)
-            logger.info("[raft] Bridge process terminated (pid=%s)", proc.pid)
+            logger.info("Bridge process terminated (pid=%s)", proc.pid)
         except asyncio.TimeoutError:
             proc.kill()
             await proc.wait()
-            logger.warning("[raft] Bridge process killed after timeout (pid=%s)", proc.pid)
+            logger.warning("Bridge process killed after timeout (pid=%s)", proc.pid)
         except ProcessLookupError:
             pass
         except Exception:
-            logger.exception("[raft] Error stopping bridge")
+            logger.exception("Error stopping bridge")
 
     # -- Outbound messaging -------------------------------------------------
 
@@ -435,7 +436,7 @@ class RaftAdapter(BasePlatformConnector, BasePlatformAdapter):
         the CLI, so the adapter must not duplicate the agent's own
         ``raft message send`` call.
         """
-        logger.debug("[raft] adapter send is a no-op; agent replies via raft CLI")
+        logger.debug("adapter send is a no-op; agent replies via raft CLI")
         return SendResult(success=True)
 
     async def get_chat_info(self, chat_id: str) -> Dict[str, Any]:
@@ -526,12 +527,12 @@ class RaftAdapter(BasePlatformConnector, BasePlatformAdapter):
     async def _accept_wake(self, payload: Dict[str, Any]) -> bool:
         """Schedule a wake event on the gateway pipeline without blocking."""
         if self._message_handler is None:
-            logger.warning("[raft] Wake received before gateway message handler was attached")
+            logger.warning("Wake received before gateway message handler was attached")
             return False
 
         delivery_id = _wake_delivery_id(payload)
         if self._is_duplicate_wake(delivery_id):
-            logger.debug("[raft] Duplicate wake %s acknowledged without a new turn", delivery_id)
+            logger.debug("Duplicate wake %s acknowledged without a new turn", delivery_id)
             return True
 
         source = self.build_source(

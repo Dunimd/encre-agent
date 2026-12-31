@@ -31,7 +31,7 @@
  * snapshots and notify listeners on a microtask.
  */
 
-import { AppState, createEmptyState, createEmptySessionSnapshot, Message, ToolCallState, TelemetryData, UsageStatsData, TokenUsage, PlanItem, NotificationItem, AttachmentMeta, TimelineSegment, BranchMeta, SessionSnapshot, SearchFilter, defaultSearchFilter, SessionState, QueuedPrompt } from "./types.js";
+import { AppState, createEmptyState, createEmptySessionSnapshot, Message, ToolCallState, TelemetryData, UsageStatsData, TokenUsage, TurnTokenUsage, PlanItem, NotificationItem, AttachmentMeta, TimelineSegment, BranchMeta, SessionSnapshot, SearchFilter, defaultSearchFilter, SessionState, QueuedPrompt } from "./types.js";
 import { t } from "../features/i18n.js";
 import { isDemoMode, demoTaskName, demoWorkspaceName } from "../features/demo_mode.js";
 import { findSlashCommand, commandChipLabel } from "../ui/slash-commands.js";
@@ -73,6 +73,7 @@ function loadSearchFilter(): SearchFilter {
 let state = createEmptyState();
 state.searchFilter = loadSearchFilter();
 const listeners = new Set<Subscription>();
+let _lastTraySig = "";
 let pendingRollbackEdit: { sid: string; serverId?: string; userIdx: number; content: string; at: number } | null = null;
 
 /** Pending rollback edits are only meaningful for the operation that started
@@ -100,6 +101,18 @@ function getOrCreateSessionSnapshot(sessionId?: string): SessionSnapshot {
 
 function getSessionSnapshot(sessionId?: string): SessionSnapshot {
   return state.sessionStore[getSessionKey(sessionId)] ?? createEmptySessionSnapshot();
+}
+
+/** Whether a session already has a live transcript snapshot in memory.
+ *
+ * Cached sessions can paint immediately when switched back to: the snapshot
+ * is kept up to date by stream events and `setSessionId` swaps it in before
+ * the backend resume reply lands. Only sessions with actual messages count,
+ * so a freshly created/resumed session still shows the whole-content loader.
+ */
+export function hasCachedSessionMessages(sessionId?: string): boolean {
+  const snap = state.sessionStore[sessionId || state.sessionId || ""];
+  return !!snap && snap.messages.length > 0;
 }
 
 function syncActiveSessionState(): void {
@@ -256,6 +269,9 @@ export function notifyStateRefresh(): void {
 function update(partial: Partial<AppState>): void {
   state = { ...state, ...partial };
   const keys = Object.keys(partial) as Key[];
+  if (keys.includes("allSessions") || keys.includes("workspaces") || keys.includes("sessionsList")) {
+    publishTraySessions();
+  }
   emit(...keys);
 }
 
@@ -313,6 +329,32 @@ export function setSessionId(id: string): void {
   emit();
 }
 
+/**
+ * Binds the active, still-unbound new-chat slot to the backend session id the
+ * first run resolved to. The optimistic user bubble / streaming assistant were
+ * written into the empty `""` snapshot before the server assigned an id; they
+ * move with the binding so the live turn keeps painting instead of being
+ * rejected as background traffic. No-op once a session id is bound.
+ */
+export function adoptSessionId(id: string): void {
+  if (!id || state.sessionId === id) return;
+  if (state.sessionId !== "") {
+    setSessionId(id);
+    return;
+  }
+  const pending = state.sessionStore[""];
+  const target = getOrCreateSessionSnapshot(id);
+  if (pending) {
+    if (target.messages.length === 0 && pending.messages.length > 0) {
+      target.messages = pending.messages;
+      target.running = pending.running;
+      target.sessionState = pending.sessionState;
+    }
+    state.sessionStore[""] = createEmptySessionSnapshot();
+  }
+  setSessionId(id);
+}
+
 /** Applies the backend-authoritative active model for the CURRENT session and
  *  pins it into that session's snapshot.  Called from stream.ts when a
  *  `session_ready` frame arrives — the backend is the single source of truth
@@ -349,27 +391,14 @@ export function recordSessionModel(idx: number): void {
 }
 
 /**
- * Notice modes ride along as user-role messages but are NOT real user
- * turns: backend compaction boundaries (``compact_marker``) and the
- * persisted UI notices (``compact_notice`` / ``model_switch``).  Every
- * user-message count, duplicate guard and per-turn storage index must
- * exclude them so numbering stays aligned with the backend's own
- * user-message count.
- */
-export function isNoticeMode(mode: string | undefined): boolean {
-  return mode === "compact_marker" || mode === "compact_notice" || mode === "model_switch";
-}
-
-/**
- * Real user turns only. Mirrors exactly how ``chat/timeline.ts`` numbers the
- * timeline: ``data-user-idx`` is assigned only to genuine user bubbles, after
- * the three notice modes are skipped. Any consumer that resolves an ordinal
- * (rollback, delete, retry, truncate) must therefore filter the same way — a
- * bare ``role === "user"`` filter counts the notice records too and drifts by
- * one per notice, resolving the wrong turn.
+ * Real user turns only. Compaction records have their own ``notice`` role,
+ * so they can never be mistaken for user input by ordinal consumers such as
+ * rollback, delete, retry, truncation or per-turn storage keys.
  */
 export function realUserMessages(messages: readonly Message[]): Message[] {
-  return messages.filter(m => m.role === "user" && !isNoticeMode(m.mode));
+  return messages.filter(
+    m => m.role === "user" && !(m as unknown as { is_synthetic?: boolean }).is_synthetic,
+  );
 }
 
 /** Appends a message to the (active) session snapshot. */
@@ -383,10 +412,9 @@ export function addMessage(msg: Message, sessionId = state.sessionId): void {
   // message twice -- identical text, adjacent in the timeline, regardless
   // of whether the previous copy already carries a server id. Legitimate
   // repeated sends are separated by an assistant turn.
-  if (msg.role === "user" && !isNoticeMode(msg.mode) && !msg.serverId) {
+  if (msg.role === "user" && !msg.serverId) {
     const prev = snapshot.messages[snapshot.messages.length - 1];
-    if (prev && prev.role === "user" && !isNoticeMode(prev.mode)
-      && prev.content === msg.content) {
+    if (prev && prev.role === "user" && prev.content === msg.content) {
       return;
     }
   }
@@ -557,6 +585,30 @@ function findRestoredToolCall(
   return undefined;
 }
 
+/** Rebuilds a backend ``compact_notice`` wire entry as an inline notice record. */
+function restoredCompactNotice(raw: any): Message {
+  return {
+    id: raw.id ? `m:${raw.id}` : crypto.randomUUID(),
+    role: "notice",
+    content: "",
+    isStreaming: false,
+    toolCalls: [],
+    segments: [],
+    timestamp: raw.created_at || Date.now(),
+    mode: "compact",
+    serverId: raw.id,
+    anchorId: String(raw.anchor_id || ""),
+    anchorMessageId: String(raw.anchor_message_id || ""),
+    anchorSegmentIndex: typeof raw.anchor_segment_index === "number" ? raw.anchor_segment_index : -1,
+    compactStats: {
+      oldTokens: Number(raw.old_tokens) || 0,
+      newTokens: Number(raw.new_tokens) || 0,
+      oldCount: Number(raw.old_count) || 0,
+      newCount: Number(raw.new_count) || 0,
+    },
+  };
+}
+
 /** Reconciles a raw message list into `Message` objects (used on resume). */
 export function restoreMessages(rawMessages: Array<{ role: string; content: string | Array<{ type: string; text: string }>; tool_calls?: any[]; reasoning_content?: string; segments?: Array<{kind: string; text?: string; tool_id?: string}>; created_at?: number; mode?: string }>): Message[] {
   const messages: Message[] = [];
@@ -569,52 +621,10 @@ export function restoreMessages(rawMessages: Array<{ role: string; content: stri
     // is_synthetic=true.  They are loop plumbing, not user input --
     // never render them as chat bubbles.
     if (raw.role === "user" && (raw as any).is_synthetic) continue;
-    if (raw.role === "compact_marker") {
-      // Backend compaction boundary: renders as an inline "history
-      // compacted" divider, never as a user bubble.
-      messages.push({
-        id: (raw as any).id ? `m:${(raw as any).id}` : crypto.randomUUID(),
-        role: "user",
-        content: "",
-        isStreaming: false,
-        toolCalls: [],
-        segments: [],
-        timestamp: (raw as any).created_at || Date.now(),
-        mode: "compact_marker",
-      });
-      continue;
-    }
-    if (raw.role === "compact_notice" || raw.role === "model_switch") {
-      // Persisted UI notice spliced into the renderer stream by the
-      // backend (recorded like a tool call; survives reload).
-      messages.push({
-        id: (raw as any).id ? `m:${(raw as any).id}` : crypto.randomUUID(),
-        role: "user",
-        content: "",
-        isStreaming: false,
-        toolCalls: [],
-        segments: [],
-        timestamp: (raw as any).created_at || Date.now(),
-        mode: raw.role,
-        serverId: (raw as any).id,
-        ...(raw.role === "compact_notice"
-          ? {
-              compactStats: {
-                oldTokens: Number((raw as any).old_tokens) || 0,
-                newTokens: Number((raw as any).new_tokens) || 0,
-                oldCount: Number((raw as any).old_count) || 0,
-                newCount: Number((raw as any).new_count) || 0,
-              },
-            }
-          : {
-              switchInfo: {
-                fromModel: String((raw as any).from_model || ""),
-                toModel: String((raw as any).to_model || ""),
-                reason: String((raw as any).reason || ""),
-                source: String((raw as any).source || "manual"),
-              },
-            }),
-      });
+    if (raw.role === "compact_notice") {
+      // Backend compaction record: an inline notice inside the owning turn,
+      // never a user bubble or a turn boundary.
+      messages.push(restoredCompactNotice(raw));
       continue;
     }
     if (raw.role === "tool") {
@@ -622,8 +632,9 @@ export function restoreMessages(rawMessages: Array<{ role: string; content: stri
       if (target) {
         const toolText = stripToolResultEnvelopes(extractMessageText(raw.content));
         target.result = toolText;
+        if ((raw as any).id) target.resultMessageId = String((raw as any).id);
         target.isError = restoredToolError(raw as any, toolText);
-        if (target.isError && !target.errorAt) target.errorAt = (raw as any).created_at || Date.now();
+        if (target.isError && !target.errorAt) target.errorAt = raw.created_at || Date.now();
         target.status = "done";
         const subAgentMessages = (raw as any).sub_agent_messages;
         if (Array.isArray(subAgentMessages)) {
@@ -724,7 +735,7 @@ export function snapshotMatchesLiveTail(
 export function loadSessionMessages(
   rawMessages: Array<{ role: string; content: string | Array<{ type: string; text: string }>; tool_calls?: any[]; reasoning_content?: string }>,
   sessionId = state.sessionId,
-  opts?: { userIndexOffset?: number },
+  opts?: { userIndexOffset?: number; silent?: boolean },
 ): void {
   // A snapshot that describes the tail we already have is a no-op for the
   // transcript.  Callers that only need the summary planes keep doing their
@@ -733,7 +744,7 @@ export function loadSessionMessages(
     return;
   }
   // Tail-first open: the tail chunk resumes the absolute user-message
-  // ordinal where the (incoming) pre-tail backfill chunk will leave off, so
+  // ordinal where the (incoming) pre-tail backfill pages leave off, so
   // per-user-message storage keys (fr:<sid>:<idx>) keep full-list numbering.
   const userIndexOffset = opts?.userIndexOffset ?? 0;
   const messages: Message[] = [];
@@ -751,52 +762,10 @@ export function loadSessionMessages(
     // never render it as a chat bubble.  Mirrors restoreMessages().
     if (raw.role === "user" && (raw as any).is_synthetic) continue;
 
-    if (raw.role === "compact_marker") {
-      // Backend compaction boundary: renders as an inline "history
-      // compacted" divider, never as a user bubble.
-      messages.push({
-        id: (raw as any).id ? `m:${(raw as any).id}` : crypto.randomUUID(),
-        role: "user",
-        content: "",
-        isStreaming: false,
-        toolCalls: [],
-        segments: [],
-        timestamp: (raw as any).created_at || Date.now(),
-        mode: "compact_marker",
-      });
-      continue;
-    }
-    if (raw.role === "compact_notice" || raw.role === "model_switch") {
-      // Persisted UI notice spliced into the renderer stream by the
-      // backend (recorded like a tool call; survives reload).
-      messages.push({
-        id: (raw as any).id ? `m:${(raw as any).id}` : crypto.randomUUID(),
-        role: "user",
-        content: "",
-        isStreaming: false,
-        toolCalls: [],
-        segments: [],
-        timestamp: (raw as any).created_at || Date.now(),
-        mode: raw.role,
-        serverId: (raw as any).id,
-        ...(raw.role === "compact_notice"
-          ? {
-              compactStats: {
-                oldTokens: Number((raw as any).old_tokens) || 0,
-                newTokens: Number((raw as any).new_tokens) || 0,
-                oldCount: Number((raw as any).old_count) || 0,
-                newCount: Number((raw as any).new_count) || 0,
-              },
-            }
-          : {
-              switchInfo: {
-                fromModel: String((raw as any).from_model || ""),
-                toModel: String((raw as any).to_model || ""),
-                reason: String((raw as any).reason || ""),
-                source: String((raw as any).source || "manual"),
-              },
-            }),
-      });
+    if (raw.role === "compact_notice") {
+      // Backend compaction record: an inline notice inside the owning turn,
+      // never a user bubble or a turn boundary.
+      messages.push(restoredCompactNotice(raw));
       continue;
     }
 
@@ -805,6 +774,7 @@ export function loadSessionMessages(
       if (target) {
         const toolText = stripToolResultEnvelopes(extractMessageText(raw.content));
         target.result = toolText;
+        if ((raw as any).id) target.resultMessageId = String((raw as any).id);
         target.isError = restoredToolError(raw as any, toolText);
         if (target.isError && !target.errorAt) target.errorAt = (raw as any).created_at || Date.now();
         target.status = "done";
@@ -818,12 +788,26 @@ export function loadSessionMessages(
     }
 
     const content = extractMessageText(raw.content);
-    const cleanContent = (content.includes("<attach ") || content.includes("<terminal>") || content.includes("<mode>")) ? "" : content;
+    // Only a user message that consists ENTIRELY of a composer control
+    // wrapper (`<terminal>…</terminal>`, `<mode>…</mode>`, a bare attachment
+    // placeholder) is rendered by dedicated chips and needs its raw marker
+    // text hidden.  Assistant replies (or ordinary user text) mentioning
+    // these strings in prose/code must NEVER be wiped: that produced the
+    // "turn message is incomplete" missing-content bug.
+    const trimmedContent = content.trim();
+    const isStandaloneControl =
+      raw.role === "user" && (
+        /^<terminal>[\s\S]*<\/terminal>$/.test(trimmedContent) ||
+        /^<mode>[\s\S]*<\/mode>$/.test(trimmedContent) ||
+        /^<attach\b[^>]*\/>$/.test(trimmedContent)
+      );
+    const cleanContent = isStandaloneControl ? "" : content;
     const usage = (raw as any).usage || (raw as any).token_usage;
     const tu = usage ? {
       input_tokens: usage.input_tokens ?? 0,
       output_tokens: usage.output_tokens ?? 0,
       total_tokens: usage.total_tokens ?? 0,
+      cache_hit_rate: cacheHitRateFromUsage(usage),
     } : undefined;
     if (tu) {
       totalInput += tu.input_tokens;
@@ -865,11 +849,11 @@ export function loadSessionMessages(
     }
     if (!rawFileRefs) {
       const sid = sessionId;
-      // Notice entries ride along as user-role messages but are not real
-      // user turns -- exclude them so the per-user-message storage index
-      // stays aligned with the backend's own user-message count.
+      // Compaction notices have their own role and never consume a real
+      // user ordinal, so the per-user-message storage index stays aligned
+      // with the backend's own user-message count.
       const idx = userIndexOffset
-        + messages.filter(m => m.role === "user" && !isNoticeMode(m.mode)).length;
+        + messages.filter(m => m.role === "user").length;
       try {
         const stored = localStorage.getItem(`fr:${sid}:${idx}`);
         if (stored) rawFileRefs = parseJson<typeof rawFileRefs>(stored, rawFileRefs);
@@ -886,7 +870,7 @@ export function loadSessionMessages(
       id: (raw as any).id ? `m:${(raw as any).id}` : crypto.randomUUID(),
       role: raw.role === "assistant" ? "assistant" : "user",
       content: cleanContent,
-      isStreaming: false,
+      isStreaming: !!(raw as any).is_live_stream,
       toolCalls,
       segments,
       timestamp: (raw as any).created_at || Date.now(),
@@ -913,10 +897,10 @@ export function loadSessionMessages(
     // to its re-sent replacement (adjacent, identical text, different ids).
     // Collapse ALL adjacent identical user turns to the last one. Legitimate
     // repeated sends are separated by an assistant turn and are unaffected.
-    if (message.role === "user" && !isNoticeMode(message.mode)) {
+    if (message.role === "user") {
       const dupById = !!message.serverId && seenUserServerIds.has(message.serverId);
       const prev = messages[messages.length - 1];
-      const dupAdjacent = !!prev && prev.role === "user" && !isNoticeMode(prev.mode)
+      const dupAdjacent = !!prev && prev.role === "user"
         && prev.content === message.content;
       if (dupById || dupAdjacent) {
         console.warn("[loadSessionMessages] collapsed duplicate user turn", {
@@ -1020,55 +1004,82 @@ export function loadSessionMessages(
   // to render into it and the "Encre Agent" header / partial content survives.
   const oldStreamingAssistants = snapshot.messages.filter(m => m.role === "assistant" && m.isStreaming);
   if (oldStreamingAssistants.length > 0) {
+    const foldStreamingInto = (committed: Message, old: Message) => {
+      // The turn's text block was committed server-side. Fold in only what
+      // has not been persisted yet: uncommitted thinking, an uncommitted text
+      // tail, and any tool call that is still running.
+      if (old.thinking && !committed.thinking) {
+        committed.thinking = old.thinking;
+        committed.segments.unshift({ kind: "thinking", text: old.thinking });
+      }
+      if (old.content
+        && old.content !== committed.content
+        && old.content.length > committed.content.length
+        && old.content.startsWith(committed.content)) {
+        const delta = old.content.slice(committed.content.length);
+        committed.content = old.content;
+        const lastTextSeg = [...committed.segments].reverse().find(s => s.kind === "text");
+        if (lastTextSeg) lastTextSeg.text = (lastTextSeg.text ?? "") + delta;
+        else committed.segments.push({ kind: "text", text: delta });
+      }
+      for (const oldTc of old.toolCalls) {
+        const exists = committed.toolCalls.some(t =>
+          toolCallMatchesId(t, oldTc.id)
+          || (oldTc.backendId ? t.id === oldTc.backendId : false)
+          || t.id === oldTc.id,
+        );
+        if (!exists && oldTc.result === undefined) {
+          committed.toolCalls.push({ ...oldTc });
+          committed.segments.push({ kind: "tool", toolId: oldTc.id });
+        }
+      }
+      // A committed assistant whose turn already carries a compaction notice
+      // owns the pre-compact segment only. Post-compact deltas open a fresh
+      // local bubble after the notice, so keep the restored block static.
+      const hasCompactionAfter = messages.some(m =>
+        m.role === "notice"
+        && (m.anchorMessageId === committed.serverId || m.anchorId === committed.serverId),
+      );
+      if (snapshot.running && !hasCompactionAfter) committed.isStreaming = true;
+    };
     for (const old of oldStreamingAssistants) {
       const oldIdx = snapshot.messages.indexOf(old);
-      let prevUser: Message | undefined;
+      // Nearest structural record before the old streaming bubble. A notice
+      // means the bubble was already streamed AFTER compaction; a user message
+      // means it is the turn's main assistant block. Backend compaction merges
+      // post-compact continuation into the SAME assistant message, so a notice
+      // between the committed assistant and the live bubble does NOT mean the
+      // bubble belongs to a separate segment.
+      let boundary: Message | undefined;
       for (let i = oldIdx - 1; i >= 0; i--) {
-        if (snapshot.messages[i].role === "user") { prevUser = snapshot.messages[i]; break; }
+        const prev = snapshot.messages[i];
+        if (prev.role === "user" || prev.role === "notice") { boundary = prev; break; }
       }
-      const anchorId = prevUser ? (prevUser.serverId ? `m:${prevUser.serverId}` : prevUser.id) : undefined;
-      const anchorIdx = anchorId ? messages.findIndex(m => m.role === "user" && m.id === anchorId) : -1;
-      const followUp = anchorIdx >= 0 ? messages.slice(anchorIdx + 1) : [];
-      const committed = [...followUp].reverse().find(m => m.role === "assistant");
+      const anchorId = boundary ? (boundary.serverId ? `m:${boundary.serverId}` : boundary.id) : undefined;
+      const anchorIdx = anchorId
+        ? messages.findIndex(m => (m.role === "user" || m.role === "notice") && m.id === anchorId)
+        : -1;
+      let committed: Message | undefined;
+      if (old.serverId) {
+        committed = messages.find(m => m.role === "assistant" && m.serverId === old.serverId);
+      }
+      if (!committed && anchorIdx >= 0) {
+        // The streaming bubble always belongs to the assistant block AFTER
+        // its boundary record; for a user boundary scan through notices so a
+        // merged post-compact assistant is still found, but for a notice
+        // boundary only look after that notice.
+        const candidates = messages.slice(anchorIdx + 1).filter(m => m.role === "assistant");
+        committed = candidates[candidates.length - 1];
+      }
       if (committed) {
-        // The turn's text block was committed server-side. Fold in only what
-        // has not been persisted yet: uncommitted thinking, an uncommitted text
-        // tail, and any tool call that is still running.
-        if (old.thinking && !committed.thinking) {
-          committed.thinking = old.thinking;
-          committed.segments.unshift({ kind: "thinking", text: old.thinking });
-        }
-        if (old.content
-          && old.content !== committed.content
-          && old.content.length > committed.content.length
-          && old.content.startsWith(committed.content)) {
-          const delta = old.content.slice(committed.content.length);
-          committed.content = old.content;
-          const lastTextSeg = [...committed.segments].reverse().find(s => s.kind === "text");
-          if (lastTextSeg) lastTextSeg.text = (lastTextSeg.text ?? "") + delta;
-          else committed.segments.push({ kind: "text", text: delta });
-        }
-        for (const oldTc of old.toolCalls) {
-          const exists = committed.toolCalls.some(t =>
-            toolCallMatchesId(t, oldTc.id)
-            || (oldTc.backendId ? t.id === oldTc.backendId : false)
-            || t.id === oldTc.id,
-          );
-          if (!exists && oldTc.result === undefined) {
-            committed.toolCalls.push({ ...oldTc });
-            committed.segments.push({ kind: "tool", toolId: oldTc.id });
-          }
-        }
-        if (snapshot.running) committed.isStreaming = true;
-      } else if (snapshot.running) {
-        // Turn still uncommitted server-side: re-attach the preserved message
-        // so the resuming deltas continue into it instead of creating a blank
-        // assistant (which loses the ai_header and previously-streamed content).
-        if (anchorIdx >= 0) {
-          messages.splice(anchorIdx + 1, 0, old);
-        } else if (messages.length > 0 && messages[messages.length - 1].role === "user") {
-          messages.push(old);
-        }
+        foldStreamingInto(committed, old);
+      } else if (snapshot.running && anchorIdx >= 0) {
+        // Segment still uncommitted server-side: keep the live bubble right
+        // after its boundary (user bubble, or the compaction notice for the
+        // post-compact streaming segment).
+        messages.splice(anchorIdx + 1, 0, old);
+      } else if (snapshot.running && !boundary) {
+        messages.push(old);
       }
     }
   }
@@ -1112,26 +1123,29 @@ export function loadSessionMessages(
   } else {
     snapshot.tokenUsage = null;
   }
-  syncSessionState(sessionId);
-  emit();
+  if (!opts?.silent) {
+    syncSessionState(sessionId);
+    emit();
+  }
 }
 
 /**
- * Prepends the pre-tail history chunk onto an already-opened session.
+ * Prepends one older-history page onto an already-opened session.
  *
- * Tail-first opens render the most recent turns immediately; this lands the
- * older range in front of them moments later. The chunk is transformed by the
+ * Tail-first opens render the most recent turns immediately; this lands each
+ * older page in front of them as it arrives. The page is transformed by the
  * same loader (its tool calls/results are self-contained — the backend never
  * cuts between a call and its result) and spliced in front of the live tail,
- * keeping every streaming/sub-agent state the tail already restored.
+ * keeping every streaming/sub-agent/artifact state the tail already restored.
  */
 export function prependSessionMessages(
   rawMessages: Array<{ role: string; content: string | Array<{ type: string; text: string }>; tool_calls?: any[]; reasoning_content?: string }>,
   sessionId = state.sessionId,
+  opts?: { userIndexOffset?: number },
 ): void {
   const snapshot = getOrCreateSessionSnapshot(sessionId);
   // Belt & braces: drop anything the tail already delivered so a duplicated
-  // backfill can never render twice.
+  // backfill page can never render twice.
   const existingIds = new Set<string>();
   for (const m of snapshot.messages) if (m.serverId) existingIds.add(m.serverId);
   const fresh = rawMessages.filter(r => {
@@ -1140,23 +1154,32 @@ export function prependSessionMessages(
   });
   if (fresh.length === 0) return;
 
-  // Transform the chunk in isolation. Stashing the live state keeps the
+  // Transform the page in isolation. Stashing the live state keeps the
   // loader's running-session merge paths (sub-agent restore, streaming
-  // re-attach, token usage overwrite) away from the live tail — the chunk is
-  // pure history. The chunk's own user-message ordinal starts at 0, which is
-  // exactly right: these are the FIRST user messages of the conversation.
+  // re-attach, token usage overwrite) away from the live tail — the page is
+  // pure history. `userIndexOffset` preserves the page's absolute user
+  // ordinal for per-user storage keys.
   const savedMessages = snapshot.messages;
   const savedRunning = snapshot.running;
   const savedUsage = snapshot.tokenUsage;
+  const savedArtifacts = snapshot.artifacts;
+  const savedCompactEvents = snapshot.compactEvents;
+  const savedRetryNotice = snapshot.retryNotice;
   snapshot.messages = [];
   snapshot.running = false;
   try {
-    loadSessionMessages(fresh, sessionId);
+    loadSessionMessages(fresh, sessionId, {
+      userIndexOffset: opts?.userIndexOffset ?? 0,
+      silent: true,
+    });
   } finally {
     const backfill = snapshot.messages;
     const backfillUsage = snapshot.tokenUsage;
     snapshot.messages = [...backfill, ...savedMessages];
     snapshot.running = savedRunning;
+    snapshot.artifacts = savedArtifacts;
+    snapshot.compactEvents = savedCompactEvents;
+    snapshot.retryNotice = savedRetryNotice;
     // Combine token totals: the loader reported the chunk alone.
     if (savedUsage && backfillUsage) {
       const input = savedUsage.input_tokens + backfillUsage.input_tokens;
@@ -1166,22 +1189,13 @@ export function prependSessionMessages(
     } else if (savedUsage) {
       snapshot.tokenUsage = savedUsage;
       state.contextTokens = savedUsage.total_tokens;
+    } else if (backfillUsage) {
+      snapshot.tokenUsage = backfillUsage;
     }
   }
 
-  // Viewport anchor: prepending grows the list ABOVE the visible range, and
-  // a naive re-render would jump the user's view. Compensate the scrollTop
-  // by the height delta after the flush has re-rendered (the flush itself is
-  // a queueMicrotask, so one more microtask runs after it).
-  const el = document.getElementById("chat-container");
-  const prevHeight = el?.scrollHeight ?? 0;
-  const prevTop = el?.scrollTop ?? 0;
   syncSessionState(sessionId);
   emit();
-  queueMicrotask(() => {
-    const el2 = document.getElementById("chat-container");
-    if (el2 && prevHeight > 0) el2.scrollTop = prevTop + (el2.scrollHeight - prevHeight);
-  });
 }
 
 /** Remembers which user message should receive a pending rollback edit. */
@@ -1235,16 +1249,11 @@ export function applyPendingRollbackEdit<T extends { role?: string; content?: st
   for (let i = 0; i < rawMessages.length; i++) {
     const raw = rawMessages[i];
     // Align with buildTimeline's data-user-idx counting: only real user
-    // turns consume an ordinal. compact_marker / compact_notice /
-    // model_switch arrive as their own roles in a raw backend list, or as
-    // mode-tagged user-role messages in a normalised one, and are skipped
-    // either way; synthetic loop plumbing is skipped here too. Excluding all
-    // three notice modes keeps the ordinal base aligned with the stored
-    // userIdx after compaction.
+    // turns consume an ordinal. Compaction records use their own ``notice``
+    // role (or a compact_notice raw role on the wire) and are skipped;
+    // synthetic loop plumbing is skipped here too.
     const isSynthetic = raw.role === "user" && (raw as any).is_synthetic;
-    if (raw.role !== "user" || isSynthetic
-        || isNoticeMode(raw.role)
-        || isNoticeMode((raw as any).mode)) continue;
+    if (raw.role !== "user" || isSynthetic) continue;
     userOrdinal++;
 
     const rawId = raw.id || "";
@@ -1421,12 +1430,8 @@ export function recordSegment(kind: TimelineSegment["kind"], toolId?: string, se
  */
 export function getLastAssistantMessage(sessionId = state.sessionId): Message | undefined {
   const snapshot = getOrCreateSessionSnapshot(sessionId);
-  for (let i = snapshot.messages.length - 1; i >= 0; i--) {
-    const msg = snapshot.messages[i];
-    if (msg.role === "user") return undefined;
-    if (msg.role === "assistant") return msg;
-  }
-  return undefined;
+  const last = snapshot.messages[snapshot.messages.length - 1];
+  return last && last.role === "assistant" ? last : undefined;
 }
 
 /** 1-based index of the last REAL user message in the session, or undefined. */
@@ -1435,7 +1440,7 @@ function lastRealUserTurn(sessionId = state.sessionId): number | undefined {
   let n = 0;
   let last: number | undefined;
   for (const m of msgs) {
-    if (m.role !== "user" || isNoticeMode(m.mode)) continue;
+    if (m.role !== "user") continue;
     n += 1;
     last = n;
   }
@@ -1499,6 +1504,10 @@ export function appendFirmianaTextBlock(text: string, sessionId = state.sessionI
   const msgs = getOrCreateSessionSnapshot(sessionId).messages;
   let msg: Message | undefined;
   for (let i = msgs.length - 1; i >= 0; i--) {
+    // A compaction notice closes the pre-compact assistant segment; text
+    // arriving after it must start a fresh block below the strip instead of
+    // being appended above the notice in the earlier bubble.
+    if (msgs[i].role === "notice") break;
     if (msgs[i].role === "assistant") { msg = msgs[i]; break; }
   }
   if (!msg) {
@@ -1597,8 +1606,56 @@ export function appendThinking(text: string): void {
   }
 }
 
+/** Compute the prompt-cache hit rate (0..1) for one turn's usage payload.
+ *
+ * ``input_tokens_total`` (written by the backend's ``normalize_usage``) is
+ * the canonical full prompt token count: uncached input + cache read +
+ * cache write.  Legacy payloads lack it:
+ * - Anthropic-style payloads report uncached ``input_tokens`` only, so the
+ *   prompt total is rebuilt when cache creation exists or cache reads exceed
+ *   ``input_tokens``.
+ * - DeepSeek-style payloads keep ``total_tokens === input + output`` with
+ *   ``input_tokens`` already the full prompt, and old normalization summed
+ *   alias fields for the same cache count (``prompt_cache_hit_tokens`` +
+ *   ``prompt_tokens_details.cached_tokens``).  A cache read above
+ *   ``input_tokens`` that still satisfies the OpenAI total-token identity is
+ *   therefore a double count: the true hit count is half of it.
+ * Returns ``undefined`` when the payload carries no token figures at all.
+ */
+export function cacheHitRateFromUsage(u: Record<string, unknown> | null | undefined): number | undefined {
+  if (!u || typeof u !== "object") return undefined;
+  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+  const input = num(u.input_tokens ?? u.prompt_tokens);
+  const output = num(u.output_tokens ?? u.completion_tokens);
+  let hit = num(u.cache_read_input_tokens);
+  const creation = num(u.cache_creation_input_tokens);
+  const rawTotal = num(u.input_tokens_total);
+  const reportedTotal = num(u.total_tokens);
+  if (!input && !hit && !creation && !rawTotal) return undefined;
+  let total: number;
+  if (rawTotal > 0) {
+    total = rawTotal;
+  } else {
+    const openaiTotalIdentity =
+      creation === 0 &&
+      hit > input &&
+      hit <= input * 2 + 64 &&
+      reportedTotal > 0 &&
+      Math.abs(reportedTotal - (input + output)) <= Math.max(2, input * 0.01);
+    if (openaiTotalIdentity) {
+      hit = Math.min(input, Math.floor(hit / 2));
+      total = input;
+    } else {
+      total = creation > 0 || hit > input ? input + hit + creation : input;
+    }
+  }
+  total = Math.max(total, hit);
+  if (total <= 0) return 0;
+  return Math.max(0, Math.min(1, Math.min(hit, total) / total));
+}
+
 /** Finalizes the assistant message, recording token usage if provided. */
-export function finishAssistantMessage(tokenUsage?: { input_tokens: number; output_tokens: number; total_tokens: number }, sessionId = state.sessionId): void {
+export function finishAssistantMessage(tokenUsage?: TurnTokenUsage, sessionId = state.sessionId): void {
   const msg = getLastAssistantMessage(sessionId);
   if (msg) {
     msg.isStreaming = false;
@@ -1676,16 +1733,15 @@ export function setSessionState(state_val: string, sessionId = state.sessionId):
   syncSessionState(sessionId);
   const sid = sessionId;
   if (sid) {
-    state.sessionsList = state.sessionsList.map(e =>
+    const nextList = state.sessionsList.map(e =>
       e.session_id === sid ? { ...e, state: state_val as SessionState } : e
     );
-    traySessionsCache.normal = traySessionsCache.normal.map(e =>
+    const nextAll = (state.allSessions || []).map(e =>
       e.session_id === sid ? { ...e, state: state_val as SessionState } : e
     );
-    traySessionsCache.workspace = traySessionsCache.workspace.map(e =>
-      e.session_id === sid ? { ...e, state: state_val as SessionState } : e
-    );
-    publishTraySessions();
+    _sessionsListSig = _sessionsSignature(nextList);
+    _allSessionsSig = _sessionsSignature(nextAll);
+    update({ sessionsList: nextList, allSessions: nextAll });
   }
   emit();
 }
@@ -1818,34 +1874,58 @@ export function setPermissionPolicies(policies: import("./types.js").PermissionP
  * (e.g. `mailto:`) can only be handled by the OS, so they always go to the
  * system handler.
  */
-export function openRoutedLink(rawUrl: string, label?: string): void {
-  if (!rawUrl) return;
+export async function openRoutedLink(rawUrl: string, label?: string): Promise<boolean> {
+  if (!rawUrl) return false;
   let url = rawUrl.trim();
-  if (!url || /^file:/i.test(url)) return;
+  if (!url || /^file:/i.test(url)) return false;
   if (/^www\./i.test(url)) url = "https://" + url;
   let protocol = "";
   try {
     protocol = new URL(url).protocol;
   } catch {
-    return; // Not a parseable URL — nothing sensible to open.
+    return false; // Not a parseable URL — nothing sensible to open.
   }
   const api = (window as any).electronAPI;
-  if (!api) {
-    window.open(url, "_blank");
-    return;
-  }
+  const openInBrowser = async (): Promise<boolean> => {
+    if (!api) {
+      try {
+        return !!window.open(url, "_blank");
+      } catch {
+        return false;
+      }
+    }
+    if (api.openExternal) {
+      try {
+        if (await api.openExternal(url)) return true;
+      } catch {
+        // fall through to window.open below
+      }
+    }
+    try {
+      return !!window.open(url, "_blank");
+    } catch {
+      return false;
+    }
+  };
+  const reportFailure = (): false => {
+    showToast(t("common.openLinkFailed", { url }), "", "error");
+    return false;
+  };
+  if (!api) return (await openInBrowser()) || reportFailure();
   if (protocol !== "http:" && protocol !== "https:") {
-    void api.openExternal?.(url);
-    return;
+    return (await openInBrowser()) || reportFailure();
   }
   const behavior = (state.settings.default_link_behavior as string) || "system";
   if (behavior === "in_app" && api.openChildWindow) {
-    void api.openChildWindow(url, label || url);
-  } else if (api.openExternal) {
-    void api.openExternal(url);
-  } else {
-    window.open(url, "_blank");
+    try {
+      await api.openChildWindow(url, label || url);
+      return true;
+    } catch {
+      // ESD failed to open — fall back to the system browser instead of
+      // leaving the user with a dead link.
+    }
   }
+  return (await openInBrowser()) || reportFailure();
 }
 
 /** Sets the concrete resolved theme (`dark`/`light`). */
@@ -1861,7 +1941,7 @@ export function setThemePreference(pref: "system" | "dark" | "light"): void {
 
 /** Colour skins shipped with the app — the keys of themes/<skin>.css. */
 export const THEME_SKINS = [
-  "ink", "song", "indigo", "zhu",
+  "ink", "song", "zhu", "indigo",
 ] as const;
 
 /** Skin ids removed in the V6 palette convergence, mapped to their closest
@@ -2032,13 +2112,15 @@ export function addCompactStartingEvent(
   noticeId: string,
   anchorId: string,
   sessionId = state.sessionId,
+  anchorMessageId = "",
+  anchorSegmentIndex = -1,
 ): void {
   const snapshot = getOrCreateSessionSnapshot(sessionId);
   // Only one compaction can be active per session.  Replacing instead of
   // appending lets an optimistic local "compressing" line adopt the
   // backend's notice id/anchor when the real compact_starting arrives.
   snapshot.compactStartingEvents = [
-    { timestamp: Date.now(), noticeId, anchorId },
+    { timestamp: Date.now(), noticeId, anchorId, anchorMessageId, anchorSegmentIndex },
   ];
   syncSessionState(sessionId);
   emit();
@@ -2066,117 +2148,65 @@ export function clearCompactStartingEvents(noticeId = "", sessionId = state.sess
   emit();
 }
 
-/** Appends a persisted-style UI notice message to the (active) session.
+/** Appends a live compaction notice inside the owning conversation round.
  *
- *  Used for LIVE events (model switch) whose persisted twin the backend has
- *  already recorded: the message rides in ``st.messages`` exactly like the
- *  ``compact_marker`` entries restored from history, so the timeline renders
- *  it inline and a later full-history reload replaces it in place.
- *
- *  Model-switch COALESCING: the backend merges a burst of switches (no new
- *  round in between) into ONE persisted notice and re-emits it under the
- *  ORIGINAL id with the net change.  An event whose id is already on screen
- *  therefore UPDATES that line in place instead of stacking a duplicate;
- *  a net no-op (from == to, switched away and back) removes the line. */
-export function appendNoticeMessage(
-  kind: "compact_notice" | "model_switch",
+ *  The record uses the dedicated ``notice`` role (never ``user``), so every
+ *  user-turn ordinal, rollback target and assistant-continuation check ignores
+ *  it automatically. Its persisted backend twin arrives as the same
+ *  ``compact_notice`` record on reload, and the shared server id dedupes the
+ *  live and restored copies. */
+export function appendCompactNotice(
   payload: Record<string, unknown>,
   sessionId = state.sessionId,
 ): string {
   const snapshot = getOrCreateSessionSnapshot(sessionId);
-  const id = String(payload.id || `${kind}-${Date.now()}`);
+  const id = String(payload.id || `compact-${Date.now()}`);
   const ts = Number(payload.timestamp) || Date.now();
-  if (kind === "model_switch") {
-    const fromModel = String(payload.from_model || "");
-    const toModel = String(payload.to_model || "");
-    const existingIdx = snapshot.messages.findIndex((m) => m.serverId === id);
-    if (existingIdx >= 0) {
-      const existing = snapshot.messages[existingIdx];
-      if (fromModel && fromModel === toModel) {
-        // Switched away and back within the same round: net no change,
-        // so the notice disappears entirely.
-        snapshot.messages = snapshot.messages.filter((_, i) => i !== existingIdx);
-      } else {
-        const updated: import("./types.js").Message = {
-          ...existing,
-          timestamp: ts,
-          switchInfo: {
-            fromModel: fromModel || existing.switchInfo?.fromModel || "",
-            toModel: toModel || existing.switchInfo?.toModel || "",
-            reason: String(payload.reason || ""),
-            source: String(payload.source || existing.switchInfo?.source || "manual"),
-          },
-        };
-        snapshot.messages = snapshot.messages.map((m, i) => (i === existingIdx ? updated : m));
-      }
-      syncSessionState(sessionId);
-      emit();
-      return id;
-    }
-    // Net no-op with nothing on screen yet: nothing to show.
-    if (fromModel && fromModel === toModel) return id;
-  }
-  // A model-switch line only makes sense inside a conversation. An empty
-  // timeline (new chat, history still loading, cleared transcript) must not
-  // show a lone divider floating on a blank page.
-  if (kind === "model_switch") {
-    const hasVisibleTurn = snapshot.messages.some(
-      (m) =>
-        m.role === "assistant" ||
-        (m.role === "user" &&
-          m.mode !== "model_switch" &&
-          m.mode !== "compact_notice" &&
-          m.mode !== "compact_marker"),
-    );
-    if (!hasVisibleTurn) return id;
-  }
   // Dedupe: a reload that already carries the notice must not stack a
   // second copy on top of the live one.
   if (snapshot.messages.some((m) => m.serverId === id)) return id;
   const msg: import("./types.js").Message = {
     id: `m:${id}`,
-    role: "user",
+    role: "notice",
     content: "",
     isStreaming: false,
     toolCalls: [],
     segments: [],
     timestamp: ts,
-    mode: kind,
+    mode: "compact",
     serverId: id,
-    ...(kind === "compact_notice"
-      ? {
-          compactStats: {
-            oldTokens: Number(payload.old_tokens) || 0,
-            newTokens: Number(payload.new_tokens) || 0,
-            oldCount: Number(payload.old_count) || 0,
-            newCount: Number(payload.new_count) || 0,
-          },
-        }
-      : {
-          switchInfo: {
-            fromModel: String(payload.from_model || ""),
-            toModel: String(payload.to_model || ""),
-            reason: String(payload.reason || ""),
-            source: String(payload.source || "manual"),
-          },
-        }),
+    anchorId: String(payload.anchor_id || ""),
+    anchorMessageId: String(payload.anchor_message_id || ""),
+    anchorSegmentIndex: typeof payload.anchor_segment_index === "number" ? payload.anchor_segment_index : -1,
+    compactStats: {
+      oldTokens: Number(payload.old_tokens) || 0,
+      newTokens: Number(payload.new_tokens) || 0,
+      oldCount: Number(payload.old_count) || 0,
+      newCount: Number(payload.new_count) || 0,
+    },
   };
-  // Position: right after the message this notice belongs to — NEVER at the
-  // very end while an in-flight streaming assistant bubble is sitting there
-  // (that is what dragged every notice below the reply).  The backend's
-  // anchor id wins when it resolves; otherwise the notice goes after the
-  // last COMMITTED message (the one the switch/compaction followed).
+  // Anchor resolution: right after the backend's anchor message when present.
+  // A trailing empty assistant placeholder still belongs before the notice
+  // (its header leads the round; the post-compact response renders below the
+  // strip). When the anchor is not a client message (e.g. a tool-result wire
+  // entry folded into its assistant message), the notice belongs at the live
+  // edge -- the compaction just consumed everything shown so far.
   const anchorId = String(payload.anchor_id || "");
-  let insertAfter = -1;
-  if (anchorId) {
-    insertAfter = snapshot.messages.findIndex((m) => m.serverId === anchorId);
-  }
+  let insertAfter = anchorId
+    ? snapshot.messages.findIndex((m) => m.serverId === anchorId)
+    : -1;
   if (insertAfter < 0) {
-    for (let i = snapshot.messages.length - 1; i >= 0; i--) {
-      if (!snapshot.messages[i].isStreaming) {
-        insertAfter = i;
-        break;
-      }
+    insertAfter = snapshot.messages.length - 1;
+  } else {
+    while (insertAfter + 1 < snapshot.messages.length) {
+      const next = snapshot.messages[insertAfter + 1];
+      const emptyStreaming = next.role === "assistant"
+        && next.isStreaming
+        && !next.content.trim()
+        && next.segments.length === 0
+        && next.toolCalls.length === 0;
+      if (!emptyStreaming) break;
+      insertAfter++;
     }
   }
   snapshot.messages = [
@@ -2272,7 +2302,6 @@ export function resetChat(): void {
   state.activeToolId = null;
   state.telemetry = null;
   state.inputMode = "";
-  state.tempChat = false;
   state.pendingQueueCount = 0;
   state.queuedPrompts = [];
   state.subAgentView = null;
@@ -2536,32 +2565,65 @@ function _sessionsSignature(list: import("./types.js").SessionEntryData[]): stri
 let _sessionsListSig = "";
 let _allSessionsSig = "";
 
+/**
+ * Session ids optimistically deleted by this renderer.  A sessions_list /
+ * sessions_all / tray snapshot built before the server processed the delete
+ * can arrive after the optimistic row removal; without a tombstone it would
+ * re-insert the row for a frame (or longer) and make deletion look delayed.
+ * UUID session ids are never reused, so the tombstone is kept for a bounded
+ * window and filtered from every list entry point.
+ */
+const _deletedSessionIds = new Map<string, number>();
+const DELETED_SESSION_TOMBSTONE_MS = 30 * 60 * 1000;
+
+function pruneDeletedSessionIds(now = Date.now()): void {
+  for (const [sid, ts] of _deletedSessionIds) {
+    if (now - ts > DELETED_SESSION_TOMBSTONE_MS) _deletedSessionIds.delete(sid);
+  }
+}
+
+export function isSessionDeleted(sessionId: string): boolean {
+  if (!sessionId) return false;
+  pruneDeletedSessionIds();
+  return _deletedSessionIds.has(sessionId);
+}
+
+/** Record a deletion and remove the session from every local list at once. */
+export function markSessionDeleted(sessionId: string): void {
+  if (!sessionId) return;
+  _deletedSessionIds.set(sessionId, Date.now());
+  removeSessionById(sessionId);
+}
+
 export function setAllSessions(
   sessions: import("./types.js").SessionEntryData[],
   mode: "merge" | "replace" = "merge",
 ): void {
-  // Filter out temp chat sessions from the global cache.
+  // This is the ONE full dual-channel store; sidebar, search and tray all read it.
   const filtered = sessions.filter(
     (s) =>
-      !(s.metadata as Record<string, unknown>)?.temp_chat &&
-      !((s as unknown as Record<string, unknown>).temp_chat as boolean | undefined) &&
-      !isTempChatSession(s.session_id) &&
       // Autonomy self-run sessions are not conversations: keep them out of
       // the global search cache too (their entry point is the graph).
       (s.metadata as Record<string, unknown>)?.origin !== "autonomy" &&
       !String((s.metadata as Record<string, unknown>)?.origin_run || "") &&
-      !String(s.session_id || "").startsWith("autonomy-"),
+      !String(s.session_id || "").startsWith("autonomy-") &&
+      // Optimistically deleted rows are gone for good, even if a snapshot
+      // built before the delete request arrives afterwards.
+      !isSessionDeleted(s.session_id) &&
+      // Empty shells are not searchable history either.
+      (s.message_count || 0) > 0,
   );
+  const normalized = preserveDoneStates(filtered, state.allSessions || []);
   if (mode === "replace") {
-    const sig = _sessionsSignature(filtered);
+    const sig = _sessionsSignature(normalized);
     if (sig === _allSessionsSig) return;
     _allSessionsSig = sig;
-    update({ allSessions: filtered });
+    update({ allSessions: normalized });
     return;
   }
   const existing = state.allSessions || [];
   const seen = new Set<string>();
-  const merged = [...filtered, ...existing].filter((s) => {
+  const merged = [...normalized, ...existing].filter((s) => {
     if (!s || !s.session_id || seen.has(s.session_id)) return false;
     seen.add(s.session_id);
     return true;
@@ -2586,12 +2648,14 @@ function preserveDoneStates(
   );
 }
 
-/** Replaces the sidebar session list. */
-export function setSessionsList(sessions: import("./types.js").SessionEntryData[]): void {
-  const visible = dedupeSessions(sessions).filter((session) => {
-    // Temp chat sessions are ephemeral and must never appear in the sidebar.
-    if ((session.metadata as Record<string, unknown>)?.temp_chat) return false;
-    if (isTempChatSession(session.session_id)) return false;
+/** Visibility contract shared by the sidebar, search pool and tray. */
+function _filterVisibleSessions(
+  sessions: readonly import("./types.js").SessionEntryData[],
+  channel?: string,
+): import("./types.js").SessionEntryData[] {
+  return dedupeSessions(sessions).filter((session) => {
+    const ch = (session as { channel?: string }).channel || "normal";
+    if (channel && ch !== channel) return false;
     // External-channel sessions (telegram, ...) never belong in the
     // normal/workspace sidebar lists.
     if (isExternalChannelSession(session.session_id)) return false;
@@ -2600,32 +2664,75 @@ export function setSessionsList(sessions: import("./types.js").SessionEntryData[
     const meta = (session.metadata as Record<string, unknown> | undefined) || {};
     if (meta.origin === "autonomy" || String(meta.origin_run || "").length > 0) return false;
     if (String(session.session_id || "").startsWith("autonomy-")) return false;
-    const ch = (session as { channel?: string }).channel || "normal";
+    if (isSessionDeleted(session.session_id)) return false;
     if (ch !== "normal" && ch !== "workspace") return false;
     // A session only becomes "history" once it has at least one message:
     // brand-new empty sessions must not appear in "All tasks".
     return (session.message_count || 0) > 0;
   });
-  // Preserve a locally-finished ("done", blue) state across backend list
+}
+
+/** Returns the canonical entries for one channel (used by sidebar seeds and
+ *  every surface that needs the full dual-channel session set). */
+export function getChannelSessions(channel: "normal" | "workspace"): import("./types.js").SessionEntryData[] {
+  return _filterVisibleSessions(state.allSessions || [], channel);
+}
+
+/** Replaces the sidebar session list for one channel and syncs that channel's
+ *  slice of the canonical dual-channel session store in the same pass.
+ *  Passing the channel explicitly matters during workspace transitions, where
+ *  the view is seeded before ``workspaceMode`` flips. */
+export function setSessionsList(
+  sessions: import("./types.js").SessionEntryData[],
+  channel?: "normal" | "workspace",
+): void {
+  const ch = channel || (state.workspaceMode === "workspace" ? "workspace" : "normal");
+  const visible = _filterVisibleSessions(sessions, ch);
+  // Preserve locally-finished ("done", blue) state across backend list
   // refreshes: the server only knows idle/running/awaiting, so an idle push
-  // right after a run finished would otherwise wipe the blue dot and make the
-  // light vanish. A new run (running/awaiting) overwrites it naturally.
-  const kept = preserveDoneStates(visible, state.sessionsList);
-  // The backend broadcasts the same list on several edges (connect snapshot,
-  // no-op refreshes). Re-storing an identical list would wake the sidebar,
-  // the tray and the search cache for nothing.
-  const sig = _sessionsSignature(kept);
-  if (sig !== _sessionsListSig) {
-    _sessionsListSig = sig;
-    update({ sessionsList: kept });
+  // right after a run finished would otherwise wipe the blue dot. A new run
+  // (running/awaiting) overwrites it naturally.
+  const previousChannel = (state.allSessions || []).filter((s) => ((s.channel as string) || "normal") === ch);
+  const kept = preserveDoneStates(visible, previousChannel.length ? previousChannel : state.sessionsList);
+  // Rebuild the canonical dual-channel store in place: replace existing rows
+  // of this channel in their original slots (dropping rows no longer in the
+  // authoritative list), keep the other channel untouched, then append new
+  // rows. This preserves the canonical order and avoids a second identical
+  // publish after sessions_all.
+  const previousAll = state.allSessions || [];
+  const keptById = new Map(kept.map((s) => [s.session_id, s]));
+  const mergedAll: import("./types.js").SessionEntryData[] = [];
+  const seen = new Set<string>();
+  for (const row of previousAll) {
+    if (((row.channel as string) || "normal") === ch) {
+      const updated = keptById.get(row.session_id);
+      if (updated && !seen.has(updated.session_id)) {
+        mergedAll.push(updated);
+        seen.add(updated.session_id);
+      }
+    } else if (!seen.has(row.session_id)) {
+      mergedAll.push(row);
+      seen.add(row.session_id);
+    }
   }
-  // Keep the global search cache in sync (never cleared by mode switches);
-  // it dedupes its own signature.
-  setAllSessions(sessions);
-  // Note: do NOT update traySessionsCache here — it only has one mode's
-  // data and would corrupt the dual-mode cache.  The tray cache is
-  // maintained by setTraySessions() which is called from the
-  // "sessions_all" response and updates both normal + workspace at once.
+  for (const row of kept) {
+    if (!seen.has(row.session_id)) {
+      mergedAll.push(row);
+      seen.add(row.session_id);
+    }
+  }
+  const listSig = _sessionsSignature(kept);
+  const allSig = _sessionsSignature(mergedAll);
+  let changed = false;
+  if (listSig !== _sessionsListSig) {
+    _sessionsListSig = listSig;
+    changed = true;
+  }
+  if (allSig !== _allSessionsSig) {
+    _allSessionsSig = allSig;
+    changed = true;
+  }
+  if (changed) update({ sessionsList: kept, allSessions: mergedAll });
 }
 
 /** Replaces the archived session list (workspace manager archive view). */
@@ -2640,45 +2747,18 @@ export function removeArchivedSessionById(sessionId: string): void {
   update({ archivedSessions: sessions });
 }
 
-// Dual-channel session cache for the tray popup (normal + workspace).
-const traySessionsCache: { normal: any[]; workspace: any[] } = { normal: [], workspace: [] };
-
-export function setTraySessions(normal: any[], workspace: any[]): void {
-  // Tray listings arrive independently of the sidebar and would otherwise
-  // overwrite a just-finished blue state with the backend's idle value.
-  traySessionsCache.normal = preserveDoneStates(normal, traySessionsCache.normal);
-  traySessionsCache.workspace = preserveDoneStates(workspace, traySessionsCache.workspace);
-  publishTraySessions();
-}
-
-/** Updates a single session's `state` field in the dual-mode tray cache
- *  (normal + workspace) and republishes to the tray popup.  Called from
- *  `_syncSessionEntry` during streaming so the tray's status lights stay
- *  in sync with the sidebar. */
-export function syncTraySessionState(sessionId: string, newState: SessionState): void {
-  if (!sessionId) return;
-  let changed = false;
-  traySessionsCache.normal = traySessionsCache.normal.map(e => {
-    if (e.session_id === sessionId && e.state !== newState) { changed = true; return { ...e, state: newState }; }
-    return e;
-  });
-  traySessionsCache.workspace = traySessionsCache.workspace.map(e => {
-    if (e.session_id === sessionId && e.state !== newState) { changed = true; return { ...e, state: newState }; }
-    return e;
-  });
-  if (changed) publishTraySessions();
-}
-
-export function getTraySessions(): { normal: any[]; workspace: any[] } {
-  return traySessionsCache;
-}
-
-let _lastTraySig = "";
-
+/** Derives the tray popup payload from the canonical dual-channel session
+ *  store (`allSessions` + `workspaces`).  Every mutation path publishes through
+ *  the single `update()` hook — there is no parallel tray-side cache. */
 function publishTraySessions(): void {
+  const all = state.allSessions || [];
+  const byRecency = (a: import("./types.js").SessionEntryData, b: import("./types.js").SessionEntryData) =>
+    (b.last_active || 0) - (a.last_active || 0);
+  const normal = all.filter((s) => ((s.channel as string) || "normal") === "normal").slice().sort(byRecency);
+  const workspace = all.filter((s) => (s.channel as string) === "workspace").slice().sort(byRecency);
   let projected = buildTraySessionData(
-    traySessionsCache.normal,
-    traySessionsCache.workspace,
+    normal,
+    workspace,
     state.workspaces,
   );
   // Demo mode: mask the name surface before it leaves the renderer (the tray
@@ -2701,19 +2781,25 @@ function publishTraySessions(): void {
     projected.workspaces.map((w) => `${w.path}:${w.icon_data || ""}`).join("|");
   if (sig === _lastTraySig) return;
   _lastTraySig = sig;
-  window.electronAPI?.traySessionsBothUpdate?.(projected as any);
+  window.electronAPI?.traySessionsPublish?.(projected as any);
 }
 
-/** Removes a session from the sidebar list by id. */
+/** Removes a session from every sidebar/search/tray cache by id. */
 export function removeSessionById(sessionId: string): void {
   const sessions = state.sessionsList.filter((s) => s.session_id !== sessionId);
+  const allSessions = (state.allSessions || []).filter((s) => s.session_id !== sessionId);
   const history = state.automationHistory.filter((h: any) => h.session_id !== sessionId);
+  // Keep the change-detection signatures in step with the optimistic removal,
+  // otherwise a later identical backend push would be skipped and the row
+  // would linger until some unrelated field changed.
+  _sessionsListSig = _sessionsSignature(sessions);
+  _allSessionsSig = _sessionsSignature(allSessions);
   // A deleted conversation takes its floating surfaces with it: an unanswered
   // shelved prompt must never resurface, nor may a rollback intent cut a list
   // for an id that no longer exists.
   evictScope("session", sessionId);
   if (pendingRollbackEdit && pendingRollbackEdit.sid === sessionId) pendingRollbackEdit = null;
-  update({ sessionsList: sessions, automationHistory: history });
+  update({ sessionsList: sessions, allSessions, automationHistory: history });
 }
 
 export function setAutomationHistory(history: any[]): void {
@@ -2809,6 +2895,13 @@ export function clearQueuedPrompts(): void {
   update({ queuedPrompts: [], pendingQueueCount: 0 });
 }
 
+/** Replaces the running background-shell snapshot reported by the backend. */
+export function setBackgroundShells(
+  shells: import("./types.js").BackgroundShellInfo[],
+): void {
+  update({ backgroundShells: shells });
+}
+
 /** Removes the last (assistant) message from the (active) session. */
 export function removeLastMessage(): void {
   const snapshot = getOrCreateSessionSnapshot();
@@ -2826,11 +2919,10 @@ export function truncateToUserMessage(userIdx: number): boolean {
   let cutIdx = -1;
   for (let i = 0; i < snapshot.messages.length; i++) {
     const msg = snapshot.messages[i];
-    // Count exactly like buildTimeline assigns data-user-idx: the notice
-    // records (compact_marker / compact_notice / model_switch) ride along as
-    // user-role messages but never consume an ordinal, so they must not here
-    // either. Counting them made rollback cut one turn earlier than clicked.
-    if (msg.role !== "user" || isNoticeMode(msg.mode)) continue;
+    // Count exactly like buildTimeline assigns data-user-idx: only real
+    // user messages consume an ordinal; compaction notices use the notice
+    // role, so they are never mistaken for user turns here.
+    if (msg.role !== "user") continue;
     if (ui === userIdx) {
       cutIdx = i;
       break;
@@ -2875,7 +2967,6 @@ export function setWorkspaces(workspaces: import("./types.js").WorkspaceEntry[])
     setActiveWorkspace("");
   }
   update({ workspaces: valid });
-  publishTraySessions();
 }
 
 /** Sets the active workspace path. */
@@ -3031,31 +3122,6 @@ export function setPendingPermission(
   // Object form -- { tool, reason }.  The shared state only stores the
   // tool name; the dialog keeps the reason next to its own state.
   update({ pendingPermission: toolName.tool });
-}
-
-/** Toggles the temporary-chat flag. */
-export function setTempChat(v: boolean): void {
-  update({ tempChat: v });
-}
-
-/**
- * Session ids that were used as temp chats. Once recorded, the id stays
- * "poisoned" for the lifetime of the renderer: late streaming events or
- * broadcasts for it can never re-append it to the sidebar.
- */
-const _tempChatSessionIds = new Set<string>();
-
-/** Record a session id as ephemeral (called on temp-chat exit). */
-export function markTempChatSession(sessionId: string): void {
-  if (!sessionId) return;
-  _tempChatSessionIds.add(sessionId);
-  // Drop it from every list immediately.
-  removeSessionById(sessionId);
-}
-
-/** True when the id belongs to (or belonged to) a temp chat. */
-export function isTempChatSession(sessionId: string): boolean {
-  return _tempChatSessionIds.has(sessionId);
 }
 
 /**

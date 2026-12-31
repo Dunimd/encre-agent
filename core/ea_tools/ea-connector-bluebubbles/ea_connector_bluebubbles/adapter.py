@@ -65,7 +65,6 @@ Public API:
 import asyncio
 import hmac
 import json
-import logging
 import os
 import re
 import uuid
@@ -87,8 +86,24 @@ from encre.pluginapi.gateway import (
     cache_document_from_bytes,
 )
 from encre.pluginapi.gateway import strip_markdown
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
+
+
+def _track_background_task(task: asyncio.Task[Any], bucket: set[asyncio.Task[Any]]) -> None:
+    """Keep a strong ref to a fire-and-forget task and log unhandled failures."""
+    bucket.add(task)
+
+    def _done(done: asyncio.Task[Any]) -> None:
+        bucket.discard(done)
+        if done.cancelled():
+            return
+        exc = done.exception()
+        if exc is not None:
+            logger.error("background task failed: %s", exc, exc_info=(type(exc), exc, exc.__traceback__))
+
+    task.add_done_callback(_done)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -424,7 +439,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             try:
                 compiled.append(re.compile(text, re.IGNORECASE))
             except re.error as exc:
-                logger.warning("[bluebubbles] Invalid mention pattern %r: %s", text, exc)
+                logger.warning("Invalid mention pattern %r: %s", text, exc)
         return compiled
 
     def _message_matches_mention_patterns(self, text: str) -> bool:
@@ -542,7 +557,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             socket pool alive across retries and exhaust file descriptors.
         """
         if not self.server_url or not self.password:
-            logger.error("[bluebubbles] BLUEBUBBLES_SERVER_URL and BLUEBUBBLES_PASSWORD are required")
+            logger.error("BLUEBUBBLES_SERVER_URL and BLUEBUBBLES_PASSWORD are required")
             return False
         from aiohttp import web
 
@@ -557,13 +572,13 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             self._private_api_enabled = bool(server_data.get("private_api"))
             self._helper_connected = bool(server_data.get("helper_connected"))
             logger.info(
-                "[bluebubbles] connected to %s (private_api=%s, helper=%s)",
+                "connected to %s (private_api=%s, helper=%s)",
                 self.server_url,
                 self._private_api_enabled,
                 self._helper_connected,
             )
         except Exception as exc:
-            logger.error("[bluebubbles] cannot reach server at %s: %s", self.server_url, exc)
+            logger.error("cannot reach server at %s: %s", self.server_url, exc)
             if self.client:
                 await self.client.aclose()
                 self.client = None
@@ -584,7 +599,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         site = web.TCPSite(self._runner, self.webhook_host, self.webhook_port)
         await site.start()
         logger.info(
-            "[bluebubbles] webhook listening on http://%s:%s%s",
+            "webhook listening on http://%s:%s%s",
             self.webhook_host,
             self.webhook_port,
             self.webhook_path,
@@ -595,7 +610,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         # failed registration means inbound traffic would never arrive and
         # the connect attempt must be reported as failed.
         if not await self._register_webhook():
-            logger.error("[bluebubbles] webhook registration failed; rolling back connect")
+            logger.error("webhook registration failed; rolling back connect")
             await self._runner.cleanup()
             self._runner = None
             if self.client:
@@ -728,7 +743,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         existing = await self._find_registered_webhooks(webhook_url)
         if existing:
             logger.info(
-                "[bluebubbles] webhook already registered: %s",
+                "webhook already registered: %s",
                 self._webhook_register_url_for_log,
             )
             return True
@@ -746,20 +761,20 @@ class BlueBubblesAdapter(BasePlatformAdapter):
             status = res.get("status", 0)
             if 200 <= status < 300:
                 logger.info(
-                    "[bluebubbles] webhook registered with server: %s",
+                    "webhook registered with server: %s",
                     self._webhook_register_url_for_log,
                 )
                 return True
             else:
                 logger.warning(
-                    "[bluebubbles] webhook registration returned status %s: %s",
+                    "webhook registration returned status %s: %s",
                     status,
                     res.get("message"),
                 )
                 return False
         except Exception as exc:
             logger.warning(
-                "[bluebubbles] failed to register webhook with server: %s",
+                "failed to register webhook with server: %s",
                 exc,
             )
             return False
@@ -791,12 +806,12 @@ class BlueBubblesAdapter(BasePlatformAdapter):
                     removed = True
             if removed:
                 logger.info(
-                    "[bluebubbles] webhook unregistered: %s",
+                    "webhook unregistered: %s",
                     self._webhook_register_url_for_log,
                 )
         except Exception as exc:
             logger.debug(
-                "[bluebubbles] failed to unregister webhook (non-critical): %s",
+                "failed to unregister webhook (non-critical): %s",
                 exc,
             )
         return removed
@@ -1461,7 +1476,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
 
         except Exception as exc:
             logger.warning(
-                "[bluebubbles] failed to download attachment %s: %s",
+                "failed to download attachment %s: %s",
                 _redact(att_guid),
                 exc,
             )
@@ -1607,7 +1622,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
                 payload_str = (form.get("payload") or form.get("data") or form.get("message") or [""])[0]
                 payload = json.loads(payload_str) if payload_str else {}
         except Exception as exc:
-            logger.error("[bluebubbles] webhook parse error: %s", exc)
+            logger.error("webhook parse error: %s", exc)
             return web.json_response({"error": "invalid payload"}, status=400)
 
         event_type = self._value(payload.get("type"), payload.get("event")) or ""
@@ -1714,7 +1729,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         # updated-message events arrive for delivered/read changes of an
         # already-handled message and retried deliveries repeat the same GUID.
         if message_guid and self._is_duplicate_message(message_guid):
-            logger.debug("[bluebubbles] skipping duplicate event for message")
+            logger.debug("skipping duplicate event for message")
             return web.Response(text="ok")
 
         # The GUID is preferred as the session key because an identifier can
@@ -1724,7 +1739,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         is_group = bool(record.get("isGroup")) or (";+;" in (chat_guid or ""))
         if is_group and self.require_mention:
             if not self._message_matches_mention_patterns(text):
-                logger.debug("[bluebubbles] ignoring group message (require_mention=true, no mention pattern matched)")
+                logger.debug("ignoring group message (require_mention=true, no mention pattern matched)")
                 return web.Response(text="ok")
             text = self._clean_mention_text(text)
         source = self.build_source(
@@ -1753,8 +1768,7 @@ class BlueBubblesAdapter(BasePlatformAdapter):
         # Fire-and-forget so the server does not retry; tracked so shutdown
         # can wait for in-flight runs.
         task = asyncio.create_task(self.handle_message(event))
-        self._background_tasks.add(task)
-        task.add_done_callback(self._background_tasks.discard)
+        _track_background_task(task, self._background_tasks)
 
         # Fire-and-forget read receipt
         if self.send_read_receipts and session_chat_id:

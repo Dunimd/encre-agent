@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Generate high-quality images from text prompts using Volcano Engine
+from __future__ import annotations
+
+__doc__ = """Generate high-quality images from text prompts using Volcano Engine
 Seedream models. Supports 4.0, 4.5, and 5.0-lite versions.
 """
 
-from __future__ import annotations
 
 import argparse
 import asyncio

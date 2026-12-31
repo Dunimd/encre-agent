@@ -65,15 +65,15 @@ Collaborators:
 import asyncio
 import functools
 import hashlib
-import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from .constants import FILE_UPLOAD_TIMEOUT
 from encre.pluginapi.fs import iter_bytes
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 # Biz codes returned by the QQ Bot v2 upload endpoints.
@@ -400,7 +400,7 @@ class ChunkedUploader:
         file_size = path.stat().st_size
 
         logger.info(
-            "[%s] Chunked upload start: file=%s size=%s type=%d",
+            '%s Chunked upload start: file=%s size=%s type=%d',
             self._log_tag,
             file_name,
             format_size(file_size),
@@ -418,7 +418,7 @@ class ChunkedUploader:
             _PART_FINISH_MAX_TIMEOUT,
         )
         logger.info(
-            "[%s] Prepared: upload_id=%s block_size=%s parts=%d concurrency=%d",
+            '%s Prepared: upload_id=%s block_size=%s parts=%d concurrency=%d',
             self._log_tag,
             prepare.upload_id,
             format_size(prepare.block_size),
@@ -450,7 +450,7 @@ class ChunkedUploader:
         await _run_with_concurrency(tasks, max_concurrent)
 
         logger.info(
-            "[%s] All %d parts uploaded, completing…",
+            '%s All %d parts uploaded, completing…',
             self._log_tag,
             len(prepare.parts),
         )
@@ -565,7 +565,7 @@ class ChunkedUploader:
         md5_hex = hashlib.md5(data).hexdigest()
 
         logger.debug(
-            "[%s] Part %d/%d: uploading %s (offset=%d md5=%s)",
+            '%s Part %d/%d: uploading %s (offset=%d md5=%s)',
             self._log_tag,
             part_index,
             progress.total_parts,
@@ -588,7 +588,7 @@ class ChunkedUploader:
         progress.completed_parts += 1
         progress.uploaded_bytes += length
         logger.debug(
-            "[%s] Part %d/%d done (%d/%d total)",
+            '%s Part %d/%d done (%d/%d total)',
             self._log_tag,
             part_index,
             progress.total_parts,
@@ -639,7 +639,7 @@ class ChunkedUploader:
                 status = getattr(resp, "status_code", 0)
                 if 200 <= status < 300:
                     logger.debug(
-                        "[%s] PUT part %d/%d: %d OK",
+                        '%s PUT part %d/%d: %d OK',
                         self._log_tag,
                         part_index,
                         total_parts,
@@ -657,7 +657,7 @@ class ChunkedUploader:
                 if attempt < _PART_UPLOAD_MAX_RETRIES:
                     delay = 1.0 * (2**attempt)
                     logger.warning(
-                        "[%s] PUT part %d/%d attempt %d failed, retry in %.1fs: %s",
+                        '%s PUT part %d/%d attempt %d failed, retry in %.1fs: %s',
                         self._log_tag,
                         part_index,
                         total_parts,
@@ -730,7 +730,7 @@ class ChunkedUploader:
                     ) from exc
                 attempt += 1
                 logger.debug(
-                    "[%s] part_finish retryable error, attempt %d, elapsed=%.1fs: %s",
+                    '%s part_finish retryable error, attempt %d, elapsed=%.1fs: %s',
                     self._log_tag,
                     attempt,
                     elapsed,
@@ -783,7 +783,7 @@ class ChunkedUploader:
                 if attempt < _COMPLETE_UPLOAD_MAX_RETRIES:
                     delay = _COMPLETE_UPLOAD_BASE_DELAY * (2**attempt)
                     logger.warning(
-                        "[%s] complete_upload attempt %d failed, retry in %.1fs: %s",
+                        '%s complete_upload attempt %d failed, retry in %.1fs: %s',
                         self._log_tag,
                         attempt + 1,
                         delay,

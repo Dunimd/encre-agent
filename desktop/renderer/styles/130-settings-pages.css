@@ -11,53 +11,16 @@
 .about-banner {
   position: relative;
   border-radius: var(--radius-lg);
-  padding: 56px 20px;
+  padding: 34px 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
   overflow: hidden;
-  border: 1px solid var(--border-light);
-  box-shadow: var(--shadow-sm);
-  /* The banner used to paint one fixed indigo/cyan/purple gradient in every
-     skin, so it stopped matching the app the moment another skin was picked.
-     It now composes from the active skin's own chassis gradient (--page,
-     provided by themes/<skin>.css) plus an accent wash. Ink defines no
-     --page, so it falls back to the neutral chassis pair and reads as a
-     monochrome banner · the same "skin" rule as every other surface. */
-  background-color: var(--bg-secondary);
-  background-image:
-    radial-gradient(110% 160% at 20% 0%,
-      color-mix(in srgb, var(--accent) 22%, transparent), transparent 62%),
-    var(--page, linear-gradient(135deg, var(--bg-secondary), var(--bg-tertiary)));
-  background-size: 220% 220%;
-  animation: aboutGradientShift var(--loop-ambient) var(--easing-standard) infinite;
-}
-
-@keyframes aboutGradientShift {
-  0%   { background-position: 0% 50%; }
-  50%  { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
-}
-
-.about-banner-glow {
-  position: absolute;
-  top: -60%;
-  inset-inline-start: -20%;
-  width: 140%;
-  height: 220%;
-  pointer-events: none;
-  filter: blur(24px);
-  background:
-    radial-gradient(circle at 30% 30%, rgba(255,255,255,0.22), transparent 55%),
-    radial-gradient(circle at 70% 70%, rgba(255,255,255,0.14), transparent 60%);
-  animation: aboutGlowDrift var(--loop-drift) var(--easing-standard) infinite;
-}
-
-@keyframes aboutGlowDrift {
-  0%, 100% { transform: translate(0, 0) scale(1); opacity: 0.9; }
-  50%      { transform: translate(8%, 5%) scale(var(--control-hover-scale-peak)); opacity: 1; }
+  /* Clean content card on pure paper — no animated skin wash or colour drift. */
+  background: var(--paper-primary);
+  border: 1px solid var(--card-border);
 }
 
 .about-banner-title {
@@ -75,8 +38,8 @@
 }
 
 .about-info-card {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-light);
+  background: var(--paper-primary);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius-lg);
   padding: 0;
   overflow: hidden;
@@ -92,9 +55,6 @@
   gap: 12px;
 }
 
-.about-info-row:hover {
-  background: var(--bg-hover);
-}
 
 .about-info-label {
   color: var(--text-secondary);
@@ -138,14 +98,14 @@
 }
 
 .about-info-action:hover {
-  border-color: var(--text-primary);
+  border-color: var(--border-control);
   color: var(--text-primary);
-  background: var(--accent-light);
+  background: var(--bg-hover);
 }
 
 .about-links-card {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-light);
+  background: var(--paper-primary);
+  border: 1px solid var(--card-border);
   border-radius: var(--radius-lg);
   padding: 0;
   overflow: hidden;
@@ -174,7 +134,7 @@
   text-align: start;
   cursor: pointer;
   gap: 12px;
-  transition: var(--transition-control);
+  transition: background-color var(--transition-fast);
 }
 
 .about-link-row:hover {
@@ -250,7 +210,6 @@
   border-color: var(--accent);
   color: var(--text-primary);
   background: var(--bg-hover);
-  transform: translateY(-1px);
 }
 
 .about-action-icon {
@@ -491,7 +450,9 @@
 #app.sidebar-collapsed #sidebar {
   /* Collapse via width rather than transform so the sidebar stays in flex
      flow and main-area is always pushed right (never overlaid). Motion lives
-     in the ONE shared `#sidebar` rule in design-system.css. */
+     in the shared `#sidebar` width fold rule in design-system.css. */
+  --panel-content-opacity: 0;
+  --panel-content-shift: calc(0px - var(--panel-expanded-w));
   width: 0;
   min-width: 0;
 }

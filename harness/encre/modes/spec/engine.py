@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Specification engine: a five-file spec package with an approval gate.
+__doc__ = """Specification engine: a five-file spec package with an approval gate.
 
 A spec is a *directory* of Markdown files, not a single document::
 

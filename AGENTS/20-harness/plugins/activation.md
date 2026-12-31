@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 1550 lines |
+| Size | 1764 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [activation.py](../../../harness/encre/plugins/activation.py) |
@@ -18,13 +18,12 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_ACTIVATION_TIMEOUT_SECONDS`, `_UNRESTRICTED_TIERS`, `_event_matches`, `_memo_wrap`, `_GuardedMethodProxy`, `_wrap_callback_value`, `_GuardedHostSurface`, `_wrap_host_for_plugin`, `_wrap_local_plugin_methods`, `_factory_module_available`, `_restore_local_plugin_methods`
+Do not import these across components: `_UNRESTRICTED_TIERS`, `_event_matches`, `_memo_wrap`, `_GuardedMethodProxy`, `_wrap_callback_value`, `_GuardedHostSurface`, `_wrap_host_for_plugin`, `_wrap_local_plugin_methods`, `_factory_module_available`, `_restore_local_plugin_methods`
 
 ## Module constants
 
 | Name | Value |
 |---|---|
-| `_ACTIVATION_TIMEOUT_SECONDS` | `60.0` (per-plugin ceiling for one activation; a timed-out plugin is marked FAILED and abandoned) |
 | `_UNRESTRICTED_TIERS` | `frozenset({"mandatory"})` — tiers that ship with the product and are never gated |
 | `_UNRESTRICTED_RESOURCES` | Grant dict (`network`/`network_listen`/`file_read`/`file_write`/`process_spawn`/`environment` = `*` or `**`, clipboard/screen/memory/session/llm/config flags true) pushed for `_UNRESTRICTED_TIERS` |
 
@@ -87,13 +86,15 @@ without saying which condition blocked it.
 | `emit_activation_event` | `def emit_activation_event(event: str, host: dict[str, Any] \| None=None) -> list[str]` | Fire an activation event; lazily load+activate matching plugins. | PUBLIC |
 | `activate_all` | `def activate_all(host: dict[str, Any] \| None=None) -> dict[str, bool]` | Activate every registered plugin under one process-wide serialization lock; return per-name success flags. | PUBLIC |
 | `_activation_waves` | `def _activation_waves(names: list[str]) -> list[list[str]]` | Group candidate plugin *names* into dependency-safe waves. | INTERNAL |
-| `_run_activation_wave` | `def _run_activation_wave(wave: list[str], host: dict[str, Any] \| None) -> dict[str, bool]` | Activate every plugin in *wave* concurrently in daemon threads, each bounded by `_ACTIVATION_TIMEOUT_SECONDS`; a timed-out plugin is marked FAILED and abandoned so the process-wide activation lock is never held forever. | INTERNAL |
-| `aactivate_all` | `async def aactivate_all() -> dict[str, bool]` | Async variant of :meth:`activate_all` (runs in a worker thread). | PUBLIC |
-| `deactivate_all` | `def deactivate_all() -> None` | Deactivate all currently active plugins. | PUBLIC |
-| `reload_plugin` | `def reload_plugin(name: str) -> bool` | Tear a plugin down so a later re-discovery can pick up new code. | PUBLIC |
+| `_run_activation_wave` | `def _run_activation_wave(wave: list[str], host: dict[str, Any] \| None) -> dict[str, bool]` | Activate every plugin in *wave* concurrently in daemon threads, each bounded by `guard.plugin_operation_timeout()` (default 180s, `ENCRE_PLUGIN_OP_TIMEOUT` override); a timed-out plugin is marked FAILED and abandoned so the process-wide activation lock is never held forever. | INTERNAL |
+| `deactivate_all` | `def deactivate_all() -> None` | Deactivate all currently active plugins under one coalesced change batch. | PUBLIC |
+| `_forget_plugin` | `def _forget_plugin(name: str, *, invalidate_discovery: bool) -> bool` | Drop one plugin's registration, manifest, state, failure, undo stack, lazy flag and declarative contributions; optionally invalidate its discovery-cache entry. | INTERNAL |
+| `reload_plugin` | `def reload_plugin(name: str) -> bool` | Deactivate and forget one plugin so a later re-discovery picks up new code; delegates to `_forget_plugin(invalidate_discovery=True)`. | PUBLIC |
+| `restart_plugins` | `def restart_plugins(host: dict[str, Any] \| None=None) -> dict[str, Any]` | Rebuild the live plugin set in one coalesced pass: deactivate all, forget non-builtin registrations, re-discover + auto-activate, restore previously active manual plugins, clear failed retries; returns `rediscovered/active_total/restored_manual/failed`. | PUBLIC |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
+- `activate_all` returns immediately for already-ACTIVATED plugins (`_activate_all_locked` no longer spawns confirmation wave threads for them), and wraps the pass in the shared change batch; `restart_plugins` is the canonical full rebuild used by `manage(plugin_restart)`.
 - `_GuardedMethodProxy` / `_GuardedHostSurface` are non-mutating closure-backed proxy instances created by `_make_guarded_method_proxy` / `_make_guarded_host_surface`; they expose no `_target`/`_lt`/`_memo` attributes, wrap **every** callable attribute (not only `execute`/`provide`), preserve `isinstance` via target `__class__`, and map removal callbacks (`off*`/`unregister*`/`unsubscribe*`/`remove*`) to their registered wrapper. `_wrap_host_for_plugin` always returns these host proxies for non-callable/non-factory host values.
 - `activate_all` runs each dependency wave in daemon workers under a hard timeout; late callbacks after a timeout are rolled back via `_rollback_timed_out_activation` (deactivate if already ACTIVATED, force FAILED `activation timed out`, invalidate caches) and the wave worker records `box["cancelled"]` so late completion cannot overwrite FAILED. Wave workers carry a per-registry TLS `is_wave_worker` marker; re-entrant `activate_all()` from a worker returns `{}` instead of deadlocking. `_snapshot_plugin_names` retries concurrent dict mutation; `_activation_waves` filters unregistered manifests.
 

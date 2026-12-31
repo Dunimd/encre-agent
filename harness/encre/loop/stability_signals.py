@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Response signals and message repair for the turn loop.
+__doc__ = """Response signals and message repair for the turn loop.
 
 Sections 1-4 of the stability helpers: message repair, empty/stub/deliberation/
 truncated-tool-call detection and their retry copy.  Pure functions over the

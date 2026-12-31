@@ -110,6 +110,21 @@ function isViewShown(el: HTMLElement | null): el is HTMLElement {
   return window.getComputedStyle(el).display !== "none";
 }
 
+/** Single authority for "the content slot currently shows the chat view".
+ *  Settings, child windows, and full-page sibling views (search / agents /
+ *  automation / market, including views still playing their exit fade) all
+ *  make the chat view inactive. */
+export function isChatContentVisible(): boolean {
+  const app = document.getElementById("app");
+  if (!app || app.classList.contains("settings-mode") || app.classList.contains("child-mode")) return false;
+  for (const id of ["search-view", "agents-view", "automation-view", "market-view"]) {
+    const view = document.getElementById(id);
+    if (!view || view.classList.contains("hidden") || view.classList.contains("view-leaving")) continue;
+    if (window.getComputedStyle(view).display !== "none") return false;
+  }
+  return true;
+}
+
 /**
  * The visible content-area root. Full-page sub-views (automation and the
  * plugin market) are siblings of `#main-content` inside `#main-body` and sit

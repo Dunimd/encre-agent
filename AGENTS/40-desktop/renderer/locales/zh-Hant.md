@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 2713 lines |
+| Size | 3184 lines |
 | Source | [zh-Hant.ts](../../../../desktop/renderer/src/locales/zh-Hant.ts) |
 
 ## Exports

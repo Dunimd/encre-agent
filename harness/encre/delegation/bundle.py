@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Sub-agent bundles: external agent CLIs exposed as first-class tools (P1.4).
+__doc__ = """Sub-agent bundles: external agent CLIs exposed as first-class tools (P1.4).
 
 A :class:`SubAgentBundle` wraps an EXTERNAL agent CLI (``claude -p ...``,
 ``codex exec ...``, ...) behind the ordinary tool contract
@@ -279,7 +279,7 @@ class SubAgentBundle:
         try:
             bus.publish(kind, session_id=session_id, payload=payload)
         except Exception:
-            logger.warning("[subagent_bundle] failed to publish %s", kind, exc_info=True)
+            logger.warning("failed to publish %s", kind, exc_info=True)
 
     def _build_argv(self, prompt: str) -> list[str]:
         """Substitute the prompt into the template, as raw argv elements only."""
@@ -392,7 +392,7 @@ class SubAgentBundle:
                 _session_id,
             )
             logger.warning(
-                "[subagent_bundle] %s timed out after %.1fs pid=%s (process tree killed)",
+                "%s timed out after %.1fs pid=%s (process tree killed)",
                 self.name, self.timeout_s, proc.pid,
             )
             return (
@@ -457,7 +457,7 @@ class SubAgentBundle:
         # ``started`` is False when the guard/launch failed before a process
         # existed -- no ``subagent_started`` is published for those runs.
         _ = started
-        logger.warning("[subagent_bundle] %s failed: %s", self.name, message)
+        logger.warning("%s failed: %s", self.name, message)
         return message
 
 

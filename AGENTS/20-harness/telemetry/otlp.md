@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.telemetry` |
-| Size | 329 lines |
+| Size | 330 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [otlp.py](../../../harness/encre/telemetry/otlp.py) |

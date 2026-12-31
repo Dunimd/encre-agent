@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Significance judgment: the single entry point into memory.
+from __future__ import annotations
+
+__doc__ = """Significance judgment: the single entry point into memory.
 
 Core principle (project-wide, non-negotiable): **context != memory**.
 
@@ -61,7 +63,6 @@ Signals (each weighted, all overridable via ``weights``):
     memory system's local retrieval.
 """
 
-from __future__ import annotations
 
 import asyncio
 import hashlib
@@ -263,7 +264,7 @@ def refresh_lexicon(texts: Any, assisted: Any = None) -> None:
     _LEXICON_SIG = sig
     _sync_lexicon_list()
     logger.debug(
-        "[memdir.judgment] lexicon refreshed: {} statistical words from {} chars",
+        "lexicon refreshed: {} statistical words from {} chars",
         len(words),
         total_chars,
     )
@@ -355,7 +356,7 @@ class SignificanceJudge(_SignificanceJudge_Part1, _SignificanceJudge_Part2):
         try:
             hits = engine.recall(text, top_k=3)
         except Exception:
-            logger.debug("[judge] memory recall failed", exc_info=True)
+            logger.debug("memory recall failed", exc_info=True)
             return 0.0
         best = 0.0
         for hit in hits or []:

@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Indirect prompt-injection screening for untrusted tool output (P1-6).
+from __future__ import annotations
+
+__doc__ = """Indirect prompt-injection screening for untrusted tool output (P1-6).
 
 Tool results (web pages, fetched documents, file contents, command output)
 are *data*, never instructions.  This module is a deterministic pre-filter
@@ -42,7 +44,6 @@ permission gate plus OS confinement.  When a signal matches,
 warning header, so the model is told explicitly not to follow it.
 """
 
-from __future__ import annotations
 
 import re
 from dataclasses import dataclass

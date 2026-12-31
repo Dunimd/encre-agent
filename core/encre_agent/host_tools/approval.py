@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Gateway approval routing shared by platform adapters.
+__doc__ = """Gateway approval routing shared by platform adapters.
 
 When the agent needs a human decision (terminal command, file write, etc.)
 the turn blocks on an approval.  Adapters render platform-native buttons
@@ -35,11 +35,11 @@ the approval request knows where to deliver its prompt.
 """
 
 import contextvars
-import logging
 import threading
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Pending-approval registry.
 #

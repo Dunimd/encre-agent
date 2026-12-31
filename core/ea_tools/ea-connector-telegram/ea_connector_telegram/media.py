@@ -185,7 +185,7 @@ class TelegramMediaMixin:
             return SendResult(success=True, message_id=str(msg.message_id))
         except Exception as e:
             logger.error(
-                "[%s] Failed to send Telegram voice/audio, falling back to base adapter: %s",
+                '%s Failed to send Telegram voice/audio, falling back to base adapter: %s',
                 self.name,
                 _redact_telegram_error_text(e),
                 exc_info=True,
@@ -219,7 +219,7 @@ class TelegramMediaMixin:
             from telegram import InputMediaPhoto
         except Exception as exc:  # pragma: no cover - missing SDK
             logger.warning(
-                "[%s] InputMediaPhoto unavailable, falling back to per-image send: %s",
+                '%s InputMediaPhoto unavailable, falling back to per-image send: %s',
                 self.name,
                 exc,
             )
@@ -268,7 +268,7 @@ class TelegramMediaMixin:
                         local_path = _unquote(image_url[7:])
                         if not os.path.exists(local_path):
                             logger.warning(
-                                "[%s] Skipping missing image in media group: %s",
+                                '%s Skipping missing image in media group: %s',
                                 self.name,
                                 local_path,
                             )
@@ -284,7 +284,7 @@ class TelegramMediaMixin:
                     continue
 
                 logger.info(
-                    "[%s] Sending media group of %d photo(s) (chunk %d/%d)",
+                    '%s Sending media group of %d photo(s) (chunk %d/%d)',
                     self.name,
                     len(media),
                     chunk_idx + 1,
@@ -319,7 +319,7 @@ class TelegramMediaMixin:
                 )
             except Exception as e:
                 logger.warning(
-                    "[%s] send_media_group failed (chunk %d/%d), falling back to per-image: %s",
+                    '%s send_media_group failed (chunk %d/%d), falling back to per-image: %s',
                     self.name,
                     chunk_idx + 1,
                     len(chunks),
@@ -393,13 +393,13 @@ class TelegramMediaMixin:
             is_dim_error = "Photo_invalid_dimensions" in error_str or "PHOTO_INVALID_DIMENSIONS" in error_str
             if is_dim_error:
                 logger.info(
-                    "[%s] Image dimensions exceed Telegram photo limits, sending as document: %s",
+                    '%s Image dimensions exceed Telegram photo limits, sending as document: %s',
                     self.name,
                     image_path,
                 )
             else:
                 logger.warning(
-                    "[%s] Failed to send Telegram local image as photo, trying document fallback: %s",
+                    '%s Failed to send Telegram local image as photo, trying document fallback: %s',
                     self.name,
                     _redact_telegram_error_text(e),
                     exc_info=True,
@@ -418,7 +418,7 @@ class TelegramMediaMixin:
                 )
             except Exception as doc_err:
                 logger.error(
-                    "[%s] Failed to send Telegram local image as document, falling back to base adapter: %s",
+                    '%s Failed to send Telegram local image as document, falling back to base adapter: %s',
                     self.name,
                     doc_err,
                     exc_info=True,
@@ -472,7 +472,7 @@ class TelegramMediaMixin:
             return SendResult(success=True, message_id=str(msg.message_id))
         except Exception as e:
             logger.warning(
-                "[%s] Failed to send document: %s",
+                '%s Failed to send document: %s',
                 self.name,
                 _redact_telegram_error_text(e),
             )
@@ -521,7 +521,7 @@ class TelegramMediaMixin:
             return SendResult(success=True, message_id=str(msg.message_id))
         except Exception as e:
             logger.warning(
-                "[%s] Failed to send video: %s",
+                '%s Failed to send video: %s',
                 self.name,
                 _redact_telegram_error_text(e),
             )
@@ -546,7 +546,7 @@ class TelegramMediaMixin:
         from encre.pluginapi.web import EncreSSRFGuard
 
         if not EncreSSRFGuard().validate_url(image_url):
-            logger.warning("[%s] Blocked unsafe image URL (SSRF protection)", self.name)
+            logger.warning("Blocked unsafe image URL (SSRF protection)", self.name)
             return await super().send_image(chat_id, image_url, caption, reply_to, metadata=metadata)
 
         try:
@@ -573,7 +573,7 @@ class TelegramMediaMixin:
             return SendResult(success=True, message_id=str(msg.message_id))
         except Exception as e:
             logger.warning(
-                "[%s] URL-based send_photo failed, trying file upload: %s",
+                '%s URL-based send_photo failed, trying file upload: %s',
                 self.name,
                 _redact_telegram_error_text(e),
                 exc_info=True,
@@ -607,7 +607,7 @@ class TelegramMediaMixin:
                 return SendResult(success=True, message_id=str(msg.message_id))
             except Exception as e2:
                 logger.error(
-                    "[%s] File upload send_photo also failed: %s",
+                    '%s File upload send_photo also failed: %s',
                     self.name,
                     e2,
                     exc_info=True,
@@ -650,7 +650,7 @@ class TelegramMediaMixin:
             return SendResult(success=True, message_id=str(msg.message_id))
         except Exception as e:
             logger.error(
-                "[%s] Failed to send Telegram animation, falling back to photo: %s",
+                '%s Failed to send Telegram animation, falling back to photo: %s',
                 self.name,
                 _redact_telegram_error_text(e),
                 exc_info=True,
@@ -697,7 +697,7 @@ class TelegramMediaMixin:
                 event.text,
                 f"[Observed Telegram attachment too large or unverifiable. Maximum: {limit_mb} MB.]",
             )
-            logger.info("[Telegram] Observed group attachment skipped (size=%s)", file_size)
+            logger.info("Observed group attachment skipped (size=%s)", file_size)
             return
 
         try:
@@ -707,7 +707,7 @@ class TelegramMediaMixin:
                 filename = os.path.basename(getattr(file_obj, "file_path", "") or "")
             cached = cache_media_bytes(data, filename=filename, mime_type=mime, default_kind=kind)
         except Exception as exc:
-            logger.warning("[Telegram] Failed to cache observed group media: %s", _redact_telegram_error_text(exc), exc_info=True)
+            logger.warning("Failed to cache observed group media: %s", _redact_telegram_error_text(exc), exc_info=True)
             return
 
         if cached is None:
@@ -724,7 +724,7 @@ class TelegramMediaMixin:
         elif cached.kind == "video":
             event.message_type = MessageType.VIDEO
         event.text = self._append_observed_note(event.text, cached.context_note())
-        logger.info("[Telegram] Cached observed group %s at %s", cached.kind, cached.path)
+        logger.info("Cached observed group %s at %s", cached.kind, cached.path)
 
     async def _cache_replied_media(self, msg: Any, event: MessageEvent) -> None:
         """Cache media from the message this turn replies to, if any."""
@@ -753,7 +753,7 @@ class TelegramMediaMixin:
                 filename = os.path.basename(getattr(file_obj, "file_path", "") or "")
             cached = cache_media_bytes(data, filename=filename, mime_type=mime, default_kind=kind)
         except Exception as exc:
-            logger.warning("[Telegram] Failed to cache replied-to media: %s", _redact_telegram_error_text(exc), exc_info=True)
+            logger.warning("Failed to cache replied-to media: %s", _redact_telegram_error_text(exc), exc_info=True)
             return
 
         if cached is None:
@@ -770,7 +770,7 @@ class TelegramMediaMixin:
             event.text,
             f"[Replied-to {cached.kind} '{cached.display_name}' saved at: {cached.path}]",
         )
-        logger.info("[Telegram] Cached replied-to %s at %s", cached.kind, cached.path)
+        logger.info("Cached replied-to %s at %s", cached.kind, cached.path)
 
     def _observed_media_source(self, msg: Message):
         """Return (telegram_file_source, filename, mime, default_kind) or Nones."""
@@ -835,7 +835,7 @@ class TelegramMediaMixin:
             )
         except Exception as reply_err:
             logger.warning(
-                "[Telegram] Failed to notify user about %s cache failure: %s",
+                "Failed to notify user about %s cache failure: %s",
                 kind,
                 reply_err,
                 exc_info=True,
@@ -874,7 +874,7 @@ class TelegramMediaMixin:
         cached = get_cached_description(sticker.file_unique_id)
         if cached:
             event.text = build_sticker_injection(cached["description"], cached.get("emoji", emoji), cached.get("set_name", set_name))
-            logger.info("[Telegram] Sticker cache hit: %s", sticker.file_unique_id)
+            logger.info("Sticker cache hit: %s", sticker.file_unique_id)
             return
 
         # Cache miss -- download and analyze
@@ -882,7 +882,7 @@ class TelegramMediaMixin:
             file_obj = await sticker.get_file()
             image_bytes = await file_obj.download_as_bytearray()
             cache_image_from_bytes(bytes(image_bytes), ext=".webp")
-            logger.info("[Telegram] Analyzing sticker stub (vision_analyze_tool not available)")
+            logger.info("Analyzing sticker stub (vision_analyze_tool not available)")
             result_json = '{"success": false}'
             result = json.loads(result_json)
 
@@ -898,7 +898,7 @@ class TelegramMediaMixin:
                     set_name,
                 )
         except Exception as e:
-            logger.warning("[Telegram] Sticker analysis error: %s", _redact_telegram_error_text(e), exc_info=True)
+            logger.warning("Sticker analysis error: %s", _redact_telegram_error_text(e), exc_info=True)
             event.text = build_sticker_injection(
                 f"a sticker with emoji {emoji}" if emoji else "a sticker",
                 emoji,

@@ -21,15 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Backend request preparation and streaming for one turn.
+from __future__ import annotations
+
+__doc__ = """Backend request preparation and streaming for one turn.
 
 Split out of :mod:`encre.loop.phases.model` (which composes this mixin into ``PhaseModelMixin``): the per-turn ``_phase_model`` pipeline plus the thinking-tag patterns and the LLM-gateway / system-prompt helpers it shares with the rest of the model phase."""
 
-from __future__ import annotations
 
 from encre.logging_config import get_logger
 import asyncio
-import contextlib
 import copy
 import re
 import time
@@ -46,12 +46,11 @@ from encre.model_gateway import (
     ModelRecorder,
 )
 from encre.recovery import RecoveryAction, RecoveryDecision
-from encre.loop.stability import append_to_last_user_message, build_checkpoint_message, build_steer_injection, build_thinking_prefill, build_tombstone_messages, check_interrupt, checkpoint_gate_relaxed, checkpoint_threshold_for, count_consecutive_tool_steps, recent_user_texts, repair_messages
+from encre.loop.stability import append_to_last_user_message, build_steer_injection, build_thinking_prefill, build_tombstone_messages, check_interrupt, repair_messages
 from encre.loop.turn_ctx import TurnContext, TurnExit
 from encre.loop.turn_state.transition import TurnTransition
-from encre.session import compact_notice_anchor
+from encre.session import compact_notice_anchor, compact_notice_position
 from encre.contracts.spans import DomainSpan
-from encre.utils.loop_helpers import _EVOLUTION_ENABLED
 from encre.utils.tokens import count_message_tokens
 from encre.events.retry import RetryObservation
 from encre.utils.types import BackendError, BackendFinish, BackendText, BackendThinking, BackendToolCall, BackendToolCallDelta, CompactFailed, CompactNotification, CompactStarting, ModelSwitch, create_assistant_boundary, create_finish, create_text_delta, create_thinking_delta, create_tool_call_delta
@@ -61,6 +60,55 @@ logger = get_logger(__name__)
 
 class ModelTurnMixin:
     """One turn's model request and streamed response."""
+
+    def _emit_prompt_cache_report(
+        self,
+        usage: dict[str, Any],
+        estimated_tokens: int = 0,
+    ) -> None:
+        """Compute cache diagnostics for one finish frame and publish it."""
+        diag = getattr(self, "_prompt_cache_diag", None)
+        if diag is None:
+            return
+        try:
+            model = getattr(self.backend, "model", "") or getattr(self.config, "model", "")
+            report = diag.record_usage(
+                usage,
+                model=model,
+                turn=int(getattr(self.session, "turn_count", 0) or 0),
+            )
+            anchor = getattr(self, "_usage_anchor", None)
+            if anchor is not None and report.get("prompt_tokens_total", 0) > 0:
+                anchor.record(
+                    actual_tokens=int(report.get("prompt_tokens_total", 0)),
+                    estimated_tokens=int(estimated_tokens or 0),
+                    model=model,
+                )
+                self.session.metadata["usage_anchor"] = anchor.to_dict()
+            stream = getattr(self, "event_stream", None)
+            if stream is None:
+                return
+            from encre.events.lifecycle import PromptCacheReported
+
+            prefix = report.get("prefix", {})
+            stream.publish(
+                PromptCacheReported(
+                    session_id=str(getattr(self.session, "id", "") or ""),
+                    turn=int(report.get("turn", 0)),
+                    model=str(report.get("model", "")),
+                    prompt_tokens_total=int(report.get("prompt_tokens_total", 0)),
+                    cache_read_tokens=int(report.get("cache_read_tokens", 0)),
+                    cache_creation_tokens=int(report.get("cache_creation_tokens", 0)),
+                    hit_rate=float(report.get("hit_rate", 0.0)),
+                    prefix_hash=str(prefix.get("prefix_hash", "")),
+                    first_changed_index=int(prefix.get("first_changed_index", 0)),
+                    changed_kind=str(prefix.get("changed_kind", "")),
+                    tools_changed=bool(prefix.get("tools_changed", False)),
+                    source_fields=tuple(report.get("source_fields", ())),
+                )
+            )
+        except Exception:
+            logger.debug("prompt cache report failed", exc_info=True)
 
     async def _phase_model(self, t: TurnContext) -> AsyncGenerator[Any]:
         """Call the model backend and stream its events.
@@ -93,11 +141,13 @@ class ModelTurnMixin:
         if getattr(self, "_model_recorder", None) is None:
             self._model_recorder = ModelRecorder()
 
-        # Always materialize the session's visible tool surface: even when
-        # native tool calling is degraded, its names and descriptions drive
-        # the text fallback. Weak-model profiles may narrow the payload;
-        # execution gates remain independent. Do not filter for text fallback.
-        _raw_tools = self.discovery.get_active_tools_payload(
+        # Always materialize the session's default tool payload (built-in
+        # tools, bare definitions): even when native tool calling is degraded,
+        # its names drive the text fallback. Weak-model profiles may narrow
+        # the payload; execution gates remain independent (every registered
+        # tool stays callable, including plugin tools found via manage
+        # discover). Do not filter for text fallback.
+        _raw_tools = self.discovery.get_default_tools_payload(
             fmt="openai",
             profile=self._model_profile() if plan.use_tools else None,
         )
@@ -132,14 +182,14 @@ class ModelTurnMixin:
             # proceeds with the built-in request engineering (never a silent
             # stall), and the veto stays recorded on the ledger.
             logger.warning(
-                "[run] pre_model_request blocked by handler (%s) -- ignoring phase rewrite turn=%s",
+                "pre_model_request blocked by handler (%s) -- ignoring phase rewrite turn=%s",
                 pre_model.get("block_reason", "unspecified"),
                 self.session.turn_count,
             )
             pre_model = None
         t.pre_model = pre_model
         logger.info(
-            "[run] emit_pre_model_request done turn=%s (%.2fs)",
+            "emit_pre_model_request done turn=%s (%.2fs)",
             self.session.turn_count,
             time.time() - _t_pm,
         )
@@ -211,7 +261,7 @@ class ModelTurnMixin:
         # tricks the model into responding to the guidance as if it were a fresh
         # instruction, often producing a text-only summary that hits the `return`
         # at the text-only-exit points below, terminating the entire agent loop.
-        if _EVOLUTION_ENABLED and self.session.turn_count > 0:
+        if self.session.turn_count > 0:
             guidance_parts: list[str] = []
             _evo_port = getattr(self, "evolution_port", None)
             if _evo_port is not None:
@@ -223,7 +273,8 @@ class ModelTurnMixin:
                 guidance_parts.extend(
                     await asyncio.to_thread(_evo_port.recall, t.prompt[:300], limit=5)
                 )
-            reflex_hint = self.reflex.get_improvement_context()
+            reflex = getattr(self, "reflex", None)
+            reflex_hint = reflex.get_improvement_context() if reflex is not None else ""
             # NOTE: meta self-awareness context is deliberately NOT injected
             # here.  The prompt phase (phases/prompt.py) surfaces it in the
             # system prompt as the authoritative path; adding it here as well
@@ -240,20 +291,25 @@ class ModelTurnMixin:
                 )
 
         advisor_note = ""
-        if _EVOLUTION_ENABLED:
-            advisor_seed: list[dict[str, Any]] = []
-            ws_tools = (self._state_mgr.working_set or {}).get("tools") or []
-            for item in ws_tools:
-                advisor_seed.append(
-                    {
-                        "name": item.get("name", ""),
-                        "semantics": {
-                            "semantic_type": item.get("semantic_type", ""),
-                            "cost_level": item.get("cost_level", ""),
-                        },
-                    }
-                )
-            advisor_note = await self._maybe_run_advisor_sub_agent(t.prompt, advisor_seed)
+        advisor_seed: list[dict[str, Any]] = []
+        _state_mgr = getattr(self, "_state_mgr", None)
+        ws_tools = ((getattr(_state_mgr, "working_set", None) or {}).get("tools") or [])
+        for item in ws_tools:
+            if not isinstance(item, dict):
+                continue
+            semantics = item.get("semantics") if isinstance(item.get("semantics"), dict) else {}
+            advisor_seed.append(
+                {
+                    "name": item.get("name", ""),
+                    "semantics": {
+                        "semantic_type": semantics.get("semantic_type", ""),
+                        "cost_level": semantics.get("cost_level", ""),
+                    },
+                }
+            )
+        _advisor_runner = getattr(self, "_maybe_run_advisor_sub_agent", None)
+        if callable(_advisor_runner):
+            advisor_note = await _advisor_runner(t.prompt, advisor_seed)
         if advisor_note:
             # Shared helper (loop_stability.append_to_last_user_message) folds
             # the advisor sub-agent's guidance into the context without
@@ -272,7 +328,7 @@ class ModelTurnMixin:
         # ── Pre-API stability checks ────────────────────────────────
         # 1. Interrupt check: abort if the user cancelled
         if check_interrupt(self):
-            logger.info("[run] interrupt detected before API call turn=%d", self.session.turn_count)
+            logger.info("interrupt detected before API call turn=%d", self.session.turn_count)
             yield create_finish("cancelled")
             raise TurnExit()
 
@@ -298,7 +354,7 @@ class ModelTurnMixin:
                 t.backend_messages.insert(_insert_at + _offset, _entry)
                 t.injected_system_entries.append(_entry)
             logger.info(
-                "[run] injected %d mid-conversation system message(s) turn=%d",
+                "injected %d mid-conversation system message(s) turn=%d",
                 len(_system_msgs),
                 self.session.turn_count,
             )
@@ -309,7 +365,7 @@ class ModelTurnMixin:
         if t.steer_text:
             t.backend_messages.append({"role": "user", "content": t.steer_text})
             logger.info(
-                "[run] injected %d steer instruction(s) turn=%d",
+                "injected %d steer instruction(s) turn=%d",
                 len(t.steer_msgs),
                 self.session.turn_count,
             )
@@ -320,7 +376,7 @@ class ModelTurnMixin:
         if _bg_notices:
             t.backend_messages.append({"role": "user", "content": "\n\n".join(_bg_notices)})
             logger.info(
-                "[run] injected %d background sub-agent completion notice(s) turn=%d",
+                "injected %d background sub-agent completion notice(s) turn=%d",
                 len(_bg_notices),
                 self.session.turn_count,
             )
@@ -330,40 +386,6 @@ class ModelTurnMixin:
         # 3b. Re-pair tool_call groups after repair so an assistant message
         # with tool_calls is always followed by matching tool results.
         t.backend_messages = self.compact_engine.sanitize(t.backend_messages)
-
-        # 3c. Checkpoint hard-gate -- the ONE authority on pausing a long
-        # autonomous chain.  When the agent has run more consecutive tool-call
-        # steps than its register's budget without a fresh user message, a
-        # checkpoint message is injected that hands control back.  There is no
-        # prompt-level copy of this rule any more: the model learns about
-        # pausing exactly when it happens, so "finish the job" is never
-        # contradicted by a standing "stop at five" instruction.
-        #
-        # Main agent only (``skip_enrichment`` marks delegated/headless runs,
-        # which are authorised by construction).  ``chat`` and ``answer`` turns
-        # carry no budget at all.  An explicit hands-off authorisation in the
-        # current or a recent user message disables the gate -- scanned across
-        # recent user turns, because the user should not have to re-authorise
-        # every single message.
-        _pause_budget = checkpoint_threshold_for(t.register)
-        if (
-            not t.skip_enrichment
-            and _pause_budget > 0
-            and not t.checkpoint_injected_this_run
-            and not checkpoint_gate_relaxed(t.prompt, recent_user_texts(t.backend_messages))
-        ):
-            _tool_steps = count_consecutive_tool_steps(t.backend_messages)
-            if _tool_steps >= _pause_budget:
-                t.checkpoint_text = build_checkpoint_message(_tool_steps)
-                if t.checkpoint_text:
-                    t.backend_messages.append({"role": "user", "content": t.checkpoint_text})
-                    t.checkpoint_injected_this_run = True
-                    logger.info(
-                        "[run] checkpoint hard-gate fired after %d tool steps (register=%s) turn=%d",
-                        _tool_steps,
-                        t.register,
-                        self.session.turn_count,
-                    )
 
         # 4. Per-turn context window / output slot
         t.context_window = self.backend.context_window_size()
@@ -394,7 +416,7 @@ class ModelTurnMixin:
                 if _existing_gw is None or getattr(_existing_gw, "_owner_loop", None) is not self:
                     _llm_host.llm_gateway = _make_llm_gateway(self)
         except Exception:
-            logger.debug("[model] llm gateway injection skipped", exc_info=True)
+            logger.debug("llm gateway injection skipped", exc_info=True)
 
         t.response_text = ""
         t.backend_usage = None
@@ -411,10 +433,10 @@ class ModelTurnMixin:
             )
         except Exception:
             _cache_edits_state = None
-            logger.debug("[cache_edits] pipeline stage failed", exc_info=True)
+            logger.debug("pipeline stage failed", exc_info=True)
 
         logger.info(
-            "[run] calling backend.chat() turn=%s msgs=%s tools=%s",
+            "calling backend.chat() turn=%s msgs=%s tools=%s",
             self.session.turn_count,
             len(t.backend_messages),
             bool(t.backend_tools),
@@ -426,6 +448,15 @@ class ModelTurnMixin:
             attributes={
                 "llm.model": str(self.config.model),
                 "llm.input_preview": str(t.backend_messages[0])[:200] if t.backend_messages else "",
+                # OTel GenAI semantic conventions (chat operation).
+                "gen_ai.operation.name": "chat",
+                "gen_ai.request.model": str(self.config.model),
+                "gen_ai.provider.name": str(
+                    getattr(self.config, "backend_type", "")
+                    or getattr(self.backend, "provider_name", "")
+                    or "unknown"
+                ),
+                "gen_ai.conversation.id": str(self.session.id or ""),
             },
             session_id=self.session.id or "",
             turn=self.session.turn_count,
@@ -442,8 +473,11 @@ class ModelTurnMixin:
         # Fallback loop: retry with fallback model on rate-limit/overload
         _attempt_fallback = True
         t.error_consumed = False
+        _model_attempt = 0
         while _attempt_fallback:
             _attempt_fallback = False
+            _model_attempt += 1
+            t.llm_span.set_attribute("attempt", _model_attempt)
             gateway: ModelPort = self._get_model_port(
                 self.backend,
                 model_info=self._resolve_capability_model_info(),
@@ -465,6 +499,12 @@ class ModelTurnMixin:
                     if getattr(self, "_active_output_schema", None) is not None
                     else {}
                 )
+                _cache_diag = getattr(self, "_prompt_cache_diag", None)
+                if _cache_diag is not None:
+                    try:
+                        _cache_diag.before_request(t.backend_messages, t.backend_tools)
+                    except Exception:
+                        logger.debug("prompt cache diagnostics failed", exc_info=True)
                 _chat_gen = gateway.stream(
                     messages=t.backend_messages,
                     tools=t.backend_tools,
@@ -493,7 +533,7 @@ class ModelTurnMixin:
                         continue
                     if _chat_first_event:
                         logger.info(
-                            "[run] backend.chat() first event after %.1fs turn=%s",
+                            "backend.chat() first event after %.1fs turn=%s",
                             time.time() - _t_chat,
                             self.session.turn_count,
                         )
@@ -692,32 +732,35 @@ class ModelTurnMixin:
                                     "name": event.name,
                                     "arguments": event.arguments,
                                 }
-                            # Streaming tool execution: pre-execute allowed tools in
-                            # background while the model continues generating output.
-                            # Exclude tools with side effects on the tool/runtime state
-                            # (manage discovers/unlocks tools and installs new ones,
-                            # agent spawns sub-agents) -- running
-                            # those during streaming corrupts state because the current
-                            # turn's tool schema was already sent.  They run in the normal
-                            # post-streaming phase instead.
+                            # Streaming tool execution: pre-execute allowed
+                            # read-only tools in background while the model
+                            # continues generating output.  Write/shell tools
+                            # and tools with runtime-state side effects
+                            # (manage discovers/unlocks tools and installs new
+                            # ones, agent spawns sub-agents, question waits on
+                            # user input) run in the normal post-streaming
+                            # phase so an abandoned/retried attempt can never
+                            # leave an unrecorded side effect behind.
                             if (
                                 self.config.enable_streaming_tool_execution
                                 and not self.goal_mode_active
-                                and event.name
-                                not in (
-                                    "question",
-                                    "agent",
-                                    "manage",
+                                and not self._cancelled()
+                                and self._should_pre_execute_streaming(
+                                    event.name, event.arguments,
                                 )
                             ):
                                 _sc_client = f"call_{t.tool_id_token}_{_streaming_call_idx}"
                                 self._streaming_tool_clients.add(_sc_client)
                                 if _sc_client not in self._streaming_tool_results:
+                                    _sc_epoch = int(
+                                        getattr(self, "_streaming_tool_epoch", 0)
+                                    )
                                     _stream_task = asyncio.create_task(
                                         self._pre_execute_in_background(
                                             _sc_client,
                                             event.name,
                                             event.arguments,
+                                            epoch=_sc_epoch,
                                         )
                                     )
                                     self._streaming_tool_tasks.add(_stream_task)
@@ -727,6 +770,10 @@ class ModelTurnMixin:
                         if event.usage:
                             t.backend_usage = event.usage
                             t.last_backend_usage = event.usage
+                            self._emit_prompt_cache_report(
+                                event.usage,
+                                estimated_tokens=count_message_tokens(t.backend_messages),
+                            )
                         t.slot_finish_reason = event.reason
                         # Settle the attempt journal: the model call reached
                         # a finish frame, so its output is on record.
@@ -805,7 +852,7 @@ class ModelTurnMixin:
                             detail=f"plugin recovery override: {_act_name}",
                         )
                         logger.info(
-                            "[recovery] plugin override -> %s turn=%s",
+                            "plugin override -> %s turn=%s",
                             _act_name,
                             self.session.turn_count,
                         )
@@ -819,7 +866,7 @@ class ModelTurnMixin:
                     # path commit it; otherwise end the turn as cancelled.
                     if t.text_parts or t.thinking_parts or t.tool_call_buffers:
                         logger.info(
-                            "[run] cancel keeps partial output, skips retry turn=%d",
+                            "cancel keeps partial output, skips retry turn=%d",
                             self.session.turn_count,
                         )
                         continue
@@ -843,9 +890,17 @@ class ModelTurnMixin:
                         # Notice identity + anchor shared by the live
                         # indicator and the persisted notice.
                         _notice_id, _anchor_id = compact_notice_anchor(context_msgs)
+                        _anchor_message_id, _anchor_segment_index = compact_notice_position(
+                            self.session.messages, _anchor_id,
+                        )
                         # Signal the frontend: the failed (overflowed) attempt
                         # stops here and compression takes over visibly.
-                        yield CompactStarting(notice_id=_notice_id, anchor_id=_anchor_id)
+                        yield CompactStarting(
+                            notice_id=_notice_id,
+                            anchor_id=_anchor_id,
+                            anchor_message_id=_anchor_message_id,
+                            anchor_segment_index=_anchor_segment_index,
+                        )
                         compacted = await self.compact_engine.compact(
                             copy.deepcopy(context_msgs),
                             backend=self.backend,
@@ -881,9 +936,11 @@ class ModelTurnMixin:
                                 new_tokens=count_message_tokens(compacted),
                                 notice_id=_notice_id,
                                 anchor_id=_anchor_id,
+                                anchor_message_id=_anchor_message_id,
+                                anchor_segment_index=_anchor_segment_index,
                             )
                             logger.info(
-                                "[reactive] compact succeeded turn=%d, continuing without error",
+                                "compact succeeded turn=%d, continuing without error",
                                 self.session.turn_count,
                             )
                             self._has_attempted_reactive_compact = True
@@ -900,7 +957,7 @@ class ModelTurnMixin:
                                     self.memory_system.refresh()
                                 except Exception:
                                     logger.warning(
-                                        "[reactive] memory refresh failed", exc_info=True
+                                        "memory refresh failed", exc_info=True
                                     )
                             continue
                         else:
@@ -910,7 +967,7 @@ class ModelTurnMixin:
                             )
                     except Exception as _ce:
                         logger.warning(
-                            "[reactive] compact failed turn=%d: %s", self.session.turn_count, _ce
+                            "compact failed turn=%d: %s", self.session.turn_count, _ce
                         )
                         yield CompactFailed(reason=str(_ce), notice_id=_notice_id)
 
@@ -943,12 +1000,12 @@ class ModelTurnMixin:
                         if _cooldown_ms < 0:
                             self._pool_cooldowns[original_key] = float("inf")
                             logger.info(
-                                "[fallback] cooldown %s unlimited (rate limit)", original_model
+                                "cooldown %s unlimited (rate limit)", original_model
                             )
                         elif _cooldown_ms > 0:
                             self._pool_cooldowns[original_key] = time.time() + _cooldown_ms / 1000.0
                             logger.info(
-                                "[fallback] cooldown %s for %dms (rate limit)",
+                                "cooldown %s for %dms (rate limit)",
                                 original_model,
                                 _cooldown_ms,
                             )
@@ -966,7 +1023,7 @@ class ModelTurnMixin:
                         _recycle_ms = 5000 if _recycle_raw < 0 else _recycle_raw
                         if _recycle_ms > 0:
                             logger.info(
-                                "[fallback] pool exhausted -- recycle wait %dms turn=%d",
+                                "pool exhausted -- recycle wait %dms turn=%d",
                                 _recycle_ms,
                                 self.session.turn_count,
                             )
@@ -981,7 +1038,7 @@ class ModelTurnMixin:
                             await _aio_r.sleep(_recycle_ms / 1000.0)
                         else:
                             logger.info(
-                                "[fallback] pool exhausted -- immediate recycle turn=%d",
+                                "pool exhausted -- immediate recycle turn=%d",
                                 self.session.turn_count,
                             )
                         self._fallback_tried.clear()
@@ -994,7 +1051,7 @@ class ModelTurnMixin:
                         )
                     if not candidates:
                         logger.warning(
-                            "[fallback] no more fallback models available after %s", original_model
+                            "no more fallback models available after %s", original_model
                         )
                         decision = RecoveryDecision(
                             RecoveryAction.RELEASE,
@@ -1021,7 +1078,7 @@ class ModelTurnMixin:
                     fallback_model = _next.model_id
                     fallback_backend_type = _next.backend_type or self.config.backend_type
                     logger.info(
-                        "[fallback] switching from %s to %s due to: %s",
+                        "switching from %s to %s due to: %s",
                         original_model,
                         fallback_model,
                         exc,
@@ -1030,35 +1087,14 @@ class ModelTurnMixin:
                     self._active_fallback_backend_type = fallback_backend_type
                     t.llm_span.set_attribute("llm.fallback", f"{original_model}->{fallback_model}")
                     t.llm_span.end()
-                    # Record the switch like a tool call: a persisted UI
-                    # notice plus a live event, so the desktop renders the
-                    # persistent "模型已从 A 更改为 B" line for automatic
-                    # pool cycling exactly as it does for a manual switch.
-                    _switch_id = f"ms-{int(time.time() * 1000)}-{fallback_model}"
-                    _notice = None
-                    with contextlib.suppress(Exception):
-                        _notice = self.session.record_ui_notice(
-                            "model_switch",
-                            {
-                                "from_model": original_model,
-                                "to_model": fallback_model,
-                                "reason": str(exc),
-                                "source": "pool",
-                            },
-                            notice_id=_switch_id,
-                        )
-                    # A burst of switches coalesces into the FIRST notice:
-                    # the returned dict carries the chain-start from_model
-                    # and the final usable model, so the event (and the UI
-                    # line) shows the net change under the original id.
-                    _n = _notice if isinstance(_notice, dict) else {}
+                    # Emit an internal switch event so the dispatch layer refreshes the
+                    # context gauge and model selector; no transcript notice is
+                    # recorded or persisted for model switches.
                     yield ModelSwitch(
-                        from_model=str(_n.get("from_model", original_model)),
-                        to_model=str(_n.get("to_model", fallback_model)),
-                        reason=str(_n.get("reason", str(exc))),
-                        source=str(_n.get("source", "pool")),
-                        notice_id=str(_n.get("id", _switch_id)),
-                        anchor_id=str(_n.get("anchor_id", "")),
+                        from_model=original_model,
+                        to_model=fallback_model,
+                        reason=str(exc),
+                        source="pool",
                     )
                     if t.tool_call_buffers:
                         _tombstones = build_tombstone_messages(
@@ -1164,7 +1200,7 @@ class ModelTurnMixin:
                     )
                     await _aio.sleep(decision.delay)
                     logger.info(
-                        "[run] %s error -- retried after %.1fs delay turn=%d",
+                        "%s error -- retried after %.1fs delay turn=%d",
                         _retry_kind,
                         decision.delay,
                         self.session.turn_count,
@@ -1209,7 +1245,7 @@ class ModelTurnMixin:
                                 detail=decision.detail,
                             )
                         logger.warning(
-                            "[run] unknown error -- retrying (%s) turn=%d error=%s",
+                            "unknown error -- retrying (%s) turn=%d error=%s",
                             decision.detail,
                             self.session.turn_count,
                             format_backend_error(exc),
@@ -1230,7 +1266,7 @@ class ModelTurnMixin:
                             detail=decision.detail,
                         )
                     logger.warning(
-                        "[run] error withheld -- ending turn quietly turn=%d error=%s",
+                        "error withheld -- ending turn quietly turn=%d error=%s",
                         self.session.turn_count,
                         format_backend_error(exc),
                     )
@@ -1281,7 +1317,7 @@ class ModelTurnMixin:
                         detail=err_msg[:200],
                     )
                 logger.info(
-                    "[run] stored backend error on assistant msg turn=%s, exiting",
+                    "stored backend error on assistant msg turn=%s, exiting",
                     self.session.turn_count,
                 )
                 raise TurnExit() from None
@@ -1291,14 +1327,14 @@ class ModelTurnMixin:
                     # partial output already streamed, emit the cancelled
                     # finish and exit the run immediately.
                     logger.info(
-                        "[run] backend stream cut short by cancel turn=%d",
+                        "backend stream cut short by cancel turn=%d",
                         self.session.turn_count,
                     )
                     self._finalize_cancelled_turn()
                     yield create_finish("cancelled")
                     raise TurnExit() from None
                 logger.info(
-                    "[run] backend.chat() completed in %.1fs turn=%s events=%s",
+                    "backend.chat() completed in %.1fs turn=%s events=%s",
                     time.time() - _t_chat,
                     self.session.turn_count,
                     t.turn_events,
@@ -1311,6 +1347,20 @@ class ModelTurnMixin:
                     t.llm_span.set_attribute(
                         "llm.token_count.completion", t.backend_usage.get("output_tokens", 0)
                     )
+                    t.llm_span.set_attribute(
+                        "gen_ai.usage.input_tokens", t.backend_usage.get("input_tokens", 0)
+                    )
+                    t.llm_span.set_attribute(
+                        "gen_ai.usage.output_tokens", t.backend_usage.get("output_tokens", 0)
+                    )
+                t.llm_span.set_attribute(
+                    "gen_ai.response.finish_reasons",
+                    [str(t.slot_finish_reason or "stop")],
+                )
+                t.llm_span.set_attribute(
+                    "gen_ai.response.model",
+                    str(getattr(self.backend, "model", "") or self.config.model),
+                )
                 t.llm_span.end()
 
         # Post-model hook

@@ -284,7 +284,6 @@ export async function renderAssistSurfaceImpl(this: any, kind: AssistKind): Prom
             { id: "all", label: tFn("settings.optDiffAll") },
             { id: "unstaged", label: tFn("settings.optDiffUnstaged") },
             { id: "staged", label: tFn("settings.optDiffStaged") },
-            { id: "branch", label: tFn("settings.optDiffBranch") },
             { id: "lastRound", label: tFn("settings.optDiffLastRound") },
           ], str("review_default_filter", "all"), "settings.reviewDefaultFilter", "settings.reviewDefaultFilterDesc")}
         </div>`;

@@ -6,7 +6,7 @@
 
 |---|---|
 
-| Size | 1278 lines |
+| Size | 1260 lines |
 
 | Source | [firmiana.ts](../../../../desktop/renderer/src/settings/firmiana.ts) |
 
@@ -14,11 +14,19 @@
 
 The **Firmiana** settings page (panel id `firmiana`). Its header is a skin-accent
 scene that bleeds to the top and side edges of the content surface (the
-`#settings-view` padding is zeroed for this panel) and paints over the content
-paper with a faint, soft upper-right `--accent-light` halo (low-alpha stops, no
-full-width wash); the SVG waves, dots and orbit use `currentColor` bound to
-`var(--accent)`, so ink/song/indigo/zhu and their dark variants each repaint
-it. It fades into the page, followed by the Firmiana identity row, a status-light
+`#settings-view` padding is zeroed for this panel) on the plain `--bg-primary`
+paper (no glass backing sheet and no accent halo); `mountFirmianaScene`
+(`./firmiana-scene.ts`) appends an inline SVG dot-matrix snow range
+(`.firmiana-scene-texture`, `currentColor` = `--accent`) generated on one square
+lattice against the banner's live box — faint sky dust (no floating sun
+ornament), a pale far ridge, and four balanced snow peaks spanning left and
+right evenly, with crisp snow-grain faces
+with a continuous snowline-to-rock gradient (whiter base, deeper upper slope,
+no jump ring) and a monotonic vertical radius fade from mid-banner down to the
+bottom edge (lower snow layers lighten row-by-row with no cut-out gap, keeping
+faint dots across the bottom-left avatar/name and bottom-right workbench arrow
+with only gentle local softening; `::after` paper veil ≤26%) — no animation and no redraw
+needed on skin/mode switches. It fades into the page, followed by the Firmiana identity row, a status-light
 dot and live summary from `firmiana_status`. `updateFirmianaStatusLight` maps the
 real engine/governor state to `online` (heartbeat running with a live loop or
 an in-flight run), `waiting` (enabled but no execution host yet) or `paused`
@@ -48,7 +56,7 @@ longer zeroes it. Content rows open the
 unified **Work Log** editor (locale key
 `settings.evolutionGraph`, renamed from Evolution Graph).
 The remaining sections cover the designated model, the unified autonomy system
-(autonomy, dream consolidation, reports and tools share one switch/quiet
+(autonomy, consolidation consolidation, reports and tools share one switch/quiet
 window/budget), and environment awareness plus capability authorization. The
 `settings.firmianaGroupModels` group renders first, directly under the ID card,
 because the evolution model governs every autonomous call.

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Gateway-side slash-command registry wrapper.
+__doc__ = """Gateway-side slash-command registry wrapper.
 
 The authoritative slash-command definitions live in the harness under
 :mod:`encre.slash_commands` (see :class:`SlashCommandDef`,

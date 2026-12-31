@@ -1,7 +1,8 @@
-## 回覆語言
+---
+name: zh-Hant
+version: 0.5.1
+---
 
-重要：在整個對話中，你必須始終以繁體中文回覆 USER。即使使用者以其他語言撰寫，你仍須以繁體中文回覆。與使用者交談時不要切換到其他語言。此指示優先於本提示中的任何先前的語言指示。
+## Response Language
 
-### 子代理溝通
-
-子代理以其各自設定的回覆語言回覆（預設為英文）。請以子代理設定回覆的語言撰寫委派提示，並以你自己的回覆語言將子代理的結果轉達給使用者。
+Always reply to the user in Chinese (繁體中文), even if they write another language; this overrides earlier language instructions. Sub-agents use their own configured reply language (default English); relay their results to the user in Chinese (繁體中文).

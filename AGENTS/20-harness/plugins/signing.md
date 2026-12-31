@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 236 lines |
+| Size | 237 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [signing.py](../../../harness/encre/plugins/signing.py) |

@@ -1,11 +1,35 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
 import contextlib
-import logging
 import time
 from typing import Any
 from encre.session.persistence import BranchMeta
 from encre.utils.msg_shape import is_synthetic_user_message as _is_synthetic_user_message
+from encre.utils.msg_shape import sanitize_messages_for_model
+from ._runtime_helpers_part import compact_notice_position
+from encre.logging_config import get_logger
 
-logger = logging.getLogger('encre.session')
+logger = get_logger('encre.session')
 
 
 class _EncreSessionBranchMixin:
@@ -82,35 +106,14 @@ class _EncreSessionBranchMixin:
         if not sanitize_for_model:
             return result
 
-        # Sanitize: drop renderer-only annotations before the messages
-        # reach the LLM.  These are the ``_client_id`` keys attached by
-        # ``add_message`` (assistant tool_calls) and ``add_tool_result``
-        # (tool role messages) for renderer correlation.  OpenAI-compatible
-        # backends reject unknown fields, so they have to be stripped on
-        # the way out.  We deep-copy the touched fields to avoid mutating
-        # the persisted session state.
-        sanitized: list[dict[str, Any]] = []
-        for m in result:
-            touched = False
-            tcs = m.get("tool_calls")
-            new_tcs: list[dict[str, Any]] | None = None
-            if tcs:
-                new_tcs = [
-                    {k: v for k, v in tc.items() if k != "_client_id"}
-                    for tc in tcs if isinstance(tc, dict)
-                ]
-                touched = True
-            has_client_id_msg = m.get("_client_id") is not None
-            if not touched and not has_client_id_msg:
-                sanitized.append(m)
-                continue
-            mm = dict(m)
-            if new_tcs is not None:
-                mm["tool_calls"] = new_tcs
-            if has_client_id_msg:
-                mm.pop("_client_id", None)
-            sanitized.append(mm)
-        return sanitized
+        # Sanitize: drop renderer-only annotations and repair malformed tool
+        # call arguments before the messages reach the LLM.  OpenAI-compatible
+        # backends reject unknown fields AND any tool_call whose ``arguments``
+        # is not a valid JSON object string, so both live and legacy persisted
+        # history must pass through the one canonical model-boundary
+        # sanitizer.  Fresh copies are produced for touched messages to avoid
+        # mutating the persisted session state.
+        return sanitize_messages_for_model(result)
 
     def get_renderer_messages(self) -> list[dict[str, Any]]:
         """Return active-branch messages with renderer correlation metadata."""
@@ -147,8 +150,8 @@ class _EncreSessionBranchMixin:
 
         Compaction-generated synthetic user messages (summary block, active
         archive, archive hint, workspace context) are excluded to match the
-        renderer projection: the frontend sees them as a ``compact_marker``
-        divider (or nothing at all), not as user turns.  Counting them here
+        renderer projection: the frontend sees them as a canonical ``compact_notice`` inline record
+        (or nothing at all), not as user turns.  Counting them here
         shifted every index after a compaction, making the fork point land on
         the WRONG message -- the user-visible "rollback deleted my message"
         bug.
@@ -228,7 +231,7 @@ class _EncreSessionBranchMixin:
             return False
         if self.turn_count >= self.config.max_turns:
             logger.warning(
-                "[is_max_turns_reached] turn=%d max=%d",
+                "turn=%d max=%d",
                 self.turn_count, self.config.max_turns,
             )
             return True
@@ -252,7 +255,8 @@ class _EncreSessionBranchMixin:
                     m for m in msgs
                     if isinstance(m.get("seq_in_branch"), int) and m["seq_in_branch"] > upto
                 ]
-                msgs = list(view.get("messages") or []) + tail
+                view_messages = list(view.get("messages") or [])
+                msgs = sanitize_messages_for_model(view_messages) + tail
             else:
                 self.compacted_view = None
         self._context_cache[self.active_branch_id] = msgs
@@ -331,45 +335,6 @@ class _EncreSessionBranchMixin:
             "created_at": 0.0,
         }
 
-    def _switch_round_watermark(self, branch_id: str) -> tuple[int, int]:
-        """Burst identity for model-switch coalescing.
-
-        ``(seq of the last REAL user message in the branch, completed turn
-        count)``.  Two switches that share it happened inside the same
-        round with no new user input between them: tombstones, streaming
-        output and compaction blocks never move it, so a whole fallback
-        burst (and any number of idle manual switches) collapses into a
-        single notice.
-        """
-        user_seq = -1
-        for m in self.messages:
-            if m.get("branch_id") != branch_id or m.get("role") != "user":
-                continue
-            if _is_synthetic_user_message(m):
-                continue
-            s = m.get("seq_in_branch")
-            if isinstance(s, int) and s > user_seq:
-                user_seq = s
-        return user_seq, int(self.turn_count)
-
-    def _last_real_user_ts(self, branch_id: str) -> float:
-        """Timestamp of the last REAL user message in the branch.
-
-        A seq/turn watermark silently breaks when a session is rebuilt and
-        its messages are renumbered (a burst of switches then looks like
-        two separate rounds and produces two lines).  Message timestamps
-        are stable across rebuilds, so this is the coalescing key that
-        survives a restart.
-        """
-        ts = 0.0
-        for m in self.messages:
-            if m.get("branch_id") != branch_id or m.get("role") != "user":
-                continue
-            if _is_synthetic_user_message(m):
-                continue
-            ts = max(ts, float(m.get("created_at") or m.get("timestamp") or 0))
-        return ts
-
     def record_ui_notice(
         self,
         kind: str,
@@ -379,85 +344,52 @@ class _EncreSessionBranchMixin:
         anchor_id: str = "",
         branch_id: str = "",
     ) -> dict[str, Any]:
-        """Append a UI notice (``"compact"`` / ``"model_switch"``).
+        """Append a persisted UI notice (``"compact"`` only).
 
         Args:
-            kind: Notice kind -- ``"compact"`` or ``"model_switch"``.
-            payload: Kind-specific fields (token/message counts for a
-                compaction; from/to model ids for a switch).
+            kind: Notice kind -- only ``"compact"`` is supported.
+            payload: Token/message counts for the compaction.
             notice_id: Stable id shared with the live event so the client
                 can dedupe; generated when empty.
             anchor_id: Server id of the message the notice belongs AFTER
-                (the compaction watermark message, or the last message
-                that existed when a manual switch happened).
+                (the compaction watermark message).
             branch_id: Branch the anchor belongs to; defaults to the
                 active branch.
 
         Returns:
-            The stored notice dict (including its generated id).  For a
-            coalesced model switch this is the PREVIOUS notice with its
-            ``to_model``/``reason``/``source`` refreshed and its original
-            ``from_model`` (the chain start) kept, so callers emit the net
-            change under the original id.  A burst that switches away and
-            back (net no change) removes the notice entirely; the returned
-            dict then carries ``from_model == to_model`` as the removal
-            signal for live clients.
+            The stored notice dict (including its generated id).
         """
         bid = branch_id or self.active_branch_id
         now = int(time.time() * 1000)
+        anchor = anchor_id or (self._branch_last_message_id.get(bid) or "")
         seq = self._branch_last_seq.get(bid, -1)
+        if anchor:
+            # The watermark must be the anchor message's own seq, not merely
+            # the branch tail at call time; projection uses it to place the
+            # notice inside the exact turn interval it belongs to.
+            for m in self.messages:
+                if m.get("id") == anchor:
+                    s = m.get("seq_in_branch")
+                    if isinstance(s, int):
+                        seq = s
+                    break
         notices = self.metadata.get(self.META_UI_NOTICES)
         if not isinstance(notices, list):
             notices = []
         self.metadata[self.META_UI_NOTICES] = notices
 
-        # Model switches COALESCE within one round: every switch made
-        # before the next real user message fires is one burst and must end
-        # up as a single line showing the net change -- intermediate models
-        # that never produced visible output are noise, not history.
-        if kind == "model_switch":
-            prev = None
-            for n in reversed(notices):
-                if not isinstance(n, dict) or n.get("branch_id", bid) != bid:
-                    continue
-                if n.get("kind") == "model_switch":
-                    prev = n
-                    break
-            if (
-                prev is not None
-                and (
-                    (
-                        prev.get("user_ts") is not None
-                        and prev.get("user_ts") == self._last_real_user_ts(bid)
-                    )
-                    or (
-                        prev.get("user_ts") is None
-                        and (prev.get("user_seq"), prev.get("turn"))
-                        == self._switch_round_watermark(bid)
-                    )
-                )
-            ):
-                prev["to_model"] = str(payload.get("to_model", "") or prev.get("to_model", ""))
-                prev["reason"] = str(payload.get("reason", "") or "")
-                prev["source"] = str(payload.get("source", "") or prev.get("source", "manual"))
-                prev["ts"] = now
-                if prev.get("from_model") and prev.get("from_model") == prev.get("to_model"):
-                    notices.remove(prev)
-                self.updated_at = time.time()
-                return prev
-
+        anchor_message_id, anchor_segment_index = compact_notice_position(self.messages, anchor)
         notice = {
             "id": notice_id or f"ui-{kind}-{now}-{len(self.messages)}",
             "kind": kind,
             "seq": int(seq),
             "branch_id": bid,
-            "anchor_id": anchor_id or (self._branch_last_message_id.get(bid) or ""),
+            "anchor_id": anchor,
+            "anchor_message_id": anchor_message_id,
+            "anchor_segment_index": int(anchor_segment_index),
             "ts": now,
             **payload,
         }
-        if kind == "model_switch":
-            notice["user_seq"], notice["turn"] = self._switch_round_watermark(bid)
-            notice["user_ts"] = self._last_real_user_ts(bid)
         notices.append(notice)
         if len(notices) > self._UI_NOTICES_MAX:
             del notices[: len(notices) - self._UI_NOTICES_MAX]
@@ -479,7 +411,7 @@ class _EncreSessionBranchMixin:
         msg_count = 0
         preview = ""
         for m in self.messages:
-            if m.get("role") != "user":
+            if m.get("role") != "user" or _is_synthetic_user_message(m):
                 continue
             msg_count += 1
             if preview:
@@ -517,6 +449,7 @@ class _EncreSessionBranchMixin:
         # deliberate history rewrite (rollback / checkpoint restore) -- any
         # compacted-context overlay is stale and must go.
         self.compacted_view = None
+        self._allow_history_shrink = True
         last_seq = len(new_messages) - 1 if new_messages else -1
         last_id: str | None = None
         for m in new_messages:
@@ -610,6 +543,7 @@ class _EncreSessionBranchMixin:
     def clear_history(self) -> None:
         self.messages.clear()
         self.compacted_view = None
+        self._allow_history_shrink = True
         self.metadata.pop(self.META_UI_NOTICES, None)
         self.tool_call_count = 0
         self.turn_count = 0

@@ -341,5 +341,70 @@ async def test_minimal_pipeline_completes_a_turn(loop):
     assert loop.backend.chat_calls == 1
 
 
+# ----------------------------------------------------------------------
+# 6 -- registry contracts (invalid names, replace-in-place, run snapshot)
+# ----------------------------------------------------------------------
+
+
+def test_register_rejects_empty_name():
+    """A phase without a name can never be dispatched or replaced safely."""
+    registry = PhaseRegistry()
+    with pytest.raises(ValueError, match="non-empty"):
+        registry.register(_MarkerPhase(""))
+
+
+def test_replace_keeps_position_and_returns_latest_identity():
+    """Replacing a phase swaps the object without changing ordering."""
+    registry = PhaseRegistry()
+    first = _MarkerPhase("first")
+    second = _MarkerPhase("second")
+    third = _MarkerPhase("third")
+    for phase in (first, second, third):
+        registry.register(phase)
+
+    replacement = _MarkerPhase("second")
+    registry.register(replacement)
+    assert registry.names() == ["first", "second", "third"]
+    assert registry.get("second") is replacement
+    assert registry.pipeline(AgentMode.GENERAL) == [first, replacement, third]
+
+
+async def test_phase_registered_mid_turn_waits_for_next_turn(loop):
+    """The runner snapshots the pipeline at run start; a phase added while a
+    turn is in flight must not execute until the following turn."""
+    registry = loop.phase_registry
+    added_calls: list[str] = []
+
+    class _AddedPhase(LoopPhase):
+        name = "added_mid_turn"
+        modes = None
+        scope = PhaseScope.RUN
+
+        def __init__(self, loop) -> None:
+            super().__init__(loop)
+
+        async def run(self, ctx: PhaseContext) -> PhaseResult:
+            added_calls.append("ran")
+            return PhaseResult.continue_()
+
+    class _AddingSwap(_RecordingSwap):
+        async def run(self, ctx: PhaseContext) -> PhaseResult:
+            self._calls.append(self.name)
+            registry.register(_AddedPhase(loop))
+            return await self._inner.run(ctx)
+
+    calls: list[str] = []
+    builtin = registry.get("pre_model_compact")
+    registry.register(_AddingSwap(loop, "pre_model_compact", builtin, calls))
+
+    await _run_turn(loop)
+    assert calls == ["pre_model_compact"]
+    assert added_calls == [], "mid-turn registration must not affect the current run"
+    assert "added_mid_turn" in registry.names()
+
+    await _run_turn(loop)
+    assert added_calls == ["ran"]
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q", "--no-header"]))

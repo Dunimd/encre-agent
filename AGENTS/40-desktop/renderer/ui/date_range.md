@@ -36,7 +36,7 @@ behaviour, not a new appearance.
   the document click listener and empties the host.
 - The calendar is Monday-first, uses the `cal-*` class family shared with the
   automation calendar, and its panel is `.history-calendar-dropdown` —
-  registered as a `panel` in `ui/glass.ts`. The end field carries
+  styled by the shared Fluent Acrylic selectors in `styles/000-foundation.css`. The end field carries
   `.history-date-field--to` so its panel hangs from the right edge instead of
   overflowing the container.
 

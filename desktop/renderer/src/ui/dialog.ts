@@ -50,7 +50,8 @@
 
 import { t } from "../features/i18n.js";
 import { removeAnimated } from "./animate.js";
-import { spinnerHtml } from "./primitives.js";
+import { modelFormLabel, modelFormRow, spinnerHtml } from "./primitives.js";
+import { escapeHtml } from "../core/text.js";
 import {
   defaultSurfaceScope,
   hasSurface,
@@ -72,6 +73,9 @@ const PRIORITY_RANK: Record<DialogPriority, number> = {
   high: 2,
   critical: 3,
 };
+
+/** Monotonic id source so `promptFields` labels can `for=` their input. */
+let promptFieldSeq = 0;
 
 // ── Options ──────────────────────────────────────────────────────────────
 
@@ -569,11 +573,16 @@ export class Dialog {
    * ESD browser bookmark editor must show Name and URL side by side so both
    * are visibly editable in a single dialog.
    *
+   * Each field reuses the shared form components (`modelFormRow` /
+   * `modelFormLabel` / `.model-form-input`, the same markup every settings and
+   * provider dialog uses); a field with `onBrowse` reuses the review form's
+   * `.si-review-field-row` + `.btn` folder picker row.
+   *
    * Resolves the array of field values on save, or `null` when cancelled.
    */
   static promptFields(
     title: string,
-    fields: Array<{ label: string; value?: string; placeholder?: string }>,
+    fields: Array<{ label: string; value?: string; placeholder?: string; required?: boolean; onBrowse?: () => Promise<string | null> }>,
     options?: DialogOptions & { primary?: string; secondary?: string },
   ): Promise<string[] | null> {
     const mount = this.resolveMount(options);
@@ -584,25 +593,36 @@ export class Dialog {
       this.titleEl(card, title);
 
       const inputs: HTMLInputElement[] = [];
-      fields.forEach((f, idx) => {
-        const lbl = document.createElement("div");
-        lbl.textContent = f.label;
-        // Vertical rhythm is owned by the LABELS ONLY: the shared
-        // `.encre-dialog-input` carries `margin-bottom:18px` (sized for the
-        // single-field prompt), which here stacked with the next label's top
-        // margin into a huge hole between the two fields.
-        lbl.style.cssText =
-          "font-size:12px;opacity:.65;margin:0 0 4px;" + (idx > 0 ? "margin-top:10px;" : "");
-        card.appendChild(lbl);
-        const input = document.createElement("input");
-        input.type = "text";
-        input.className = "encre-dialog-input";
-        input.style.marginBottom = "0";
-        input.value = f.value ?? "";
-        if (f.placeholder) input.placeholder = f.placeholder;
-        if (idx === fields.length - 1) input.style.marginBottom = "14px";
-        card.appendChild(input);
-        inputs.push(input);
+      // Render every field with the app's shared form components — one
+      // `.model-form-row` carrying a `.model-form-label` + `.model-form-input`
+      // (`modelFormRow`/`modelFormLabel`), the exact markup every settings and
+      // provider dialog uses. A field with `onBrowse` reuses the review form's
+      // `.si-review-field-row` + shared `.btn` folder-picker row.
+      const formEl = document.createElement("div");
+      formEl.innerHTML = fields
+        .map((f, idx) => {
+          const id = `encre-dialog-field-${++promptFieldSeq}`;
+          const control =
+            `<input id="${id}" type="text" class="model-form-input" value="${escapeHtml(f.value ?? "")}"` +
+            `${f.placeholder ? ` placeholder="${escapeHtml(f.placeholder)}"` : ""}` +
+            `${f.required ? " required" : ""} autocomplete="off" />`;
+          const row = f.onBrowse
+            ? `<div class="si-review-field-row">${control}<button type="button" class="btn" data-browse="${idx}">${escapeHtml(t("settings.chooseFolder"))}</button></div>`
+            : control;
+          return modelFormRow(
+            `${modelFormLabel(id)}${escapeHtml(f.label)}${f.required ? ' <span class="model-form-required">*</span>' : ""}</label>${row}`,
+          );
+        })
+        .join("");
+      card.appendChild(formEl);
+      inputs.push(...Array.from(formEl.querySelectorAll<HTMLInputElement>("input.model-form-input")));
+      formEl.querySelectorAll<HTMLButtonElement>("button[data-browse]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.dataset.browse);
+          void fields[idx]?.onBrowse?.().then((picked) => {
+            if (picked && inputs[idx]) inputs[idx].value = picked;
+          });
+        });
       });
 
       const { primaryBtn, secondaryBtn } = this.buttons(
@@ -612,15 +632,26 @@ export class Dialog {
       );
 
       const readAll = () => inputs.map((i) => i.value);
+      const validate = () => {
+        for (const input of inputs) {
+          if (!input.reportValidity()) {
+            input.focus();
+            return false;
+          }
+        }
+        return true;
+      };
       const done = (vals: string[] | null) => {
         this.dismissAnimated(mount.container, overlay, () => resolve(vals));
       };
 
-      primaryBtn.addEventListener("click", () => done(readAll()));
+      primaryBtn.addEventListener("click", () => {
+        if (validate()) done(readAll());
+      });
       if (secondaryBtn) secondaryBtn.addEventListener("click", () => done(null));
       inputs.forEach((input, idx) => {
         input.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") done(readAll());
+          if (e.key === "Enter" && validate()) done(readAll());
           if (e.key === "Escape") done(null);
           // Enter in any field submits; keep the focus flow natural.
           if (e.key === "Enter" && idx < inputs.length - 1) e.preventDefault();

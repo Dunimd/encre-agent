@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Standing-goal progression check for goal/spec modes.
+from __future__ import annotations
+
+__doc__ = """Standing-goal progression check for goal/spec modes.
 
 The goal gate used to be inlined in the post-stream recovery phase.  It is
 extracted here so goal progression has exactly one owner:
@@ -54,7 +56,6 @@ An empty checklist is *not* "done": there is nothing to gate on, so the check
 returns the goal unhandled and lets the normal turn tail run.
 """
 
-from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
@@ -128,7 +129,7 @@ class PhaseGoalCheckMixin:
                     detail="goal_complete",
                 )
             logger.info(
-                "[goal] complete (%d/%d) -- mode kept, drive paused turn=%d",
+                "complete (%d/%d) -- mode kept, drive paused turn=%d",
                 done, total, self.session.turn_count,
             )
             emit(create_finish("stop", usage=t.backend_usage, context_usage=t.context_usage))
@@ -171,7 +172,7 @@ class PhaseGoalCheckMixin:
                         detail="goal_push",
                     )
                 logger.info(
-                    "[goal] push (%d/%d done, %d outstanding) turn=%d",
+                    "push (%d/%d done, %d outstanding) turn=%d",
                     done, total, len(pending), self.session.turn_count,
                 )
                 t.do_continue = True
@@ -182,7 +183,7 @@ class PhaseGoalCheckMixin:
                 # spin on the next round.  The user resumes with play.
                 pm.set_run_state(True)
                 logger.error(
-                    "[goal] no progress across rounds with %d item(s) outstanding"
+                    "no progress across rounds with %d item(s) outstanding"
                     " -- drive paused turn=%d",
                     len(pending), self.session.turn_count,
                 )
@@ -194,7 +195,7 @@ class PhaseGoalCheckMixin:
                     detail="goal_incomplete",
                 )
             logger.error(
-                "[goal] stalled with %d item(s) outstanding -- blocked finish turn=%d",
+                "stalled with %d item(s) outstanding -- blocked finish turn=%d",
                 len(pending), self.session.turn_count,
             )
             emit(create_finish(

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Backends package -- the four wire-protocol LLM adapters.
 
 This package implements exactly four wire protocols:
@@ -34,10 +34,10 @@ This package implements exactly four wire protocols:
 - **Google Gemini** -- :class:`GoogleBackend`
 
 Vendor-specific behaviour no longer lives here.  It is declared as
-:class:`~encre.backends.provider_profile.ProviderProfile` data in the
-product layer (``encre_agent.provider_catalog``), which registers
+:class:`~encre.backends.provider_profile.ProviderProfile` data registered by
+the host product, which contributes
 :class:`~encre.backends.provider_profile.ProfileAdapter` instances into the
-adapter registry at import time.
+adapter registry at load time.
 
 No built-in models are defined in this package: every backend takes its
 model from the caller's configuration.

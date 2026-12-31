@@ -1,6 +1,6 @@
 ---
 name: thinking_prefill_default
-version: 1
+version: 0.5.1
 name: thinking_prefill_default
 priority: 100
 condition: ~

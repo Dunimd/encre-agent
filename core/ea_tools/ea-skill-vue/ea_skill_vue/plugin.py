@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin manifest and factory for the ``ea-skill-vue`` system-default skill.
+from __future__ import annotations
+
+__doc__ = """Plugin manifest and factory for the ``ea-skill-vue`` system-default skill.
 
 This module registers the ``vue`` skill, a system-default front-end capability
 shipped with Encre Agent that teaches the model how to scaffold and author
@@ -34,7 +36,6 @@ context once the ``vue`` skill becomes relevant to a turn. Listing the skill in
 distribution so the offline plugin market neither installs nor uninstalls it.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

@@ -21,6 +21,7 @@
 | [manifest.md](manifest.md) | ``encre-plugin.json`` declarative manifest support. |
 | [manifest_cache.md](manifest_cache.md) | Disk cache for parsed ``pyproject.toml`` manifests. |
 | [cli_grants.md](cli_grants.md) | CLI command → plugin sandbox grant resolver. |
+| [cli_readiness.md](cli_readiness.md) | CLI plugin install + login readiness gate (bootstrap, auth prompt, resume). |
 | [options.md](options.md) | Persisted per-plugin capability switches. |
 | [packaging.md](packaging.md) | Unified install pipeline: convert anything into a standard EA plugin package. |
 | [registry.md](registry.md) | 1 classes, 2 functions |
@@ -40,7 +41,8 @@
 | [_packaging_zip_part.md](_packaging_zip_part.md) | 0 classes, 18 functions |
 | [_sdk_guard_analyzer.md](_sdk_guard_analyzer.md) | Stateful AST visitor implementing the plugin SDK source rules. |
 | [_sdk_guard_ast.md](_sdk_guard_ast.md) | Pure rule tables, data types and helpers for :mod:`encre.plugins.sdk_guard`. |
-| [_transport_part.md](_transport_part.md) | 9 classes, 15 functions |
+| [_transport_part.md](_transport_part.md) | 8 classes, 15 functions |
+| [_transport_native.md](_transport_native.md) | Native-sandbox child process helpers for `encre.plugins.transport`. |
 | [_trust_store.md](_trust_store.md) | HMAC-authenticated host trust ledger for deployed bundled EA packages. |
 | [_worker_io_policy.md](_worker_io_policy.md) | Filesystem policy helpers for the subprocess worker audit hook. |
 | [sdk_guard.md](sdk_guard.md) | Plugin SDK conformance: plugins use the SDK, never the internals. |

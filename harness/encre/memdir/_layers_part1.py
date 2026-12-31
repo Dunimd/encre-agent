@@ -25,7 +25,6 @@ from __future__ import annotations
 
 
 import contextlib
-import json
 import threading
 import time
 from collections.abc import Iterator
@@ -33,13 +32,23 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any
-from encre.capabilities.fs import atomic_write
 from encre.kernel.services import get_store
 from encre.memdir._memdir_models import MemoryEntry, MemoryType
 from encre.memdir.judgment import MemoryCandidate
 from encre.memdir.semantic import MemoryConsolidator, SemanticMemorySearch
-from encre.paths import get_data_dir
-from encre.storage.io import append_jsonl, read_json, read_jsonl, read_text, write_json, write_text
+from encre.storage.io import (
+    append_jsonl,
+    delete_stored,
+    key_exists,
+    local_path,
+    read_json,
+    read_jsonl,
+    read_text,
+    rename_stored,
+    write_json,
+    write_text,
+)
+from encre.storage.keys import storage_key
 
 from ._layers_common import (
     DECAY_HALF_LIFE_SECONDS as DECAY_HALF_LIFE_SECONDS,
@@ -119,21 +128,21 @@ class _MemoryLayerStore_Part1:
         buffer_ttl: float = DEFAULT_BUFFER_TTL_SECONDS,
         project: str = "",
     ) -> None:
-        self._root = Path(root) if root is not None else get_data_dir("memory", ensure=False)
+        if root is None:
+            self._root_key = "memory"
+        else:
+            raw = str(root).replace("\\", "/")
+            if Path(raw).is_absolute():
+                self._root_key = raw.rstrip("/")
+            else:
+                self._root_key = storage_key(raw)
         self._project = str(project or "")
-        self._layers_dir = self._root / "layers"
+        self._layers_key = self._join(self._root_key, "layers")
         # Verbatim detail layer (hippocampal-trace analog): the graph nodes
-        # carry summaries for lexical math; this directory carries the full
+        # carry summaries for lexical math; this namespace carries the full
         # statements as human-editable markdown, one file per type.
-        self._details_dir = self._root / "details"
-        # Create both roots up front.  The storage helpers deliberately no-op
-        # when a parent directory is missing, so without this a store rooted at
-        # a not-yet-created tree would accept writes, report success, and lose
-        # every one of them on reload -- silent data loss is the one failure
-        # mode a memory substrate must never have.
-        self._layers_dir.mkdir(parents=True, exist_ok=True)
-        self._details_dir.mkdir(parents=True, exist_ok=True)
-        self._consolidator = consolidator or MemoryConsolidator(str(self._layers_dir))
+        self._details_key = self._join(self._root_key, "details")
+        self._consolidator = consolidator or MemoryConsolidator(self._layers_key)
         self._buffer_capacity = max(1, int(buffer_capacity))
         self._buffer_ttl = float(buffer_ttl)
         self._lock = threading.RLock()
@@ -156,15 +165,26 @@ class _MemoryLayerStore_Part1:
         self._session_last_scan = 0.0
         self.reload()
 
+    @staticmethod
+    def _join(base: str, *parts: str) -> str:
+        raw = str(base).replace("\\", "/")
+        if Path(raw).is_absolute():
+            return "/".join([raw.rstrip("/"), *parts])
+        return storage_key(raw, *parts)
+
+    def _local_or_key_path(self, key: str) -> Path:
+        resolved = local_path(key)
+        return resolved if resolved is not None else Path(key)
+
     @property
     def root(self) -> Path:
-        """The data root the store persists under."""
-        return self._root
+        """The local backing directory when the host store is local."""
+        return self._local_or_key_path(self._root_key)
 
     @property
     def layers_dir(self) -> Path:
-        """The directory holding the per-layer files."""
-        return self._layers_dir
+        """The local backing directory holding the per-layer files."""
+        return self._local_or_key_path(self._layers_key)
 
     @property
     def project(self) -> str:
@@ -190,21 +210,21 @@ class _MemoryLayerStore_Part1:
         """The consolidator reused for entry-level deduplication."""
         return self._consolidator
 
-    def _type_path(self, memory_type: Any) -> Path:
-        """Path of the JSONL file backing one durable layer."""
-        return self._layers_dir / f"{self._coerce_type(memory_type).value}.jsonl"
+    def _type_path(self, memory_type: Any) -> str:
+        """Logical key of the JSONL file backing one durable layer."""
+        return self._join(self._layers_key, f"{self._coerce_type(memory_type).value}.jsonl")
 
     @property
-    def _buffer_path(self) -> Path:
-        return self._layers_dir / "_short_term.json"
+    def _buffer_path(self) -> str:
+        return self._join(self._layers_key, "_short_term.json")
 
     @property
-    def _working_path(self) -> Path:
-        return self._layers_dir / "working.json"
+    def _working_path(self) -> str:
+        return self._join(self._layers_key, "working.json")
 
-    def _detail_path(self, memory_type: Any) -> Path:
-        """Path of the detail markdown file backing one durable layer."""
-        return self._details_dir / f"{self._coerce_type(memory_type).value}.md"
+    def _detail_path(self, memory_type: Any) -> str:
+        """Logical key of the detail markdown file backing one durable layer."""
+        return self._join(self._details_key, f"{self._coerce_type(memory_type).value}.md")
 
     @staticmethod
     def _split_sections(document: str) -> dict[str, str]:
@@ -256,7 +276,7 @@ class _MemoryLayerStore_Part1:
         sections[entry.id] = full
         rebuilt = "\n\n".join(f"## {anchor}\n\n{body}" for anchor, body in sections.items())
         write_text(path, rebuilt)
-        entry.detail_ref = f"details/{path.name}#{entry.id}"
+        entry.detail_ref = f"details/{Path(path).name}#{entry.id}"
 
     def load_detail(self, entry: MemoryEntry) -> str:
         """Load the verbatim detail text for ``entry``.
@@ -282,13 +302,15 @@ class _MemoryLayerStore_Part1:
         anchor = str(entry.id)
         ref = entry.detail_ref or f"details/{entry.memory_type.value}.md"
         file_name = Path(ref.split("#", 1)[0]).name
-        document = read_text(self._details_dir / file_name)
+        document = read_text(self._join(self._details_key, file_name))
         body = ""
         if document:
             body = self._split_sections(document).get(anchor, "") or ""
         source = str(entry.source or "")
         if source.startswith("md:"):
-            file_body = self._memory_file_content(str(self._root / source[3:]), None)
+            file_body = self._memory_file_content(
+                self._join(self._root_key, source[3:]), None
+            )
             if len(file_body) > len(body):
                 body = file_body
         if len(entry.content or "") > len(body):
@@ -309,14 +331,14 @@ class _MemoryLayerStore_Part1:
         Returns:
             Mapping of entry id to its full detail text.
         """
-        documents: dict[Path, dict[str, str]] = {}
+        documents: dict[str, dict[str, str]] = {}
         sources: dict[str, str] = {}
         result: dict[str, str] = {}
         for entry in entries:
             anchor = str(entry.id)
             ref = entry.detail_ref or f"details/{entry.memory_type.value}.md"
             file_name = Path(ref.split("#", 1)[0]).name
-            path = self._details_dir / file_name
+            path = self._join(self._details_key, file_name)
             sections = documents.get(path)
             if sections is None:
                 document = read_text(path)
@@ -327,7 +349,9 @@ class _MemoryLayerStore_Part1:
             if source.startswith("md:"):
                 file_body = sources.get(source)
                 if file_body is None:
-                    file_body = self._memory_file_content(str(self._root / source[3:]), None)
+                    file_body = self._memory_file_content(
+                        self._join(self._root_key, source[3:]), None
+                    )
                     sources[source] = file_body
                 if len(file_body) > len(body):
                     body = file_body
@@ -364,7 +388,7 @@ class _MemoryLayerStore_Part1:
                     try:
                         entry = MemoryEntry.from_dict(record)
                     except Exception:
-                        logger.warning("[memdir.layers] skipping malformed entry", exc_info=True)
+                        logger.warning("skipping malformed entry", exc_info=True)
                         continue
                     if entry.id not in by_id:
                         order.append(entry.id)
@@ -394,18 +418,15 @@ class _MemoryLayerStore_Part1:
         a silent zero.  The short-term buffer reports as ``buffer``.
         """
         broken: list[str] = []
+        store = get_store()
         for memory_type in self.LONG_TERM_TYPES:
             path = self._type_path(memory_type)
-            try:
-                size = path.stat().st_size
-            except OSError:
-                continue
+            info = store.object_info(path)
+            size = int(getattr(info, "size", 0) or 0) if info is not None else 0
             if size > 0 and self._layer_revisions.get(memory_type.value, 0) == 0:
                 broken.append(memory_type.value)
-        try:
-            buffer_size = self._buffer_path.stat().st_size
-        except OSError:
-            buffer_size = 0
+        info = store.object_info(self._buffer_path)
+        buffer_size = int(getattr(info, "size", 0) or 0) if info is not None else 0
         if buffer_size > 0 and not self._buffer:
             broken.append("buffer")
         return broken
@@ -421,12 +442,12 @@ class _MemoryLayerStore_Part1:
                 try:
                     entries.append(MemoryEntry.from_dict(record))
                 except Exception:
-                    logger.warning("[memdir.layers] skipping malformed buffer entry", exc_info=True)
+                    logger.warning("skipping malformed buffer entry", exc_info=True)
         return entries
 
     def _persist_buffer(self) -> None:
-        """Rewrite the short-term buffer file (encrypted, atomic overwrite)."""
-        if not self._buffer and not self._buffer_path.exists():
+        """Rewrite the short-term buffer document (encrypted, atomic overwrite)."""
+        if not self._buffer and not key_exists(self._buffer_path):
             return
         write_json(self._buffer_path, [entry.to_dict() for entry in self._buffer])
 
@@ -471,37 +492,38 @@ class _MemoryLayerStore_Part1:
         """
         path = self._type_path(memory_type)
         entries = self._long_term.get(memory_type.value, ())
-        if not path.exists():
+        if not key_exists(path):
             return False
         if not entries:
             # An empty in-memory layer next to a non-empty ledger means the load
             # produced nothing (unreadable rows, a partially written file, or a
             # store that has not loaded yet).  Rewriting the file here would
-            # replace every persisted revision with an empty file -- the exact
-            # way a populated graph turns into an empty one after a restart.
+            # replace every persisted revision with an empty document -- the
+            # exact way a populated graph turns into an empty one after restart.
             # Keep the ledger until a successful load provides live entries.
             logger.warning(
-                "[memdir.layers] skip compaction of %s: no live nodes loaded",
-                path.name,
+                "skip compaction of %s: no live nodes loaded",
+                Path(path).name,
             )
             return False
+        temp_key = f"{path}.compact"
         try:
-            payload = "".join(
-                json.dumps(entry.to_dict(), ensure_ascii=False) + "\n"
-                for entry in entries
-            )
-            atomic_write(path, payload.encode("utf-8"))
-        except OSError:
+            if key_exists(temp_key):
+                delete_stored(temp_key)
+            for entry in entries:
+                append_jsonl(temp_key, entry.to_dict())
+            rename_stored(temp_key, path)
+        except Exception:
             logger.warning(
-                "[memdir.layers] layer compaction failed for %s",
-                path.name,
+                "layer compaction failed for %s",
+                Path(path).name,
                 exc_info=True,
             )
             return False
         self._layer_revisions[memory_type.value] = len(entries)
         logger.info(
-            "[memdir.layers] compacted %s to %d live node(s)",
-            path.name,
+            "compacted %s to %d live node(s)",
+            Path(path).name,
             len(entries),
         )
         return True
@@ -516,15 +538,15 @@ class _MemoryLayerStore_Part1:
         first pass no legacy file exists, so every later load is a no-op.
         """
         for legacy_name, target_type in self.LEGACY_TYPE_FILES.items():
-            legacy_path = self._layers_dir / f"{legacy_name}.jsonl"
-            if not get_store().exists(str(legacy_path)):
+            legacy_path = self._join(self._layers_key, f"{legacy_name}.jsonl")
+            if not key_exists(legacy_path):
                 continue
             try:
                 records = read_jsonl(legacy_path)
             except Exception:
                 logger.warning(
-                    "[memdir.layers] failed to read legacy layer file %s",
-                    legacy_path.name,
+                    "failed to read legacy layer file %s",
+                    Path(legacy_path).name,
                     exc_info=True,
                 )
                 continue
@@ -536,25 +558,25 @@ class _MemoryLayerStore_Part1:
                     entry = MemoryEntry.from_dict(record)
                 except Exception:
                     logger.warning(
-                        "[memdir.layers] skipping malformed legacy entry",
+                        "skipping malformed legacy entry",
                         exc_info=True,
                     )
                     continue
                 append_jsonl(self._type_path(target_type), entry.to_dict())
                 migrated += 1
             try:
-                get_store().delete(str(legacy_path))
+                delete_stored(legacy_path)
             except Exception:
                 logger.warning(
-                    "[memdir.layers] failed to remove legacy layer file %s",
-                    legacy_path.name,
+                    "failed to remove legacy layer file %s",
+                    Path(legacy_path).name,
                     exc_info=True,
                 )
             if migrated:
                 logger.info(
-                    "[memdir.layers] migrated %d entries from %s to %s",
+                    "migrated %d entries from %s to %s",
                     migrated,
-                    legacy_path.name,
+                    Path(legacy_path).name,
                     target_type.value,
                 )
 
@@ -576,7 +598,7 @@ class _MemoryLayerStore_Part1:
             The committed long-term entry.
         """
         if not str(candidate.content or "").strip():
-            logger.debug("[memdir.layers] ignoring blank commit")
+            logger.debug("ignoring blank commit")
             return MemoryEntry(content="", source="memory_tool")
         with self._lock:
             now = time.time()

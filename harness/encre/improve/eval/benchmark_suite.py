@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Helpers for benchmark task scoring, diagnosis, and reporting."""
+__doc__ = """Helpers for benchmark task scoring, diagnosis, and reporting."""
 
 from collections import Counter, defaultdict
 from typing import Any

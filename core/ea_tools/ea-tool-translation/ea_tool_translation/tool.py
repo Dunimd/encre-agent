@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Translation tool implementation for Encre Agent.
+from __future__ import annotations
+
+__doc__ = """Translation tool implementation for Encre Agent.
 
 This module exposes a single ``translation`` tool that multiplexes three
 operations — ``translate``, ``detect``, and ``languages`` — over a set of
@@ -49,7 +51,6 @@ raising, because the harness treats a returned string as a normal
 tool result and a raised exception as a system-level failure.
 """
 
-from __future__ import annotations
 
 import asyncio
 import json

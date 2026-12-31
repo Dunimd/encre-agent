@@ -1,11 +1,11 @@
 # `harness/encre/capabilities/process/terminal_manager.py`
 
-**Purpose** — Persistent terminal session manager.  On every platform `_spawn` launches the shell through `spawn_confined_shell(launch, cwd=cwd, workspace=workspace)` so the session runs inside the OS confinement core; each result envelope carries the honest `isolation` and `capabilities` reported by the spawned process.
+**Purpose** — Persistent terminal session manager.  Shell discovery/availability lives in `shell_discovery.py` (`discover_shells`, `default_shell_path`, `resolve_shell`); `execute` resolves the requested terminal against probed availability and raises `FileNotFoundError` when none exists.  On every platform `_spawn` launches the probed shell through `spawn_confined_shell(launch, cwd=cwd, workspace=workspace)` so the session runs inside the OS confinement core; each result envelope carries the honest `isolation` and `capabilities` reported by the spawned process.
 
 | Field | Value |
 |---|---|
 | Package | `encre.capabilities.process` |
-| Size | 658 lines |
+| Size | 636 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [terminal_manager.py](../../../../harness/encre/capabilities/process/terminal_manager.py) |
@@ -14,7 +14,6 @@
 
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
-| `marker_cmd` | function | `def marker_cmd(terminal: str, marker: str) -> str` | Return the shell command that prints *marker* (plus exit code). | PUBLIC |
 | `TerminalSessionManager` | class | `class TerminalSessionManager` | Singleton that manages persistent terminal sessions per terminal type. | PUBLIC |
 
 ## Internal-only symbols
@@ -77,13 +76,9 @@ Visibility: **PUBLIC** · Singleton that manages persistent terminal sessions pe
 
 ## Module-level functions
 
-| Function | Signature | Purpose | Visibility |
-|---|---|---|---|
-| `default_shell_name` | `def default_shell_name() -> str` | Platform's canonical shell family name (`powershell` / `zsh` / `bash`); business layers call this instead of branching on `sys.platform`. | PUBLIC |
-| `default_shell_argv` | `def default_shell_argv() -> list[str]` | Canonical non-interactive launch argv for the platform default shell; feeds `SHELL_LAUNCH["auto"]`. | PUBLIC |
-| `marker_cmd` | `def marker_cmd(terminal: str, marker: str) -> str` | Return the shell command that prints *marker* (plus exit code). | PUBLIC |
+Shell discovery/availability helpers live in `shell_discovery.py`; this module imports `resolve_shell`, `shell_launch_argv` and `marker_cmd` for session execution only.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - `_send_command` selects the shell line ending per platform (`\r\n` on Windows, `\n` on POSIX) instead of always writing CRLF; POSIX shells no longer receive a trailing `\r` in commands (which broke e.g. `sleep`).
 
@@ -92,3 +87,7 @@ Visibility: **PUBLIC** · Singleton that manages persistent terminal sessions pe
 
 - `execute(..., grants=None, env=None)` / `_get_or_create(...)` / `_spawn(...)` forward `grants` and manifest `env` to `spawn_confined_shell`.
 - `_session_key(terminal, cwd, grants, env)` is a 4-tuple adding sorted-JSON grants and env fingerprints so terminals with different effective grant policies or manifest environments never share a shell; stale-retry reuses the same key.  `_SessionRecord.key` records the key actually registered, and `_remove_session_locked` evicts by that exact key on error teardown and `_drop_session`; `_sessions` is keyed by `tuple[str, str, str, str]`.
+
+## Sandbox posture
+
+- `TerminalSessionManager.execute(..., posture=None)` forwards the posture into `_get_or_create` / `_spawn` → `spawn_confined_shell`; `_session_key` includes it so different postures never share a shell.

@@ -29,13 +29,13 @@ The plugin loader probes the distribution for a top-level
 :func:`create_plugin` callable. When called, the factory returns a
 fresh instance of :class:`_MediaApiPlugin`, whose ``manifest`` class
 attribute declares the plugin's identity and whose :meth:`get_tools`
-overrides the base class to expose all four media-API tools.
+overrides the base class to expose all six media-API tools.
 
-Unlike single-tool plugins, this plugin bundles four related
-capabilities (transcribe, translate, embeddings, moderation) under
-one manifest because they all draw on the same multimodal backend.
-Grouping them lets the desktop UI show them as one entry while the
-agent sees four individually-callable tools.
+Unlike single-tool plugins, this plugin bundles six related
+capabilities (transcribe, translate, speech, embeddings, moderation,
+rerank) under one manifest because they all draw on the same multimodal
+backend. Grouping them lets the desktop UI show them as one entry while
+the agent sees six individually-callable tools.
 
 Each tool is also registered as a "skill" (via ``provides_skills``)
 so the desktop UI can surface it as a skill entry in addition to a
@@ -44,7 +44,14 @@ difference.
 """
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
-from ea_tool_media_api.tool import create_embeddings_tool, create_moderation_tool, transcribe_audio_tool, translate_audio_tool
+from ea_tool_media_api.tool import (
+    create_embeddings_tool,
+    create_moderation_tool,
+    create_speech_tool,
+    rerank_tool,
+    transcribe_audio_tool,
+    translate_audio_tool,
+)
 
 
 def create_plugin() -> EncrePlugin:
@@ -59,11 +66,11 @@ def create_plugin() -> EncrePlugin:
 
 
 class _MediaApiPlugin(EncrePlugin):
-    """Concrete plugin exposing the four media-API tools.
+    """Concrete plugin exposing the six media-API tools.
 
     The class is intentionally a plain ``EncrePlugin`` subclass. The
     ``manifest`` class attribute carries all declarative metadata,
-    and :meth:`get_tools` is overridden so the loader sees all four
+    and :meth:`get_tools` is overridden so the loader sees all six
     built tool instances rather than an empty tool list.
     """
 
@@ -72,7 +79,7 @@ class _MediaApiPlugin(EncrePlugin):
         display_name="Media API",
         icon="brain",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: create_embeddings, create_moderation, transcribe_audio, translate_audio.",
+        description="EA (Encre Agent) system-default tools: create_embeddings, create_moderation, create_speech, rerank, transcribe_audio, translate_audio.",
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -81,8 +88,8 @@ class _MediaApiPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default"],
-        provides_tools=['create_embeddings', 'create_moderation', 'transcribe_audio', 'translate_audio'],
-        provides_skills=["tool-create_embeddings", "tool-create_moderation", "tool-transcribe_audio", "tool-translate_audio"],
+        provides_tools=['create_embeddings', 'create_moderation', 'create_speech', 'rerank', 'transcribe_audio', 'translate_audio'],
+        provides_skills=["tool-create_embeddings", "tool-create_moderation", "tool-create_speech", "tool-rerank", "tool-transcribe_audio", "tool-translate_audio"],
         activation_events=[],
         permissions=["tools:register", "skills:register"],
     )
@@ -94,4 +101,11 @@ class _MediaApiPlugin(EncrePlugin):
         lets a caller mutate the returned list without corrupting
         other plugins' registries.
         """
-        return [create_embeddings_tool, create_moderation_tool, transcribe_audio_tool, translate_audio_tool]
+        return [
+            create_embeddings_tool,
+            create_moderation_tool,
+            create_speech_tool,
+            rerank_tool,
+            transcribe_audio_tool,
+            translate_audio_tool,
+        ]

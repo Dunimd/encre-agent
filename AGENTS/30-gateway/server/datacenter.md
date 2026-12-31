@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.server` |
-| Size | 1521 lines |
+| Size | 1612 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [datacenter.py](../../../core/encre_agent/server/datacenter.py) |
@@ -15,12 +15,19 @@
 `_rows_for_sessions()` skips `firmiana-main` by id even when an older index row still
 labels it `normal`, and also excludes the `firmiana` channel.
 
-## Module roots
+## Survey ownership
 
-The `logs` category publishes the evolution state as **two** roots: `data/evolution`
-(learner state, answer lessons, snapshots) and `data/memory/evolution` (probation,
-snapshot, dream report, competence, arbitration ledger). Both are needed —
-the second is where most of the learning state actually lives.
+`survey()` walks the data root once and attributes every file to exactly one
+`(category, module)` through `_owner()`. The mapping is total — anything not
+named falls into `system/other` — and disjoint, so `total_bytes` equals the real
+data-root size, each category equals the sum of its modules, and no file is
+counted twice. `browser/` splits per encrypted store file (including
+`downloads`), `telemetry/` splits `events/` and `audit/` from the remaining
+telemetry files, root-level `encre*.log(.gz)` files belong to `logs/runlog`,
+`browser/key` belongs to `system/keyfile`, and every other top-level directory
+belongs to one module (`memory/` is a single `runtime/memory` module owning the
+whole tree). `files` is a real file count for every module; directory entries
+are not counted.
 
 ## Exposed / public API
 
@@ -43,7 +50,7 @@ projection (`_sessions_cached`, TTL `_CACHE_TTL`) and can never disagree.
 
 Which directories count as conversations is not decided here: `_rows_for_sessions()`
 projects `encre_agent.session_inventory.iter_session_records()`, the same authority behind the
-workspace list's `session_count` in Settings and the sidebar. Empty shells, temp chats,
+workspace list's `session_count` in Settings and the sidebar. Empty shells,
 machine-initiated channels and autonomy self-runs are dropped there once, for every
 surface.
 
@@ -77,7 +84,7 @@ and drills into one owner's records, so every row carries an owner.
 
 ## Internal-only symbols
 
-Do not import these across components: `_CACHE_TTL`, `_MAX_ENTRIES`, `_walk_stats`, `_dir_tree_stats`, `_file_stats`, `_module`, `_survey_uncached`, `_BROWSER_DIR_NAME`, `_MAX_ROWS`, `_PASSWORD_MASK`, `_load_browser_key`, `_load_browser_json`, `_rows_for_cookies`, `_rows_for_history`, `_flatten_bookmark_node`, `_rows_for_bookmarks`, `_rows_for_logins`, `_rows_for_storage`, `_BROWSER_ROW_READERS`, `_iter_sessions_stores`, `_session_source_fields`, `_rows_for_sessions`, `_sessions_cached`, `_rows_for_workspaces`, `_SUBAGENT_TURN_RE`, `_TASK_CLIP`, `_RESULT_CLIP`, `_session_names`, `_first_user_text`, `_rows_for_subagents`, `_rows_for_autohistory`, `_ROW_READERS`, `_SESSION_ID_RE`, `_TRACE_PREVIEW_CLIP`, `_TRACE_CONTENT_CLIP`, `_TRACE_MAX_TURNS`, `_TRACE_EVENT_PREVIEW_CLIP`, `_TRACE_MAX_EVENTS`, `_CRASH_TOMBSTONE_PREFIX`, `_TOOL_ERROR_PREFIXES`, `_find_session_dir`, `_read_turn_messages`, `_message_text`, `_tool_call_items`, `_tool_errored`, `_clip_blocks`, `_trace_turn_events`, `_trace_signature`
+Do not import these across components: `_CACHE_TTL`, `_MAX_ENTRIES`, `_CATEGORY_MODULES`, `_BROWSER_STORE_MODULES`, `_TREE_MODULES`, `_LOG_FILE_RE`, `_owner`, `_survey_uncached`, `_BROWSER_DIR_NAME`, `_MAX_ROWS`, `_PASSWORD_MASK`, `_load_browser_key`, `_load_browser_json`, `_rows_for_cookies`, `_rows_for_history`, `_flatten_bookmark_node`, `_rows_for_bookmarks`, `_rows_for_logins`, `_rows_for_storage`, `_BROWSER_ROW_READERS`, `_iter_sessions_stores`, `_session_source_fields`, `_rows_for_sessions`, `_sessions_cached`, `_rows_for_workspaces`, `_SUBAGENT_TURN_RE`, `_TASK_CLIP`, `_RESULT_CLIP`, `_session_names`, `_first_user_text`, `_rows_for_subagents`, `_rows_for_autohistory`, `_ROW_READERS`, `_SESSION_ID_RE`, `_TRACE_CONTENT_CLIP`, `_TRACE_EVENT_PREVIEW_CLIP`, `_TRACE_MAX_EVENTS`, `_CRASH_TOMBSTONE_PREFIX`, `_TOOL_ERROR_PREFIXES`, `_find_session_dir`, `_read_turn_messages`, `_message_text`, `_tool_call_items`, `_tool_errored`, `_clip_blocks`, `_trace_turn_events`, `_trace_signature`
 
 ## Module constants
 
@@ -85,6 +92,10 @@ Do not import these across components: `_CACHE_TTL`, `_MAX_ENTRIES`, `_walk_stat
 |---|---|
 | `_CACHE_TTL` | `5.0` |
 | `_MAX_ENTRIES` | `50000` |
+| `_CATEGORY_MODULES` | `{'runtime': ('sessions', 'workspaces', 'subagents', 'autohistory', 'memory', 'documents', 'firmiana', 'runtime_state'), 'logs': ('runlog', 'telemetry', 'events', 'audit'), 'browser': ('logins', 'cookies', 'storage', 'bookmarks', 'history', 'downloads'), 'system': ('keyfile', 'rollback', 'safety', 'device', 'gateway', 'cache', 'config', 'plugins', 'plugin_data', 'plugin_trust', 'skills', 'backups', 'tmp', 'other')}` |
+| `_BROWSER_STORE_MODULES` | `{'passwords.enc': 'logins', 'cookies.enc': 'cookies', 'localstorage.enc': 'storage', 'bookmarks.enc': 'bookmarks', 'history.enc': 'history', 'downloads.enc': 'downloads'}` |
+| `_TREE_MODULES` | `{'sessions': ('runtime', 'sessions'), ...}` |
+| `_LOG_FILE_RE` | `re.compile('^encre.*\\.log(\\.gz)?$')` |
 | `_BROWSER_DIR_NAME` | `'browser'` |
 | `_MAX_ROWS` | `5000` |
 | `_SUBAGENT_TURN_RE` | `re.compile('^turn_\\d{4}\\.json$')` |
@@ -92,11 +103,13 @@ Do not import these across components: `_CACHE_TTL`, `_MAX_ENTRIES`, `_walk_stat
 | `_RESULT_CLIP` | `240` |
 | `_PASSWORD_MASK` | `'••••••••'` |
 | `_BROWSER_ROW_READERS` | `{'logins': _rows_for_logins, 'cookies': _rows_for_cookies, 'storage': _rows_for_storage, 'bookmarks': _rows_for_bookmark…` |
-| `_ROW_READERS` | `{**_BROWSER_ROW_READERS, 'sessions': _sessions_cached, 'workspaces': _rows_for_workspaces, 'subagents': _rows_for_subagents, 'autohistory': _rows_for_autohistory}` |
+| `_ROW_READERS` | `{**_BROWSER_ROW_READERS, 'sessions': _sessions_cached, 'workspaces': _rows_for_workspaces, 'subagents': _rows_for_subagents, 'autohistory': _rows_for_autohistory, 'telemetry': _rows_for_telemetry, 'events': _rows_for_events, 'audit': _rows_for_audit}` |
+| `_EVENT_LEDGER_FILES` | `300` |
+| `_rows_for_telemetry` | function — one row per model from `telemetry/cumulative.json` (input/output tokens, cost) via the harness storage seam |
+| `_rows_for_events` | function — one row per newest session state ledger under `telemetry/events/` (event count, last kind, last timestamp) |
+| `_rows_for_audit` | function — newest-first rows from `telemetry/audit/plugins/audit.jsonl` |
 | `_SESSION_ID_RE` | `re.compile('^[0-9a-fA-F][0-9a-zA-Z-]{7,63}$')` |
-| `_TRACE_PREVIEW_CLIP` | `160` |
 | `_TRACE_CONTENT_CLIP` | `100000` |
-| `_TRACE_MAX_TURNS` | `500` |
 | `_TRACE_EVENT_PREVIEW_CLIP` | `100` |
 | `_TRACE_MAX_EVENTS` | `3000` |
 | `_CRASH_TOMBSTONE_PREFIX` | `'[Tool execution was interrupted by a crash'` |
@@ -106,10 +119,7 @@ Do not import these across components: `_CACHE_TTL`, `_MAX_ENTRIES`, `_walk_stat
 
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `_walk_stats` | `def _walk_stats(path: Path) -> tuple[int, int]` | Return ``(files, bytes)`` for *path*, recursing into subdirectories. | INTERNAL |
-| `_dir_tree_stats` | `def _dir_tree_stats(path: Path) -> tuple[int, int]` | Return ``(child_dirs, bytes)`` for a directory-shaped store in one pass. | INTERNAL |
-| `_file_stats` | `def _file_stats(path: Path) -> tuple[int, int]` | Return ``(1, size)`` for an existing file, else ``(0, 0)``. | INTERNAL |
-| `_module` | `def _module(mid: str, paths: list[tuple[Path, str]]) -> dict[str, Any]` | Aggregate one module over its on-disk locations. | INTERNAL |
+| `_owner` | `def _owner(rel: str) -> tuple[str, str]` | Return the ``(category, module)`` owning one data-root-relative file. | INTERNAL |
 | `survey` | `def survey() -> dict[str, Any]` | Scan the data root and return per-category / per-module statistics. | PUBLIC |
 | `_survey_uncached` | `def _survey_uncached() -> dict[str, Any]` | The uncached body of :func:`survey` (same scan, same contract). | INTERNAL |
 | `_load_browser_key` | `def _load_browser_key(key_path: Path) -> bytes` | Load the browser AES sub-key, healing the file to the shared contract. | INTERNAL |

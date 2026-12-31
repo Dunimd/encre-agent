@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 712 lines |
+| Size | 720 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [ea_scan.py](../../../harness/encre/plugins/ea_scan.py) |
@@ -20,6 +20,7 @@
 | `ea_tools_root` | function | `def ea_tools_root() -> Path` | Return the directory containing installed plugin packages. | PUBLIC |
 | `bundled_deployed_names` | function | `def bundled_deployed_names() -> set[str]` | Names of the packages the current build deployed into the install dir. | PUBLIC |
 | `iter_ea_packages` | function | `def iter_ea_packages() -> Iterator[EaPackageInfo]` | Yield one :class:`EaPackageInfo` per bundled EA package directory. | PUBLIC |
+| `scan_ea_package` | function | `def scan_ea_package(pkg_dir: Path, *, bundled: set[str] \| None=None) -> EaPackageInfo \| None` | Scan one package directory through the same skip/parse/trust/tier rules as full discovery; `iter_ea_packages()` calls it per candidate directory and `discover_package()` calls it for single-package install discovery. | PUBLIC |
 | `is_trusted_ea_package` | function | `def is_trusted_ea_package(pkg_dir: Path, tier: str, *, bundled: set[str] \| None=None) -> bool` | True only when *pkg_dir* is a host-verified bundled package of *tier*. | PUBLIC |
 
 `iter_ea_packages()` never scans harness built-ins: directory/project names in
@@ -81,7 +82,8 @@ Visibility: **PUBLIC** · Metadata + resolution info for one discovered EA packa
 | `set_bundled_source_provider` | `def set_bundled_source_provider(provider: Callable[[], Path \| None] \| None) -> None` | Register the host's bundled-plugin locator (`None` clears it). | PUBLIC |
 | `ea_tools_root` | `def ea_tools_root() -> Path` | Return the directory containing installed plugin packages. | PUBLIC |
 | `bundled_deployed_names` | `def bundled_deployed_names() -> set[str]` | Names of the packages the current build deployed into the install dir. | PUBLIC |
-| `iter_ea_packages` | `def iter_ea_packages() -> Iterator[EaPackageInfo]` | Yield one :class:`EaPackageInfo` per bundled EA package directory. | PUBLIC |
+| `iter_ea_packages` | `def iter_ea_packages() -> Iterator[EaPackageInfo]` | Yield one :class:`EaPackageInfo` per bundled EA package directory (reuses `scan_ea_package`). | PUBLIC |
+| `scan_ea_package` | `def scan_ea_package(pkg_dir: Path, *, bundled: set[str] \| None=None) -> EaPackageInfo \| None` | Single-package scan entry shared by full directory walk and `discover_package`. | PUBLIC |
 
 ## Plugin-only contributions (sync)
 

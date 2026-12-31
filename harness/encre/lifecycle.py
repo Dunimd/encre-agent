@@ -23,15 +23,15 @@
 
 from __future__ import annotations
 
-"""Encre data lifecycle -- single source of truth for on-disk layout and deletion.
+__doc__ = """Encre data lifecycle -- single source of truth for storage layout and deletion.
 
 Why this module exists
 ======================
 
-Every feature that touched the data directory used to invent its own path
+Every feature that touched persistent storage used to invent its own key
 helper *and* its own delete logic::
 
-    sessions/<sid>/            session_manager.delete_session_from_disk()
+    sessions/<sid>/            session_manager._delete_session_from_disk()
     telemetry/<sid>.jsonl      (never deleted)
     rollback/<sid>/            (never deleted)
     sub_agents/<sid>/          (never deleted)
@@ -40,40 +40,40 @@ helper *and* its own delete logic::
 
 The result was five independent places accumulating orphans, and a workspace
 folder that outlived its own deletion because the index was cleared while the
-directory was left behind.
+subtree was left behind.
 
 Contract
 ========
 
-* :func:`session_paths` / :func:`workspace_paths` enumerate **every** path an
-  entity owns.  **New per-session storage must be registered here** -- if it is
-  not, :func:`purge_session` will not clean it and it becomes an orphan.
+* :func:`session_paths` / :func:`workspace_paths` enumerate **every** logical
+  key an entity owns.  **New per-session storage must be registered here** --
+  if it is not, :func:`purge_session` will not clean it and it becomes an
+  orphan.
 * :func:`purge_session` / :func:`purge_workspace` delete everything at once.
-* :func:`purge_orphans` scans the data tree for data whose owner no longer
-  exists (disk facts only -- an index entry is not required).
+* :func:`purge_orphans` scans the active store for data whose owner no longer
+  exists (storage facts only -- an index entry is not required).
 
-Scope: this module touches **only the filesystem**.  Callers stay responsible
-for pulling the in-memory object out of their own caches and for rewriting the
-indices (``SessionManager``, ``workspaces`` handler).
+Scope: this module touches **only the active StorePort**.  The host product
+owns the physical root, while callers stay responsible for pulling the
+in-memory object out of their own caches and for rewriting the indices
+(``SessionManager``, ``workspaces`` handler).
 """
 
 
 import json
-import logging
-from encre.capabilities.fs import remove, remove_tree
-from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from encre.config import get_data_dir
+from encre.storage.io import get_store, key_exists, read_text
+from encre.storage.keys import storage_key
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.lifecycle")
+logger = get_logger("encre.lifecycle")
 
 __all__ = [
     "PurgeReport",
     "SessionPaths",
     "WorkspacePaths",
-    "legacy_rollback_root",
     "purge_orphans",
     "purge_session",
     "purge_workspace",
@@ -86,22 +86,10 @@ __all__ = [
 # Roots
 # ---------------------------------------------------------------------------
 
-#: Rollback object store root -- now inside the main data tree.  It used to
-#: live in a *second* root (``~/.encre``), which is exactly why it was absent
-#: from backups and invisible to :func:`purge_session`: deleting a session
-#: never touched it, so the directory grew without bound.  The legacy path is
-#: kept only so :func:`purge_orphans` can sweep whatever is left there.
-_LEGACY_ROLLBACK_ROOT = Path("~/.encre/rollback").expanduser()
 
-
-def rollback_root() -> Path:
-    """Return the rollback object-store root (single source of truth)."""
-    return get_data_dir("rollback", ensure=False)
-
-
-def legacy_rollback_root() -> Path:
-    """Return the pre-migration rollback root (sweep target only)."""
-    return _LEGACY_ROLLBACK_ROOT
+def rollback_root() -> str:
+    """Return the logical rollback object-store namespace."""
+    return "rollback"
 
 
 # ---------------------------------------------------------------------------
@@ -120,53 +108,52 @@ class SessionPaths:
 
     session_id: str
     #: ``sessions/<sid>/`` -- holds ``meta.json``, ``turn_*.json``, ``session.db``.
-    dir: Path
+    dir: str
     #: ``telemetry/<sid>.jsonl``
-    telemetry: Path
+    telemetry: str
     #: ``rollback/<sid>/`` (object store for conversation rollback)
-    rollback: Path
+    rollback: str
     #: ``sub_agents/<sid>/``
-    sub_agents: Path
+    sub_agents: str
     #: ``sessions/<sid>/files/spillover/`` (oversized tool output)
-    spillover: Path
+    spillover: str
 
-    def owned(self) -> tuple[Path, ...]:
-        """Return every path that must disappear with this session."""
+    def owned(self) -> tuple[str, ...]:
+        """Return every logical key that must disappear with this session."""
         return (self.dir, self.telemetry, self.rollback, self.sub_agents, self.spillover)
 
 
 @dataclass(frozen=True)
 class WorkspacePaths:
-    """Every on-disk path owned by a registered workspace."""
+    """Every logical key owned by a registered workspace."""
 
     ws_id: str
     #: ``workspaces/<ws_id>/`` -- holds ``icon.*``, ``sessions/``, index caches.
-    dir: Path
+    dir: str
 
-    def owned(self) -> tuple[Path, ...]:
+    def owned(self) -> tuple[str, ...]:
         return (self.dir,)
 
 
 def session_paths(session_id: str) -> SessionPaths:
-    """Resolve every path owned by *session_id* under the data directory."""
-    data = get_data_dir()
+    """Resolve every logical key owned by *session_id*."""
     return SessionPaths(
         session_id=session_id,
-        dir=data / "sessions" / session_id,
-        telemetry=data / "telemetry" / f"{session_id}.jsonl",
-        rollback=rollback_root() / session_id,
-        sub_agents=data / "sub_agents" / session_id,
+        dir=storage_key("sessions", session_id),
+        telemetry=storage_key("telemetry", f"{session_id}.jsonl"),
+        rollback=storage_key("rollback", session_id),
+        sub_agents=storage_key("sub_agents", session_id),
         # Spillover lives inside the session's own files tree (written by
-        # encre.utils.loop_helpers._spillover_dir), so the plain session-dir
-        # removal already covers it; the explicit path keeps the purge
-        # contract complete if the session folder was partially deleted.
-        spillover=data / "sessions" / session_id / "files" / "spillover",
+        # encre.utils.loop_helpers._spillover_dir), so the plain session-key
+        # removal already covers it; the explicit key keeps the purge
+        # contract complete if the session subtree was partially deleted.
+        spillover=storage_key("sessions", session_id, "files", "spillover"),
     )
 
 
 def workspace_paths(ws_id: str) -> WorkspacePaths:
-    """Resolve every path owned by workspace *ws_id* under the data directory."""
-    return WorkspacePaths(ws_id=ws_id, dir=get_data_dir() / "workspaces" / ws_id)
+    """Resolve every logical key owned by workspace *ws_id*."""
+    return WorkspacePaths(ws_id=ws_id, dir=storage_key("workspaces", ws_id))
 
 
 # ---------------------------------------------------------------------------
@@ -178,9 +165,9 @@ def workspace_paths(ws_id: str) -> WorkspacePaths:
 class PurgeReport:
     """Outcome of a purge operation -- inspectable by callers and tests."""
 
-    removed: list[Path] = field(default_factory=list)
+    removed: list[str | Path] = field(default_factory=list)
     bytes_freed: int = 0
-    failed: list[tuple[Path, str]] = field(default_factory=list)
+    failed: list[tuple[str | Path, str]] = field(default_factory=list)
     dry_run: bool = False
 
     def merge(self, other: PurgeReport) -> None:
@@ -208,47 +195,55 @@ class PurgeReport:
 # ---------------------------------------------------------------------------
 
 
-def _path_size(path: Path) -> int:
-    """Best-effort size of a file or directory tree."""
+def _tree_size(store: object, key: str) -> int:
+    total = 0
+    for entry in getattr(store, "list")(key):
+        if entry.is_dir:
+            total += _tree_size(store, entry.key)
+        else:
+            total += int(getattr(entry, "size", 0) or 0)
+    return total
+
+
+def _path_size(path: str | Path) -> int:
+    """Best-effort size of a stored document or subtree."""
+    key = str(path)
+    store = get_store()
     try:
-        if path.is_file() and not path.is_symlink():
-            return path.stat().st_size
-        return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
-    except OSError:
+        if store.is_dir(key):
+            return _tree_size(store, key)
+        info = store.object_info(key)
+        return int(getattr(info, "size", 0) or 0) if info is not None else 0
+    except Exception:
         return 0
 
 
-def _remove(path: Path, report: PurgeReport) -> None:
-    """Delete *path* (file or directory); failures are recorded, never raised.
-
-    A failed removal must not abort the whole purge -- partial cleanup is still
-    strictly better than none, and the caller gets an explicit failure list.
-    """
-    if not path.exists() and not path.is_symlink():
+def _remove(path: str | Path, report: PurgeReport) -> None:
+    """Delete *path* (document or subtree); failures are recorded, never raised."""
+    key = str(path)
+    store = get_store()
+    if not store.exists(key) and not store.is_dir(key):
         return
-    size = _path_size(path)
+    size = _path_size(key)
     try:
-        if path.is_dir() and not path.is_symlink():
-            remove_tree(path, ignore_errors=True)
-            if path.exists():
-                report.failed.append((path, "rmtree left residue behind"))
-                return
-        else:
-            remove(path)
-        report.removed.append(path)
+        store.delete_tree(key)
+        if store.exists(key) or store.is_dir(key):
+            report.failed.append((key, "delete left residue behind"))
+            return
+        report.removed.append(key)
         report.bytes_freed += size
     except Exception as exc:
-        report.failed.append((path, str(exc)[:200]))
-        logger.warning("lifecycle: failed to remove %s", path, exc_info=True)
+        report.failed.append((key, str(exc)[:200]))
+        logger.warning("lifecycle: failed to remove %s", key, exc_info=True)
 
 
-def _plan(path: Path, report: PurgeReport) -> None:
-    """Record *path* as a removal candidate without touching the disk (dry-run)."""
-    report.removed.append(path)
+def _plan(path: str | Path, report: PurgeReport) -> None:
+    """Record *path* as a removal candidate without touching storage (dry-run)."""
+    report.removed.append(str(path))
     report.bytes_freed += _path_size(path)
 
 
-def _emit(path: Path, report: PurgeReport, dry_run: bool) -> None:
+def _emit(path: str | Path, report: PurgeReport, dry_run: bool) -> None:
     _plan(path, report) if dry_run else _remove(path, report)
 
 
@@ -273,13 +268,20 @@ def purge_session(session_id: str, sessions_dir: str | Path | None = None) -> Pu
             regardless of which directory the session itself came from.
 
     The caller still owns the in-memory side: drop the object from caches and
-    strip it from every index (see ``SessionManager.delete_session_from_disk``).
+    strip it from every index (see ``SessionManager._delete_session_from_disk``).
     """
     from dataclasses import replace
 
     paths = session_paths(session_id)
     if sessions_dir:
-        paths = replace(paths, dir=Path(sessions_dir) / session_id)
+        raw = str(sessions_dir).replace("\\", "/")
+        candidate = Path(str(sessions_dir)).is_absolute()
+        override = (
+            str(Path(sessions_dir) / session_id)
+            if candidate
+            else storage_key(raw, session_id)
+        )
+        paths = replace(paths, dir=override)
 
     report = PurgeReport()
     for path in paths.owned():
@@ -306,29 +308,28 @@ def purge_workspace(ws_id: str) -> PurgeReport:
     return report
 
 
-def _live_session_ids(data: Path) -> set[str]:
-    """Session ids that still own a valid directory (containing ``meta.json``)."""
-    sessions_root = data / "sessions"
-    if not sessions_root.is_dir():
-        return set()
-    return {d.name for d in sessions_root.iterdir() if d.is_dir() and (d / "meta.json").exists()}
+def _live_session_ids() -> set[str]:
+    """Session ids that still own a valid subtree (containing ``meta.json``)."""
+    store = get_store()
+    out: set[str] = set()
+    for entry in store.list("sessions"):
+        if entry.is_dir and key_exists(storage_key(entry.key, "meta.json")):
+            out.add(entry.name)
+    return out
 
 
-def _registered_workspace_ids(data: Path) -> set[str] | None:
-    """Workspace ids present in ``workspace/index.json``.
+def _registered_workspace_ids() -> set[str] | None:
+    """Workspace ids present in ``workspaces/index.json``.
 
     Returns ``None`` when the registry cannot be read -- the caller must then
     refrain from deleting workspace directories, because an unreadable registry
     is *not* evidence that a workspace was removed.
     """
-    index = data / "workspaces" / "index.json"
-    from encre.kernel.services import get_store
-    from encre.storage.io import read_text as _read_stored_text
-
-    if not get_store().exists(str(index)):
+    index = storage_key("workspaces", "index.json")
+    if not key_exists(index):
         return None
     try:
-        raw = _read_stored_text(str(index), default="").strip()
+        raw = read_text(index, default="").strip()
         items = json.loads(raw) if raw else []
         return {
             str(w["id"])
@@ -338,12 +339,6 @@ def _registered_workspace_ids(data: Path) -> set[str] | None:
     except Exception:
         logger.warning("lifecycle: cannot read %s", index, exc_info=True)
         return None
-
-
-def _iter_entries(root: Path) -> Iterable[Path]:
-    if not root.is_dir():
-        return ()
-    return sorted(root.iterdir())
 
 
 def purge_orphans(dry_run: bool = True) -> PurgeReport:
@@ -361,51 +356,49 @@ def purge_orphans(dry_run: bool = True) -> PurgeReport:
 
     Defaults to ``dry_run=True``: the caller must opt in to actual deletion.
     """
-    data = get_data_dir()
+    store = get_store()
     report = PurgeReport(dry_run=dry_run)
 
-    live = _live_session_ids(data)
+    live = _live_session_ids()
 
-    # 1) Session directories that are not real sessions (no meta.json).
-    #    Directories only -- the sessions root also holds ``index.json``, the
+    # 1) Session subtrees that are not real sessions (no meta.json).
+    #    Entries only -- the sessions namespace also holds ``index.json``, the
     #    directory index, which must never be mistaken for a session.
-    sessions_root = data / "sessions"
-    if sessions_root.is_dir():
-        for entry in sorted(sessions_root.iterdir()):
-            if entry.is_dir() and entry.name not in live:
-                _emit(entry, report, dry_run)
+    for entry in sorted(store.list("sessions"), key=lambda item: item.name):
+        if entry.is_dir and entry.name not in live:
+            _emit(entry.key, report, dry_run)
 
-    # 2) Per-session derived storage whose owner is gone.  Each root has its
-    #    own shape: telemetry holds one *file* per session, the others hold one
-    #    *directory* per session -- and a root may carry its own index file
-    #    (``rollback/index.json``) that belongs to nobody and is skipped.
+    # 2) Per-session derived storage whose owner is gone.  Each namespace has
+    #    its own shape: telemetry holds one *document* per session, the others
+    #    hold one *directory* per session -- and a namespace may carry its own
+    #    index file (``rollback/index.json``) that belongs to nobody and is skipped.
     for root, kind in (
-        (data / "telemetry", "file"),
-        (data / "sub_agents", "dir"),
+        ("telemetry", "file"),
+        ("sub_agents", "dir"),
         # Legacy pre-session-files layout: oversized tool output now spills
         # into ``sessions/<sid>/files/spillover/``; this scan only cleans up
         # stores written by older builds.
-        (data / "spillover", "dir"),
-        (rollback_root(), "dir"),
+        ("spillover", "dir"),
+        ("rollback", "dir"),
     ):
-        for entry in _iter_entries(root):
+        for entry in sorted(store.list(root), key=lambda item: item.name):
             if kind == "file":
-                if not entry.is_file():
+                if entry.is_dir or not entry.name.endswith(".jsonl"):
                     continue
-                sid = entry.stem
+                sid = entry.name[: -len(".jsonl")]
             else:
-                if not entry.is_dir():
+                if not entry.is_dir or entry.name == "index.json":
                     continue
                 sid = entry.name
             if sid not in live:
-                _emit(entry, report, dry_run)
+                _emit(entry.key, report, dry_run)
 
-    # 3) Workspace directories with no registry entry.
-    registered = _registered_workspace_ids(data)
+    # 3) Workspace subtrees with no registry entry.
+    registered = _registered_workspace_ids()
     if registered is not None:
-        for entry in _iter_entries(data / "workspaces"):
-            if entry.is_dir() and entry.name not in registered:
-                _emit(entry, report, dry_run)
+        for entry in sorted(store.list("workspaces"), key=lambda item: item.name):
+            if entry.is_dir and entry.name not in registered:
+                _emit(entry.key, report, dry_run)
 
     logger.info("purge_orphans(dry_run=%s): %s", dry_run, report.describe())
     return report

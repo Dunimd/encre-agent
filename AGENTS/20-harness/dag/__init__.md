@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.dag` |
-| Size | 47 lines |
+| Size | 48 lines |
 | Tag | — |
 | `__all__` | DagExecutionResult, DagExecutor, NodeResult |
 | Source | [__init__.py](../../../harness/encre/dag/__init__.py) |

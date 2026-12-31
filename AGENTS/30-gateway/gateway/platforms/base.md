@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.gateway.platforms` |
-| Size | 3115 lines |
+| Size | 3094 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [base.py](../../../../core/encre_agent/gateway/platforms/base.py) |
@@ -206,6 +206,6 @@ Visibility: **PUBLIC** · Base class for every platform adapter.
 | `proxy_kwargs_for_bot` | `def proxy_kwargs_for_bot(proxy_url: str \| None=None) -> dict` | Build bot-client-compatible proxy keyword arguments (`{"proxy": url}` or `{}`). | PUBLIC |
 | `safe_url_for_log` | `def safe_url_for_log(url: str) -> str` | Redact credentials from a URL before it is logged. | PUBLIC |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
-- UTF-16 prefix/len helpers, `TEXT_INJECT_EXTENSIONS`, and `_ssrf_redirect_guard` delegate to the canonical `encre.pluginapi.gateway` / `encre.capabilities.process` implementations instead of duplicating local copies.
+- UTF-16 prefix/len helpers live only in `encre.utils.text`, and SSRF redirect validation lives only in `encre.ssrf`; unused product-side wrapper functions were deleted and this module has no `encre.pluginapi` dependency.

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.safety` |
-| Size | 265 lines |
+| Size | 713 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_safety_rules_part.py](../../../harness/encre/safety/_safety_rules_part.py) |
@@ -18,6 +18,9 @@
 | `BashAnalysis` | class | `class BashAnalysis` | Result of static analysis on a bash command. | PUBLIC |
 | `derive_permission_rule` | function | `def derive_permission_rule(tool_name: str, tool_input: dict[str, Any] \| None, effect: str, rule_spec: str='') -> PermissionRule` | Build a scoped ``PermissionRule`` instead of a whole-tool wildcard. | PUBLIC |
 | `match_permission_rule` | function | `def match_permission_rule(rule: PermissionRule, tool_name: str, tool_input: dict[str, Any] \| None) -> bool` | Match a ``PermissionRule`` against one tool invocation. | PUBLIC |
+| `redact_text` | function | `def redact_text(text: str) -> tuple[str, int]` | Canonical credential redaction: structured patterns (including quoted JSON keys, escaped quotes, and prefixed env var names) plus a context-gated high-entropy pass; returns `(redacted_text, replacement_count)`. | PUBLIC |
+| `mask_secrets` | function | `def mask_secrets(text: str) -> str` | Return *text* with credential-shaped values replaced by markers; delegates to `redact_text`. | PUBLIC |
+| `contains_secret` | function | `def contains_secret(text: str) -> bool` | Return True when *text* contains a credential-shaped value; delegates to `redact_text`. | PUBLIC |
 
 ## Internal-only symbols
 

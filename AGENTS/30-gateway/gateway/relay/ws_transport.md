@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.gateway.relay` |
-| Size | 710 lines |
+| Size | 713 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [ws_transport.py](../../../../core/encre_agent/gateway/relay/ws_transport.py) |

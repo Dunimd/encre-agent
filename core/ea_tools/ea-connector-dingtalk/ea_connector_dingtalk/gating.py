@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import json
 
-import logging
 
 import os
 
@@ -39,9 +38,10 @@ from typing import List, Set
 
 
 from dingtalk_stream import ChatbotMessage
+from encre.pluginapi.system import get_logger
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _DingTalkGatingMixin:
@@ -112,7 +112,7 @@ class _DingTalkGatingMixin:
             patterns = [patterns]
         if not isinstance(patterns, list):
             logger.warning(
-                "[%s] dingtalk mention_patterns must be a list or string; got %s",
+                '%s dingtalk mention_patterns must be a list or string; got %s',
                 self.name,
                 type(patterns).__name__,
             )
@@ -125,9 +125,9 @@ class _DingTalkGatingMixin:
             try:
                 compiled.append(re.compile(pattern, re.IGNORECASE))
             except re.error as exc:
-                logger.warning("[%s] Invalid DingTalk mention pattern %r: %s", self.name, pattern, exc)
+                logger.warning('%s Invalid DingTalk mention pattern %r: %s', self.name, pattern, exc)
         if compiled:
-            logger.info("[%s] Loaded %d DingTalk mention pattern(s)", self.name, len(compiled))
+            logger.info('%s Loaded %d DingTalk mention pattern(s)', self.name, len(compiled))
         return compiled
 
     def _load_allowed_users(self) -> Set[str]:

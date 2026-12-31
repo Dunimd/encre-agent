@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.events` |
-| Size | 538 lines |
+| Size | 530 lines |
 | Tag | — |
 | `__all__` | WIRE_PROTOCOL_VERSION, REVIEW_PREFIX, SPEC_DATA_PREFIX, TOOL_RESULT_TRUNCATION_SUFFIX, TOOL_RESULT_WIRE_LIMIT, SessionSnapshot, SnapshotNeed, WireFrame, project_event, session_snapshot_need |
 | Source | [wire.py](../../../harness/encre/events/wire.py) |
@@ -80,6 +80,6 @@ Visibility: **EXPOSED** · What a frame requires from the session snapshot.
 | `session_snapshot_need` | `def session_snapshot_need(event: Any) -> SnapshotNeed` | Return what ``event`` needs from the session snapshot. | EXPOSED |
 | `project_event` | `def project_event(event: Any, *, session_id: str \| None=None, snapshot: SessionSnapshot \| None=None) -> WireFrame \| None` | Project one agent event onto its wire frame. | EXPOSED |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Wire projection continues to import the canonical `RetryObservation` re-exported by `encre.events.retry` from `encre.utils.types`; the class shape and wire frame payload are unchanged.

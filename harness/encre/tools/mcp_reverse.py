@@ -21,21 +21,22 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Server->client JSON-RPC request handling (elicitation, roots, sampling).
+from __future__ import annotations
+
+__doc__ = """Server->client JSON-RPC request handling (elicitation, roots, sampling).
 
 Pure protocol helper module (leaf): no transport or httpx imports.  Used by both
 the stdio transport and the Streamable HTTP transport, as well as ``MCPClient``.
 """
 
-from __future__ import annotations
 
 import inspect
-import logging
 import os
 from pathlib import Path
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.tools.mcp.reverse")
+logger = get_logger("encre.tools.mcp.reverse")
 
 JSONRPC_VERSION = "2.0"
 METHOD_NOT_FOUND = -32601

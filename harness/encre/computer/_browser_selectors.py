@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Shared CSS/JS selector helpers for the Encre Agent browser session.
+from __future__ import annotations
+
+__doc__ = """Shared CSS/JS selector helpers for the Encre Agent browser session.
 
 A pure leaf shared by the browser session and its element mixin: it imports
 nothing from :mod:`encre.computer.browser`, so both `browser` and
@@ -30,7 +32,6 @@ normalisation (`_build_css_selector`) and the JS snippet that locates an
 element's bounding rect (`_build_js_find_element`).
 """
 
-from __future__ import annotations
 
 import json
 

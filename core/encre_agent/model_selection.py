@@ -23,15 +23,15 @@
 
 from __future__ import annotations
 
-"""Shared target-model-selection logic, transport-agnostic.
+__doc__ = """Shared target-model-selection logic, transport-agnostic.
 
 "Target models" is the per-consumer restriction that lets an operator pick, in
 Settings -> Gateway -> Target Models, *which* of the globally configured
 providers may actually serve a given consumer's runs. A consumer is anything
 that eventually materialises an :class:`encre.config.EncreConfig` for a run:
-an IM platform adapter started by :class:`encre.gateway.run.GatewayRunner`, a
+an IM platform adapter started by :class:`encre_agent.gateway.run.GatewayRunner`, a
 desktop-originated run routed through
-:class:`encre.protocol.session_router.SessionRouter`, an automation, a relay.
+:class:`encre_agent.protocol.session_router.SessionRouter`, an automation, a relay.
 
 Those consumers disagree on *where* the selection is stored — the gateway keeps
 it in its ``self._stored_configs`` dict, the desktop writes it through the
@@ -72,26 +72,29 @@ def parse_target_model_ids(raw: Any) -> list[str] | None:
     The same logical value can arrive from three different producers with three
     different shapes: the Electron renderer persists a JSON *string*, the
     gateway reads back an already-decoded Python list, and
-    :class:`encre.gateway.run.GatewayRunner` may hand over an untouched
+    :class:`encre_agent.gateway.run.GatewayRunner` may hand over an untouched
     ``config.yaml`` fragment. This function collapses all three to one
     representation so callers only ever compare ids as plain strings.
 
     Failure is deliberately silent. Every degraded shape — ``None``, ``""``, a
-    string that fails to decode, a scalar, an empty list — maps to ``None``,
-    meaning "unrestricted". A malformed selection must never wedge a consumer:
-    the correct degraded behaviour is to fall back to normal model resolution
-    (indicator model, then the random enabled pool), never to raise into the
-    adapter start path. The gateway logs a warning for the unparseable-but-
-    present case so an operator can still find it.
+    string that fails to decode, a scalar — maps to ``None``, meaning
+    "unconfigured / unrestricted". An explicit empty list (``[]`` or ``"[]"``)
+    is preserved as ``[]``: when the pool is enabled that means an empty pool
+    with no usable models, which must be distinguishable from "pool off".
+    A malformed selection must never wedge a consumer: the correct degraded
+    behaviour is to fall back to normal model resolution (indicator model, then
+    the random enabled pool), never to raise into the adapter start path. The
+    gateway logs a warning for the unparseable-but-present case so an operator
+    can still find it.
 
     Args:
         raw: The stored selection in any accepted shape, or ``None``.
 
     Returns:
-        A new list of ids with every element coerced to ``str``, or ``None``
-        when the value is empty, malformed, or not a list. Coercion matters
-        because a JSON-decoded list can mix ints and strings while model ids
-        elsewhere in the codebase are uniformly strings.
+        A new list of ids with every element coerced to ``str`` (possibly an
+        empty list), or ``None`` when the value is absent, malformed, or not a
+        list. Coercion matters because a JSON-decoded list can mix ints and
+        strings while model ids elsewhere in the codebase are uniformly strings.
 
     Note:
         Returns a fresh list, never the input object. Callers may mutate the
@@ -105,9 +108,25 @@ def parse_target_model_ids(raw: Any) -> list[str] | None:
             raw = json.loads(raw)
         except Exception:
             return None
-    if not isinstance(raw, list) or not raw:
+    if not isinstance(raw, list):
         return None
     return [str(i) for i in raw]
+
+
+def _parse_pool_enabled(raw: Any) -> bool | None:
+    """Parse the optional ``models_enabled`` switch shared by every pool."""
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return bool(raw)
+    text = str(raw).strip().lower()
+    if text in ("true", "1", "yes", "on"):
+        return True
+    if text in ("false", "0", "no", "off"):
+        return False
+    return None
 
 
 def target_models_from_config_dict(stored: dict[str, Any]) -> list[str] | None:
@@ -122,18 +141,28 @@ def target_models_from_config_dict(stored: dict[str, Any]) -> list[str] | None:
     Two field names are accepted: ``models`` is the current name and is the
     same key the frontend writes as the flat ``adapter_<id>_models`` config
     entry; ``model_ids`` is an alias accepted for configs that use it.
-    ``models`` wins when both are present.
+    ``models`` wins when both are present. ``models_enabled`` is the master
+    switch: ``False`` disables the pool (return ``None`` = unrestricted),
+    while ``True`` enables it even with no models, returning ``[]`` so runs
+    are refused. When the switch is absent, a non-empty legacy selection still
+    restricts the pool and an absent/empty one stays unrestricted.
 
     Args:
-        stored: A decoded per-consumer config dict. ``None``-ish absence of
-            both keys is the expected normal case for an unrestricted consumer.
+        stored: A decoded per-consumer config dict.
 
     Returns:
-        The parsed id list, or ``None`` for unrestricted. See
+        The parsed id list (possibly empty when explicitly enabled with no
+        models), or ``None`` for an off/unconfigured pool. See
         :func:`parse_target_model_ids` for the full acceptance rules.
     """
     raw = stored.get("models") if stored.get("models") is not None else stored.get("model_ids")
-    return parse_target_model_ids(raw)
+    ids = parse_target_model_ids(raw)
+    enabled = _parse_pool_enabled(stored.get("models_enabled"))
+    if enabled is False:
+        return None
+    if enabled is True:
+        return ids if ids is not None else []
+    return ids if ids else None
 
 
 def apply_target_models(
@@ -144,7 +173,7 @@ def apply_target_models(
 
     This is the only function in the module that mutates a config, and it is
     called at run-creation time by
-    :class:`encre.protocol.session_router.SessionRouter` before the run is
+    :class:`encre_agent.protocol.session_router.SessionRouter` before the run is
     handed to the Encre Agent Core. It does two separate things that both
     matter:
 
@@ -164,25 +193,28 @@ def apply_target_models(
 
     Args:
         cfg: The config about to back a run. Mutated in place.
-        target_model_ids: The constrained model set, or ``None``/empty for
-            unrestricted.
+        target_model_ids: The constrained model set (``[]`` is an explicitly
+            enabled empty pool), or ``None`` for unrestricted.
 
     Returns:
         The pinned :class:`encre.config.ModelConfig`, or ``None`` when no
         restriction was requested or nothing eligible remained after filtering.
         ``None`` does not mean failure: it means "leave the config alone and let
         normal resolution run", which is why callers treat both outcomes as
-        proceedable.
+        proceedable. An explicitly empty pool still records ``[]`` on the
+        config; its caller must refuse the run before reaching the agent.
 
     Raises:
         Nothing. All input shapes are handled; a config with no enabled models
         yields ``None`` rather than an exception.
     """
-    if not target_model_ids:
+    if target_model_ids is None:
         return None
     # Copy rather than alias so later caller mutation cannot leak back into
     # the caller's own list.
     cfg.target_model_ids = list(target_model_ids)
+    if not target_model_ids:
+        return None
     candidates = cfg.resolve_model_candidates()
     if not candidates:
         return None

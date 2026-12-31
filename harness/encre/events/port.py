@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""``EventPort`` adapter over the append-only event backbone.
+from __future__ import annotations
+
+__doc__ = """``EventPort`` adapter over the append-only event backbone.
 
 The kernel publishes observations through the :class:`~encre.contracts.ports.EventPort`
 seam and never talks to a concrete sink.  :class:`BusEventPort` is the single
@@ -35,7 +37,6 @@ observation exit: producers emit an event, consumers subscribe to the bus,
 and no producer needs to know which consumers exist.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

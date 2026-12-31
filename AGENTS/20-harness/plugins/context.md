@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 680 lines |
+| Size | 783 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [context.py](../../../harness/encre/plugins/context.py) |
@@ -15,7 +15,7 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `PermissionError` | class | `class PermissionError` | Raised (and logged) when a plugin uses a surface it did not declare. | PUBLIC |
-| `surface_permitted` | function | `def surface_permitted(manifest: Any, surface: str) -> bool` | Return True when *manifest* may contribute *surface* (only `mandatory` is exempt; every packaged plugin must declare the surface token and pass the engine policy). | PUBLIC |
+| `surface_permitted` | function | `def surface_permitted(manifest: Any, surface: str, *, allow_static: bool=False) -> bool` | Return True when *manifest* may contribute *surface*. Only `mandatory` is exempt; packed plugins need the surface token and engine policy, while pure declarative plugins may pass static manifest surfaces (skills/commands/templates/rules) via `allow_static=True`. | PUBLIC |
 | `PluginContext` | class | `class PluginContext` | Per-plugin API surface handed to ``on_activate(context)``. | PUBLIC |
 | `build_context` | function | `def build_context(plugin_name: str, host: dict[str, Any] \| None=None, undo_sink: Callable[[str, _UNDO], None] \| None=None, manifest: Any=None) -> PluginContext` | Build a :class:`PluginContext` from a host capability mapping. | PUBLIC |
 
@@ -29,11 +29,14 @@ Do not import these across components: `_PERMISSION_EXEMPT_TIERS`, `_permission_
 |---|---|
 | `_UNDO` | `Callable[[], None]` |
 | `_PERMISSION_EXEMPT_TIERS` | `frozenset({'mandatory'})` |
+| `_STATIC_DECLARATIVE_SURFACES` | `frozenset({'skills', 'commands', 'templates', 'rules'})` |
 
 `_PERMISSION_EXEMPT_TIERS` exempts only the `mandatory` tier (hardcoded runtime built-ins) from
 **permission gating**; bundled `system-default` packages are gated exactly like user plugins
 (they must declare e.g. `skills:register` / `tools:register` / `connectors:register`). Integrity
-verification does not skip any tier.
+verification does not skip any tier. Pure declarative plugins have no code path to gate, so
+their static manifest surfaces (`_STATIC_DECLARATIVE_SURFACES`) pass `allow_static=True`; the
+engine's user-managed capability deny policy is still checked first.
 
 `SURFACE_PERMISSIONS` maps runtime surfaces to tokens, including `tools → tools:register`,
 `skills → skills:register`, `connectors → connectors:register`, `rules → rules:register`,
@@ -60,7 +63,7 @@ Visibility: **PUBLIC** · Per-plugin API surface handed to ``on_activate(context
 | `broadcast` | attribute `_BroadcastApi` | Server-initiated push to every connected client (declares `ws:register`). | PUBLIC |
 | `services` | attribute `_ServicesApi` | Replace core capability providers (declares `loop:intercept`). | PUBLIC |
 | `logger` | attribute `logging.Logger` | Ambient logger named `encre.plugin.<plugin_name>`. | PUBLIC |
-| `data_dir` | attribute `pathlib.Path` | Ambient per-plugin data directory `get_data_dir("plugins", plugin_name)`. | PUBLIC |
+| `data_dir` | attribute `pathlib.Path` | Lazily resolved per-plugin private data directory (requires a host-local store). | PUBLIC |
 
 ### `_StateApi`
 

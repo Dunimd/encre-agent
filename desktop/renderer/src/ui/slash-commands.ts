@@ -46,6 +46,8 @@ export interface SlashCommand {
   aliases?: string[];
   /** Definition owner: `core`, `product`, or `custom` (user/project/plugin). */
   layer?: string;
+  /** Workspace modes this command is visible in; empty means every mode. */
+  availability?: string[];
 }
 
 /** Incoming command shape from the backend unified registry. */
@@ -59,6 +61,15 @@ export interface ServerSlashCommand {
   plugin?: string;
   aliases?: string[];
   layer?: string;
+  availability?: string[];
+}
+
+/** Live runtime facts that decide whether a slash command can run right now. */
+export interface SlashCommandRuntime {
+  running: boolean;
+  pendingPermission: boolean;
+  hasMessages: boolean;
+  workspaceMode: string;
 }
 
 function normalizeServerCommand(s: ServerSlashCommand): SlashCommand {
@@ -74,6 +85,9 @@ function normalizeServerCommand(s: ServerSlashCommand): SlashCommand {
     plugin: s.plugin || undefined,
     aliases: Array.isArray(s.aliases) ? s.aliases : undefined,
     layer: s.layer,
+    availability: Array.isArray(s.availability) && s.availability.length
+      ? s.availability.map((m) => String(m))
+      : undefined,
   };
 }
 
@@ -175,12 +189,42 @@ export function parseSlashInput(text: string): { command: SlashCommand; rest: st
   };
 }
 
-/** Returns slash commands whose name/title/description match the query.
- *  Every command is offered on every endpoint and mode entries are excluded. */
-export function matchingSlashCommands(query: string, _mode?: string): SlashCommand[] {
+/** Whether the command's declared mode gate allows the active workspace mode. */
+function commandAllowsMode(cmd: SlashCommand, mode?: string): boolean {
+  if (!mode || !cmd.availability || cmd.availability.length === 0) return true;
+  return cmd.availability.includes(mode);
+}
+
+/**
+ * Whether a command can be activated in the current runtime. Static mode
+ * availability comes from the backend definition; runtime-only built-ins also
+ * require the state they operate on (a live turn, a pending permission prompt,
+ * or a non-empty idle conversation for compaction).
+ */
+export function isSlashCommandAvailable(cmd: SlashCommand, runtime: SlashCommandRuntime): boolean {
+  if (!commandAllowsMode(cmd, runtime.workspaceMode)) return false;
+  switch (cmd.id) {
+    case "stop":
+      return runtime.running || runtime.pendingPermission;
+    case "steer":
+      return runtime.running;
+    case "approve":
+    case "deny":
+      return runtime.pendingPermission;
+    case "compact":
+      return runtime.hasMessages && !runtime.running && !runtime.pendingPermission;
+    default:
+      return true;
+  }
+}
+
+/** Returns slash commands whose name/title/description match the query and
+ *  whose declared availability includes the requested workspace mode. */
+export function matchingSlashCommands(query: string, mode?: string): SlashCommand[] {
   const normalized = query.toLowerCase().replace(/^\//, "");
-  if (!normalized) return SLASH_COMMANDS.slice();
-  return SLASH_COMMANDS.filter((cmd) =>
+  const inMode = SLASH_COMMANDS.filter((cmd) => commandAllowsMode(cmd, mode));
+  if (!normalized) return inMode;
+  return inMode.filter((cmd) =>
     cmd.name.toLowerCase().startsWith(normalized) ||
     cmd.title.toLowerCase().includes(normalized) ||
     cmd.description.toLowerCase().includes(normalized)

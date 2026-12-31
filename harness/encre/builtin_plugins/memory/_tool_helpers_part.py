@@ -1,20 +1,45 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
+
+__doc__ = """Shared helpers for the built-in memory-graph tools."""
+
 from pathlib import Path
 from typing import Any
 
-def _get_memory_dir() -> str:
-    """Get the human-editable memory directory (ingestion target)."""
-    from encre.pluginapi.memory import get_data_dir
 
-    return str(get_data_dir() / "memory")
+_MAX_MEMORY_KEYWORDS = 8
+
+
+def _get_memory_dir() -> str:
+    """Get the human-editable memory namespace (ingestion target)."""
+    from encre.pluginapi.storage import storage_key
+
+    return storage_key("memory")
 
 
 def _resolve_session() -> Any:
     """Resolve the active loop's session (``None`` when headless)."""
-    try:
-        from encre.pluginapi.runtime import resolve_loop
-    except ImportError:
-        return None
+    from encre.pluginapi.runtime import resolve_loop
+
     loop = resolve_loop()
     if loop is None:
         return None
@@ -77,6 +102,40 @@ def _memory_types() -> list[str]:
     from encre.pluginapi.memory import MemoryType
 
     return [t.value for t in MemoryType if t.value != "working"]
+
+
+def _default_memory_type() -> str:
+    """Default node type for manual memory creation."""
+    from encre.pluginapi.memory import MemoryType
+
+    return MemoryType.EPISODE.value
+
+
+def _normalise_keywords(raw: Any) -> list[str]:
+    """Normalise keyword input to a bounded, de-duplicated list.
+
+    Accepts a comma-separated string or a sequence. Case-insensitive
+    duplicates are removed while preserving the caller's order.
+    """
+    if isinstance(raw, str):
+        parts = [part.strip() for part in raw.split(",")]
+    elif isinstance(raw, list | tuple | set):
+        parts = [str(item).strip() for item in raw]
+    else:
+        return []
+    seen: set[str] = set()
+    result: list[str] = []
+    for part in parts:
+        if not part:
+            continue
+        key = part.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(part)
+        if len(result) >= _MAX_MEMORY_KEYWORDS:
+            break
+    return result
 
 
 def _link_relations() -> list[str]:
@@ -168,10 +227,7 @@ def _evidence_line(entry: Any) -> str:
     contradicted = int(getattr(decay, "contradictions", 0) or 0)
     retrieved = int(getattr(decay, "retrieval_hits", 0) or 0)
     observed = int(getattr(decay, "observations", 0) or 0)
-    return (
-        f"- evidence: confirmed {confirmed} | contradicted {contradicted} | "
-        f"retrieved {retrieved} (relevance only) | observed {observed}"
-    )
+    return f"- evidence: confirmed {confirmed} | contradicted {contradicted} | retrieved {retrieved} (relevance only) | observed {observed}"
 
 
 def _entry_standing(entry: Any, long_term_ids: set[str]) -> str:

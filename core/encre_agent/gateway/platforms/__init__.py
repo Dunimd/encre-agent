@@ -23,20 +23,20 @@
 
 from __future__ import annotations
 
-"""Platform adapter registry for the Encre IM gateway layer.
+__doc__ = """Platform adapter registry for the Encre IM gateway layer.
 
 This package is the seam between Encre's agent core and every messaging
 vendor it can reach.  Each adapter subclasses
-:class:`encre.gateway.platforms.base.BasePlatformAdapter`, normalises the
-vendor's wire events into a :class:`encre.gateway.platforms.base.MessageEvent`,
+:class:`encre_agent.gateway.platforms.base.BasePlatformAdapter`, normalises the
+vendor's wire events into a :class:`encre_agent.gateway.platforms.base.MessageEvent`,
 and answers outbound requests through the adapter's ``send`` method whose
-:class:`encre.gateway.platforms.base.SendResult` objects are consumed by
-:class:`encre.gateway.stream_consumer.GatewayStreamConsumer`.
+:class:`encre_agent.gateway.platforms.base.SendResult` objects are consumed by
+:class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer`.
 
 Each platform adapter is a single module that registers itself as an import
 side effect.  Importing ``telegram.adapter`` -- or any sibling -- returns
 nothing useful; it mutates the platform registry that
-:class:`encre.gateway.run.GatewayRunner` reads when it decides which vendor
+:class:`encre_agent.gateway.run.GatewayRunner` reads when it decides which vendor
 backends to start for a given ``config.yaml``.  :func:`discover_platforms`
 is the single entry point that triggers those side effects for every
 built-in adapter.
@@ -45,31 +45,31 @@ Data flow through this package:
 
 1. ``discover_platforms()`` imports each adapter module (once per
    process).
-2. :class:`encre.gateway.run.GatewayRunner` builds the adapters listed in
+2. :class:`encre_agent.gateway.run.GatewayRunner` builds the adapters listed in
    configuration, injecting credentials and session routing.
 3. An adapter's ``connect`` opens the vendor transport; inbound traffic is
-   funnelled through :meth:`encre.gateway.platforms.base.BasePlatformAdapter.handle_message`
+   funnelled through :meth:`encre_agent.gateway.platforms.base.BasePlatformAdapter.handle_message`
    and dispatched to the registered handler.
 4. Agent output returns through the adapter's ``send`` method.
 
 Public API:
     * :func:`discover_platforms`
-    * :class:`encre.gateway.platforms.base.BasePlatformAdapter`
-    * :class:`encre.gateway.platforms.base.MessageEvent`
-    * :class:`encre.gateway.platforms.base.MessageType`
-    * :class:`encre.gateway.platforms.base.SendResult`
-    * :func:`encre.gateway.platforms.base.classify_send_error`
-    * :data:`encre.gateway.platforms.base.SEND_ERROR_KINDS`
+    * :class:`encre_agent.gateway.platforms.base.BasePlatformAdapter`
+    * :class:`encre_agent.gateway.platforms.base.MessageEvent`
+    * :class:`encre_agent.gateway.platforms.base.MessageType`
+    * :class:`encre_agent.gateway.platforms.base.SendResult`
+    * :func:`encre_agent.gateway.platforms.base.classify_send_error`
+    * :data:`encre_agent.gateway.platforms.base.SEND_ERROR_KINDS`
 
 The re-exports below let gateway callers (``run``, ``stream_consumer``,
 ``session``) import the shared data model from this package root instead
-of reaching into ``encre.gateway.platforms.base`` directly.
+of reaching into ``encre_agent.gateway.platforms.base`` directly.
 """
 
 import importlib
-import logging
 from typing import List
 
+from encre.logging_config import get_logger
 from encre_agent.gateway.platforms.base import (
     BasePlatformAdapter,
     MessageEvent,
@@ -80,11 +80,11 @@ from encre_agent.gateway.platforms.base import (
 )
 
 # Package-level logger; adapter modules log under the same
-# ``encre.gateway.platforms`` hierarchy so one handler covers discovery and
+# ``encre_agent.gateway.platforms`` hierarchy so one handler covers discovery and
 # every vendor.
-logger = logging.getLogger("encre.gateway.platforms")
+logger = get_logger("encre_agent.gateway.platforms")
 
-# All built-in platform module names (relative to encre.gateway.platforms).
+# All built-in platform module names (relative to encre_agent.gateway.platforms).
 # The list is empty by design: every IM connector ships as an ea-connector-*
 # plugin and registers itself through the plugin host at warmup, so this
 # package carries no vendor adapter module of its own.
@@ -148,7 +148,7 @@ def discover_platforms() -> List[str]:
         actually tries to load it, instead of failing silently at startup
         while still paying the import attempt's cost for every process boot.
         Not thread-safe: the flag-and-register sequence is not guarded by a
-        lock.  :class:`encre.gateway.run.GatewayRunner` calls this once
+        lock.  :class:`encre_agent.gateway.run.GatewayRunner` calls this once
         during synchronous startup, before adapter tasks are spawned.
     """
     from encre_agent.gateway.platform_registry import platform_registry
@@ -176,7 +176,7 @@ def discover_platforms() -> List[str]:
 
 
 # Explicit package surface: the shared adapter contract and data model from
-# encre.gateway.platforms.base, plus the discovery entry point.  Nothing
+# encre_agent.gateway.platforms.base, plus the discovery entry point.  Nothing
 # else in this package is meant for external import, which keeps vendor
 # adapters from accidentally coupling to discovery internals.
 __all__ = [

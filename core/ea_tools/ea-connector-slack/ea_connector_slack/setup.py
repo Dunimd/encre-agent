@@ -26,14 +26,14 @@ from __future__ import annotations
 
 """Bundled-plugin hooks, setup wizard and standalone sender for Slack."""
 
-import logging
 import os
 
 from encre.pluginapi.fs import makedirs, write_text
 
 from encre_agent.gateway.platforms.connector_common import apply_yaml_env_fields
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 # --------------------------------------------------------------------------

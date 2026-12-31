@@ -20,9 +20,9 @@
  */
 
 /* Theme skin "ink" (水墨) — pure monochrome ink and paper. Every surface,
- * text, semantic and glass tone is neutral grey (R = G = B); the accent is
+ * text, semantic and material tone is neutral grey (R = G = B); the accent is
  * ink grey blended only between neighbouring greys. The content paper itself
- * is a global white / #0e0e0e invariant owned by tokens.css and never set
+ * is a global white / #000000 invariant owned by tokens.css and never set
  * here; this file only carries the ink ladder for chassis, controls and
  * accents. One file per skin; the mode ("light" / "dark") stays on
  * [data-theme], the skin on [data-skin]. */
@@ -30,18 +30,20 @@
 /* ═══ 水墨 · 浅（宣纸白 / 墨灰）═══ */
 html[data-skin="ink"]:not([data-theme="dark"]),
 html:not([data-skin])[data-theme="light"] {
-  --surface-chassis: #f4f4f4;
-  --surface-secondary: #f7f7f7;
+  --surface-chassis: #e8e8e8;
+  --glass-tint: rgba(232, 232, 232, 0.88);
+  --glass-tint-menu: rgba(232, 232, 232, 0.88);
+  --surface-secondary: #fafafa;
   --surface-input: #ffffff;
-  --surface-tertiary: #e6e6e6;
+  --surface-tertiary: #f2f2f2;
   --text-primary: #1c1c1c;
   --text-secondary: #5e5e5e;
   --text-tertiary: #6c6c6c;
   --text-muted: #7e7e7e;
   --tool-text: #4a4a4a;
   --accent: #4a4a4a;
-  --accent-from: #444444;
-  --accent-to: #505050;
+  --accent-from: #4a4a4a;
+  --accent-to: #5a5a5a;
   --accent-hover: #2e2e2e;
   --accent-light: rgba(74, 74, 74, 0.10);
   --accent-contrast: #fafafa;
@@ -68,26 +70,25 @@ html:not([data-skin])[data-theme="light"] {
   --elev-md: 0 2px 4px hsl(220 15% 8% / 0.05), 0 8px 24px -8px hsl(220 15% 8% / 0.12);
   --elev-lg: 0 4px 8px hsl(220 15% 8% / 0.04), 0 20px 48px -16px hsl(220 15% 8% / 0.18);
   --elev-xl: 0 8px 16px hsl(220 15% 8% / 0.05), 0 32px 80px -24px hsl(220 15% 8% / 0.24);
-  /* ONE tint for every pane: a faint wash of the chassis lightened towards
-     paper, so glass reads as the same neutral material on every surface. */
-  --glass-tint: rgba(250, 250, 250, 0.56);
 }
 
 /* ═══ 水墨 · 深（夜墨炭黑 / 中性灰阶）═══ */
 html[data-skin="ink"][data-theme="dark"],
 html:not([data-skin]):not([data-theme="light"]) {
-  --surface-chassis: #121212;
+  --surface-chassis: #1b1b1b;
+  --glass-tint: rgba(27, 27, 27, 0.92);
+  --glass-tint-menu: rgba(27, 27, 27, 0.92);
   --surface-secondary: #262626;
-  --surface-input: #262626;
+  --surface-input: #101010;
   --surface-tertiary: #303030;
-  --text-primary: #ededed;
-  --text-secondary: #b3b3b3;
-  --text-tertiary: #8f8f8f;
-  --text-muted: #757575;
-  --tool-text: #ededed;
+  --text-primary: #e5e5e5;
+  --text-secondary: #b8b8b8;
+  --text-tertiary: #949494;
+  --text-muted: #7c7c7c;
+  --tool-text: #e5e5e5;
   --accent: #c2c2c2;
-  --accent-from: #bcbcbc;
-  --accent-to: #c8c8c8;
+  --accent-from: #b8b8b8;
+  --accent-to: #cccccc;
   --accent-hover: #ededed;
   --accent-light: rgba(194, 194, 194, 0.14);
   --accent-contrast: #131313;
@@ -98,12 +99,12 @@ html:not([data-skin]):not([data-theme="light"]) {
   --focus-ring-accent: rgba(194, 194, 194, 0.60);
   --focus-ring-halo-accent: rgba(194, 194, 194, 0.24);
   --page: var(--surface-chassis);
-  --border: #383838;
-  --border-light: #2d2d2d;
-  --card-border: #383838;
+  --border: rgba(255, 255, 255, 0.11);
+  --border-light: rgba(255, 255, 255, 0.07);
+  --card-border: rgba(255, 255, 255, 0.10);
   --card-fill: rgba(255, 255, 255, 0.035);
-  --border-control: #484848;
-  --checkbox-border: #5e5e5e;
+  --border-control: rgba(255, 255, 255, 0.18);
+  --checkbox-border: rgba(255, 255, 255, 0.28);
   --selection-bg: rgba(194, 194, 194, 0.20);
   --seg-track: #262626;
   --seg-pill: #333333;
@@ -114,5 +115,4 @@ html:not([data-skin]):not([data-theme="light"]) {
   --elev-md: 0 2px 6px rgba(0, 0, 0, 0.35), 0 10px 28px -10px rgba(0, 0, 0, 0.55);
   --elev-lg: 0 4px 10px rgba(0, 0, 0, 0.35), 0 22px 52px -16px rgba(0, 0, 0, 0.65);
   --elev-xl: 0 10px 24px rgba(0, 0, 0, 0.40), 0 36px 88px -24px rgba(0, 0, 0, 0.75);
-  --glass-tint: rgba(67, 67, 67, 0.56);
 }

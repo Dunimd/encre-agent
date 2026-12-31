@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the ``ea-tool-question`` plugin.
+from __future__ import annotations
+
+__doc__ = """Package entry point for the ``ea-tool-question`` plugin.
 
 Re-exports the ``EncreTool`` instance used to ask the user a
 clarifying question during a run, plus the ``create_plugin`` factory
@@ -34,7 +36,6 @@ frontend renders as an interactive Question card -- so it has no
 third-party dependencies to defer.
 """
 
-from __future__ import annotations
 
 from ea_tool_question.tool import question_tool
 from ea_tool_question.plugin import create_plugin

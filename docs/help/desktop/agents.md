@@ -24,12 +24,15 @@
 
 ## 内置 Agent 角色
 
-Encre Agent 预置了多套角色分工，会在不同场景自动配合：
+Encre Agent 的普通子智能体与持久 Team 共用同一套内置角色（`RoleRegistry`），每个角色自带提示词、工具策略与审批模式：
 
-- **通用**：coder（编码）、researcher（研究）、critic（批评与审查）
-- **工作区**：architect（架构）、planner（规划）
-- **规格**：spec-writer（规格编写）
-- **自动化**：monitor（监控）、executor（执行）、scheduler（调度）
+- **architect**（架构设计，只读）
+- **coder**（编码实现）
+- **reviewer**（代码审查，只读）
+- **tester**（测试与验证）
+- **researcher**（资料与代码调研，只读）
+- **debugger**（故障定位与修复）
+- **general**（通用任务，未指定角色时默认使用）
 
 ## 会话信息里的 Agent 配置
 

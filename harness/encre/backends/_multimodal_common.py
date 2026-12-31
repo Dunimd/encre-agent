@@ -22,10 +22,10 @@
 # Non-compliance may result in service termination or legal liability.
 
 from __future__ import annotations
+from encre.logging_config import get_logger
 
-import logging
 # Central logger for all multimodal API activity.
-logger = _LOG = logging.getLogger("encre.backend.multimodal")
+logger = _LOG = get_logger("encre.backend.multimodal")
 
 
 _SUPPORTED_IMAGE_MIMES = frozenset(
@@ -206,7 +206,22 @@ _NODE_IMAGES_EDIT = "images_edit"
 _NODE_IMAGES_VARIATION = "images_variation"
 
 
+_NODE_AUDIO_TRANSCRIPTION = "audio_transcription"
+
+
 _NODE_AUDIO_TRANSLATION = "audio_translation"
+
+
+_NODE_TEXT_TO_SPEECH = "text_to_speech"
+
+
+_NODE_VIDEO_GENERATION = "video_generation"
+
+
+_NODE_DECISIONS = "decisions"
+
+
+_NODE_RERANK = "rerank"
 
 
 _NODE_EMBEDDINGS = "embeddings"
@@ -240,13 +255,18 @@ _ALL_NODES = (
     _NODE_IMAGES_GENERATION,
     _NODE_IMAGES_EDIT,
     _NODE_IMAGES_VARIATION,
+    _NODE_AUDIO_TRANSCRIPTION,
     _NODE_AUDIO_TRANSLATION,
+    _NODE_TEXT_TO_SPEECH,
+    _NODE_VIDEO_GENERATION,
     _NODE_EMBEDDINGS,
     _NODE_MODERATION,
+    _NODE_RERANK,
     _NODE_FILES,
     _NODE_BATCHES,
     _NODE_FINE_TUNING,
     _NODE_REALTIME,
+    _NODE_DECISIONS,
     _NODE_MODELS,
 )
 

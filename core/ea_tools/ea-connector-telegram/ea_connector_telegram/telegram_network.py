@@ -70,13 +70,13 @@ for use outside the Telegram adapter package.
 
 import asyncio
 import ipaddress
-import logging
 import socket
 from typing import Iterable, Optional
 
 import httpx
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Canonical Telegram Bot API hostname. Every transport-layer decision in this
 # module is scoped to this host; requests for any other host are passed through
@@ -264,7 +264,7 @@ class TelegramFallbackTransport(httpx.AsyncBaseTransport):
                         if self._sticky_ip != ip:
                             self._sticky_ip = ip
                             logger.warning(
-                                "[Telegram] Primary api.telegram.org path unreachable; using sticky fallback IP %s",
+                                "Primary api.telegram.org path unreachable; using sticky fallback IP %s",
                                 ip,
                             )
                 return response
@@ -277,17 +277,17 @@ class TelegramFallbackTransport(httpx.AsyncBaseTransport):
                         if self._sticky_ip == ip:
                             self._sticky_ip = None
                             logger.warning(
-                                "[Telegram] Sticky fallback IP %s failed; resetting to primary DNS path",
+                                "Sticky fallback IP %s failed; resetting to primary DNS path",
                                 ip,
                             )
                 if ip is None:
                     logger.warning(
-                        "[Telegram] Primary api.telegram.org connection failed (%s); trying fallback IPs %s",
+                        "Primary api.telegram.org connection failed (%s); trying fallback IPs %s",
                         exc,
                         ", ".join(self._fallback_ips),
                     )
                     continue
-                logger.warning("[Telegram] Fallback IP %s failed: %s", ip, exc)
+                logger.warning("Fallback IP %s failed: %s", ip, exc)
                 continue
 
         if last_error is None:

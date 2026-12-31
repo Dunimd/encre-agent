@@ -39,7 +39,6 @@ send it, so callers never have to remember the bitfield layout.
 """
 
 import io
-import logging
 import struct
 from dataclasses import dataclass
 from enum import IntEnum
@@ -47,7 +46,9 @@ from typing import Callable, List
 
 import websockets
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 
 class MsgType(IntEnum):
@@ -600,12 +601,12 @@ async def receive_message(websocket: websockets.WebSocketClientProtocol) -> Mess
             raise ValueError(f"Unexpected text message: {data}")
         elif isinstance(data, bytes):
             msg = Message.from_bytes(data)
-            logger.info(f"Received: {msg}")
+            logger.info('Received: %s', msg)
             return msg
         else:
             raise ValueError(f"Unexpected message type: {type(data)}")
     except Exception as e:
-        logger.error(f"Failed to receive message: {e}")
+        logger.error('Failed to receive message: %s', e)
         raise
 
 
@@ -639,7 +640,7 @@ async def full_client_request(
     """
     msg = Message(type=MsgType.FullClientRequest, flag=MsgTypeFlagBits.NoSeq)
     msg.payload = payload
-    logger.info(f"Sending: {msg}")
+    logger.info('Sending: %s', msg)
     await websocket.send(msg.marshal())
 
 
@@ -654,7 +655,7 @@ async def audio_only_client(
     """
     msg = Message(type=MsgType.AudioOnlyClient, flag=flag)
     msg.payload = payload
-    logger.info(f"Sending: {msg}")
+    logger.info('Sending: %s', msg)
     await websocket.send(msg.marshal())
 
 
@@ -667,7 +668,7 @@ async def start_connection(websocket: websockets.WebSocketClientProtocol) -> Non
     msg = Message(type=MsgType.FullClientRequest, flag=MsgTypeFlagBits.WithEvent)
     msg.event = EventType.StartConnection
     msg.payload = b"{}"
-    logger.info(f"Sending: {msg}")
+    logger.info('Sending: %s', msg)
     await websocket.send(msg.marshal())
 
 
@@ -680,7 +681,7 @@ async def finish_connection(websocket: websockets.WebSocketClientProtocol) -> No
     msg = Message(type=MsgType.FullClientRequest, flag=MsgTypeFlagBits.WithEvent)
     msg.event = EventType.FinishConnection
     msg.payload = b"{}"
-    logger.info(f"Sending: {msg}")
+    logger.info('Sending: %s', msg)
     await websocket.send(msg.marshal())
 
 
@@ -697,7 +698,7 @@ async def start_session(
     msg.event = EventType.StartSession
     msg.session_id = session_id
     msg.payload = payload
-    logger.info(f"Sending: {msg}")
+    logger.info('Sending: %s', msg)
     await websocket.send(msg.marshal())
 
 
@@ -713,7 +714,7 @@ async def finish_session(
     msg.event = EventType.FinishSession
     msg.session_id = session_id
     msg.payload = b"{}"
-    logger.info(f"Sending: {msg}")
+    logger.info('Sending: %s', msg)
     await websocket.send(msg.marshal())
 
 
@@ -729,7 +730,7 @@ async def cancel_session(
     msg.event = EventType.CancelSession
     msg.session_id = session_id
     msg.payload = b"{}"
-    logger.info(f"Sending: {msg}")
+    logger.info('Sending: %s', msg)
     await websocket.send(msg.marshal())
 
 
@@ -745,5 +746,5 @@ async def task_request(
     msg.event = EventType.TaskRequest
     msg.session_id = session_id
     msg.payload = payload
-    logger.info(f"Sending: {msg}")
+    logger.info('Sending: %s', msg)
     await websocket.send(msg.marshal())

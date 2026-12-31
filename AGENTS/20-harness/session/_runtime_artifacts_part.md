@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.session` |
-| Size | 445 lines |
+| Size | 472 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_runtime_artifacts_part.py](../../../harness/encre/session/_runtime_artifacts_part.py) |

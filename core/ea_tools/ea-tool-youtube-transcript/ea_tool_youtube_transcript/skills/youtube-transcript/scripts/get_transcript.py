@@ -24,7 +24,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Extract the transcript from a YouTube video.
+from __future__ import annotations
+
+__doc__ = """Extract the transcript from a YouTube video.
 
 Resolves either a full YouTube URL or a bare video id, fetches the caption
 track via ``youtube-transcript-api``, and prints it to stdout, optionally
@@ -35,7 +37,6 @@ Usage:
     uv run scripts/get_transcript.py <video_id_or_url> [--timestamps]
 """
 
-from __future__ import annotations
 
 import sys
 import re

@@ -7,13 +7,12 @@
 | [age.md](age.md) | 0 classes, 3 functions |
 | [arbitration.md](arbitration.md) | Model-assisted arbitration: the single second-look funnel. |
 | [competence.md](competence.md) | Task competence: the growth curve that turns guidance into autonomy. |
-| [consolidation.md](consolidation.md) | Nightly consolidation: the dream half of the memory graph. |
+| [consolidation.md](consolidation.md) | Nightly consolidation: the consolidation half of the memory graph. |
 | [curator.md](curator.md) | Curator: the self-evolution half of the memory graph. |
 | [entrypoint.md](entrypoint.md) | 0 classes, 4 functions |
 | [groom.md](groom.md) | Explainable memory signals that prompt a model-driven memory review. |
 | [judgment.md](judgment.md) | Significance judgment: the single entry point into memory. |
 | [layers.md](layers.md) | Layered memory: five kinds of memory on one unified entry schema. |
-| [manifest.md](manifest.md) | 0 classes, 1 functions |
 | [observe.md](observe.md) | Observers: what the agent can learn without being told. |
 | [recall.md](recall.md) | Associative recall: similarity seeds + spreading activation over links. |
 | [semantic.md](semantic.md) | 5 classes, 6 functions |

@@ -21,19 +21,20 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_agent.plugin
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_agent.plugin
 
 Plugin manifest and factory for the ``ea-tool-agent`` system-default plugin.
 
 The harness locates plugins by discovering a ``create_plugin`` callable inside
 each packaged plugin directory. This module registers the ``agent`` tool --
 the sub-agent delegation and orchestration primitive (single/parallel runs,
-detached background runs, DAG workflow mode and swarm team mode) -- and
+detached background runs, DAG workflow mode and persistent team mode) -- and
 advertises it as a system-default, bundled plugin so it is always available in
 every Encre Agent session.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 from ea_tool_agent.tool import agent_tool

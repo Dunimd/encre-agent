@@ -18,6 +18,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from __future__ import annotations
+
 """Mount external MCP servers onto an agent run.
 
 ``EncreConfig.mcp_servers`` accepts entries in the standard ``.mcp.json``

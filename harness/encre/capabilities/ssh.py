@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Native async SSH/SFTP service backed by :mod:`asyncssh`.
+from __future__ import annotations
+
+__doc__ = """Native async SSH/SFTP service backed by :mod:`asyncssh`.
 
 This is the canonical SSH implementation for Encre Agent.  Tool plugins (such
 as ``ea-tool-ssh``) call it through :mod:`encre.pluginapi.ssh`; keeping the
@@ -30,7 +32,6 @@ and every SSH entry point honours the same persisted settings from
 :mod:`encre.config_store`.
 """
 
-from __future__ import annotations
 
 import asyncio
 import os
@@ -38,11 +39,32 @@ import stat as stat_mod
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from encre.capabilities.fs import open_append
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+from encre.capabilities.fs import open_append  # noqa: F401 (re-exported; tests use module attribute)
 from encre.capabilities import ssh_config as _ssh_config
+from encre.capabilities.ssh_config import (
+    ssh_config_hosts,
+)
 from encre.capabilities.ssh_fs import _local_tree_bytes
 from encre.capabilities.ssh_error import SSHError
 from encre.capabilities.ssh_scan import ssh_scan
+from encre.capabilities.ssh_session import (
+    _as_int,
+    _close_conn,
+    _connect,
+    _known_host_id,  # noqa: F401 (re-exported; tests use module attribute)
+    _known_host_keys,  # noqa: F401 (re-exported; tests use module attribute)
+    _make_ssh_client,  # noqa: F401 (re-exported; tests use module attribute)
+    _public_key_tokens,  # noqa: F401 (re-exported; tests use module attribute)
+    _resolve_target,
+    _run,
+    _settings,  # noqa: F401 (re-exported; tests use module attribute)
+    ssh_host_profiles,
+    ssh_settings,
+)
 
 __all__ = [
     "SSHError",
@@ -61,238 +83,6 @@ __all__ = [
     "ssh_stat",
     "ssh_upload",
 ]
-
-
-def _local_ssh_config_path() -> Path:
-    return Path.home() / ".ssh" / "config"
-
-
-def _local_ssh_config_blocks() -> list[dict[str, Any]]:
-    return _ssh_config._local_ssh_config_blocks(_local_ssh_config_path())
-
-
-def _resolve_local_alias(alias: str, blocks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    return _ssh_config._resolve_local_alias(alias, blocks, path=_local_ssh_config_path())
-
-
-def ssh_config_hosts() -> dict[str, dict[str, Any]]:
-    """Return literal Host aliases from the local OpenSSH ``~/.ssh/config``."""
-    return _ssh_config.ssh_config_hosts(_local_ssh_config_path())
-
-
-def _settings() -> dict[str, Any]:
-    from encre import config_store
-
-    try:
-        raw = config_store.load_config()
-    except Exception:
-        raw = {}
-    return raw if isinstance(raw, dict) else {}
-
-
-def _as_int(value: Any, default: int, *, minimum: int = 1, maximum: int = 86400) -> int:
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        return default
-    return max(minimum, min(maximum, parsed))
-
-
-def ssh_settings() -> dict[str, Any]:
-    """Return the effective, non-secret SSH defaults from the config store."""
-    from encre import config_store
-
-    raw = _settings()
-    defaults = config_store.SSH_SETTING_DEFAULTS
-    policy = str(raw.get("ssh_host_key_policy", defaults["ssh_host_key_policy"]) or "").strip().lower()
-    if policy not in ("strict", "accept-new", "off"):
-        policy = defaults["ssh_host_key_policy"]
-    hosts = raw.get("ssh_hosts")
-    return {
-        "default_user": (str(raw.get("ssh_default_user", defaults["ssh_default_user"]) or "").strip() or defaults["ssh_default_user"]),
-        "default_port": _as_int(
-            raw.get("ssh_default_port", defaults["ssh_default_port"]),
-            defaults["ssh_default_port"],
-            maximum=65535,
-        ),
-        "connect_timeout": _as_int(
-            raw.get("ssh_connect_timeout", defaults["ssh_connect_timeout"]),
-            defaults["ssh_connect_timeout"],
-        ),
-        "command_timeout": _as_int(
-            raw.get("ssh_command_timeout", defaults["ssh_command_timeout"]),
-            defaults["ssh_command_timeout"],
-        ),
-        "transfer_timeout": _as_int(
-            raw.get("ssh_transfer_timeout", defaults["ssh_transfer_timeout"]),
-            defaults["ssh_transfer_timeout"],
-        ),
-        "host_key_policy": policy,
-        "known_hosts_path": str(raw.get("ssh_known_hosts_path", defaults["ssh_known_hosts_path"]) or "").strip(),
-        "default_key_path": str(raw.get("ssh_default_key_path", defaults["ssh_default_key_path"]) or "").strip(),
-        "hosts": hosts if isinstance(hosts, dict) else dict(defaults["ssh_hosts"]),
-    }
-
-
-def ssh_host_profiles() -> dict[str, dict[str, Any]]:
-    """Return saved host aliases without credential fields."""
-    profiles: dict[str, dict[str, Any]] = {}
-    for alias, entry in ssh_settings()["hosts"].items():
-        if not isinstance(entry, dict):
-            continue
-        profiles[str(alias)] = {k: v for k, v in entry.items() if k in ("host", "port", "user", "key_file", "known_hosts_path")}
-    return profiles
-
-
-def _resolve_target(host: str, opts: dict[str, Any]) -> dict[str, Any]:
-    settings = ssh_settings()
-    alias = str(host or "").strip()
-    if not alias:
-        raise SSHError("'host' is required.")
-    merged: dict[str, Any] = {}
-    local = _resolve_local_alias(alias)
-    if local:
-        merged.update(local)
-    profile = settings["hosts"].get(alias)
-    if isinstance(profile, dict):
-        merged.update(profile)
-    for key in ("host", "user", "port", "key_file", "password", "known_hosts_path"):
-        value = opts.get(key)
-        if value is None or value == "":
-            continue
-        if key == "port":
-            try:
-                port_override = int(value)
-            except (TypeError, ValueError):
-                continue
-            if port_override <= 0:
-                continue
-            merged[key] = port_override
-            continue
-        if isinstance(value, str) and not value.strip():
-            continue
-        merged[key] = value
-    target_host = str(merged.get("host") or alias).strip()
-    user = str(merged.get("user") or settings["default_user"]).strip()
-    port = _as_int(merged.get("port") or settings["default_port"], settings["default_port"], maximum=65535)
-    key_file = str(merged.get("key_file") or settings["default_key_path"]).strip()
-    password = str(merged.get("password") or "")
-    known_hosts = str(merged.get("known_hosts_path") or settings["known_hosts_path"]).strip()
-    if not known_hosts:
-        known_hosts = str(Path.home() / ".ssh" / "known_hosts")
-    return {
-        "host": target_host,
-        "alias": alias,
-        "user": user,
-        "port": port,
-        "key_file": os.path.expanduser(key_file) if key_file else "",
-        "password": password,
-        "known_hosts_path": os.path.expanduser(known_hosts),
-        "host_key_policy": settings["host_key_policy"],
-        "connect_timeout": settings["connect_timeout"],
-        "command_timeout": settings["command_timeout"],
-        "transfer_timeout": settings["transfer_timeout"],
-    }
-
-
-def _known_host_id(host: str, port: int) -> str:
-    return host if port == 22 else f"[{host}]:{port}"
-
-
-def _read_known_key(path: str, host_id: str) -> tuple[str, str] | None:
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as handle:
-            for line in handle:
-                parts = line.strip().split()
-                if len(parts) < 3 or parts[0].startswith("#"):
-                    continue
-                if parts[0] == host_id:
-                    return parts[1], parts[2]
-    except OSError:
-        return None
-    return None
-
-
-def _verify_host_key(conn: Any, target: dict[str, Any]) -> None:
-    policy = target["host_key_policy"]
-    if policy == "off":
-        return
-    key = conn.get_server_host_key()
-    if key is None:
-        raise SSHError("SSH server did not present a host key.")
-    key_type = key.get_algorithm()
-    exported = key.export_public_key()
-    if isinstance(exported, bytes):
-        exported = exported.decode("ascii", errors="replace")
-    b64 = exported.strip().split()[-1]
-    host_id = _known_host_id(target["host"], target["port"])
-    known = _read_known_key(target["known_hosts_path"], host_id)
-    if known is not None:
-        if known != (key_type, b64):
-            raise SSHError(f"Host key verification failed for {host_id}: key does not match known_hosts.")
-        return
-    if policy == "strict":
-        raise SSHError(f"Host key verification failed for {host_id}: host is not in {target['known_hosts_path']}.")
-    # accept-new: trust on first use and persist the pin through the fs seam
-    # (hardlink refusal + device checks + confined to the known_hosts parent).
-    path = Path(target["known_hosts_path"])
-    try:
-        with open_append(path, encoding="utf-8", roots=(str(path.parent),)) as handle:
-            handle.write(f"{host_id} {key_type} {b64}\n")
-    except OSError as exc:
-        raise SSHError(f"Could not update known_hosts at {path}: {exc}") from exc
-
-
-async def _connect(target: dict[str, Any]) -> Any:
-    try:
-        import asyncssh
-    except ImportError as exc:  # pragma: no cover - dependency is declared
-        raise SSHError("asyncssh is not installed; install encre-harness SSH dependencies.") from exc
-    kwargs: dict[str, Any] = {
-        "host": target["host"],
-        "port": target["port"],
-        "username": target["user"],
-        "known_hosts": None,
-        "connect_timeout": target["connect_timeout"],
-        "login_timeout": target["connect_timeout"],
-    }
-    if target["password"]:
-        kwargs["password"] = target["password"]
-    if target["key_file"]:
-        key_path = Path(target["key_file"])
-        if not key_path.is_file():
-            raise SSHError(f"SSH key file not found: {target['key_file']}")
-        kwargs["client_keys"] = [str(key_path)]
-    try:
-        conn = await asyncssh.connect(**kwargs)
-    except Exception as exc:
-        raise SSHError(str(exc) or exc.__class__.__name__) from exc
-    try:
-        _verify_host_key(conn, target)
-    except Exception:
-        conn.close()
-        await conn.wait_closed()
-        raise
-    return conn
-
-
-async def _run(conn: Any, command: str, timeout: int, *, input_data: str | None = None) -> dict[str, Any]:
-    try:
-        result = await asyncio.wait_for(
-            conn.run(command, input=input_data, check=False),
-            timeout=timeout,
-        )
-    except TimeoutError as exc:
-        raise SSHError(f"Remote command timed out after {timeout}s") from exc
-    except Exception as exc:
-        raise SSHError(str(exc) or exc.__class__.__name__) from exc
-    stdout = result.stdout if isinstance(result.stdout, str) else (result.stdout or b"").decode("utf-8", errors="replace")
-    stderr = result.stderr if isinstance(result.stderr, str) else (result.stderr or b"").decode("utf-8", errors="replace")
-    return {
-        "exit_code": int(result.exit_status or 0),
-        "stdout": str(stdout),
-        "stderr": str(stderr),
-    }
 
 
 async def ssh_exec(
@@ -325,8 +115,7 @@ async def ssh_exec(
     try:
         return await _run(conn, str(command), timeout)
     finally:
-        conn.close()
-        await conn.wait_closed()
+        await _close_conn(conn)
 
 
 async def ssh_script(
@@ -363,8 +152,7 @@ async def ssh_script(
             "output": result["stdout"] + (f"\n[stderr]\n{result['stderr']}" if result["stderr"] else ""),
         }
     finally:
-        conn.close()
-        await conn.wait_closed()
+        await _close_conn(conn)
 
 
 async def ssh_ping(
@@ -402,8 +190,7 @@ async def ssh_ping(
             "port": target["port"],
         }
     finally:
-        conn.close()
-        await conn.wait_closed()
+        await _close_conn(conn)
 
 
 async def _run_sftp(
@@ -428,8 +215,7 @@ async def _run_sftp(
         except Exception as exc:
             raise SSHError(f"SSH {label} failed: {exc}") from exc
     finally:
-        conn.close()
-        await conn.wait_closed()
+        await _close_conn(conn)
 
 
 async def ssh_upload(
@@ -448,7 +234,7 @@ async def ssh_upload(
     """Upload a local file or directory tree to the remote host over SFTP."""
     if not str(local_path or "") or not str(remote_path or ""):
         raise SSHError("'local_path' and 'remote_path' are required for upload.")
-    source = Path(os.path.expanduser(str(local_path)))
+    source = Path(_ssh_config.expand_ssh_path(str(local_path)))
     if not source.exists():
         raise SSHError(f"Local path not found: {local_path}")
     is_dir = source.is_dir()
@@ -496,7 +282,7 @@ async def ssh_download(
     if not str(remote_path or ""):
         raise SSHError("'remote_path' is required for download.")
     destination = Path(
-        os.path.expanduser(str(local_path) if str(local_path or "").strip() else os.path.basename(str(remote_path).rstrip("/")))
+        _ssh_config.expand_ssh_path(str(local_path) if str(local_path or "").strip() else os.path.basename(str(remote_path).rstrip("/")))
     )
     target = _resolve_target(
         host,

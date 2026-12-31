@@ -33,8 +33,8 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
-from encre.paths import get_data_dir
 from encre.storage.io import append_jsonl, read_jsonl
+from encre.storage.keys import storage_key
 from typing import TYPE_CHECKING
 
 from ._arbitration_common import (
@@ -66,8 +66,8 @@ def _has_distill_key(store: Any, distill_key: str) -> bool:
 
 
 def _arbitration_path() -> str:
-    """Path of the append-only arbitration ledger (ciphertext at rest)."""
-    return str(get_data_dir() / "memory" / "evolution" / "arbitration.jsonl")
+    """Logical key of the append-only arbitration ledger (ciphertext at rest)."""
+    return storage_key("memory", "evolution", "arbitration.jsonl")
 
 
 def _subject_fingerprint(subject: dict[str, Any]) -> str:
@@ -75,7 +75,7 @@ def _subject_fingerprint(subject: dict[str, Any]) -> str:
 
     Producer doors use different identity carriers: the arbiter doors
     address existing nodes (``entry_id`` / ``old_id`` / ``new_id``), the
-    dream doors carry idempotency keys (``distill_key`` / ``curate_key``).
+    consolidation doors carry idempotency keys (``distill_key`` / ``curate_key``).
     All of them belong here -- a door whose identity fields are missing
     from this map would dedupe every one of its tasks into one.
     """
@@ -181,7 +181,7 @@ class _ArbitrationQueue_Part1:
         try:
             records = read_jsonl(self._path)
         except Exception:
-            logger.warning("[memdir.arbitration] failed to read ledger", exc_info=True)
+            logger.warning("failed to read ledger", exc_info=True)
             return
         latest: dict[str, ArbitrationTask] = {}
         for record in records or []:
@@ -204,7 +204,7 @@ class _ArbitrationQueue_Part1:
             append_jsonl(self._path, task.to_dict())
         except Exception:
             logger.warning(
-                "[memdir.arbitration] failed to persist task %s", task.task_id,
+                "failed to persist task %s", task.task_id,
                 exc_info=True,
             )
 
@@ -246,7 +246,7 @@ class _ArbitrationQueue_Part1:
                 return None
             if len(self._pending) >= ARBITRATION_MAX_PENDING:
                 logger.debug(
-                    "[memdir.arbitration] queue full; refusing task kind=%s", kind,
+                    "queue full; refusing task kind=%s", kind,
                 )
                 return None
             self._pending.append(task)
@@ -312,7 +312,7 @@ class _ArbitrationQueue_Part1:
         *,
         session_id: str = "",
     ) -> ArbitrationTask | None:
-        """Producer door for the nightly distiller's mined hypotheses.
+        """Producer door for the insight miner's mined hypotheses.
 
         The subject carries the *math* side of the hypothesis (evidence lines,
         source pointers, a prior strength derived from counting); the model is
@@ -353,7 +353,7 @@ class _ArbitrationQueue_Part1:
         *,
         session_id: str = "",
     ) -> ArbitrationTask | None:
-        """Producer door for the nightly batch-curation pass.
+        """Producer door for the periodic batch-curation pass.
 
         The subject is one math-clustered group of overlapping or
         fragmentary memory nodes; the model decides whether they are one

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""MCP server provider catalog.
+__doc__ = """MCP server provider catalog.
 
 Each entry is a real service provider that offers an MCP server, with its
 config in the standard ``.mcp.json`` format.  The frontend uses this catalog

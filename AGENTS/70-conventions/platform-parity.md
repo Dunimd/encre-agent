@@ -34,8 +34,8 @@ can re-check it.
 | Rate limiting / concurrency slots | identical (Rust) | identical (Rust) | identical (Rust) | `encre-core/src/ratelimit.rs` |
 | Path guard / immune floor | identical (Rust) | identical (Rust) | identical (Rust) | `path_guard.rs`, `permission.rs` |
 | Shell command analysis | identical (Rust) | identical (Rust) | identical (Rust) | `bash_safety.rs` |
-| Default shell for tools | bash | zsh | PowerShell | `capabilities/process/terminal_manager.py` (`default_shell_name`, `default_shell_argv`) |
-| Text encoding for subprocesses | UTF-8 | UTF-8 | OEM/ANSI → UTF-8 normalisation | `tools/_encoding.py` |
+| Default shell for tools | runtime-probed | runtime-probed | runtime-probed | `capabilities/process/shell_discovery.py` (`discover_shells`, `default_shell_path`; no static platform table) |
+| Text encoding for subprocesses | UTF-8 | UTF-8 | OEM/ANSI → UTF-8 normalisation | `capabilities/_encoding.py` |
 
 ## Extension backends (dependencies not yet unified)
 

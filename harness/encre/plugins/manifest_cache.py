@@ -21,14 +21,16 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Disk cache for parsed ``pyproject.toml`` manifests.
+from __future__ import annotations
+
+__doc__ = """Disk cache for parsed ``pyproject.toml`` manifests.
 
 Parsing 285+ TOML files on every startup is I/O-bound.  This module
 caches the parsed result keyed by file path + mtime, so subsequent
 startups skip re-parsing unchanged files entirely.
 
-Cache file location: ``<data_root>/ea_manifest_cache.json`` (resolved through
-:func:`encre.paths.get_data_dir`; the harness never hardcodes a host path).
+Cache file location: ``cache/ea_manifest_cache.json`` (logical key resolved
+through the active host store; the harness never hardcodes a host path).
 
 **Performance design**: the on-disk JSON is loaded **once** per process
 into an in-memory dict.  All lookups and updates hit the in-memory dict.
@@ -40,7 +42,6 @@ Invalidation is per-file mtime-based: if ``pyproject.toml`` was modified
 since the cache entry was written, that entry is re-parsed and updated.
 """
 
-from __future__ import annotations
 
 import atexit
 import contextlib
@@ -51,8 +52,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from encre.capabilities.fs import remove, write_text
 from encre.logging_config import get_logger
+from encre.storage.io import delete_stored, key_exists, read_json, write_text
 
 logger = get_logger("encre.plugins.cache")
 
@@ -71,15 +72,15 @@ _dirty = False
 _SHUTTING_DOWN = False
 
 
-def _cache_file() -> Path:
-    """Resolve the cache file through the single data-root helper."""
-    from encre.paths import get_data_dir
+def _cache_file() -> str:
+    """Resolve the manifest cache logical key."""
+    from encre.storage.keys import storage_key
 
-    return get_data_dir("cache", _CACHE_FILENAME, ensure=False)
+    return storage_key("cache", _CACHE_FILENAME)
 
 
 def _ensure_cache_dir() -> None:
-    _cache_file().parent.mkdir(parents=True, exist_ok=True)
+    """Logical-key stores create parent namespaces on write."""
 
 
 def _load_cache_once() -> dict[str, Any]:
@@ -94,9 +95,8 @@ def _load_cache_once() -> dict[str, Any]:
         return _mem_cache
     try:
         cache_file = _cache_file()
-        if cache_file.exists():
-            with open(cache_file, encoding="utf-8") as f:
-                data = json.load(f)
+        if key_exists(cache_file):
+            data = read_json(cache_file, default=None)
             if isinstance(data, dict) and "entries" in data:
                 _mem_cache = data
                 entries = data.get("entries", {})
@@ -208,15 +208,8 @@ def parse_pyproject_cached(path: Path) -> dict[str, Any]:
     cached = get_cached_pyproject(path)
     if cached is not None:
         return cached
-    try:
-        import tomllib
-    except ModuleNotFoundError:
-        try:
-            import tomli as tomllib  # type: ignore[no-redef]
-        except ImportError:
-            tomllib = None  # type: ignore[assignment]
-    if tomllib is None:
-        return {}
+    import tomllib
+
     try:
         with open(path, "rb") as f:
             data = tomllib.load(f)
@@ -230,22 +223,6 @@ def parse_pyproject_cached(path: Path) -> dict[str, Any]:
 def flush() -> None:
     """Flush the in-memory cache to disk."""
     _flush_cache()
-
-
-def prune_cache(valid_paths: set[Path]) -> int:
-    """Remove cache entries for paths not in *valid_paths*."""
-    global _dirty
-    cache = _load_cache_once()
-    entries = cache.get("entries", {})
-    valid_strs = {str(p) for p in valid_paths}
-    before = len(entries)
-    entries = {k: v for k, v in entries.items() if k in valid_strs}
-    pruned = before - len(entries)
-    if pruned:
-        cache["entries"] = entries
-        _dirty = True
-        _flush_cache()
-    return pruned
 
 
 def invalidate_cached_pyproject(path: Path) -> None:
@@ -271,7 +248,7 @@ def clear_cache() -> None:
     _mem_cache = None
     _dirty = False
     with contextlib.suppress(Exception):
-        remove(_cache_file())
+        delete_stored(_cache_file())
 
 
 def _on_atexit() -> None:

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Read-only desktop metadata probes (single owner for ``ctypes`` calls).
+from __future__ import annotations
+
+__doc__ = """Read-only desktop metadata probes (single owner for ``ctypes`` calls).
 
 Two Windows-only OS metadata primitives live here so no business module needs
 to import ``ctypes`` directly:
@@ -36,16 +38,46 @@ non-Windows platforms; callers treat an empty result as "unknown" and never
 guess.  Both are read-only and never touch file contents.
 """
 
-from __future__ import annotations
 
-import logging
 import os
 import sys
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
-__all__ = ["foreground_window_title", "resolve_shortcut_target"]
+__all__ = [
+    "foreground_window_title",
+    "resolve_shortcut_target",
+    "windows_persisted_path_entries",
+]
+
+
+def windows_persisted_path_entries() -> list[str]:
+    """Return the persisted Windows ``PATH`` entries from the registry.
+
+    Reads both the machine-wide environment key and the per-user
+    ``Environment`` key through ``winreg`` (this module owns that seam).
+    Non-Windows platforms, missing keys, and unreadable values all degrade to
+    an empty list.
+    """
+    if os.name != "nt":
+        return []
+    import winreg
+
+    entries: list[str] = []
+    for hive, subkey in (
+        (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+        (winreg.HKEY_CURRENT_USER, "Environment"),
+    ):
+        try:
+            with winreg.OpenKey(hive, subkey) as key:
+                value, _ = winreg.QueryValueEx(key, "Path")
+                entries.extend(str(value).split(os.pathsep))
+        except OSError as exc:
+            logger.debug("Windows PATH registry read failed (%s): %s", subkey, exc)
+            continue
+    return entries
 
 
 def foreground_window_title() -> str:

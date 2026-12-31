@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 2713 lines |
+| Size | 3184 lines |
 | Source | [pt.ts](../../../../desktop/renderer/src/locales/pt.ts) |
 
 ## Exports

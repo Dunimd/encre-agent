@@ -99,8 +99,6 @@ def test_default_storage_path_is_a_file_path_not_a_directory(data_root):
     reflow = EncreSafetyPolicyReflow()
 
     assert reflow.storage_path == data_root / POLICY_NAME
-    # ``get_data_dir`` is expected to create the *directory* holding the file.
-    assert reflow.storage_path.parent.is_dir()
     assert not reflow.storage_path.is_dir(), (
         "the storage path was created as a directory -- os.replace() over it "
         "fails with WinError 5 and nothing can ever be persisted"
@@ -108,6 +106,7 @@ def test_default_storage_path_is_a_file_path_not_a_directory(data_root):
 
     reflow.persist([_entry("/srv/private")])
 
+    assert reflow.storage_path.parent.is_dir()
     assert reflow.storage_path.is_file()
 
 

@@ -30,7 +30,6 @@ import asyncio
 
 import json
 
-import logging
 
 import mimetypes
 
@@ -57,6 +56,7 @@ from .common import (
     MSG_STATE_FINISH,
     _json_dumps,
 )
+from encre.pluginapi.system import get_logger
 from .crypto import (
     _aes128_ecb_decrypt,
     _base_info,
@@ -65,7 +65,7 @@ from .crypto import (
     _assert_weixin_cdn_url,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _cdn_download_url(cdn_base_url: str, encrypted_query_param: str) -> str:

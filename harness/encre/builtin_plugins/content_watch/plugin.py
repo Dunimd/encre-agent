@@ -20,16 +20,17 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Builtin content-watch plugin (mandatory tier).
+from __future__ import annotations
+
+__doc__ = """Builtin content-watch plugin (mandatory tier).
 
 Provides the ``content_watch`` tool: external content subscriptions
 (webpage diff, RSS/Atom) that publish ``content_changed`` events through
 the unified trigger registry.  This is the base-mechanism counterpart of
 Muse's "watch the school emails" scenario — any embedder gets it, not
-just Firmiana.
+just the agent.
 """
 
-from __future__ import annotations
 
 from encre.builtin_plugins.content_watch.tool import content_watch_tool
 from encre.pluginapi import (

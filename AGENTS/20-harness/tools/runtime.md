@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.tools` |
-| Size | 582 lines |
+| Size | 622 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [runtime.py](../../../harness/encre/tools/runtime.py) |
@@ -19,6 +19,7 @@
 | `reset_active_loop` | function | `def reset_active_loop(token: contextvars.Token) -> None` | Restore the active loop to its previous value using *token*. | PUBLIC |
 | `resolve_loop` | function | `def resolve_loop() -> Any` | Public SDK alias for loop resolution used by plugin tool modules. | PUBLIC |
 | `list_sub_agents` | function | `def list_sub_agents() -> list[Any]` | Return the active session's sub-agent roster (user roles + built-ins). | PUBLIC |
+| `is_team_leader` | `def is_team_leader() -> bool` | Return True when the active loop is a persistent Team Leader. | PUBLIC |
 | `get_sub_agent_depth` | function | `def get_sub_agent_depth() -> int` | Return the active loop's delegation depth (0 for a top-level agent). | PUBLIC |
 | `get_parent_cache_context` | function | `def get_parent_cache_context() -> Any \| None` | Build the parent prompt-cache context for an inline sub-agent run. | PUBLIC |
 | `submit_delegation` | function | `async def submit_delegation(request: Any) -> Any` | Run *request* through the active loop's single delegation engine. When a plugin guard policy is active, plugin-supplied `progress_callback` / `event_callback` are wrapped with `guard.wrap_scoped_callback` to re-enter that policy while the delegated run itself executes host-side. | PUBLIC |
@@ -75,6 +76,7 @@ Do not import these across components: `_get_loop_cancel_event`, `_get_workspace
 | `reset_active_loop` | `def reset_active_loop(token: contextvars.Token) -> None` | Restore the active loop to its previous value using *token*. | PUBLIC |
 | `resolve_loop` | `def resolve_loop() -> Any` | Public SDK alias for loop resolution used by plugin tool modules. | PUBLIC |
 | `list_sub_agents` | `def list_sub_agents() -> list[Any]` | Return the active session's sub-agent roster (user roles + built-ins). | PUBLIC |
+| `is_team_leader` | `def is_team_leader() -> bool` | Return True when the active loop is a persistent Team Leader. | PUBLIC |
 | `get_sub_agent_depth` | `def get_sub_agent_depth() -> int` | Return the active loop's delegation depth (0 for a top-level agent). | PUBLIC |
 | `get_parent_cache_context` | `def get_parent_cache_context() -> Any \| None` | Build the parent prompt-cache context for an inline sub-agent run. | PUBLIC |
 | `submit_delegation` | `async def submit_delegation(request: Any) -> Any` | Run *request* through the active loop's single delegation engine. | PUBLIC |

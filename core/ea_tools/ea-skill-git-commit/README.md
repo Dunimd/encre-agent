@@ -20,4 +20,4 @@ None required.
 
 ## Requirements
 
-Bundled with Encre Agent. Requires the `git` CLI (`requires_bins = ["git"]`): on activation the plugin auto-installs it when missing — `winget install --id Git.Git --exact` (Windows), `brew install git` (macOS), or `apt-get` / `dnf` / `pacman` (Linux). Verify with `git --version`; manual fallback: install Git from <https://git-scm.com/downloads>. Also requires the workspace to be a git repository.
+Bundled with Encre Agent. Requires the `git` CLI (`requires_bins = ["git"]`): activation and the runtime CLI readiness gate install it when missing — `winget install --id Git.Git --exact` (Windows), `brew install git` (macOS), or `apt-get` / `dnf` / `pacman` (Linux). Also requires the workspace to be a git repository.

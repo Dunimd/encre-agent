@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.memory` |
-| Size | 719 lines |
+| Size | 680 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [tool.py](../../../../harness/encre/builtin_plugins/memory/tool.py) |
@@ -16,13 +16,16 @@ _None._
 
 ## Internal-only symbols
 
-Do not import these across components: `_MEMORY_UI`, `_new_candidate`, `_memory_create_execute`
+Do not import these across components: `_new_candidate`, `_memory_create_execute`
 
 ## Module constants
 
 | Name | Value |
 |---|---|
+| `__doc__` | `"Builtin memory tools -- native surface of the rewritten memory graph.\n\nThese…` |
 | `_MEMORY_UI` | `ui_dict(icon='database', label='Memory', hidden=True).as_dict()` |
+| `_MEMORY_TYPES` | `_memory_types()` |
+| `_LINK_RELATIONS` | `_link_relations()` |
 | `memory_create_tool` | `build_tool(name='memory_create', ui=_MEMORY_UI, description="Create a durable m…` |
 | `memory_read_tool` | `build_tool(name='memory_read', ui=_MEMORY_UI, description='Read one memory-grap…` |
 | `memory_update_tool` | `build_tool(name='memory_update', ui=_MEMORY_UI, description='Edit an existing m…` |
@@ -38,4 +41,4 @@ Do not import these across components: `_MEMORY_UI`, `_new_candidate`, `_memory_
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `_new_candidate` | `def _new_candidate(content: str, significance: float, node_type: str, reason: str, keywords: list[str] \| None=None, extra_metadata: dict[str, Any] \| None=None) -> Any` | Build a judged candidate shaped exactly like the judge's output. | INTERNAL |
-| `_memory_create_execute` | `async def _memory_create_execute(**kwargs: Any) -> str` | Memory create execute -- intake a candidate into the memory graph. | INTERNAL |
+| `_memory_create_execute` | `async def _memory_create_execute(**kwargs: Any) -> str` | Create a memory node through the manual-commit write path. | INTERNAL |

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Process capability seam.
+from __future__ import annotations
+
+__doc__ = """Process capability seam.
 
 Single implementation for every subprocess power in Encre:
 - spawning with window suppression (:mod:`encre.capabilities.process.spawn`)
@@ -36,19 +38,20 @@ The Rust ``permission_check`` call path is unaffected: permission
 decisions happen in the tools layer before reaching this seam.
 """
 
-from __future__ import annotations
 
 from encre.capabilities.process.sandbox import (
     ConfinedProcess,
+    SandboxPosture,
     get_sandbox_root,
     get_session_files_dir,
     remap_path,
     remap_tool_path,
+    parse_sandbox_posture,
+    resolve_sandbox_posture,
     spawn_confined,
     spawn_confined_shell,
     spawn_plain,
 )
-from encre.capabilities.process.shell_manager import BackgroundShellManager
 from encre.capabilities.process.spawn import (
     CREATE_NEW_PROCESS_GROUP,
     DEVNULL,
@@ -63,33 +66,45 @@ from encre.capabilities.process.spawn import (
     hidden_subprocess_kwargs,
     kill_process_tree,
     kill_tree,
+    list_processes,
     pid_exists,
     read_process_cmdline,
+    read_process_start_time,
     run_oneshot,
     run_oneshot_text,
+    terminate_process_tree,
     windows_hide_flags,
 )
-from encre.capabilities.process.terminal_manager import (
-    SHELL_LAUNCH,
-    TerminalSessionManager,
-    default_shell_argv,
-    default_shell_name,
-    marker_cmd,
+from encre.capabilities.process.shell_manager import (
+    BackgroundShellManager,
+    list_background_shells,
 )
+from encre.capabilities.process.shell_discovery import (
+    default_shell_name,
+    default_shell_path,
+    discover_shells,
+    marker_cmd,
+    resolve_shell,
+    shell_available,
+    shell_executable,
+    shell_launch_argv,
+    shell_one_shot_argv,
+)
+from encre.capabilities.process.terminal_manager import TerminalSessionManager
 
 __all__ = [
     "CREATE_NEW_PROCESS_GROUP",
     "DEVNULL",
     "PIPE",
-    "SHELL_LAUNCH",
     "STDOUT",
     "TimeoutExpired",
     "BackgroundShellManager",
     "ConfinedProcess",
     "OneshotResult",
     "TerminalSessionManager",
-    "default_shell_argv",
     "default_shell_name",
+    "default_shell_path",
+    "discover_shells",
     "create_popen",
     "create_subprocess_exec",
     "create_subprocess_run",
@@ -99,15 +114,27 @@ __all__ = [
     "hidden_subprocess_kwargs",
     "kill_process_tree",
     "kill_tree",
+    "list_background_shells",
+    "list_processes",
     "marker_cmd",
     "pid_exists",
     "read_process_cmdline",
+    "read_process_start_time",
     "remap_path",
     "remap_tool_path",
+    "resolve_shell",
     "run_oneshot",
     "run_oneshot_text",
+    "shell_available",
+    "shell_executable",
+    "shell_launch_argv",
+    "shell_one_shot_argv",
+    "terminate_process_tree",
     "windows_hide_flags",
     "spawn_plain",
     "spawn_confined",
     "spawn_confined_shell",
+    "SandboxPosture",
+    "parse_sandbox_posture",
+    "resolve_sandbox_posture",
 ]

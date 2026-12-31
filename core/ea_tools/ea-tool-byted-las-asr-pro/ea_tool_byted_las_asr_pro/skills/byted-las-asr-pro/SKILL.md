@@ -15,7 +15,6 @@ High-quality speech recognition through Volcengine `las-cli`: noise reduction, V
 
 ## Prerequisites
 
-- **CLI**: `ea-tool-byted-las-asr-pro` declares `las-cli` as a required binary and installs `@volcengine/las-cli@0.3.8` automatically on activation. Verify with `las-cli --version`; manual fallback: `npm i -g "@volcengine/las-cli@0.3.8"`. If `las-cli` is still missing, stop and report it.
 - **Auth**: reuse existing credentials — check with `las-cli config show` (`las.apiKey`, `volcengine.region`). If unset, ask the user to configure `las-cli config` locally; never ask them to paste AccessKey/SecretKey into the chat.
 - **Schema**: run `las-cli operators help las_asr_pro` for the authoritative parameter list of the installed CLI.
 

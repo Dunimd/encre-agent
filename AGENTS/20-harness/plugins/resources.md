@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 623 lines |
+| Size | 630 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [resources.py](../../../harness/encre/plugins/resources.py) |
@@ -65,7 +65,10 @@ Visibility: **PUBLIC** · Mixin: aggregate tools and resources from activated pl
   skills→`skills:register`, connectors/gateway_adapters→`connectors:register`,
   rules→`rules:register`, sub-agents→`sub_agents:register`, providers→`context:register`/
   `ui:register`, hooks→`loop:intercept`, backends→`backends:register`, memory→`memory:register`);
-  only `mandatory` plugins are exempt. The old gate is ACTIVATED **and** not disabled (defense-in-depth: disabling also
+  only `mandatory` plugins are exempt, and pure declarative plugins (`DeclarativePlugin`,
+  `_declarative_static=True`) also pass their static manifest surfaces (skills/commands/
+  templates/rules) without runtime tokens while the engine capability deny policy still
+  applies. The old gate is ACTIVATED **and** not disabled (defense-in-depth: disabling also
   deactivates the plugin). `set_plugin_enabled(False)` deactivates and hides
   these contributions; re-enabling activates and restores them. Declarative
   `_decl_hooks` / `_decl_backends` apply the same filter.

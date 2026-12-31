@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.tools` |
-| Size | 194 lines |
+| Size | 195 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [mcp_auth.py](../../../harness/encre/tools/mcp_auth.py) |

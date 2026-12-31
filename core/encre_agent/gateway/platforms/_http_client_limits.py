@@ -23,14 +23,14 @@
 
 from __future__ import annotations
 
-"""Shared connection-pool tuning for long-lived platform adapters.
+__doc__ = """Shared connection-pool tuning for long-lived platform adapters.
 
-Located in :mod:`encre.gateway.platforms`, the IM-bridge layer.  Every
-adapter in this package (:class:`encre.gateway.platforms.base.BasePlatformAdapter`
+Located in :mod:`encre_agent.gateway.platforms`, the IM-bridge layer.  Every
+adapter in this package (:class:`encre_agent.gateway.platforms.base.BasePlatformAdapter`
 subclasses for QQ Bot, Feishu, WeCom, DingTalk, Signal, BlueBubbles and
 others) each holds one ``httpx.AsyncClient`` for the whole adapter lifetime
 so that TLS handshakes and TCP setup are paid once instead of once per API
-call.  :class:`encre.gateway.run.GatewayRunner` may instantiate several of
+call.  :class:`encre_agent.gateway.run.GatewayRunner` may instantiate several of
 those clients at the same time, so the file-descriptor footprint of the
 whole process is the sum over adapters, not the worst single adapter.
 

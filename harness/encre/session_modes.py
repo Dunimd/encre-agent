@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Session mode definitions and slash-input triggers.
+from __future__ import annotations
+
+__doc__ = """Session mode definitions and slash-input triggers.
 
 Goal and Spec are session modes, not slash commands. They are defined here,
 separate from :mod:`encre.slash_commands`, and exposed to every endpoint via
@@ -29,7 +31,6 @@ the ``session_modes`` snapshot. Their names remain reserved in the command
 registry so no user/project/plugin command can impersonate a mode trigger.
 """
 
-from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
@@ -99,19 +100,3 @@ def find_session_mode_slash(name: str) -> SessionModeDef | None:
     return SESSION_MODE_BY_SLASH.get(name.strip().lower().lstrip("/"))
 
 
-def parse_session_mode_slash(prompt: str) -> tuple[SessionModeDef, str] | None:
-    """Parse ``/goal ...`` / ``/spec ...`` into the mode and its trailing args.
-
-    This is the mode-layer trigger parser; slash commands are parsed by
-    :func:`encre.slash_commands.parse_terminal_slash_command` and the command
-    registry, never here.
-    """
-    text = prompt.strip()
-    if not text.startswith("/"):
-        return None
-    body = text[1:]
-    token, _, rest = body.partition(" ")
-    mode = find_session_mode_slash(token)
-    if mode is None:
-        return None
-    return mode, rest.strip()

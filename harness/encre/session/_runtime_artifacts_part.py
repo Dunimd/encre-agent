@@ -1,7 +1,27 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
 import json
-import logging
 import os
-import pathlib
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -10,8 +30,10 @@ from ._runtime_helpers_part import (
     _memory_ref_key,
     _tool_to_icon,
 )
+from encre.utils.loop_helpers import tool_call_name
+from encre.logging_config import get_logger
 
-logger = logging.getLogger('encre.session')
+logger = get_logger('encre.session')
 
 
 class _EncreSessionArtifactsMixin:
@@ -47,7 +69,7 @@ class _EncreSessionArtifactsMixin:
             # File doesn't exist yet — snapshot as empty (deletion on rollback)
             self.file_snapshots[target] = ""
         except (OSError, PermissionError) as exc:
-            logger.warning("[file_snapshot] failed to capture %s: %s", target, exc)
+            logger.warning("failed to capture %s: %s", target, exc)
 
     @staticmethod
     def apply_file_snapshot(file_path: str, b64_content: str) -> bool:
@@ -67,7 +89,7 @@ class _EncreSessionArtifactsMixin:
                 remove(file_path)
             return True
         except (OSError, ValueError) as exc:
-            logger.warning("[file_snapshot] failed to apply %s: %s", file_path, exc)
+            logger.warning("failed to apply %s: %s", file_path, exc)
             return False
 
     def restore_file_snapshots_for_paths(self, paths: set[str]) -> int:
@@ -114,7 +136,7 @@ class _EncreSessionArtifactsMixin:
                     reverted += 1
             except Exception as exc:
                 logger.warning(
-                    "[revert_manage_ops] failed to revert %s: %s",
+                    "failed to revert %s: %s",
                     op.get("action"), exc,
                 )
         self.metadata["manage_ops"] = ops[:keep]
@@ -166,7 +188,7 @@ class _EncreSessionArtifactsMixin:
             return store.purge_session_entries(
                 self.id, min_turn, inclusive=inclusive, created_after=created_after)
         except Exception as exc:
-            logger.warning("[purge_memory_after_turn] failed: %s", exc)
+            logger.warning("failed: %s", exc)
             return 0
 
     def ensure_undo_stack(self) -> Any:
@@ -182,12 +204,12 @@ class _EncreSessionArtifactsMixin:
             from encre.session.undo import UndoStack
 
             if self.store_key:
-                root = pathlib.Path(self.store_key)
+                root = self.store_key
             else:
-                from encre.paths import get_data_dir
+                from encre.storage.keys import storage_key
 
-                root = get_data_dir("sessions", self.id or "unknown")
-                self.store_key = str(root)
+                root = storage_key("sessions", self.id or "unknown")
+                self.store_key = root
             stack = UndoStack(root)
             self._undo_stack = stack
         return stack
@@ -323,12 +345,13 @@ class _EncreSessionArtifactsMixin:
 
             for tc in tool_calls:
                 func = tc.get("function", {})
-                name = func.get("name", "")
+                func = func if isinstance(func, dict) else {}
+                name = tool_call_name(tc)
                 if name not in _file_tool_names:
                     continue
 
                 # Parse arguments to get file_path
-                raw_args = func.get("arguments", "{}")
+                raw_args = func.get("arguments", tc.get("arguments", "{}"))
                 if isinstance(raw_args, str):
                     try:
                         args = json.loads(raw_args)
@@ -421,9 +444,9 @@ class _EncreSessionArtifactsMixin:
         """
         if not self.references:
             return
-        from encre.config import get_data_dir
+        from encre.storage.io import key_exists
+        from encre.storage.keys import storage_key
 
-        memory_dir = get_data_dir() / "memory"
         keep: list[dict[str, Any]] = []
         for ref in self.references:
             tool = str(ref.get("tool", "")).lower()
@@ -438,7 +461,11 @@ class _EncreSessionArtifactsMixin:
                         break
                 if not fn.endswith(".md"):
                     fn += ".md"
-                if not (memory_dir / fn).is_file():
+                try:
+                    exists = key_exists(storage_key("memory", fn))
+                except ValueError:
+                    exists = False
+                if not exists:
                     continue
             keep.append(ref)
         if len(keep) != len(self.references):

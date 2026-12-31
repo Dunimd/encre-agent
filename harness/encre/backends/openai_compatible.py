@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""OpenAI-compatible backend -- generic adapter for any OpenAI-protocol API.
+__doc__ = """OpenAI-compatible backend -- generic adapter for any OpenAI-protocol API.
 
 This is the catch-all adapter for endpoints that speak the OpenAI protocol
 but are not covered by a :class:`~encre.backends.provider_profile.ProviderProfile`

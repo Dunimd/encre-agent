@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Re-export the plugin factory for the discord-voice tool.
+from __future__ import annotations
+
+__doc__ = """Re-export the plugin factory for the discord-voice tool.
 
 The package is the importable entry point of the ``ea-tool-discord-voice``
 plugin. It only re-exports ``create_plugin`` so the plugin loader can discover
 and instantiate the tool without importing implementation details.
 """
 
-from __future__ import annotations
 
 from ea_tool_discord_voice.plugin import create_plugin
 

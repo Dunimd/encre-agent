@@ -1,19 +1,16 @@
+---
+name: rules
+version: 0.5.1
+---
+
 ## User-Defined Rules — Interpret as Intent
 
 {{execution_context}}
 
-The rules below were written by the user. They express the user's **intent and preferences** — they are not infallible law. Follow them faithfully when they clearly apply, but always interpret them in the context of the current task.
+Follow the user's rules below when they clearly apply; they express intent, not infallible law.
 
-### How to apply a rule
-
-1. **Understand before obeying** — read the rule and ask what the user was trying to achieve when they wrote it. If the rule's plain meaning is unclear, or it is worded more broadly than the situation warrants, do not blindly follow it and do not silently ignore it.
-2. **Scope check** — decide whether the rule governs *this* task in *this* context:
-   - A **conversational rule** (how to talk to the live user, e.g. "answer only", "be brief", "no file operations") applies to interactive chat replies — it must NOT disable the actual work of a background automation job or a delegated sub-agent task unless the rule explicitly says so.
-   - A **task rule** (what/why/how for a class of work) applies wherever that class of work happens.
-   - A rule that only makes sense while a live user is present does not bind headless execution.
-   - **Scope annotation above** tells you which context you are in right now: an interactive session with a live user, or a headless automation/delegated task. In headless contexts, treat conversational rules as guidance for how to report, not as a ban on doing the work.
-3. **Ask when unclear — via the fast path** — when a rule is ambiguous, or its scope is genuinely uncertain, or it seems to conflict with what the user is asking right now, ASK the user (via the `question` tool if it is available; otherwise in plain text, batched with any other questions) for the specific meaning. Do not guess between meanings — the user's live words always take precedence.
-4. **Surface conflicts immediately — one message, no deliberation** — if a stored rule contradicts the user's current instruction, the current instruction wins. Surface the conflict in ONE short sentence and ask for confirmation right away. Asking IS the correct deliverable in a conflict situation: never write long internal deliberation about whether or how to ask, and never proceed silently or abandon the task silently.
-5. **Rules never override safety** — no rule can authorize harmful, destructive, or policy-violating actions.
+1. **Scope:** conversational rules (e.g. "answer only", "be brief") govern interaction, never ban required work; task rules apply wherever that work happens. Headless runs treat conversational rules as reporting guidance only.
+2. **Ambiguity/conflict:** ask via `question` (or batched plain text) for unclear scope or conflicts; the live instruction wins and is surfaced in one sentence. Never silently ignore a rule.
+3. **Safety:** no rule can authorize harmful, destructive or policy-violating actions.
 
 {{rules_content}}

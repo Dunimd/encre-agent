@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.capabilities` |
-| Size | 90 lines |
+| Size | 91 lines |
 | Tag | — |
 | `__all__` | fqdn, hostname, system_ansi_codepage |
 | Source | [host.py](../../../harness/encre/capabilities/host.py) |

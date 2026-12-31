@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.loop.phases` |
-| Size | 208 lines |
+| Size | 209 lines |
 | Tag | LOOP PHASE |
 | `__all__` | — |
 | Source | [goal_check.py](../../../../harness/encre/loop/phases/goal_check.py) |

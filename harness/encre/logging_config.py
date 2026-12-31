@@ -21,430 +21,287 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Structured logging configuration for Encre.
-
-This module is the single entry point for configuring how Encre emits logs. It
-prefers `loguru <https://github.com/Delgan/loguru>`_ when that package is
-installed, but transparently falls back to the standard-library :mod:`logging`
-module so that downstream consumers are never forced to depend on loguru.
-
-The public API is intentionally tiny and stable:
-
-* :func:`setup_logging` -- install handlers (stderr and, optionally, a rotating
-  file) and, when loguru is present, optionally intercept stdlib logging.
-* :func:`get_logger` -- obtain a logger that exposes a loguru-like surface
-  regardless of which backend is active.
-* :func:`get_log_file` / :func:`get_log_dir` / :func:`get_recent_logs` --
-  helpers for locating and tailing the on-disk log file.
-
-When loguru is unavailable the :class:`_StdlibLogger` adapter wraps a stdlib
-logger so that callers can still call ``logger.success(...)``,
-``logger.trace(...)`` and pass ``extra=`` without branching on the backend.
-
-Note on file layout: the live log file used by ``encre.server.service`` at
-runtime is ``<data_dir>/encre.log`` (returned by :func:`get_log_file`), whereas
-:func:`setup_logging` writes its own rotating file to
-``<data_dir>/logs/encre.log`` unless an explicit path is given.
-"""
-
-# Deferred annotations: methods inside _LoguruCompat annotate their return
-# as the enclosing class itself, which cannot be bound at def time without
-# this import on Python <= 3.13 (3.14's PEP 649 defers automatically).
 from __future__ import annotations
 
+__doc__ = """Unified structured logging for Encre Agent.
+
+This module is the single entry point for configuring how the whole project
+emits diagnostic logs: the harness (``encre.*``), host layers (their own
+dotted package namespaces), bundled plugins (``encre.plugin.*``) and third-party
+libraries (``third_party.*``).
+
+Public API
+----------
+
+* :func:`setup_logging` -- install console and optional rotating file sinks,
+  intercept stdlib ``logging`` and align noisy third-party loggers.
+* :func:`get_logger` -- obtain a logger with canonical naming and a
+  loguru-compatible surface (``%s`` rendering, ``exc_info``, ``extra``).
+* :func:`log_context` -- bind request-scoped fields (``session_id``,
+  ``request_id``, ``turn_id``, ...) to every log record emitted inside a block.
+* :func:`canonical_logger_name` -- normalize any logger name.
+
+Record model (text line)::
+
+    2026-12-31T14:03:21.123+08:00 | INFO     | encre.session.session | session_manager.py:522 | session completed | session_id=abc123
+
+JSON lines use the same fields: ``ts``, ``level``, ``logger``, ``module``,
+``function``, ``line``, ``message``, ``extra``, ``exc``.
+
+Logging is strictly a diagnostic channel: user-facing notifications are sent
+through the protocol notification frame and never through log records.
+"""
+
+import contextlib
+import contextvars
+import json
 import logging
 import sys
-from typing import Any
+import traceback
+from pathlib import Path
+from typing import Any, Callable, Iterator
 
-from loguru import logger as _loguru_logger  # type: ignore[import-untyped]
+try:
+    from loguru import logger as _loguru_logger  # type: ignore[import-untyped]
+except ImportError:  # pragma: no cover - standalone installs without optional loguru
+    _loguru_logger = None  # type: ignore[assignment]
 
-_LOGURU_AVAILABLE: bool = True
+#: Request-scoped structured fields merged into every record.
+_log_context_var: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar(
+    "encre_log_context", default={}
+)
+
+#: Standard extra keys used across the codebase.
+STANDARD_EXTRA_KEYS: tuple[str, ...] = (
+    "session_id",
+    "request_id",
+    "ws_id",
+    "turn_id",
+    "tool",
+    "plugin",
+    "platform",
+    "duration_ms",
+    "error_code",
+    "scope",
+    "event",
+)
+
+_NOISY_THIRD_PARTY_LEVELS: dict[str, int] = {
+    "watchfiles": logging.INFO,
+    "websockets": logging.WARNING,
+    "websockets.server": logging.WARNING,
+    "websockets.client": logging.WARNING,
+    "websockets.legacy": logging.WARNING,
+    "asyncio": logging.WARNING,
+    "httpx": logging.WARNING,
+    "httpcore": logging.WARNING,
+}
 
 
-class _StdlibLogger:
-    """Thin wrapper that exposes a loguru-like API backed by stdlib ``logging``.
+def canonical_logger_name(name: str) -> str:
+    """Return the canonical component name for *name*.
 
-    The wrapper lets the rest of Encre call log methods that loguru provides but
-    stdlib lacks (notably ``trace`` and ``success``) and to pass structured
-    ``extra`` data uniformly. Each level method simply maps to the closest
-    stdlib numeric level and delegates to :meth:`_log`.
-
-    Attributes
-    ----------
-    _logger:
-        The underlying :class:`logging.Logger` obtained from
-        ``logging.getLogger(name)``.
+    Harness loggers stay under ``encre.*``; any already namespaced package
+    keeps its own dotted namespace; bare names (plugins, loose modules) are
+    namespaced under ``encre.plugin.*`` so the owning component is always
+    visible in the record.
     """
-
-    def __init__(self, name: str = "encre") -> None:
-        """Create the wrapper around a named stdlib logger.
-
-        Args:
-            name: Logger name passed to :func:`logging.getLogger`. Defaults to
-                ``"encre"`` so the root Encre logger is used when no name is
-                given.
-
-        Returns:
-            None.
-        """
-        self._logger = logging.getLogger(name)
-
-    def _log(self, level: int, message: str, *args: Any, **kwargs: Any) -> None:
-        """Emit a record at an explicit numeric level.
-
-        Pops any ``extra`` mapping from the keyword arguments; if present, it is
-        appended to the message text as a repr so the structured data is still
-        visible through the stdlib formatter.
-
-        Args:
-            level: Numeric stdlib level (e.g. ``logging.INFO``).
-            message: The log message, possibly with ``%``-style positional
-                placeholders consumed by ``*args``.
-            *args: Positional values for message formatting.
-            **kwargs: Stdlib logging keyword arguments; ``extra`` is specially
-                handled and inlined into the message.
-
-        Returns:
-            None.
-        """
-        extra: dict[str, Any] = kwargs.pop("extra", {}) or {}
-        if extra:
-            message = f"{message} | {extra!r}"
-        self._logger.log(level, message, *args, **kwargs)
-
-    def trace(self, message: str, *args: Any, **kwargs: Any) -> None:
-        """Log at the finest ``trace`` level (below ``DEBUG``)."""
-        self._log(logging.DEBUG - 5, message, *args, **kwargs)
-
-    def debug(self, message: str, *args: Any, **kwargs: Any) -> None:
-        """Log a ``DEBUG``-level message."""
-        self._log(logging.DEBUG, message, *args, **kwargs)
-
-    def info(self, message: str, *args: Any, **kwargs: Any) -> None:
-        """Log an ``INFO``-level message."""
-        self._log(logging.INFO, message, *args, **kwargs)
-
-    def success(self, message: str, *args: Any, **kwargs: Any) -> None:
-        """Log a ``SUCCESS``-level message (between ``INFO`` and ``WARNING``)."""
-        self._log(logging.INFO + 5, message, *args, **kwargs)
-
-    def warning(self, message: str, *args: Any, **kwargs: Any) -> None:
-        """Log a ``WARNING``-level message."""
-        self._log(logging.WARNING, message, *args, **kwargs)
-
-    def error(self, message: str, *args: Any, **kwargs: Any) -> None:
-        """Log an ``ERROR``-level message."""
-        self._log(logging.ERROR, message, *args, **kwargs)
-
-    def exception(self, message: str, *args: Any, **kwargs: Any) -> None:
-        """Log an ``ERROR`` message and attach the current exception traceback.
-
-        Delegates directly to the stdlib ``Logger.exception`` so the active
-        ``sys.exc_info()`` is captured automatically.
-        """
-        self._logger.exception(message, *args, **kwargs)
-
-    def critical(self, message: str, *args: Any, **kwargs: Any) -> None:
-        """Log a ``CRITICAL``-level message."""
-        self._log(logging.CRITICAL, message, *args, **kwargs)
+    if not name:
+        return "encre"
+    if name == "encre" or "." in name:
+        return name
+    return f"encre.plugin.{name}"
 
 
-def _get_loguru_serializer(json_format: bool = False):
-    """Return a loguru serialiser callable, or ``None`` for default formatting.
+def _intercepted_logger_name(record: logging.LogRecord) -> str:
+    """Map a stdlib log record to a canonical logger name."""
+    name = record.name or "root"
+    if name == "encre" or "." in name:
+        return name
+    pathname = (record.pathname or "").replace("\\", "/")
+    if "/ea_tools/" in pathname:
+        return f"encre.plugin.{name}" if name != "root" else "encre.plugin"
+    return f"third_party.{name}" if name != "root" else "third_party.root"
 
-    When ``json_format`` is false the caller should use loguru's default text
-    sink, so ``None`` is returned. When true, an inner serialiser is built that
-    emits one JSON object per log line containing a fixed subset of fields plus
-    any ``extra`` and ``exception`` data. The JSON import is attempted lazily so
-    the function degrades gracefully if ``json`` were somehow unavailable.
 
-    Args:
-        json_format: Whether JSON line output is requested.
+@contextlib.contextmanager
+def log_context(**fields: Any) -> Iterator[None]:
+    """Bind structured fields to every log record emitted inside the block."""
+    current = _log_context_var.get()
+    merged = dict(current)
+    for key, value in fields.items():
+        if value is not None:
+            merged[key] = value
+    token = _log_context_var.set(merged)
+    try:
+        yield
+    finally:
+        _log_context_var.reset(token)
 
-    Returns:
-        A ``record -> str`` callable when JSON is requested (and ``json``
-        imports), otherwise ``None``.
-    """
-    if not json_format:
+
+def _patcher(record: dict[str, Any]) -> None:
+    """loguru patcher injecting canonical logger name and context fields."""
+    extra = record["extra"]
+    if not extra.get("logger_name"):
+        extra["logger_name"] = canonical_logger_name(record.get("name", ""))
+    for key, value in _log_context_var.get().items():
+        extra.setdefault(key, value)
+
+
+def _format_timestamp(record: dict[str, Any]) -> str:
+    dt = record.get("time")
+    if dt is None:
+        return ""
+    try:
+        return dt.astimezone().isoformat(timespec="milliseconds")
+    except Exception:  # pragma: no cover - defensive
+        return str(dt)
+
+
+def _format_exception(record: dict[str, Any]) -> str:
+    exc = record.get("exception")
+    if not exc:
+        return ""
+    exc_type, exc_value, exc_tb = exc
+    return "".join(traceback.format_exception(exc_type, exc_value, exc_tb)).rstrip("\n")
+
+
+def _as_template(record: dict[str, Any], rendered: str) -> str:
+    """Return a loguru format template that substitutes *rendered* verbatim."""
+    extra = record.setdefault("extra", {})
+    extra["__encre_line__"] = rendered
+    return "{extra[__encre_line__]}"
+
+
+def _record_extras(record: dict[str, Any]) -> dict[str, Any]:
+    extra = record.get("extra") or {}
+    return {
+        k: v
+        for k, v in extra.items()
+        if k not in ("logger_name", "__encre_line__")
+    }
+
+
+def _text_format(record: dict[str, Any]) -> str:
+    """Render a loguru record as a canonical single-line text record."""
+    extra = record.get("extra") or {}
+    logger_name = extra.get("logger_name") or canonical_logger_name(record.get("name", ""))
+    native_module = extra.get("native_module")
+    file_info = record.get("file")
+    file_name = native_module or getattr(file_info, "name", None) or record.get("module", "")
+    line = extra.get("native_line", record.get("line", 0))
+    parts = [
+        _format_timestamp(record),
+        f"{record['level'].name:<8}",
+        logger_name,
+        f"{file_name}:{line}",
+        record.get("message", ""),
+    ]
+    line_text = " | ".join(parts)
+    extras = {
+        k: v for k, v in _record_extras(record).items() if k not in ("native_module", "native_line")
+    }
+    if extras:
+        line_text += " | " + " ".join(f"{k}={v}" for k, v in extras.items())
+    exc_text = _format_exception(record)
+    if exc_text:
+        line_text += "\n" + exc_text
+    return _as_template(record, line_text + "\n")
+
+
+def _json_format(record: dict[str, Any]) -> str:
+    """Render a loguru record as a canonical JSON line."""
+    extra = record.get("extra") or {}
+    native_module = extra.get("native_module")
+    payload: dict[str, Any] = {
+        "ts": _format_timestamp(record),
+        "level": record["level"].name,
+        "logger": extra.get("logger_name") or canonical_logger_name(record.get("name", "")),
+        "module": native_module or record.get("module", ""),
+        "function": "" if native_module else record.get("function", ""),
+        "line": extra.get("native_line", record.get("line", 0)),
+        "message": record.get("message", ""),
+    }
+    extras = {
+        k: v for k, v in _record_extras(record).items() if k not in ("native_module", "native_line")
+    }
+    if extras:
+        payload["extra"] = extras
+    exc_text = _format_exception(record)
+    if exc_text:
+        payload["exc"] = exc_text
+    return _as_template(record, json.dumps(payload, ensure_ascii=False, default=str) + "\n")
+
+
+class _InterceptHandler(logging.Handler):
+    """Forward stdlib ``logging`` records into the unified loguru pipeline."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if _loguru_logger is None:  # pragma: no cover
+            return
+        try:
+            lvl = _loguru_logger.level(record.levelname).name
+        except ValueError:
+            lvl = record.levelno
+        frame = logging.currentframe()
+        depth = 2
+        while frame is not None and frame.f_code.co_filename == logging.__file__:
+            frame = frame.f_back
+            depth += 1
+        try:
+            target = _intercepted_logger_name(record)
+            _loguru_logger.bind(logger_name=target).opt(
+                depth=depth, exception=record.exc_info
+            ).log(lvl, record.getMessage())
+        except Exception:  # pragma: no cover - never break logging callers
+            self.handleError(record)
+
+
+def _try_percent_format(text: str, args: tuple[Any, ...]) -> str | None:
+    """Return the ``%s``-rendered text, or ``None`` when the args do not fit."""
+    try:
+        return text % args
+    except (TypeError, ValueError, KeyError):
         return None
 
-    import json as _json
 
-    def _serialize(record: Any) -> str:
-        """Format a loguru record as a single JSON line.
-
-        Builds a flat dictionary of the most useful fields, appends ``extra``
-        and ``exception`` context when present, then serialises it. Timestamps
-        are rendered in UTC with millisecond precision; ``ensure_ascii=False``
-        keeps non-ASCII text (for example log messages in other languages)
-        readable rather than escaped.
-
-        Args:
-            record: A loguru ``Record`` mapping as passed to the sink.
-
-        Returns:
-            The JSON document for this record plus a trailing newline.
-        """
-        subset: dict[str, Any] = {
-            "timestamp": record["time"].strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z" if record["time"] else "",
-            "level": record["level"].name,
-            "logger": record["name"],
-            "function": record["function"],
-            "line": record["line"],
-            "message": record["message"],
-        }
-        if record["extra"]:
-            subset["extra"] = dict(record["extra"])
-        if record["exception"]:
-            subset["exception"] = str(record["exception"])
-        return _json.dumps(subset, ensure_ascii=False, default=str) + "\n"
-
-    return _serialize
-
-
-def get_log_dir():
-    """Return the Encre data directory that hosts the active log file.
-
-    The actual log file (``encre.log``) lives at the root of the data directory
-    (``<data_root>/encre.log``), not inside a ``logs/`` subdirectory -- that
-    is the path written by ``encre.server.service`` at runtime.
-
-    Returns:
-        A :class:`pathlib.Path` to the Encre data directory.
-    """
-    from encre.config import get_data_dir
-    return get_data_dir()
-
-
-def get_log_file():
-    """Return the full path to the active log file.
-
-    This is the runtime path ``<data_dir>/encre.log`` written by the server
-    service, which differs from the rotating file created by
-    :func:`setup_logging`.
-
-    Returns:
-        A :class:`pathlib.Path` to ``encre.log`` inside the data directory.
-    """
-    from encre.config import get_data_dir
-    return get_data_dir() / "encre.log"
-
-
-def get_recent_logs(n: int = 200) -> list[str]:
-    """Return the last *n* lines from the active log file as a list of strings.
-
-    Reads the file tail efficiently by seeking backwards in fixed chunks rather
-    than loading the whole file, because the live log can exceed tens of
-    megabytes on long-running installations. Lines are decoded as UTF-8 with
-    invalid bytes replaced so a corrupt tail never raises.
-
-    Returns an empty list when no log file exists (e.g. file logging is
-    disabled) or when reading it fails for any reason.
-
-    Args:
-        n: Maximum number of trailing lines to return. Defaults to 200.
-
-    Returns:
-        A list of the final ``n`` log lines, in file order (oldest first).
-    """
-    log_file = get_log_file()
-    if not log_file.exists():
-        return []
+def _try_brace_format(text: str, args: tuple[Any, ...]) -> str | None:
+    """Return the ``{}``-rendered text, or ``None`` when the args do not fit."""
     try:
-        # Read the tail efficiently for large files (the live log can exceed
-        # 50 MB on long-running installations).
-        with open(log_file, "rb") as fh:
-            fh.seek(0, 2)
-            size = fh.tell()
-            chunk = 256 * 1024
-            data = b""
-            lines: list[bytes] = []
-            # Walk backwards in chunks, stopping once we have more than enough
-            # lines or we reach the start of the file.
-            while size > 0 and len(lines) <= n + 1:
-                read_size = min(chunk, size)
-                size -= read_size
-                fh.seek(size)
-                data = fh.read(read_size) + data
-                lines = data.splitlines()
-        # Decode only the final n lines; replace undecodable bytes defensively.
-        text_lines = [ln.decode("utf-8", errors="replace") for ln in lines[-n:]]
-        return text_lines
-    except Exception:
-        return []
+        return text.format(*args)
+    except (IndexError, KeyError, ValueError):
+        return None
 
 
-def setup_logging(
-    level: str = "INFO",
-    json_format: bool = False,
-    log_file: str = "",
-    rotation: str | None = "10 MB",
-    retention: str | None = "7 days",
-    intercept_stdlib: bool = True,
-) -> None:
-    """Configure Encre logging.
-
-    When **loguru** is installed the function removes the default loguru
-    handler, installs a new ``sys.stderr`` sink with the requested format, and
-    optionally routes stdlib ``logging`` records through loguru (``intercept_stdlib``).
-
-    When loguru is **not** installed a basic ``logging.StreamHandler`` is
-    configured on the ``"encre"`` logger.  Downstream code that uses
-    :func:`get_logger` will receive a ``_StdlibLogger`` wrapper so the API
-    remains consistent.
-
-    In both backends an optional file sink is added (a rotating loguru file or a
-    stdlib :class:`~logging.FileHandler`) only when ``log_file`` is provided.
-    The harness does not pick a default path: writing logs to disk is a host
-    decision, and the product configures its own file sink.
-
-    Args:
-        level: One of ``TRACE``, ``DEBUG``, ``INFO``, ``SUCCESS``,
-            ``WARNING``, ``ERROR``, ``CRITICAL``.  Case-insensitive.
-        json_format: Emit JSON lines instead of human-readable text.
-        log_file: Optional path for a persistent log file.  When empty, output
-            stays on ``stderr`` only — the harness never chooses a disk path.
-        rotation: When to rotate the log file (loguru syntax), or ``None`` to
-            disable rotation (e.g. when another handler owns the same path).
-        retention: How long to keep rotated logs, or ``None`` to disable
-            pruning.
-        intercept_stdlib: Redirect stdlib ``logging`` to loguru (only
-            effective when loguru is available).
-
-    Returns:
-        None.
-    """
-    level = level.upper()
-
-    # The harness never writes a log file unless the host supplies a path:
-    # persistence belongs to the product, which configures its own rotating
-    # file sink at startup.  An empty ``log_file`` therefore means
-    # console-only output.
-
-    if _LOGURU_AVAILABLE:
-        assert _loguru_logger is not None
-        _loguru_logger.remove()  # Remove default stderr handler
-
-        # Determine format string
-        if json_format:
-            fmt_kwargs = {"serialize": True}
-        else:
-            fmt = (
-                "<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</green> | "
-                "<level>{level: <8}</level> | "
-                "<cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> | "
-                "<level>{message}</level>"
-            )
-            fmt_kwargs = {"format": fmt}
-
-        _loguru_logger.add(
-            sys.stderr,
-            level=level,
-            colorize=True,
-            **fmt_kwargs,
-        )
-
-        if log_file:
-            _loguru_logger.add(
-                log_file,
-                level=level,
-                rotation=rotation,
-                retention=retention,
-                compression="gz",
-                **fmt_kwargs,
-            )
-
-        if intercept_stdlib:
-            # Re-route stdlib logging through loguru so third-party libraries
-            # that use logging.Logger also appear in the unified loguru output.
-            class _InterceptHandler(logging.Handler):
-                def emit(self, record: logging.LogRecord) -> None:
-                    try:
-                        # Map the stdlib level name onto loguru's own level.
-                        lvl = _loguru_logger.level(record.levelname).name
-                    except ValueError:
-                        # Unknown level name: fall back to the raw numeric level.
-                        lvl = record.levelno
-                    # Walk up the call stack past logging internals so loguru
-                    # reports the true caller's file/function/line, not ours.
-                    frame = logging.currentframe()
-                    depth = 2
-                    while frame and frame.f_code.co_filename == logging.__file__:
-                        frame = frame.f_back
-                        depth += 1
-                    _loguru_logger.opt(depth=depth, exception=record.exc_info).log(
-                        lvl, record.getMessage()
-                    )
-
-            logging.basicConfig(handlers=[_InterceptHandler()], level=logging.NOTSET, force=True)
-    else:
-        # Fallback: stdlib logging
-        encre_logger = logging.getLogger("encre")
-        encre_logger.setLevel(getattr(logging, level, logging.INFO))
-        encre_logger.handlers.clear()
-
-        handler: logging.Handler
-        if json_format:
-            handler = logging.StreamHandler(sys.stderr)
-            handler.setFormatter(logging.Formatter(
-                '{"timestamp": "%(asctime)s", "level": "%(levelname)s", '
-                '"logger": "%(name)s", "function": "%(funcName)s", '
-                '"line": %(lineno)d, "message": %(message)s}',
-                datefmt="%Y-%m-%dT%H:%M:%S",
-            ))
-        else:
-            handler = logging.StreamHandler(sys.stderr)
-            handler.setFormatter(logging.Formatter(
-                "%(asctime)s | %(levelname)-8s | %(name)s:%(funcName)s:%(lineno)d | %(message)s",
-                datefmt="%Y-%m-%d %H:%M:%S",
-            ))
-
-        encre_logger.addHandler(handler)
-
-        if log_file:
-            file_handler = logging.FileHandler(log_file, encoding="utf-8")
-            file_handler.setFormatter(handler.formatter)
-            encre_logger.addHandler(file_handler)
+def _render_message(message: Any, args: tuple[Any, ...]) -> str:
+    """Render a message supporting stdlib ``%s`` and loguru ``{}`` styles."""
+    if not args:
+        return message if isinstance(message, str) else str(message)
+    text = str(message)
+    if "%" in text:
+        rendered = _try_percent_format(text, args)
+        if rendered is not None:
+            return rendered
+    if "{" in text:
+        rendered = _try_brace_format(text, args)
+        if rendered is not None:
+            return rendered
+    return f"{text} | args={args!r}"
 
 
 class _LoguruCompat:
     """Wrap a bound loguru logger with stdlib-logging call semantics.
 
-    The harness logs with ``logger.warning("tpl %s", arg, exc_info=True)``
-    — stdlib style.  Raw loguru neither interpolates ``%s`` args nor
-    accepts ``exc_info``: every message ships as a literal template and
-    ``exc_info`` calls raise.  The shim renders the message eagerly, maps
-    ``exc_info`` onto ``.opt(exception=...)``, keeps ``extra=`` and fixes
-    the caller frame via ``depth`` so file/function/line stay accurate.
+    Supports ``%s`` / ``{}`` rendering, ``exc_info`` / ``exception()``,
+    ``extra=`` and arbitrary keyword fields; keeps file/function/line accurate
+    and merges :func:`log_context` fields.
     """
 
-    __slots__ = ("_lg",)
+    __slots__ = ("_lg", "_name")
 
-    def __init__(self, lg: Any) -> None:
+    def __init__(self, lg: Any, name: str | None = None) -> None:
         self._lg = lg
-
-    @staticmethod
-    def _render(message: Any, args: tuple[Any, ...]) -> str:
-        if not args:
-            return message if isinstance(message, str) else str(message)
-        text = str(message)
-        # Support both stdlib %-style ("x=%s") and loguru brace-style ("x={}")
-        # templates -- never leave raw "{}" behind or spill args= into the text.
-        if "%" in text:
-            try:
-                rendered = text % args
-            except (TypeError, ValueError, KeyError):
-                rendered = None
-            if rendered is not None:
-                return rendered
-        if "{" in text:
-            try:
-                rendered = text.format(*args)
-            except (IndexError, KeyError, ValueError):
-                rendered = None
-            if rendered is not None:
-                return rendered
-        return f"{text} | args={args!r}"
+        self._name = name
 
     def _dispatch(self, method: str, message: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
         exc_info = kwargs.pop("exc_info", None)
@@ -453,11 +310,20 @@ class _LoguruCompat:
         kwargs.pop("stack_info", None)
         kwargs.pop("stacklevel", None)
         extra = kwargs.pop("extra", None)
-        lg = self._lg.opt(depth=1, exception=exc_info if exc_info is not None else False)
+        merged: dict[str, Any] = {}
         if extra:
-            lg = lg.bind(**extra)
+            merged.update(extra)
+        if kwargs:
+            merged.update(kwargs)
+        if exc_info is True:
+            exc_info = sys.exc_info()
+        elif isinstance(exc_info, BaseException):
+            exc_info = (type(exc_info), exc_info, exc_info.__traceback__)
+        lg = self._lg.opt(depth=2, exception=exc_info if exc_info else False)
+        if merged:
+            lg = lg.bind(**merged)
         target = "error" if method == "exception" else method
-        getattr(lg, target)(self._render(message, args))
+        getattr(lg, target)(_render_message(message, args))
 
     def trace(self, message: Any, *args: Any, **kwargs: Any) -> None:
         self._dispatch("trace", message, args, kwargs)
@@ -484,45 +350,152 @@ class _LoguruCompat:
         self._dispatch("exception", message, args, kwargs)
 
     def log(self, level: Any, message: Any, *args: Any, **kwargs: Any) -> None:
+        if isinstance(level, str):
+            level = level.upper()
         exc_info = kwargs.pop("exc_info", None)
         kwargs.pop("stack_info", None)
         kwargs.pop("stacklevel", None)
         extra = kwargs.pop("extra", None)
-        lg = self._lg.opt(depth=1, exception=exc_info if exc_info is not None else False)
+        merged: dict[str, Any] = {}
         if extra:
-            lg = lg.bind(**extra)
-        lg.log(level, self._render(message, args))
+            merged.update(extra)
+        if kwargs:
+            merged.update(kwargs)
+        if exc_info is True:
+            exc_info = sys.exc_info()
+        elif isinstance(exc_info, BaseException):
+            exc_info = (type(exc_info), exc_info, exc_info.__traceback__)
+        lg = self._lg.opt(depth=2, exception=exc_info if exc_info else False)
+        if merged:
+            lg = lg.bind(**merged)
+        lg.log(level, _render_message(message, args))
 
     def bind(self, **kw: Any) -> _LoguruCompat:
-        return _LoguruCompat(self._lg.bind(**kw))
+        name = kw.get("logger_name", self._name)
+        return _LoguruCompat(self._lg.bind(**kw), name)
 
     def opt(self, **kw: Any) -> _LoguruCompat:
-        return _LoguruCompat(self._lg.opt(**kw))
+        return _LoguruCompat(self._lg.opt(**kw), self._name)
+
+    @property
+    def name(self) -> str | None:
+        return self._name
 
     def __getattr__(self, item: str) -> Any:
         return getattr(self._lg, item)
 
 
-def get_logger(name: str = "encre") -> Any:
-    """Return a logger for *name*.
+def _configure_third_party_levels() -> None:
+    for name, level in _NOISY_THIRD_PARTY_LEVELS.items():
+        logging.getLogger(name).setLevel(level)
 
-    Returns a **loguru** logger (wrapped with stdlib-style call semantics —
-    ``%s`` interpolation and ``exc_info``) when loguru is installed,
-    otherwise a :class:`_StdlibLogger` wrapper that presents a compatible
-    API.
+
+def _configure_stdlib_intercept(level: str) -> None:
+    handler = _InterceptHandler()
+    handler.setLevel(logging.NOTSET)
+    root = logging.getLogger()
+    root.handlers.clear()
+    root.addHandler(handler)
+    root.setLevel(logging.NOTSET)
+    _configure_third_party_levels()
+
+
+def setup_logging(
+    level: str = "INFO",
+    json_format: bool = False,
+    log_file: str = "",
+    rotation: str | None = "10 MB",
+    retention: str | None = "7 days",
+    intercept_stdlib: bool = True,
+    console: bool = True,
+) -> None:
+    """Configure the unified Encre Agent logging pipeline.
+
+    The function is idempotent: calling it again replaces every previously
+    installed sink/handler. It owns both the console sink and the optional
+    rotating file sink (``log_file``); the host decides the path and policy.
 
     Args:
-        name: Logger name, bound onto the loguru logger or used as the stdlib
-            logger name.
-
-    Returns:
-        A logger object exposing a loguru-like API (``trace``/``success``/
-        ``info``/... and ``extra=`` support).
+        level: Minimum level (``TRACE``/``DEBUG``/``INFO``/``SUCCESS``/
+            ``WARNING``/``ERROR``/``CRITICAL``), case-insensitive.
+        json_format: Emit canonical JSON lines instead of text lines.
+        log_file: Optional persistent log file path. Empty means console only.
+        rotation: loguru rotation policy for the file sink, or ``None``.
+        retention: loguru retention policy for the file sink, or ``None``.
+        intercept_stdlib: Route stdlib ``logging`` into the unified pipeline.
+        console: Install the stderr sink.
     """
-    if _LOGURU_AVAILABLE:
-        assert _loguru_logger is not None
-        return _LoguruCompat(_loguru_logger.bind(name=name))
-    return _StdlibLogger(name)
+    level = level.upper()
+    _install_native_log_sink(level)
+    if _loguru_logger is None:
+        logging.basicConfig(level=getattr(logging, level, logging.INFO))
+        return
+
+    _loguru_logger.remove()
+    _loguru_logger.configure(patcher=_patcher)
+    formatter: Callable[[dict[str, Any]], str] = _json_format if json_format else _text_format
+
+    if console:
+        _loguru_logger.add(
+            sys.stderr,
+            level=level,
+            format=formatter,
+            colorize=False,
+            backtrace=False,
+            diagnose=False,
+        )
+
+    if log_file:
+        path = Path(log_file)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _loguru_logger.add(
+            str(path),
+            level=level,
+            format=formatter,
+            colorize=False,
+            rotation=rotation,
+            retention=retention,
+            compression="gz" if rotation else None,
+            encoding="utf-8",
+            backtrace=False,
+            diagnose=False,
+        )
+
+    if intercept_stdlib:
+        _configure_stdlib_intercept(level)
+    else:
+        _configure_third_party_levels()
+
+
+def _native_log_sink(level: str, target: str, module: str, line: int, message: str) -> None:
+    """Forward a Rust core log record into the canonical pipeline."""
+    get_logger(target).log(level, message, native_module=module, native_line=line)
+
+
+def _install_native_log_sink(level: str) -> None:
+    """Bridge Rust core logs to the canonical pipeline when native is loaded."""
+    try:
+        from encre import native_api
+
+        if not native_api.native_available():
+            return
+        native_api.set_log_sink(_native_log_sink)
+        native_api.set_log_level(level)
+    except Exception:  # pragma: no cover - native bridge is best-effort
+        return
+
+
+def get_logger(name: str = "encre") -> Any:
+    """Return a logger for *name* with canonical naming.
+
+    Harness modules pass ``__name__`` (``encre.*``), host layers pass
+    ``__name__`` (their own dotted package), plugins and loose modules are
+    namespaced under ``encre.plugin.*``.
+    """
+    canonical = canonical_logger_name(name)
+    if _loguru_logger is None:
+        return logging.getLogger(canonical)
+    return _LoguruCompat(_loguru_logger.bind(logger_name=canonical), canonical)
 
 
 # Module-level convenience logger for sub-modules that just want

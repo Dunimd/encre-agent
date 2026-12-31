@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Location info provider — timezone + native OS geolocation.
+__doc__ = """Location info provider — timezone + native OS geolocation.
 
 Uses the operating system's built-in location service (NOT IP geolocation,
 which resolves to the ISP egress node and is unreliable):

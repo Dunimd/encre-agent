@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Screen OCR -- extract visible text with bounding boxes from the desktop.
+__doc__ = """Screen OCR -- extract visible text with bounding boxes from the desktop.
 
 One backend per platform, imported directly (dependencies are declared
 in the package dependency list, not guessed at import time):
@@ -36,11 +36,11 @@ in the package dependency list, not guessed at import time):
 import asyncio
 import concurrent.futures
 import io
-import logging
 import sys
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.computer.ocr")
+logger = get_logger("encre.computer.ocr")
 
 
 def _ocr_winrt(image_bytes: bytes) -> list[dict[str, Any]] | None:

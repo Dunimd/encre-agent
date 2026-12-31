@@ -29,6 +29,6 @@
 | `renderPreBody` | function | `export function renderPreBody(result: string): string {` | PUBLIC |
 | `renderWebResults` | function | `export function renderWebResults(result: string): string {` | PUBLIC |
 | `splitMarkdownEntries` | function | `export function splitMarkdownEntries(text: string): { title: string; url: string; snippet: string }[] {` | PUBLIC |
-| `renderWebEntry` | function | `export function renderWebEntry(num: number, title: string, url: string, snippet: string): string {` | PUBLIC |
+| `renderWebEntry` | function | `export function renderWebEntry(num: number, title: string, url: string): string {` | PUBLIC |
 | `renderWebFetchedContent` | function | `export function renderWebFetchedContent(result: string): string {` | PUBLIC |
 | `_lineSimilarity` | function | `export function _lineSimilarity(a: string, b: string): number {` | PUBLIC |

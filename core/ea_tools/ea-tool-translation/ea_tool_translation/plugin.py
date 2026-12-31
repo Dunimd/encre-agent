@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin descriptor for ``ea-tool-translation``.
+from __future__ import annotations
+
+__doc__ = """Plugin descriptor for ``ea-tool-translation``.
 
 The Encre Agent plugin loader discovers this module when scanning the
 ``ea_tools`` directory, then calls :func:`create_plugin` to obtain a
@@ -42,7 +44,6 @@ core distribution and cannot be disabled by end users without forking
 the repo. That is deliberate: translation is a core workflow primitive.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 from ea_tool_translation.tool import translation_tool

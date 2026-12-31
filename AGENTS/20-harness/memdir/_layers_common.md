@@ -41,7 +41,7 @@ _None._
 | `LAYER_COMPACTION_MIN_LINES` | `64` |
 | `INGESTED_MEMORY_IMPORTANCE` | `0.6` |
 | `_PROTECTED_ORIGINS` | `frozenset({'directive'})` |
-| `_MACHINE_ORIGINS` | `frozenset({'autonomy', 'dream_distill', 'dream_curate', 'deep_learning', 'envir…` |
+| `_MACHINE_ORIGINS` | `frozenset({'autonomy', 'insight_distill', 'insight_curate', 'deep_learning', 'envir…` |
 | `_PROTECTED_MIN_CONFIDENCE` | `0.9` |
 | `_PROTECTED_MIN_CONFIRMATIONS` | `8` |
 | `INGEST_CONTENT_HASH_KEY` | `'content_hash'` |

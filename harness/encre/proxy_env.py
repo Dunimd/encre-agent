@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Process-wide network proxy resolution.
+from __future__ import annotations
+
+__doc__ = """Process-wide network proxy resolution.
 
 The General -> Network settings panel offers three connection modes that
 govern every outbound request this backend makes: LLM API calls, IM
@@ -57,15 +59,14 @@ switching back to ``system`` restores exactly what the process was
 started with, layered with the OS probe.
 """
 
-from __future__ import annotations
 
-import logging
 import os
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote, urlunsplit
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.proxy")
+logger = get_logger("encre.proxy")
 
 #: Both spellings of every variable this module owns.  Shells and libraries
 #: read either casing, so a partial update would leave a stale proxy behind
@@ -174,7 +175,7 @@ def apply_network_proxy(settings: Mapping[str, Any] | None) -> None:
     try:
         if mode == "direct":
             _clear_managed()
-            logger.info("[proxy] mode=direct -- proxy environment cleared")
+            logger.info("mode=direct -- proxy environment cleared")
             return
 
         if mode == "policy":
@@ -196,7 +197,7 @@ def apply_network_proxy(settings: Mapping[str, Any] | None) -> None:
             # Loopback must bypass the proxy or the proxy would proxy itself.
             for var in ("NO_PROXY", "no_proxy"):
                 os.environ[var] = "127.0.0.1,localhost,::1"
-            logger.info("[proxy] mode=policy url=%s rules=%d", url, len(rules))
+            logger.info("mode=policy url=%s rules=%d", url, len(rules))
             return
 
         if mode == "manual":
@@ -205,7 +206,7 @@ def apply_network_proxy(settings: Mapping[str, Any] | None) -> None:
                 # Host not filled in yet -- behave like direct instead of
                 # writing a broken URL that fails every request.
                 _clear_managed()
-                logger.info("[proxy] mode=manual without host -- connecting directly")
+                logger.info("mode=manual without host -- connecting directly")
                 return
             _clear_managed()
             for var in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
@@ -214,7 +215,7 @@ def apply_network_proxy(settings: Mapping[str, Any] | None) -> None:
             if bypass:
                 for var in ("NO_PROXY", "no_proxy"):
                     os.environ[var] = bypass
-            logger.info("[proxy] mode=manual url=%s bypass=%r", _redact(url), bypass)
+            logger.info("mode=manual url=%s bypass=%r", _redact(url), bypass)
             return
 
         # Default branch: ``system`` mode.  Restore the launch snapshot,
@@ -229,7 +230,7 @@ def apply_network_proxy(settings: Mapping[str, Any] | None) -> None:
 
             proxies: dict[str, str] = system_proxies()
         except Exception as exc:  # pragma: no cover - platform quirk
-            logger.warning("[proxy] OS proxy probe failed: %s", exc)
+            logger.warning("OS proxy probe failed: %s", exc)
             proxies = {}
         for scheme, url in proxies.items():
             if scheme == "http":
@@ -244,6 +245,6 @@ def apply_network_proxy(settings: Mapping[str, Any] | None) -> None:
             elif scheme == "socks":
                 os.environ.setdefault("ALL_PROXY", url)
                 os.environ.setdefault("all_proxy", url)
-        logger.info("[proxy] mode=system -- env mirrors OS proxies (%s)", sorted(proxies))
+        logger.info("mode=system -- env mirrors OS proxies (%s)", sorted(proxies))
     except Exception as exc:
-        logger.warning("[proxy] apply failed: %s", exc)
+        logger.warning("apply failed: %s", exc)

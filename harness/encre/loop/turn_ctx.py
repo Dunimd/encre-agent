@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Per-run turn context shared by the loop phases.
+__doc__ = """Per-run turn context shared by the loop phases.
 
 Splitting the monolithic ``_run_impl`` body into phase methods requires the
 former method locals to be reachable across phases.  :class:`TurnContext`
@@ -71,8 +71,6 @@ class TurnContext:
         "skill_prompt",
         "standing_orders_text",
         "standing_orders_injected",
-        "checkpoint_injected_this_run",
-        "checkpoint_text",
         "active_branch_id",
         "last_backend_usage",
         "context_usage",
@@ -120,6 +118,8 @@ class TurnContext:
         # ── Control flow flags ──
         "do_continue",
         "do_break",
+        "end_of_turn_done",
+        "budget_usage_accounted",
     )
 
     def __init__(
@@ -150,8 +150,6 @@ class TurnContext:
         self.context_usage: dict[str, Any] | None = None
         self.standing_orders_text = ""
         self.standing_orders_injected = False
-        self.checkpoint_injected_this_run = False
-        self.checkpoint_text = ""
         self.active_branch_id = ""
         self.last_backend_usage: dict[str, Any] | None = None
         # Opaque per-run token embedded in the client-facing tool-call ids
@@ -239,3 +237,12 @@ class TurnContext:
         # ── Control flow flags ──
         self.do_continue = False
         self.do_break = False
+        # Set once the turn-tail bookkeeping has run for this iteration.  A
+        # TurnExit (normal text-only finish, error stop, cancel short-circuit)
+        # skips EndOfTurnPhase in the pipeline, so the runner uses this flag to
+        # run the tail exactly once before terminating the run.
+        self.end_of_turn_done = False
+        # True once this iteration's backend usage has been added to the token
+        # budget (either by the auto-continue gate or by the turn tail), so
+        # the two paths never double-charge the same response.
+        self.budget_usage_accounted = False

@@ -21,25 +21,26 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""MCP bearer / OAuth2 client_credentials token management.
+from __future__ import annotations
+
+__doc__ = """MCP bearer / OAuth2 client_credentials token management.
 
 Secrets are read exclusively from environment variables and never logged.
 HTTP form POSTs are delegated to the transport's httpx client via an injected
 ``post_form`` callable so this module never imports httpx directly (arch seam).
 """
 
-from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import os
 import re
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.tools.mcp.auth")
+logger = get_logger("encre.tools.mcp.auth")
 
 # Refresh OAuth2 tokens 30 seconds before their nominal expiry.
 EXPIRY_SKEW_SECONDS = 30.0

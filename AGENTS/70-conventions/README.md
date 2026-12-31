@@ -19,6 +19,8 @@
 | Errors | Python: per-module exception hierarchies. Rust: `anyhow` / `thiserror`. |
 | Git | Branches `feat/<name>` / `fix/<name>`; conventional commits; PRs link `Closes #xxx`. |
 | Copyright | Never modify or strip existing copyright headers. |
+| Python future import | Every Python module places `from __future__ import annotations` directly below the copyright header (before the module docstring/comments/imports); only shebang and coding lines may precede it when no copyright header exists. |
+| Public API snapshot | When postponed annotations change an exported callable's stored signature text (e.g. adding the future import to a module that lacked it), refresh `harness/tools/api_snapshot.json` with `python harness/tools/api_snapshot.py --update` in the same change and note the migration. |
 
 ## Documentation sync (mandatory)
 
@@ -74,7 +76,7 @@ new WS message type, new config key, new dependency that changes the stack, move
 Never create: root-level scratch files, stray `__init__.py`, environment-mimicking dump
 folders, or source-tree backup copies.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - `sdk_guard.enforce`/`scan_tree` never exempt third-party `skills/` paths; only bundled `ea-skill-*` CLI helpers are scanned via `scan_bundled_skill_scripts` (which still forbids internal imports, non-exported facade names, dangerous introspection and dynamic import evasion).
 - `encre.pluginapi` facades are sealed with explicit exports and opaque-native function wrappers; product-backed optional exports resolve only through `@registered` sources registered by the product layer (harness carries no `encre_agent` import).

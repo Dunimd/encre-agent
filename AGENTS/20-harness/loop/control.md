@@ -2,10 +2,12 @@
 
 **Purpose** — Control surface mixin: modes, permissions, commands, reviews.
 
+When restoring a run-state message snapshot, the session's explicit `allow_history_shrink()` flag is armed so the recovered transcript can persist.
+
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 1375 lines |
+| Size | 1428 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [control.py](../../../harness/encre/loop/control.py) |
@@ -18,7 +20,9 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_plugin_hosts_for`
+Do not import these across components: `_plugin_hosts_for`, `_resolve_loop_permission`
+
+- `_resolve_loop_permission` is the shared validation/forwarding helper for `EncreAgent.resolve_permission` and `EncreSDK.resolve_permission`; both callers adapt to the canonical `EncreLoop.resolve_permission(..., rule=...)` contract with no legacy fallback branch in the loop.
 
 ## Classes
 
@@ -30,7 +34,7 @@ Visibility: **PUBLIC** · Mode, permission, command, and review control surface 
 |---|---|---|---|
 | `enqueue_user_message` | `def enqueue_user_message(text: str, source: str='steering', priority: int \| None=None) -> bool` | Queue a mid-run user message -- the single pending-message path. | PUBLIC |
 | `_transition_loop` | `def _transition_loop(new_state: LoopRunState, payload: Any=None) -> None` | Move the loop runtime state machine through `StateManager` (single write entry), logging illegal transitions. | INTERNAL |
-| `request_tool_stop` | `def request_tool_stop() -> bool` | Abort the currently running tool without killing the whole turn. | PUBLIC |
+| `request_tool_stop` | `def request_tool_stop() -> bool` | Abort the currently running tool without killing the whole turn; sets `_tool_stop_event` and signals only this loop's terminal abort event via `_signal_running_tool_abort(include_children=False)`. | PUBLIC |
 | `_permission_event` | `@property def _permission_event() -> asyncio.Event \| None` | Expose the permission event (read accessor). | INTERNAL |
 | `_permission_event` | `@_permission_event.setter def _permission_event(value: asyncio.Event \| None) -> None` | Expose the permission event (write accessor). | INTERNAL |
 | `_permission_decision` | `@property def _permission_decision() -> bool` | Expose the permission decision (read accessor). | INTERNAL |
@@ -66,10 +70,11 @@ Visibility: **PUBLIC** · Mode, permission, command, and review control surface 
 | `resolve_review` | `def resolve_review(review_id: str, approved: bool, feedback: str='') -> bool` | Apply a review decision made by the user. | PUBLIC |
 | `resume_approval` | `async def resume_approval(run_state_or_session_id: Any=None, decisions: dict[str, bool] \| None=None, *, approve: bool \| None=None, remember: bool=False) -> Any` | Resume a suspended approval in-process OR from persisted RunState. | PUBLIC |
 | `run_mode` | `@property def run_mode() -> Any` | Canonical :class:`~encre.modes.run_mode.RunMode` of this loop. | PUBLIC |
-| `set_run_mode` | `def set_run_mode(mode: Any) -> None` | Set the run-mode axis (alias of :meth:`set_mode` accepting ``RunMode``). | PUBLIC |
+| `set_run_mode` | `def set_run_mode(mode: Any) -> None` | Set the run-mode axis; delegates to the canonical `set_mode` transition. | PUBLIC |
 | `set_permission_mode` | `def set_permission_mode(mode: str) -> None` | Set the approval axis, forwarding legacy ``goal``/``spec`` to RunMode. | PUBLIC |
+| `set_sandbox_posture` | `def set_sandbox_posture(posture: str) -> str` | Set this session's sandbox posture and record it as a `sandbox.posture` event in the trajectory log. | PUBLIC |
 | `spawn_background_sub_agent` | `def spawn_background_sub_agent(prompt: str, *, system_prompt: str='', tool_policy: str='all', agent_name: str='', session_id: str \| None=None, resume_session_id: str \| None=None, cache_context: Any=None, isolated: bool=False, timeout_seconds: float \| None=None, permission_mode: str='', model_index: int \| None=None, origin_metadata: dict[str, Any] \| None=None) -> Any` | Start one sub-agent in the background and return its status record (forwards role pins and origin metadata to the background manager). | PUBLIC |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - `resume_approval` validates every supplied `call_id` against pending approvals before mutating state (in-process and cross-process paths); unknown call ids raise `ValueError("unknown call_id")` with no side effects and the run remains resumable. `resolve_permission` and `resume_approval` reject non-boolean decision values with `TypeError`/`ValueError` rather than coercing truthiness.

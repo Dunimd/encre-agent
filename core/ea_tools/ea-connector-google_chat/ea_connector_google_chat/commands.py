@@ -72,7 +72,7 @@ class _GoogleChatSetupFilesMixin:
                 await self._create_message(chat_id, body)
             except Exception:
                 logger.debug(
-                    "[GoogleChat] /setup-files reply send failed",
+                    "/setup-files reply send failed",
                     exc_info=True,
                 )
 
@@ -128,7 +128,7 @@ class _GoogleChatSetupFilesMixin:
                 return True
             except Exception as exc:
                 logger.warning(
-                    "[GoogleChat] /setup-files start failed: %s",
+                    "/setup-files start failed: %s",
                     exc,
                 )
                 await _reply(f"❌Error: {exc}")
@@ -155,7 +155,7 @@ class _GoogleChatSetupFilesMixin:
                 output = "Revoke completed (some steps may have been skipped)."
             except Exception as exc:
                 logger.warning(
-                    "[GoogleChat] /setup-files revoke failed: %s",
+                    "/setup-files revoke failed: %s",
                     exc,
                 )
                 await _reply(f"❌Error revoking: {exc}")
@@ -194,7 +194,7 @@ class _GoogleChatSetupFilesMixin:
             return True
         except Exception as exc:
             logger.warning(
-                "[GoogleChat] /setup-files exchange failed: %s",
+                "/setup-files exchange failed: %s",
                 exc,
             )
             await _reply(f"❌Error: {exc}")
@@ -219,7 +219,7 @@ class _GoogleChatSetupFilesMixin:
                 return True
         except Exception as exc:
             logger.warning(
-                "[GoogleChat] post-exchange creds load failed: %s",
+                "post-exchange creds load failed: %s",
                 exc,
             )
 

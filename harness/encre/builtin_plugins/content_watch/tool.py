@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""``content_watch`` tool: subscribe to an external content source.
+from __future__ import annotations
+
+__doc__ = """``content_watch`` tool: subscribe to an external content source.
 
 Actions:
     add     -- watch a URL (``kind``: ``url_diff`` or ``rss``).
@@ -32,7 +34,6 @@ registry when the source actually changes; its ``notify_policy`` controls
 whether the change is voiced or stays ledger-only.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

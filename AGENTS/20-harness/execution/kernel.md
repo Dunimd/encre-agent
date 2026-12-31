@@ -9,8 +9,11 @@
 
 Every mutation uses `StorePort.compare_and_swap`. A claim contains an owner id,
 run id, claim token, monotonic fence and lease deadline. State or effect writers
-must present the current fence. The kernel owns no model, tool, plugin or UI
-behavior.
+must present the current fence. Exhausting the attempt budget commits a durable
+`QUARANTINED` state before the conflict is raised, and `recover_orphaned()` only
+requeues a record whose snapshot is unchanged at CAS time (a fresh claim or
+heartbeat wins over a stale recovery sweep). The kernel owns no model, tool,
+plugin or UI behavior.
 
 ## Exposed / public API
 
@@ -45,7 +48,7 @@ behavior.
 | `get` | `def get(execution_id: str) -> ExecutionRecord \| None` | Read one record. | PUBLIC |
 | `is_record_live` | `def is_record_live(record: ExecutionRecord \| None) -> bool` | Check lease or local owner-process liveness. | PUBLIC |
 | `list_records` | `def list_records() -> list[ExecutionRecord]` | Read every record under the root. | PUBLIC |
-| `recover_orphaned` | `def recover_orphaned() -> list[ExecutionRecord]` | Requeue records whose local owner died or lease expired. | PUBLIC |
+| `recover_orphaned` | `def recover_orphaned() -> list[ExecutionRecord]` | Requeue claimed records whose local owner died or lease expired. Unclaimed `QUEUED` records are skipped: they are waiting for an owner, not orphaned (recovering them repeatedly bumped `recovery_count` and rewrote the record on every sweep). | PUBLIC |
 | `delete` | `def delete(execution_id: str) -> None` | Delete a record for maintenance or tests. | PUBLIC |
 
 

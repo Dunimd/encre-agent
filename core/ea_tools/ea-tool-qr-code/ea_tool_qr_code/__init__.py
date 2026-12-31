@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the ``ea-tool-qr-code`` plugin.
+from __future__ import annotations
+
+__doc__ = """Package entry point for the ``ea-tool-qr-code`` plugin.
 
 Re-exports the ``EncreTool`` instance that generates QR codes as PNG
 or SVG, and decodes QR codes from an existing image, plus the
@@ -33,7 +35,6 @@ imports happen lazily inside the tool's action handlers so machines
 without either library can still import ``ea_tool_qr_code``.
 """
 
-from __future__ import annotations
 
 from ea_tool_qr_code.tool import qr_code_tool
 from ea_tool_qr_code.plugin import create_plugin

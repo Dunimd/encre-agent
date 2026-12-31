@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Gateway hook registry: filesystem-discovered lifecycle event callbacks.
+__doc__ = """Gateway hook registry: filesystem-discovered lifecycle event callbacks.
 
 This is Encre's extension point inside the gateway layer. A hook is a
 directory under the user data dir containing a manifest and a handler module:
@@ -61,19 +61,20 @@ subscription an explicit choice.
 
 import importlib.util
 import inspect
-import logging
 import sys
 from pathlib import Path
 from typing import Any, Callable
 
 import yaml
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
 
-logger = logging.getLogger("encre.gateway.hooks")
+from encre.logging_config import get_logger
 
-# The directory user-installed hooks live in. Computed at import time; the
-# registry constructor accepts an override so tests can point at a temp dir.
-HOOKS_DIR = Path(get_data_dir()) / "hooks"
+logger = get_logger("encre_agent.gateway.hooks")
+
+def get_hooks_dir() -> Path:
+    """Resolve the user hooks directory against the current data root."""
+    return Path(get_data_dir()) / "hooks"
 
 # Named event-type constants. These are matched as exact strings by
 # HookRegistry._resolve_handlers, so their spelling is part of the hook API.
@@ -132,7 +133,8 @@ class HookRegistry:
     concurrently with :meth:`emit`.
 
     Args:
-        hooks_dir: Directory to scan for hooks. Defaults to :data:`HOOKS_DIR`.
+        hooks_dir: Directory to scan for hooks. Defaults to
+            :func:`encre_agent.gateway.hooks.get_hooks_dir`.
     """
 
     def __init__(self, hooks_dir: str | Path | None = None) -> None:
@@ -140,9 +142,10 @@ class HookRegistry:
 
         The directory is resolved through :func:`pathlib.Path` immediately so
         that later discovery code can concatenate onto it without worrying
-        about string versus path mixing, and :data:`HOOKS_DIR` is only applied
-        as a fallback when the caller passes ``None`` rather than an empty
-        string, which would otherwise point discovery at the current directory.
+        about string versus path mixing, and :func:`get_hooks_dir` is only
+        applied as a fallback when the caller passes ``None`` rather than an
+        empty string, which would otherwise point discovery at the current
+        directory.
         The handler map and the loaded-name list are both created empty because
         :meth:`discover_and_load` performs the import and registration step, and
         a registry constructed by a test must not pick up hooks from the
@@ -154,10 +157,10 @@ class HookRegistry:
 
         Args:
             hooks_dir: Directory to scan for hook modules. Defaults to
-                :data:`encre.gateway.hooks.HOOKS_DIR`.
+                :func:`encre_agent.gateway.hooks.get_hooks_dir`.
         """
         if hooks_dir is None:
-            hooks_dir = HOOKS_DIR
+            hooks_dir = get_hooks_dir()
         self._hooks_dir = Path(hooks_dir)
         # Maps an event type to its ordered list of handler callables.
         self._handlers: dict[str, list[Callable[..., Any]]] = {}
@@ -239,7 +242,7 @@ class HookRegistry:
         self._handlers.clear()
         self._loaded_hooks.clear()
         if not self._hooks_dir.exists():
-            logger.info("[hooks] hooks dir %s does not exist -- no user hooks", self._hooks_dir)
+            logger.info("hooks dir %s does not exist -- no user hooks", self._hooks_dir)
             return []
         loaded: list[str] = []
         for entry in sorted(self._hooks_dir.iterdir()):
@@ -249,10 +252,10 @@ class HookRegistry:
             handler_path = entry / "handler.py"
             manifest_path = entry / "HOOK.yaml"
             if not handler_path.exists():
-                logger.warning("[hooks] %s: missing handler.py -- skipping", name)
+                logger.warning("%s: missing handler.py -- skipping", name)
                 continue
             if not manifest_path.exists():
-                logger.warning("[hooks] %s: missing HOOK.yaml -- skipping", name)
+                logger.warning("%s: missing HOOK.yaml -- skipping", name)
                 continue
             try:
                 # Read manifest; currently metadata-only, but this also validates
@@ -271,7 +274,7 @@ class HookRegistry:
                 spec.loader.exec_module(module)
                 handle_fn = getattr(module, "handle", None)
                 if handle_fn is None or not callable(handle_fn):
-                    logger.warning("[hooks] %s: handler.py has no callable handle() -- skipping", name)
+                    logger.warning("%s: handler.py has no callable handle() -- skipping", name)
                     continue
                 # Subscription is declared by the module's EVENTS list; each
                 # listed event type gets the same handle() callable registered
@@ -281,9 +284,9 @@ class HookRegistry:
                     for ev in events:
                         self.register(ev, handle_fn)
                 loaded.append(name)
-                logger.info("[hooks] loaded hook '%s' (manifest=%s)", name, manifest.get("name", name))
+                logger.info("loaded hook '%s' (manifest=%s)", name, manifest.get("name", name))
             except Exception as e:
-                logger.warning("[hooks] failed to load hook '%s': %s %s", name, type(e).__name__, e)
+                logger.warning("failed to load hook '%s': %s %s", name, type(e).__name__, e)
         self._loaded_hooks = loaded
         return loaded
 
@@ -340,7 +343,7 @@ class HookRegistry:
                 if inspect.isawaitable(result):
                     await result
             except Exception as e:
-                logger.warning("[hooks] handler for %s raised: %s %s", event_type, type(e).__name__, e)
+                logger.warning("handler for %s raised: %s %s", event_type, type(e).__name__, e)
 
     async def emit_collect(self, event_type: str, context: dict[str, Any] | None = None) -> list[Any]:
         """Fire ``event_type`` and collect non-None return values.
@@ -371,12 +374,12 @@ class HookRegistry:
                 if result is not None:
                     results.append(result)
             except Exception as e:
-                logger.warning("[hooks] collector for %s raised: %s %s", event_type, type(e).__name__, e)
+                logger.warning("collector for %s raised: %s %s", event_type, type(e).__name__, e)
         return results
 
 
 # Module-level singleton shared by the runner, the adapter base class, and the
-# agent bridge. Lazy creation keeps ``import encre.gateway.hooks`` free of
+# agent bridge. Lazy creation keeps ``import encre_agent.gateway.hooks`` free of
 # filesystem side effects; the data dir may not exist at import time.
 _registry: HookRegistry | None = None
 

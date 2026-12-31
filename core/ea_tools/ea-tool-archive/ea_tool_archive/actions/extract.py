@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_archive.actions.extract
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_archive.actions.extract
 
 ``extract`` action: unpack an archive into a destination directory.
 
@@ -37,7 +39,6 @@ extraction filter where available, which rejects absolute and
 entries itself.
 """
 
-from __future__ import annotations
 
 import os
 import tarfile

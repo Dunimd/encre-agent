@@ -40,6 +40,135 @@
   min-height: 0;
 }
 
+/* Agents task center: full content-area mode (hides session chrome). */
+#main-content.agents-mode #session-bar,
+#main-content.agents-mode #input-area,
+#main-content.agents-mode #chat-view,
+#main-content.agents-mode #search-view {
+  display: none;
+}
+#main-content.agents-mode #main-content-clip {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.agents-container {
+  height: 100%;
+  max-width: 860px;
+  overflow: hidden;
+}
+.agents-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agents-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding-right: 4px;
+}
+.agents-section-title {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.agents-list {
+  gap: 8px;
+}
+.agents-section .agents-list {
+  flex: 0 0 auto;
+}
+.agents-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--glass-tint);
+}
+.agents-row.is-active {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-control));
+}
+.agents-row-glyph {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+}
+.agents-row-glyph svg {
+  width: 16px;
+  height: 16px;
+}
+.agents-row-main {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.agents-row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.agents-row-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agents-kind,
+.agents-status {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.agents-status[data-status="running"],
+.agents-status[data-status="active"],
+.agents-status[data-status="in_progress"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.agents-status[data-status="completed"],
+.agents-status[data-status="done"] {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+.agents-status[data-status="failed"],
+.agents-status[data-status="cancelled"] {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+}
+.agents-status[data-status="awaiting_approval"],
+.agents-status[data-status="permission"],
+.agents-status[data-status="blocked"] {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+.agents-row-meta {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ── Notification Bell ───────────────────────────────────────────── */
 .notification-badge {
   position: absolute;
@@ -380,10 +509,9 @@
   background: var(--bg-tertiary);
 }
 
-/* Media viewer floating toolbar · glass chrome (image AND video).
-   The surface itself is deliberately NOT styled here: `ui/glass.ts` lists this
-   class as a chrome target, so it wears the one sampled material (tint +
-   diffusion) exactly like every other floating control — no local fill, no
+/* Media viewer floating toolbar · Fluent Acrylic chrome (image AND video).
+   The surface material itself comes from the shared Fluent Acrylic rules in
+   `styles/000-foundation.css` — no local fill, no
    local rim, no local palette. The fade itself is the shared hover-reveal in
    `styles/220-motion.css` (the same one the volume slider and the explorer
    capsule use); only the layout and the travel vector are declared here. Glyph
@@ -519,7 +647,7 @@
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-sm);
-  /* Glass chrome (listed in `ui/glass.ts`) and the shared hover-reveal from
+  /* Fluent Acrylic chrome and the shared hover-reveal from
      `styles/220-motion.css`. `translateX(-50%)` stays — it centers the bubble
      on the button. */
   transform: translateX(-50%) translateY(var(--motion-travel));

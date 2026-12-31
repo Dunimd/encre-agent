@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Runtime sandbox guard: the Python-side kernel of the Docker model.
+from __future__ import annotations
+
+__doc__ = """Runtime audit guard: the Python-side capability kernel.
 
 Static rules (``harness/tools/arch_check.py``) stop a bypass from being
 *merged*; this module stops one from *running*.  It installs a
@@ -69,7 +71,6 @@ including via symlink and hardlink aliases.  Capability attribution trusts
 only verified ``sys.modules`` frames, never a spoofed ``__name__`` global.
 """
 
-from __future__ import annotations
 
 import contextlib
 import functools
@@ -87,6 +88,7 @@ from typing import Any, Iterator
 
 from encre.capabilities import fs as _fs
 from encre.capabilities import net as _net
+from encre.capabilities.fs_guard import winapi_createfile_writes
 from encre.logging_config import get_logger
 from encre.native_api import GuardScope as _native_guard_scope
 from encre.native_api import sandbox_guard_arm_runtime as _native_guard_arm_runtime
@@ -154,7 +156,7 @@ CAPABILITY_GRANTS: dict[str, frozenset[str]] = {
     # The seams themselves.
     "encre.capabilities.fs": frozenset({"disk"}),
     "encre.capabilities.net": frozenset({"net"}),
-    "encre.capabilities.process": frozenset({"exec"}),
+    "encre.capabilities.process": frozenset({"exec", "device"}),
     "encre.capabilities.host": frozenset({"device"}),
     "encre.sandbox": frozenset({"disk", "exec", "device"}),
     "encre.native_api": frozenset({"disk"}),
@@ -169,9 +171,7 @@ CAPABILITY_GRANTS: dict[str, frozenset[str]] = {
     # Hardware probes: the one implementation of their device class.
     "encre.device.context.providers": frozenset({"device", "exec"}),
     "encre.memdir.observe": frozenset({"device"}),
-    "encre.improve.evolution.tool_host": frozenset({"device"}),
     "encre.capabilities._encoding": frozenset({"device"}),
-    "encre_agent.gateway.status": frozenset({"device"}),
     # Standard-library / third-party import-time probes that load system
     # libraries or query the Windows console before any user code runs:
     # ``ctypes.util`` initialises kernel32/psapi while discovering
@@ -951,7 +951,7 @@ def _deny(capability: str, target: str, event: str) -> None:
             _STATE.violations.append(violation)
         else:
             _STATE.dropped += 1
-    logger.warning("[sandbox.guard] {}", violation)
+    logger.warning("{}", violation)
     raise SandboxViolation(str(violation))
 
 
@@ -1232,8 +1232,12 @@ def _is_trust_store_path(path: Any) -> bool:
         if not raw or "\x00" in raw:
             return False
         folded = _fs._normcase(_fs._normalise(raw))
-        trust_root = os.path.join(str(_fs.data_root()), "plugin_trust")
-        folded_trust = _fs._normcase(_fs._normalise(trust_root))
+        from encre.storage.io import local_path
+
+        trust_path = local_path("plugin_trust")
+        if trust_path is None:
+            return False
+        folded_trust = _fs._normcase(_fs._normalise(str(trust_path)))
     except (OSError, ValueError, TypeError):
         return False
     return folded == folded_trust or _fs._within(folded, folded_trust)
@@ -1394,25 +1398,6 @@ def _guarded_loop_create_task(
     return _create(self, coro, kwargs)
 
 
-_WINAPI_WRITE_ACCESS = (
-    0x40000000  # GENERIC_WRITE
-    | 0x10000000  # GENERIC_ALL
-    | 0x0002  # FILE_WRITE_DATA
-    | 0x0004  # FILE_APPEND_DATA
-    | 0x0100  # FILE_WRITE_ATTRIBUTES
-    | 0x00010000  # DELETE
-    | 0x00040000  # WRITE_DAC
-    | 0x00080000  # WRITE_OWNER
-)
-
-
-def _winapi_createfile_writes(access: Any, disposition: Any) -> bool:
-    """True when ``_winapi.CreateFile`` access/disposition writes or creates."""
-    acc = access if isinstance(access, int) else 0
-    disp = disposition if isinstance(disposition, int) else 0
-    return bool(acc & _WINAPI_WRITE_ACCESS) or disp in (1, 2, 4, 5)
-
-
 def _audit(
     event: str,
     args: tuple[Any, ...],
@@ -1422,7 +1407,7 @@ def _audit(
     _is_import_cache: Any = _is_import_cache,
     _check_disk: Any = _check_disk,
     _check_read: Any = _check_read,
-    _winapi_createfile_writes: Any = _winapi_createfile_writes,
+    _winapi_createfile_writes: Any = winapi_createfile_writes,
     _check_read_dir: Any = _check_read_dir,
     _is_sensitive_secret_path: Any = _is_sensitive_secret_path,
     _path_text: Any = _path_text,
@@ -1700,7 +1685,7 @@ def _install_hook() -> None:
             asyncio.tasks._CTask = guarded_task
         sys.addaudithook(env["_audit"])
         _HOOK_INSTALLED = True
-    logger.debug("[sandbox.guard] audit hook installed")
+    logger.debug("audit hook installed")
 
 
 # ----------------------------------------------------------------------
@@ -1801,7 +1786,7 @@ def activate(
             _native_guard_pop(token)
         raise
     logger.debug(
-        "[sandbox.guard] scope active: roots={} network={} patterns={}",
+        "scope active: roots={} network={} patterns={}",
         len(effective.writable_roots),
         effective.network_default,
         len(effective.network_patterns),

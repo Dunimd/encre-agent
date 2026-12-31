@@ -27,7 +27,7 @@ Encre Agent is a local AI agent platform. It is not just a chat tool — it can 
 ### A platform that uses tools
 - **84+ built-in tools**: files, terminal, browser, databases, Git, Docker, email, image generation, OCR, and more
 - **MCP (Model Context Protocol)**: connect third-party capabilities
-- **Swarm multi-agent system**: agents cooperate on a shared blackboard
+- **Team multi-agent system**: one persistent Team Leader per session delegates to role-specialised sub-agents
 
 ### Connected without limits
 - Support for **31 major LLM providers**, all managed in one app

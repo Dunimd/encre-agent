@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_agent.roles
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_agent.roles
 
 Sub-agent role roster lookups and profiles for the ``agent`` tool.
 
@@ -31,7 +33,6 @@ its tool policy, system prompt, approval mode and pinned model to a delegation
 request, and its canonical name becomes the peer-channel identity of the run.
 """
 
-from __future__ import annotations
 
 from typing import Any
 
@@ -47,7 +48,7 @@ def find_sub_agent(agent_name: str) -> Any | None:
     """Resolve ``agent_name`` to a ``SubAgentConfig`` (case-insensitive).
 
     An exact match wins; otherwise the first case-insensitive match is used so
-    ``explore`` and ``Explore`` reach the same built-in role.
+    ``researcher`` and ``Researcher`` reach the same built-in role.
     """
     name = str(agent_name or "").strip()
     if not name:
@@ -87,11 +88,30 @@ def resolve_agent_role(agent_name: str) -> dict[str, Any]:
     return profile
 
 
+def role_error(agent_name: str) -> str | None:
+    """Return an error message for an explicit unknown role name, else ``None``.
+
+    Omitting ``agent_name`` intentionally yields the unrestricted general
+    profile.  Naming a role that is not in the roster is a caller mistake and
+    must not silently degrade to an unrestricted sub-agent.
+    """
+    name = str(agent_name or "").strip()
+    if not name or find_sub_agent(name) is not None:
+        return None
+    names = [
+        str(getattr(sa, "name", "") or "").strip()
+        for sa in agent_roster()
+        if str(getattr(sa, "name", "") or "").strip()
+    ]
+    available = ", ".join(names) if names else "(none)"
+    return f"Error: unknown sub-agent role '{name}'. Available roles: {available}"
+
+
 def role_display_name(agent_name: str) -> str:
     """Canonical role label for this run's peer-channel identity.
 
-    A configured role contributes its canonical name (``explore`` becomes
-    ``Explore``); an unknown or empty name yields the generic ``agent`` label.
+    A configured role contributes its canonical name (``researcher`` becomes
+    ``Researcher``); an omitted name yields the generic ``agent`` label.
     The caller appends a per-run suffix so siblings sharing a role stay
     individually addressable by display name on the peer roster.
     """

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_weixin_connect.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_weixin_connect.
 
 Public entry point for the ``ea-tool-weixin-connect`` plugin. The package init
 re-exports the ``create_plugin`` factory so the harness can discover and
@@ -31,7 +33,6 @@ package. Importing the package is intentionally cheap: it only pulls in the
 plugin manifest definition, never any WeChat dependency.
 """
 
-from __future__ import annotations
 
 from ea_tool_weixin_connect.plugin import create_plugin
 

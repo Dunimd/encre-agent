@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA kubectl-skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA kubectl-skill plugin.
 
 This plugin registers the ``kubectl-skill`` tool with the Encre Agent plugin system.
 The skill wraps ``kubectl`` operations — inspecting, applying and debugging
@@ -29,7 +31,6 @@ cluster resources — so the agent can manage Kubernetes workloads and surface
 cluster state from a prompt.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

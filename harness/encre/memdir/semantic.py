@@ -123,6 +123,12 @@ def _jaccard_similarity(a: str, b: str) -> float:
     Returns:
         Jaccard coefficient in ``[0, 1]``; ``0.0`` if either side is empty.
     """
+    # Empty sides are the common degenerate case during memory-dedup scans.
+    # Answer in Python before crossing the native boundary: each crossing
+    # copies the whole statistical lexicon into a Vec, which dominates the
+    # cost when the lexicon is large.
+    if not a or not b:
+        return 0.0
     return _MEMMATH_JACCARD_SIMILARITY(a, b, _lexicon_list())
 
 
@@ -325,7 +331,7 @@ class SemanticMemorySearch:
                     continue
                 files[source[3:]] = str(entry.content or "")
         except Exception:
-            logger.debug("[memdir.semantic] rebuild from disk failed", exc_info=True)
+            logger.debug("rebuild from disk failed", exc_info=True)
             files = {}
         self.index(files)
 

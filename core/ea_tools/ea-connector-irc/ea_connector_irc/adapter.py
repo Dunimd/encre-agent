@@ -92,7 +92,6 @@ Public API:
 """
 
 import asyncio
-import logging
 import os
 import random
 import re
@@ -112,6 +111,7 @@ from encre.pluginapi.gateway import (
     platform_registry,
     release_scoped_lock,
 )
+from encre.pluginapi.system import get_logger
 from encre.pluginapi.system import (
     get_env_value,
     print_header,
@@ -123,7 +123,7 @@ from encre.pluginapi.system import (
     save_env_value,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # RFC 2812 caps a protocol line at 512 bytes including CRLF.
 _MAX_IRC_LINE_BYTES = 512

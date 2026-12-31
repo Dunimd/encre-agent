@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 429 lines |
+| Size | 446 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [events.py](../../../../core/encre_agent/protocol/handlers/events.py) |

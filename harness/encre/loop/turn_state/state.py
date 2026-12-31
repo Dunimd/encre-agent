@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Unified per-run loop state for the agent main loop.
+__doc__ = """Unified per-run loop state for the agent main loop.
 
 The turn layer of the session state tree (Session ⊃ TurnState ⊃
 LoopStateMachine): it carries the counters that belong to one run and the

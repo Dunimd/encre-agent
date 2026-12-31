@@ -31,9 +31,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
-from encre.capabilities.fs import read_bytes, remove, write_bytes, write_text
+from encre.capabilities.fs import read_bytes as read_fs_bytes
 from encre.capabilities.net import request_sync
 from encre.logging_config import get_logger
+from encre.storage.io import (
+    delete_stored,
+    key_exists,
+    read_text as read_stored_text,
+    write_bytes as write_stored_bytes,
+    write_text as write_stored_text,
+)
+from encre.storage.keys import storage_key
 
 logger = get_logger(__name__)
 
@@ -207,26 +215,29 @@ def crawl_url_to_text(name: str, url: str) -> str:
 class EncreLibraryManager:
     """Manage the knowledge-library tree: CRUD, persistence and retrieval."""
 
-    def __init__(self, data_dir: str) -> None:
-        """Initialise storage paths and load the persisted tree manifest."""
-        self._base_dir = Path(data_dir) / "documents"
-        self._files_dir = self._base_dir / "files"
-        self._manifest_path = self._base_dir / "library.json"
-        self._legacy_index_path = self._base_dir / "index.json"
+    def __init__(self, data_prefix: str = "") -> None:
+        """Initialise logical store keys and load the persisted tree manifest."""
+        raw = str(data_prefix or "")
+        if raw and Path(raw).is_absolute():
+            self._base_key = str(Path(raw) / "documents")
+        else:
+            self._base_key = storage_key(raw, "documents")
         self._nodes: dict[str, LibraryNode] = {}
         self._load()
 
-    # ── Persistence ───────────────────────────────────────────────────
+    def _key(self, *parts: str) -> str:
+        if Path(self._base_key).is_absolute():
+            return str(Path(self._base_key).joinpath(*parts))
+        return storage_key(self._base_key, *parts)
 
-    def _ensure_dirs(self) -> None:
-        """Create the ``files/`` storage directory if it does not exist."""
-        self._files_dir.mkdir(parents=True, exist_ok=True)
+    # ── Persistence ───────────────────────────────────────────────────
 
     def _load(self) -> None:
         """Load the library manifest, migrating a legacy flat index once."""
-        if self._manifest_path.exists():
+        manifest = self._key("library.json")
+        if key_exists(manifest):
             try:
-                data = json.loads(self._manifest_path.read_text(encoding="utf-8"))
+                data = json.loads(read_stored_text(manifest))
                 for item in data.get("nodes", []):
                     node = LibraryNode.from_dict(item)
                     self._nodes[node.id] = node
@@ -244,9 +255,10 @@ class EncreLibraryManager:
         reading it.
         """
         docs: list[dict[str, Any]] = []
-        if self._legacy_index_path.exists():
+        legacy = self._key("index.json")
+        if key_exists(legacy):
             try:
-                data = json.loads(self._legacy_index_path.read_text(encoding="utf-8"))
+                data = json.loads(read_stored_text(legacy))
                 docs = data.get("documents", []) or []
             except Exception:
                 docs = []
@@ -287,12 +299,10 @@ class EncreLibraryManager:
 
     def _save(self) -> None:
         """Persist the tree manifest to ``library.json``."""
-        self._ensure_dirs()
         data = {"nodes": [n.to_dict() for n in self._nodes.values()]}
-        write_text(
-            self._manifest_path,
+        write_stored_text(
+            self._key("library.json"),
             json.dumps(data, ensure_ascii=False, indent=2),
-            encoding="utf-8",
         )
 
     # ── Tree internals ────────────────────────────────────────────────
@@ -352,9 +362,8 @@ class EncreLibraryManager:
         node_id = uuid.uuid4().hex[:12]
         if node_type == "doc":
             content_path = f"{node_id}.html"
-            self._ensure_dirs()
             body = "<p></p>"
-            write_text(self._files_dir / content_path, body, encoding="utf-8")
+            write_stored_text(self._key("files", content_path), body)
             node = LibraryNode(
                 id=node_id, parent_id=parent_id, type=node_type, name=name,
                 order=self._next_order(parent_id), created_at=time.time(),
@@ -363,9 +372,8 @@ class EncreLibraryManager:
             )
         elif node_type == "sheet":
             content_path = f"{node_id}.json"
-            self._ensure_dirs()
             grid = json.dumps({"rows": [["", "", ""] for _ in range(3)]}, ensure_ascii=False)
-            write_text(self._files_dir / content_path, grid, encoding="utf-8")
+            write_stored_text(self._key("files", content_path), grid)
             node = LibraryNode(
                 id=node_id, parent_id=parent_id, type=node_type, name=name,
                 order=self._next_order(parent_id), created_at=time.time(),
@@ -397,7 +405,7 @@ class EncreLibraryManager:
         size = src.stat().st_size
         content_path = f"{node_id}{ext}"
         try:
-            write_bytes(self._files_dir / content_path, read_bytes(src))
+            write_stored_bytes(self._key("files", content_path), read_fs_bytes(src))
         except Exception:
             content_path = ""
         node = LibraryNode(
@@ -432,8 +440,7 @@ class EncreLibraryManager:
         if node is None:
             return None
         content_path = f"{node_id}.txt"
-        self._ensure_dirs()
-        write_text(self._files_dir / content_path, text, encoding="utf-8")
+        write_stored_text(self._key("files", content_path), text)
         node.content_path = content_path
         node.status = "ready"
         node.size = len(text.encode("utf-8"))
@@ -485,12 +492,10 @@ class EncreLibraryManager:
                 continue
             doomed.extend(c.id for c in self._children_of(cur))
             if n.content_path:
-                cf = self._files_dir / n.content_path
-                if cf.exists():
-                    try:
-                        remove(cf)
-                    except Exception:
-                        logger.debug("exception suppressed", exc_info=True)
+                try:
+                    delete_stored(self._key("files", n.content_path))
+                except Exception:
+                    logger.debug("exception suppressed", exc_info=True)
             del self._nodes[cur]
         self._save()
         return True
@@ -513,10 +518,10 @@ class EncreLibraryManager:
                 except Exception:
                     logger.debug("exception suppressed", exc_info=True)
             return ""
-        content_file = self._files_dir / node.content_path
-        if content_file.exists():
+        content_key = self._key("files", node.content_path)
+        if key_exists(content_key):
             try:
-                return content_file.read_text(encoding="utf-8", errors="replace")
+                return read_stored_text(content_key)
             except Exception:
                 logger.debug("exception suppressed", exc_info=True)
         return ""
@@ -530,8 +535,7 @@ class EncreLibraryManager:
             raise ValueError("Node has no content")
         if not node.content_path:
             raise ValueError("Node has no stored content file")
-        self._ensure_dirs()
-        write_text(self._files_dir / node.content_path, content, encoding="utf-8")
+        write_stored_text(self._key("files", node.content_path), content)
         node.size = len(content.encode("utf-8"))
         if node.status != "ready":
             node.status = "ready"

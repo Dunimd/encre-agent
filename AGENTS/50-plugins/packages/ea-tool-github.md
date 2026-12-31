@@ -18,7 +18,7 @@
 
 ## Skills
 
-- `github` -> `skills/github/SKILL.md` (frontmatter `metadata.requires.bins: [gh]`, `cliHelp: "gh --help"`)
+- `github` -> `skills/github/SKILL.md` (frontmatter `aliases: [gh, github-cli]`, `when_to_use` covering repos/issues/PRs/Actions/releases/gists/search/API, `metadata.requires.bins: [gh]`, `cliHelp: "gh --help"`). The skill documents `gh` command surfaces only — CLI installation/login checks are enforced by the host readiness gate (`cli_readiness.ensure_cli_ready_for_skill` / `terminal` gate), not by skill instructions; manifest `description` and `tags` carry the same trigger vocabulary for discover ranking.
 
 ## Permissions
 
@@ -27,6 +27,16 @@
 - `file_read` / `file_write` cover GitHub CLI config/cache/state roots on Windows, macOS and Linux plus git config roots.
 - `environment` allows only GitHub/git variables through secret scrubbing (`GH_TOKEN`, `GITHUB_TOKEN`, `GH_HOST`, `PATH`, `HOME`, ...).
 - `plugin.py` imports `EncrePlugin` and `SkillPlugin` from `encre.pluginapi` (SDK-only).
+
+## Authentication
+
+- Declares `auth` (`kind = "cli"`, title `GitHub`) with two canonical `methods` rendered as tabs by the shared plugin auth card:
+  - `browser` (`kind = "device"`, label key `pluginAuth.browserLogin`): runs `gh auth login --hostname {host} --web --git-protocol {git_protocol} --skip-ssh-key`. Options: `host` (`text`, default/required `github.com`, label `pluginAuth.githubHostLabel`, placeholder `pluginAuth.githubHostPlaceholder`) and `git_protocol` (`select`, `https` default / `ssh`, label `pluginAuth.githubProtocolLabel`). Output parsing uses `code_pattern = r"one-time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})"` and `url_pattern = r"(https://github\.com/login/device)"`; the generic backend streams the code/URL, polls completion and persists the chosen host (non-secret options) so logout targets the same host. `gh` itself stores the browser credential.
+  - `token` (`kind = "fields"`, label key `pluginAuth.tokenLogin`): required secret `token` mapped to `GH_TOKEN` plus required `host` defaulting to `github.com`; `apply` runs `gh auth login --hostname {host} --with-token` with `input = "{token}\n"`. Encre stores an encrypted copy under `plugin_config/ea-tool-github/auth`; saving re-applies to `gh`'s own credential store, editing overwrites it, and login via browser replaces any old token copy.
+- `env`: `{"GH_TOKEN": "{token}", "GH_HOST": "{host}"}` (token only present when stored, host always available from defaults/saved options).
+- `status`: `["gh", "auth", "status"]`, `ok_codes = [0]`, `account_pattern = r"Logged in to [^\s]+ account ([^\s(]+)"` (matches GitHub.com and Enterprise hosts). Because `gh auth status` validates the token over the network (and can fail or hang when a VPN/proxy is unavailable), it declares `local_files` (`~/.config/gh/hosts.yml`, macOS `~/Library/Application Support/GitHub CLI/hosts.yml`, Windows `~/AppData/Roaming/GitHub CLI/hosts.yml`, `$GH_CONFIG_DIR/hosts.yml`) with `local_account_pattern = r"^\s*user:\s*['\"]?([^\s'\"]+)"` as the primary trusted local credential evidence; the command only runs when no local `user:` entry matches. `logout`: `gh auth logout --hostname {host}` with `GH_PROMPT_DISABLED=1`; clearing always runs logout even for CLI-only browser logins (using default host overlaid with saved options).
+- Manifest declares `docs = "https://cli.github.com/manual/gh_auth_login"`; the shared plugin auth config page surfaces it as the `.docs-link` text link on the first field/option row (preview/list/detail do not show it).
+- Frontend: plugin settings renders the declared login row and opens the shared connector-auth config card wired to `plugin_auth_get` / `plugin_auth_save` / `plugin_auth_clear` / `plugin_auth_login_start` / `plugin_auth_login_poll` / `plugin_auth_login_cancel`.
 
 ## Requirements
 

@@ -26,7 +26,6 @@ from __future__ import annotations
 """Shared constants, logger, and small helpers for the Google Chat connector."""
 
 import json
-import logging
 import os
 import re
 from pathlib import Path as _Path
@@ -35,6 +34,7 @@ from urllib.parse import urlparse
 
 from encre.pluginapi import Platform
 from encre.pluginapi.gateway import MessageType
+from encre.pluginapi.system import get_logger
 
 # Register the dynamic ``google_chat`` enum member at module import time.
 # ``_missing_()`` caches the pseudo-member in *both* ``_value2member_map_``
@@ -45,7 +45,7 @@ Platform("google_chat")
 # Pin the logger name to the gateway's canonical module path so operator
 # log filters, grep aliases, and the gateway's bundled log views keep
 # matching.
-logger = logging.getLogger("encre.gateway.platforms.google_chat")
+logger = get_logger(__name__)
 
 # Validates the Pub/Sub subscription resource name format expected in config.
 _SUBSCRIPTION_PATH_RE = re.compile(r"^projects/(?P<project>[^/]+)/subscriptions/(?P<sub>[^/]+)$")
@@ -357,7 +357,7 @@ class _ThreadCountStore:
             data = read_json(self._path, default={})
         except json.JSONDecodeError as exc:
             logger.warning(
-                "[GoogleChat] thread-count store at %s is corrupt; starting fresh: %s",
+                "thread-count store at %s is corrupt; starting fresh: %s",
                 self._path,
                 exc,
             )
@@ -365,7 +365,7 @@ class _ThreadCountStore:
             return
         except OSError as exc:
             logger.warning(
-                "[GoogleChat] could not read thread-count store at %s: %s",
+                "could not read thread-count store at %s: %s",
                 self._path,
                 exc,
             )
@@ -409,7 +409,7 @@ class _ThreadCountStore:
             write_json(self._path, self._counts, indent=None)
         except OSError as exc:
             logger.warning(
-                "[GoogleChat] could not persist thread-count store to %s: %s",
+                "could not persist thread-count store to %s: %s",
                 self._path,
                 exc,
             )

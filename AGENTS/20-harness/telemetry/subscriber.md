@@ -7,7 +7,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.telemetry` |
-| Size | 226 lines |
+| Size | 227 lines |
 | Tag | — |
 | `__all__` | TelemetrySubscriber |
 | Source | [subscriber.py](../../../harness/encre/telemetry/subscriber.py) |

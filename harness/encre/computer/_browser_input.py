@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Human-like input collaborator for the Encre Agent browser session.
+from __future__ import annotations
+
+__doc__ = """Human-like input collaborator for the Encre Agent browser session.
 
 A collaborator mixin: it imports nothing from :mod:`encre.computer.browser`,
 so the import arrow stays one-way (``browser -> _browser_input``).  Owns the
@@ -31,7 +33,6 @@ hotkey actions that drive the shared CDP connection (``self._transport``,
 ``self._mouse_pos``, frame-pacing constants) owned by the host session.
 """
 
-from __future__ import annotations
 
 import asyncio
 import random

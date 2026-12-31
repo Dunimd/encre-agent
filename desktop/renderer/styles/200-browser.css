@@ -106,6 +106,16 @@
   --diff-del-ln: #f93a2f;
   --diff-row-ink: #1f2328;
 }
+/* Dark mode diff palette: the light pastel tints are unreadable on dark
+   surfaces, so use deep green/red row fills with bright GitHub-dark accents
+   and light ink; shared by the chat diff and the review panel. */
+[data-theme="dark"] {
+  --diff-add-bg: #14301f;
+  --diff-add-ln: #3fb950;
+  --diff-del-bg: #35191b;
+  --diff-del-ln: #f85149;
+  --diff-row-ink: #e6edf3;
+}
 .diff-container {
   border: 1px solid var(--border-light);
   border-radius: var(--radius-sm);
@@ -335,151 +345,143 @@
   font-size: 11.5px;
 }
 
-/* ── Review action menu (square trigger + icon+label items) ──────── */
-.si-review-actions .si-review-action-trigger {
-  min-width: 0;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  justify-content: center;
-}
-.si-review-action-dropdown .review-action-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-}
-.si-review-action-dropdown .review-action-item > i.lucide:first-child {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  opacity: 0.7;
-}
-.si-review-action-dropdown .review-action-item > span {
-  flex: 1;
-  min-width: 0;
-}
-.si-review-action-dropdown .review-action-item .review-check {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  color: var(--success);
-  opacity: 0;
-}
-.si-review-action-dropdown .review-action-item.checked .review-check {
-  opacity: 1;
-}
+/* ── Review toolbar: shared dropdown divider ─────────────────────── */
 .settings-dropdown-divider {
   height: 1px;
-  background: var(--border-light);
+  flex: 0 0 auto;
+  background: var(--border);
   margin: 4px 2px;
 }
 
-/* ── Review toolbar side buttons (collapse, split) ───────────────── */
-.si-review-toolbar .si-review-collapse-btn,
-.si-review-toolbar .si-review-split-btn {
-  min-width: 0;
-  width: 32px;
-  height: 30px;
-  padding: 0 4px;
-  justify-content: center;
-}
-/* Git module uses the same framed container as the filter dropdown
-   (base .settings-dropdown-trigger styles), just slightly more compact. */
-.si-review-toolbar .si-review-git-wrap .settings-dropdown-trigger {
-  min-width: 0;
-  height: 30px;
-  padding: 5px 10px;
-  gap: 6px;
-}
-.si-review-toolbar .si-review-git-wrap .settings-dropdown-trigger i.lucide:first-child {
-  width: 14px;
-  height: 14px;
-}
-.si-review-git-wrap.dd-open .settings-dropdown-chevron {
-  transform: rotate(180deg);
-}
-.si-review-git-dropdown .settings-dropdown-item.si-review-git-disabled {
-  opacity: 0.4;
-  pointer-events: none;
-}
-
-/* ── Commit overlay (matching search-overlay style) ──────────────── */
-.si-review-commit-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.35);
-  backdrop-filter: blur(var(--glass-blur-overlay));
+/* ── Source-control menu (the "..." dropdown with in-place sub-pages) ── */
+.si-review-menu-dropdown .si-git-item {
   display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 18vh;
-  z-index: var(--z-overlay);
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
 }
-.si-review-commit-overlay.hidden { display: none; }
-.si-review-commit-overlay .si-review-commit-input {
-  flex: 1;
-  resize: none;
-  background: transparent;
-  border: none;
-  color: var(--text-primary);
-  font-size: 15px;
-  outline: none;
-  font-family: inherit;
-  min-height: 40px;
-  line-height: 1.5;
+.si-git-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.si-review-commit-overlay .si-review-commit-input::placeholder {
-  color: var(--text-muted);
+.si-review-menu-dropdown .si-git-item.disabled {
+  opacity: 0.5;
+  cursor: default;
 }
-.si-review-commit {
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--editor-sidebar-border);
-  padding: 6px 10px;
+.si-review-menu-dropdown .si-git-item.disabled:hover { background: transparent; }
+.si-git-danger .si-git-item-label { color: var(--danger, #e5534b); }
+.si-git-item-check,
+.si-git-item-arrow {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  opacity: 0.7;
+}
+.si-git-back-icon {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+}
+/* Fit the whole root menu without a scrollbar stub; taller dynamic sub-pages
+   (branches/tags) still wheel-scroll smoothly with scrollbars hidden.
+   One fixed width for every page (root + sub-pages) so drilling in and out
+   never resizes the menu; rows longer than that (remote URLs, stash messages,
+   branch names) truncate with an ellipsis via `.si-git-item-label`. */
+.si-review-menu-dropdown {
+  --dd-cap-h: min(620px, calc(100vh - 120px));
+  width: 320px;
+  min-width: 320px;
+  max-width: 320px;
+  max-height: var(--dd-cap-h);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.si-review-menu-dropdown::-webkit-scrollbar { display: none; }
+
+/* "Show Git Output" view rendered in the diff pane: a header row plus one
+   `.rv-card` per recorded command (reuses the review diff-card shell; empty
+   log falls back to the shared `.si-empty-center` state). */
+.si-review-git-output-wrap {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  background: var(--bg-tertiary);
-}
-.si-review-commit-input {
   width: 100%;
-  resize: vertical;
-  min-height: 40px;
-  font-family: inherit;
-  font-size: 12px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-input);
-  color: var(--text-primary);
-  outline: none;
   box-sizing: border-box;
 }
-.si-review-commit-input:focus {
-  border-color: var(--focus-ring);
-}
-.si-review-commit-actions {
+.si-review-git-output-head {
   display: flex;
+  align-items: center;
   gap: 6px;
-  justify-content: flex-end;
+  padding: 2px 2px 0;
+  min-height: 18px;
+  font-family: var(--font-sans);
 }
-.si-review-commit-btn {
-  padding: 4px 12px;
-  border-radius: var(--radius-sm);
-  border: none;
-  background: var(--accent-fill);
-  color: var(--control-on-accent);
-  font-size: 12px;
-  cursor: pointer;
-}
-.si-review-commit-cancel {
-  padding: 4px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: transparent;
+.si-review-git-output-icon {
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
   color: var(--text-secondary);
+}
+.si-review-git-output-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.si-review-git-output-count {
+  flex: 0 0 auto;
+  min-width: 18px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  text-align: center;
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-light);
+  font-size: 10.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.si-review-git-output-prompt {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
   font-size: 12px;
-  cursor: pointer;
+  color: var(--text-tertiary);
+}
+.si-review-git-output-stamp {
+  flex: 0 0 auto;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.si-review-git-output-body {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 260px;
+  overflow: auto;
+  box-sizing: border-box;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 20px;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.si-review-git-output-card.is-error .rv-card-head {
+  background: color-mix(in srgb, var(--danger, #e5534b) 10%, var(--bg-tertiary));
+  border-bottom-color: color-mix(in srgb, var(--danger, #e5534b) 30%, transparent);
+}
+.si-review-git-output-card.is-error .rv-card-name,
+.si-review-git-output-card.is-error .si-review-git-output-prompt {
+  color: var(--danger, #e5534b);
 }
 
 /* ----------------------------------------------------------------------------
@@ -492,7 +494,13 @@
 .encre-tooltip {
   position: fixed;
   z-index: var(--z-tooltip);
-  max-width: 280px;
+  /* Size to the real content (longest line for multi-line tips) instead of
+     shrinking to whatever space is left of the previous `left` coordinate; the
+     viewport clamp lives on max-width and `position()` then anchors/corrects
+     the box live so it never overflows the window. */
+  width: max-content;
+  box-sizing: border-box;
+  max-width: min(280px, calc(100vw - 8px));
   padding: 6px 10px;
   font-size: 12px;
   line-height: 1.45;
@@ -534,14 +542,18 @@
 
 .encre-tooltip-text {
   min-width: 0;
+  /* Manual newlines are the only explicit breaks: natural max-content width
+     keeps a short CJK label on one line; it only wraps when the whole tip
+     would exceed the viewport cap above. */
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 /* Rich variant (tab hover): an icon plus multi-line text, so it needs more
    room than a plain one-liner. */
 .encre-tooltip--rich {
-  max-width: 360px;
+  max-width: min(360px, calc(100vw - 8px));
 }
 
 /* ── Structured tab tooltip ─────────────────────────────────────────────
@@ -702,6 +714,27 @@
 .browser-nav-btn svg {
   width: 16px;
   height: 16px;
+}
+
+/* Reload button doubles as the stop button while a navigation is in flight
+ * (Edge parity): swap the glyphs via `.is-loading`, no DOM rebuild. */
+.browser-reload-glyph,
+.browser-stop-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.browser-reload-btn .browser-stop-glyph {
+  display: none;
+}
+
+.browser-reload-btn.is-loading .browser-reload-glyph {
+  display: none;
+}
+
+.browser-reload-btn.is-loading .browser-stop-glyph {
+  display: flex;
 }
 
 .browser-nav-btn:hover:not(:disabled) {
@@ -1358,7 +1391,7 @@
 /* Browser loading / error backdrop. The container is transparent and
    click-through so the loading spinner never covers or blocks the page
    behind it · the error state re-enables pointer events and paints its
-   own opaque background on top of the internal chrome-error page. */
+   own opaque background over the failed guest's blank document. */
 .browser-webview-status {
   position: absolute;
   top: 0;

@@ -1983,9 +1983,10 @@ mod win {
         CloseHandle, GetLastError, LocalFree, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT,
     };
     use windows_sys::Win32::Security::Authorization::{
-        GetEffectiveRightsFromAclW, GetNamedSecurityInfoW, SetEntriesInAclW,
-        SetNamedSecurityInfoW, EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE,
-        SE_FILE_OBJECT, TRUSTEE_IS_SID, TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
+        GetEffectiveRightsFromAclW, GetNamedSecurityInfoW, GetSecurityInfo, SetEntriesInAclW,
+        SetNamedSecurityInfoW, SetSecurityInfo, EXPLICIT_ACCESS_W, GRANT_ACCESS,
+        NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT, SE_WINDOW_OBJECT, TRUSTEE_IS_SID,
+        TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
     };
     use windows_sys::Win32::Security::Isolation::{
         CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
@@ -2155,26 +2156,46 @@ mod win {
         block
     }
 
-    fn profile_name(key: &str) -> String {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for byte in key.as_bytes() {
-            hash ^= *byte as u64;
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        format!("Encre.Sandbox.{hash:016x}")
+    /// The single AppContainer profile shared by every Encre sandboxed child.
+    ///
+    /// A per-root profile would mint a new permanent AppContainer SID for every
+    /// workspace and append two more ACEs to the session-scoped `WinSta0` and
+    /// `Default` desktop DACLs on every run.  Once those DACLs grew large
+    /// enough, every Chromium/Electron GPU-sandbox process (and every
+    /// AppContainer child) failed to start machine-wide until reboot.
+    ///
+    /// No custom AppContainer SID ACE is ever written to `WinSta0` or
+    /// `Default`: the AppContainer token already carries `ALL APPLICATION
+    /// PACKAGES`, whose default desktop/window-station grants are sufficient,
+    /// and Chromium's GPU sandbox rejects a window station/desktop DACL that
+    /// names any other AppContainer SID.  One fixed profile keeps the sandbox
+    /// identity and profile store constant; startup only removes retired
+    /// grants left by older builds.
+    const SANDBOX_PROFILE_NAME: &str = "Encre.Sandbox";
+
+    /// Prefix of the retired per-root profiles (`Encre.Sandbox.<fnv64>`),
+    /// matched case-insensitively against `%LOCALAPPDATA%\Packages` names.
+    const LEGACY_PROFILE_PREFIX: &str = "encre.sandbox.";
+
+    fn is_legacy_profile_name(name: &str) -> bool {
+        name.to_ascii_lowercase().starts_with(LEGACY_PROFILE_PREFIX)
     }
 
-    fn appcontainer_sid(key: &str) -> Option<isize> {
-        static CACHE: OnceLock<Mutex<HashMap<String, isize>>> = OnceLock::new();
-        let name = profile_name(key);
-        let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-        if let Ok(guard) = cache.lock() {
-            if let Some(sid) = guard.get(&name) {
-                return Some(*sid);
-            }
-        }
+    /// Process-wide canonical sandbox SID.
+    ///
+    /// The initializer first removes every retired per-root profile (and its
+    /// window-station/desktop ACEs), then creates or derives the one canonical
+    /// profile.  Every spawn afterwards reuses the cached SID.
+    fn sandbox_sid() -> Option<isize> {
+        static SID: OnceLock<Option<isize>> = OnceLock::new();
+        *SID.get_or_init(|| {
+            cleanup_legacy_sandbox();
+            create_appcontainer_sid(SANDBOX_PROFILE_NAME)
+        })
+    }
 
-        let name_w = wide(&name);
+    fn create_appcontainer_sid(name: &str) -> Option<isize> {
+        let name_w = wide(name);
         let display_w = wide("Encre Agent Sandbox");
         let description_w = wide("Encre Agent confined process");
         let mut sid: PSID = std::ptr::null_mut();
@@ -2199,20 +2220,178 @@ mod win {
                 return None;
             }
         }
-
-        let sid_value = sid as isize;
-        if let Ok(mut guard) = cache.lock() {
-            guard.insert(name, sid_value);
-        }
-        Some(sid_value)
+        Some(sid as isize)
     }
 
-    /// Shared read-only capability SID for runtime/library roots (Python
-    /// prefix, stdlib, harness/core trees).  Every plugin AppContainer keeps
-    /// its own profile SID for its private write root, while this capability
-    /// is granted read access to the shared runtime roots once per process
-    /// instead of re-propagating inherited ACLs over tens of thousands of
-    /// files for every distinct plugin SID.
+    /// Revoke every ACE naming one of *sids* on a window-station/desktop handle.
+    fn revoke_object_grants(handle: HANDLE, sids: &[PSID]) {
+        use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+        if handle.is_null() || sids.is_empty() {
+            return;
+        }
+        let mut old_dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let rc = unsafe {
+            GetSecurityInfo(
+                handle,
+                SE_WINDOW_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut old_dacl,
+                std::ptr::null_mut(),
+                &mut sd,
+            )
+        };
+        if rc != 0 || sd.is_null() {
+            return;
+        }
+        let mut entries: Vec<EXPLICIT_ACCESS_W> = Vec::with_capacity(sids.len());
+        for &sid in sids {
+            let mut entry: EXPLICIT_ACCESS_W = unsafe { std::mem::zeroed() };
+            entry.grfAccessPermissions = 0;
+            entry.grfAccessMode = REVOKE_ACCESS;
+            entry.grfInheritance = 0;
+            entry.Trustee.pMultipleTrustee = std::ptr::null_mut();
+            entry.Trustee.MultipleTrusteeOperation = NO_MULTIPLE_TRUSTEE;
+            entry.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+            entry.Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
+            entry.Trustee.ptstrName = sid as *mut u16;
+            entries.push(entry);
+        }
+        let mut new_dacl: *mut ACL = std::ptr::null_mut();
+        if unsafe {
+            SetEntriesInAclW(entries.len() as u32, entries.as_ptr(), old_dacl, &mut new_dacl)
+        } == 0
+            && !new_dacl.is_null()
+        {
+            // `REVOKE_ACCESS` for an absent trustee leaves the same ACE count;
+            // skip SetSecurityInfo so startup does not rewrite a clean DACL.
+            let changed = old_dacl.is_null()
+                || unsafe { (*old_dacl).AceCount != (*new_dacl).AceCount };
+            if changed {
+                unsafe {
+                    SetSecurityInfo(
+                        handle,
+                        SE_WINDOW_OBJECT,
+                        DACL_SECURITY_INFORMATION,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        new_dacl,
+                        std::ptr::null(),
+                    );
+                }
+            }
+            unsafe {
+                LocalFree(new_dacl as *mut c_void);
+            }
+        }
+        unsafe {
+            LocalFree(sd as *mut c_void);
+        }
+    }
+
+    /// Remove every retired per-root profile and every Encre desktop grant.
+    ///
+    /// Legacy profiles are enumerated from `%LOCALAPPDATA%\Packages` (the
+    /// storage `CreateAppContainerProfile` creates under the profile name), so
+    /// no registry walk is needed.  Each name deterministically derives its
+    /// SID; all legacy SIDs plus the canonical `Encre.Sandbox` SID (an older
+    /// build briefly wrote it to `WinSta0`/`Default`) are revoked from
+    /// `WinSta0` and the `Default` desktop in one batch, then
+    /// `DeleteAppContainerProfile` removes each legacy registry mapping and
+    /// package storage.
+    fn cleanup_legacy_sandbox() {
+        use windows_sys::Win32::Security::Isolation::DeleteAppContainerProfile;
+        use windows_sys::Win32::Security::FreeSid;
+        use windows_sys::Win32::System::StationsAndDesktops::{
+            CloseDesktop, CloseWindowStation, OpenDesktopW, OpenWindowStationW, HDESK, HWINSTA,
+        };
+        const READ_CONTROL: u32 = 0x0002_0000;
+        const WRITE_DAC: u32 = 0x0004_0000;
+
+        let mut legacy: Vec<(Vec<u16>, PSID)> = Vec::new();
+        let mut sids: Vec<PSID> = Vec::new();
+        let canonical_name = wide(SANDBOX_PROFILE_NAME);
+        let mut canonical_sid: PSID = std::ptr::null_mut();
+        if unsafe {
+            DeriveAppContainerSidFromAppContainerName(canonical_name.as_ptr(), &mut canonical_sid)
+        } >= 0
+            && !canonical_sid.is_null()
+        {
+            sids.push(canonical_sid);
+        }
+
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") {
+            let packages = std::path::PathBuf::from(local_app_data).join("Packages");
+            if let Ok(entries) = std::fs::read_dir(&packages) {
+                for entry in entries.flatten() {
+                    let file_name = entry.file_name();
+                    let Some(name) = file_name.to_str() else {
+                        continue;
+                    };
+                    if !is_legacy_profile_name(name) {
+                        continue;
+                    }
+                    let name_w = wide(name);
+                    let mut sid: PSID = std::ptr::null_mut();
+                    if unsafe {
+                        DeriveAppContainerSidFromAppContainerName(name_w.as_ptr(), &mut sid)
+                    } < 0
+                        || sid.is_null()
+                    {
+                        // Profile storage without a derivable SID: still drop the profile.
+                        unsafe {
+                            DeleteAppContainerProfile(name_w.as_ptr());
+                        }
+                        continue;
+                    }
+                    sids.push(sid);
+                    legacy.push((name_w, sid));
+                }
+            }
+        }
+
+        if !sids.is_empty() {
+            let winsta_name = wide("WinSta0");
+            let desktop_name = wide("Default");
+            unsafe {
+                let winsta: HWINSTA =
+                    OpenWindowStationW(winsta_name.as_ptr(), 0, READ_CONTROL | WRITE_DAC);
+                if !winsta.is_null() {
+                    revoke_object_grants(winsta, &sids);
+                    let desktop: HDESK =
+                        OpenDesktopW(desktop_name.as_ptr(), 0, 0, READ_CONTROL | WRITE_DAC);
+                    if !desktop.is_null() {
+                        revoke_object_grants(desktop, &sids);
+                        CloseDesktop(desktop);
+                    }
+                    CloseWindowStation(winsta);
+                }
+            }
+        }
+
+        if let Some(sid) = (!canonical_sid.is_null()).then_some(canonical_sid) {
+            unsafe {
+                FreeSid(sid);
+            }
+        }
+        for (name_w, sid) in legacy {
+            unsafe {
+                DeleteAppContainerProfile(name_w.as_ptr());
+                FreeSid(sid);
+            }
+        }
+    }
+
+    /// Derive a custom capability SID and keep it for the process lifetime
+    /// (cached in the caller's `OnceLock`).  Runtime read roots share
+    /// `read_capability_sid()`; outbound/inbound network use the well-known
+    /// `internetClient` / `privateNetworkClientServer` capability SIDs.
+    ///
+    /// `DeriveCapabilitySidsFromName` returns two arrays of individually
+    /// allocated SIDs; every SID and array except the returned one is released
+    /// with `LocalFree` immediately, so nothing temporary is retained.
     fn derive_capability_sid(name: &str) -> Option<isize> {
         let name_w = wide(name);
         let mut group_sids: *mut PSID = std::ptr::null_mut();
@@ -2231,11 +2410,23 @@ mod win {
         if ok == 0 || capability_count == 0 || capability_sids.is_null() {
             return None;
         }
-        let sid = unsafe { *capability_sids } as isize;
-        if sid == 0 {
+        let kept = unsafe { *capability_sids } as isize;
+        unsafe {
+            if !group_sids.is_null() {
+                for index in 0..group_count as usize {
+                    LocalFree(*group_sids.add(index) as *mut c_void);
+                }
+                LocalFree(group_sids as *mut c_void);
+            }
+            for index in 1..capability_count as usize {
+                LocalFree(*capability_sids.add(index) as *mut c_void);
+            }
+            LocalFree(capability_sids as *mut c_void);
+        }
+        if kept == 0 {
             None
         } else {
-            Some(sid)
+            Some(kept)
         }
     }
 
@@ -2251,145 +2442,11 @@ mod win {
 
     fn read_capability_sid() -> Option<isize> {
         static CAP: OnceLock<Option<isize>> = OnceLock::new();
-        *CAP.get_or_init(|| {
-            let name_w = wide("EncreAgent.PluginRuntimeRead");
-            let mut group_sids: *mut PSID = std::ptr::null_mut();
-            let mut group_count: u32 = 0;
-            let mut capability_sids: *mut PSID = std::ptr::null_mut();
-            let mut capability_count: u32 = 0;
-            let ok = unsafe {
-                DeriveCapabilitySidsFromName(
-                    name_w.as_ptr(),
-                    &mut group_sids,
-                    &mut group_count,
-                    &mut capability_sids,
-                    &mut capability_count,
-                )
-            };
-            if ok == 0 || capability_count == 0 || capability_sids.is_null() {
-                return None;
-            }
-            let sid = unsafe { *capability_sids } as isize;
-            if sid == 0 {
-                None
-            } else {
-                Some(sid)
-            }
-        })
+        *CAP.get_or_init(|| derive_capability_sid("EncreAgent.PluginRuntimeRead"))
     }
 
     pub fn probe_appcontainer() -> bool {
-        appcontainer_sid("Encre.Sandbox.Probe").is_some()
-    }
-
-    /// Let an AppContainer child attach to the interactive window station and
-    /// desktop.
-    ///
-    /// Without this, user32.dll fails to initialise inside the container and
-    /// every user32-importing tool (PowerShell, whoami, where, ...) dies at
-    /// startup with STATUS_DLL_INIT_FAILED (0xC0000142): user32 needs a
-    /// desktop heap allocation, and the kernel refuses it while the
-    /// container SID has no READ access to WinSta0\\Default.  Only the
-    /// minimal read bits on the window station and desktop are granted --
-    /// no clipboard, no global atoms, no window-station mutation.
-    /// Best effort: a headless host without an interactive WinSta0 simply
-    /// skips the grant and the child keeps its pure-container UI isolation.
-    fn grant_desktop_access(sid: PSID) {
-        static DONE: OnceLock<Mutex<std::collections::HashSet<isize>>> = OnceLock::new();
-        let done = DONE.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
-        if let Ok(guard) = done.lock() {
-            if guard.contains(&(sid as isize)) {
-                return;
-            }
-        }
-        if let Ok(mut guard) = done.lock() {
-            guard.insert(sid as isize);
-        }
-        use windows_sys::Win32::Security::Authorization::{
-            GetSecurityInfo, SetSecurityInfo, SE_WINDOW_OBJECT,
-        };
-        use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
-        use windows_sys::Win32::System::StationsAndDesktops::{
-            CloseDesktop, CloseWindowStation, OpenDesktopW, OpenWindowStationW, HDESK, HWINSTA,
-        };
-        const READ_CONTROL: u32 = 0x0002_0000;
-        const WRITE_DAC: u32 = 0x0004_0000;
-        const WINSTA_ENUMDESKTOPS: u32 = 0x0001;
-        const WINSTA_READATTRIBUTES: u32 = 0x0002;
-        const WINSTA_ENUMERATE: u32 = 0x0100;
-        const DESKTOP_READOBJECTS: u32 = 0x0001;
-        const DESKTOP_CREATEWINDOW: u32 = 0x0002;
-        const DESKTOP_ENUMERATE: u32 = 0x0040;
-        const DESKTOP_WRITEOBJECTS: u32 = 0x0080;
-
-        unsafe fn add_allow(handle: HANDLE, sid: PSID, access: u32) {
-            let mut old_dacl: *mut ACL = std::ptr::null_mut();
-            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-            let rc = GetSecurityInfo(
-                handle,
-                SE_WINDOW_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut old_dacl,
-                std::ptr::null_mut(),
-                &mut sd,
-            );
-            if rc != 0 || sd.is_null() {
-                return;
-            }
-            let mut entry: EXPLICIT_ACCESS_W = std::mem::zeroed();
-            entry.grfAccessPermissions = access;
-            entry.grfAccessMode = GRANT_ACCESS;
-            entry.grfInheritance = 0;
-            entry.Trustee.pMultipleTrustee = std::ptr::null_mut();
-            entry.Trustee.MultipleTrusteeOperation = NO_MULTIPLE_TRUSTEE;
-            entry.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-            entry.Trustee.TrusteeType = TRUSTEE_IS_UNKNOWN;
-            entry.Trustee.ptstrName = sid as *mut u16;
-            let mut new_dacl: *mut ACL = std::ptr::null_mut();
-            if SetEntriesInAclW(1, &entry, old_dacl, &mut new_dacl) == 0 {
-                SetSecurityInfo(
-                    handle,
-                    SE_WINDOW_OBJECT,
-                    DACL_SECURITY_INFORMATION,
-                    std::ptr::null_mut(),
-                    std::ptr::null_mut(),
-                    new_dacl,
-                    std::ptr::null(),
-                );
-                LocalFree(new_dacl as *mut c_void);
-            }
-            LocalFree(sd as *mut c_void);
-        }
-
-        let winsta_name = wide("WinSta0");
-        let desktop_name = wide("Default");
-        unsafe {
-            let winsta: HWINSTA = OpenWindowStationW(
-                winsta_name.as_ptr(),
-                0,
-                READ_CONTROL | WRITE_DAC,
-            );
-            if !winsta.is_null() {
-                add_allow(winsta, sid, WINSTA_READATTRIBUTES | WINSTA_ENUMDESKTOPS | WINSTA_ENUMERATE);
-                let desktop: HDESK = OpenDesktopW(
-                    desktop_name.as_ptr(),
-                    0,
-                    0,
-                    READ_CONTROL | WRITE_DAC,
-                );
-                if !desktop.is_null() {
-                    add_allow(
-                        desktop,
-                        sid,
-                        DESKTOP_READOBJECTS | DESKTOP_ENUMERATE | DESKTOP_CREATEWINDOW | DESKTOP_WRITEOBJECTS,
-                    );
-                    CloseDesktop(desktop);
-                }
-                CloseWindowStation(winsta);
-            }
-        }
+        sandbox_sid().is_some()
     }
 
     fn grant_path(path: &str, sid: PSID, access: u32, inherit: bool) -> bool {
@@ -3009,7 +3066,7 @@ mod win {
         let shared_read_sid = read_capability_sid().unwrap_or(0);
         let shared_read_psid = shared_read_sid as PSID;
         if !workspace_key.is_empty() {
-            let Some(sid) = appcontainer_sid(&workspace_key) else {
+            let Some(sid) = sandbox_sid() else {
                 return Err(format!(
                     "AppContainer profile unavailable for confinement root {workspace_key}"
                 ));
@@ -3023,7 +3080,6 @@ mod win {
             if let Err(reason) = grant_acl(policy, app_sid, read_sid) {
                 return Err(reason);
             }
-            grant_desktop_access(app_sid);
         }
         let env_block = build_environment(&environment);
 

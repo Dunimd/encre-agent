@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Sub-agent isolation helpers.
+from __future__ import annotations
+
+__doc__ = """Sub-agent isolation helpers.
 
 Delegation itself is owned by :class:`encre.delegation.DelegationEngine`
 (spawn / handles / status / results).  This package only carries the
@@ -36,7 +38,6 @@ There is no separate runner or background registry here; the engine is the
 single owner.
 """
 
-from __future__ import annotations
 
 from encre.sub_agent.cache import CacheContext
 from encre.sub_agent.worktree import WorktreeIsolation

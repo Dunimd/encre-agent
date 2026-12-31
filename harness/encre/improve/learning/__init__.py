@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Learning subsystem for Encre.
+__doc__ = """Learning subsystem for Encre.
 
 This package turns the agent's repeated behaviour into durable, reusable
 knowledge so that future runs start from a richer baseline instead of raw
@@ -36,8 +36,8 @@ experience. It is composed of three collaborating components:
   detected tool pattern, synthesises a structured skill definition (its
   trigger, the steps, and metadata) and registers it with the skill store.
 
-Memory consolidation belongs to :class:`encre.memdir.consolidation.NightlyConsolidator`
-and is driven only by the Firmiana governor's single heartbeat.
+Memory consolidation belongs to :class:`encre.memdir.consolidation.ConsolidationPass`
+and is driven only by the background driver's single heartbeat.
 
 The public surface of the package is intentionally small: the two classes
 above are re-exported through ``__all__``. Downstream code should import them

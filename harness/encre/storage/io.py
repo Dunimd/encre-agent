@@ -18,33 +18,35 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Document helpers on top of the active :class:`StorePort`.
-
-These functions are the harness-facing replacement for ``encre_agent.secure_io``
-inside feature packages: they keep the same call shapes (text, JSON, JSONL,
-raw bytes) but route every operation through
-:func:`encre.kernel.services.get_store`.  Encryption, atomicity and legacy
-plaintext tolerance belong to the store implementation (the product's
-``FileStore``); the harness default keeps everything in memory.
-
-Feature packages such as :mod:`encre.memdir` import from here instead of
-``encre_agent.secure_io`` so the base never depends on the product encryption layer.
-"""
-
 from __future__ import annotations
 
+__doc__ = """Document helpers on top of the active :class:`StorePort`.
+
+These helpers keep uniform call shapes (text, JSON, JSONL, raw bytes) while
+routing every operation through :func:`encre.kernel.services.get_store`.
+Encryption, atomicity and legacy plaintext tolerance belong to the injected
+store implementation; the harness default keeps everything in memory.
+"""
+
+
 import json
+from pathlib import Path
 from typing import Any
 
 from encre.kernel.services import get_store
 
 __all__ = [
     "append_jsonl",
+    "delete_stored",
+    "key_exists",
+    "local_path",
+    "prepare_local_dir",
     "read_bytes",
     "read_json",
     "read_jsonl",
     "read_jsonl_lines",
     "read_text",
+    "rename_stored",
     "write_bytes",
     "write_json",
     "write_text",
@@ -60,6 +62,33 @@ def read_text(path: Any, *, encoding: str = "utf-8", default: str = "") -> str:
         return data.decode(encoding)
     except UnicodeDecodeError:
         return default
+
+
+def key_exists(path: Any) -> bool:
+    """Return whether the active store has an entry at *path*."""
+    return bool(get_store().exists(str(path)))
+
+
+def delete_stored(path: Any) -> None:
+    """Delete one document/key from the active store."""
+    get_store().delete(str(path))
+
+
+def rename_stored(old: Any, new: Any) -> None:
+    """Move one entry inside the active store."""
+    get_store().rename(str(old), str(new))
+
+
+def local_path(key: Any) -> Path | None:
+    """Return the physical path backing *key* on a local host store."""
+    resolved = get_store().local_path(str(key))
+    return Path(resolved) if resolved else None
+
+
+def prepare_local_dir(key: Any) -> Path | None:
+    """Ask the active local store to prepare the directory backing *key*."""
+    resolved = get_store().prepare_dir(str(key))
+    return Path(resolved) if resolved else None
 
 
 def write_text(path: Any, content: str, *, encoding: str = "utf-8") -> None:

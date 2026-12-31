@@ -20,11 +20,13 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""The proactive governor: diurnal-autonomy decisions as pure math.
+from __future__ import annotations
+
+__doc__ = """The proactive governor: diurnal-autonomy decisions as pure math.
 
 The governor answers exactly one question -- "is now the moment for the
 agent to quietly do something on its own, and if so, what?" -- and nothing
-else.  It never executes: the Firmiana governor consumes the plan and drives the
+else.  It never executes: the background driver consumes the plan and drives the
 bounded self-run through the delegation engine in ``AgentMode.IDLE``, so user-
 initiated turns share none of this path and none of its failure modes.
 
@@ -34,7 +36,7 @@ entries; there is no I/O, no asyncio and no model call:
 * **Idle gate** -- the user must be away long enough *and* no turn may be
   in flight.  A user turn always wins; the governor yields.
 * **Budget gate** -- a rolling window caps how many autonomous runs may
-  happen per day; quiet hours (the dream's time) are excluded entirely.
+  happen per day; quiet hours (the consolidation's time) are excluded entirely.
 * **Usefulness gate (EWMA)** -- the one genuinely learned quantity.  Every
   finished run is scored by whether the user engaged with its result
   (continued / referenced the work within the engagement horizon).  An
@@ -49,7 +51,7 @@ entries; there is no I/O, no asyncio and no model call:
   candidates from the type-aware retention model).  The signals are hints
   only: the model decides whether and how to act with the ``memory_*`` tools.
   When no owed duty is due, a rate-limited *self-directed* window lets
-  Firmiana act on its own initiative (within grants; doing nothing is a valid
+  the agent act on its own initiative (within grants; doing nothing is a valid
   outcome).
 
 Config: all knobs are hot-read from the shared evolution config
@@ -57,7 +59,6 @@ Config: all knobs are hot-read from the shared evolution config
 defaults; ``autonomy_enabled: false`` switches the whole subsystem off.
 """
 
-from __future__ import annotations
 
 import time
 from collections import deque
@@ -75,6 +76,18 @@ __all__ = [
     "ProactiveGovernor",
     "RollingBudget",
 ]
+
+
+def _self_run_brief() -> str:
+    """Host-supplied brief prepended to an unattended self-run plan.
+
+    The base names no persona: the host layer registers an
+    ``evolution.self_run_brief`` provider on ``encre.contracts.host_hooks``.
+    No provider -> an empty brief (the plan prompt is unchanged).
+    """
+    from encre.contracts.host_hooks import call_host_hook
+
+    return str(call_host_hook("evolution.self_run_brief", default="") or "")
 
 # ---------------------------------------------------------------------------
 # Tunables (defaults; hot-read overrides come from the evolution config)
@@ -101,14 +114,14 @@ _AUTONOMY_MAX_TURNS_DEFAULT = 8
 _AUTONOMY_DAILY_BUDGET_KEY = "autonomy_daily_budget"
 _AUTONOMY_DAILY_BUDGET_DEFAULT = 6
 
-#: Quiet hours (local clock): the dream consolidates at night; the governor
+#: Quiet hours (local clock): the consolidation consolidates at night; the governor
 #: stays silent so the two self-states never compete for the user's attention.
 _AUTONOMY_QUIET_START_KEY = "autonomy_quiet_start"
 _AUTONOMY_QUIET_START_DEFAULT = 0
 _AUTONOMY_QUIET_END_KEY = "autonomy_quiet_end"
 _AUTONOMY_QUIET_END_DEFAULT = 7
 
-#: Self-directed duty (Firmiana's own initiative): switch, and the minimum
+#: Self-directed duty (the agent's own initiative): switch, and the minimum
 #: seconds between two self-directed runs so the agent can act on its own
 #: without turning into a compulsion.
 _AUTONOMY_SELF_DIRECTED_KEY = "autonomy_self_directed"
@@ -124,6 +137,11 @@ _EWMA_FLOOR = 0.05
 _EWMA_CEILING = 0.95
 _EWMA_ALPHA = 0.3
 _EWMA_ADMISSION_MIN = 0.35
+#: Neutral prior the usefulness score starts from and drifts back to.
+_EWMA_PRIOR = 0.5
+#: Half-life of evidence: without fresh verdicts the score relaxes toward the
+#: prior, so one ignored run can never lock discretionary autonomy forever.
+_EWMA_MEMORY_HALF_LIFE_SECONDS = 24 * 3600.0
 
 
 # ---------------------------------------------------------------------------
@@ -135,38 +153,43 @@ class Ewma:
     """Exponentially weighted moving average with clamped bounds.
 
     The governor's learned quantity: "how often did the user actually want
-    what the autonomy produced?"  Pure state, no I/O.
+    what the autonomy produced?"  Pure state, no I/O.  The average starts from
+    the neutral prior (0.5) and blends every sample with weight ``alpha``; a
+    single verdict moves it by at most ``alpha * 0.5`` instead of snapping to
+    the raw sample.
     """
 
-    __slots__ = ("_alpha", "_ceiling", "_floor", "_seeded", "value")
+    __slots__ = ("_alpha", "_ceiling", "_floor", "value")
 
     def __init__(
         self,
         alpha: float = _EWMA_ALPHA,
         floor: float = _EWMA_FLOOR,
         ceiling: float = _EWMA_CEILING,
+        prior: float = _EWMA_PRIOR,
     ) -> None:
-        self.value = 0.5
         self._alpha = min(1.0, max(0.01, float(alpha)))
         self._floor = float(floor)
         self._ceiling = float(ceiling)
-        self._seeded = False
+        self.value = min(self._ceiling, max(self._floor, float(prior)))
 
     def update(self, sample: float) -> float:
         """Fold one observation in [0, 1]; returns the new value."""
         sample = min(1.0, max(0.0, float(sample)))
-        if not self._seeded:
-            self.value = sample
-            self._seeded = True
-        else:
-            self.value = self._alpha * sample + (1.0 - self._alpha) * self.value
+        self.value = self._alpha * sample + (1.0 - self._alpha) * self.value
         self.value = min(self._ceiling, max(self._floor, self.value))
         return self.value
 
     def restore(self, value: float) -> None:
         """Seed the average from a persisted value (cross-restart memory)."""
         self.value = min(self._ceiling, max(self._floor, float(value)))
-        self._seeded = True
+
+    def relax(self, toward: float, factor: float) -> float:
+        """Pull the average toward *toward* by *factor* in [0, 1] (evidence decay)."""
+        factor = min(1.0, max(0.0, float(factor)))
+        self.value = self.value + (float(toward) - self.value) * (1.0 - factor)
+        self.value = min(self._ceiling, max(self._floor, self.value))
+        return self.value
 
     @property
     def admission(self) -> float:
@@ -224,6 +247,19 @@ class RollingBudget:
         self._sweep(now)
         return len(self._stamps)
 
+    def stamps(self) -> list[float]:
+        """Snapshot of the charged run timestamps (for persistence)."""
+        return list(self._stamps)
+
+    def restore(self, stamps: Any) -> None:
+        """Restore persisted timestamps (invalid items are ignored)."""
+        values: list[float] = []
+        if isinstance(stamps, (list, tuple)):
+            for item in stamps:
+                if isinstance(item, (int, float)):
+                    values.append(float(item))
+        self._stamps = deque(sorted(values))
+
 
 # ---------------------------------------------------------------------------
 # Plan
@@ -237,7 +273,7 @@ class AutonomyPlan:
     Attributes:
         kind: ``"commitment"`` (a due promise to the user),
             ``"memory_groom"`` (a model-driven memory review prompted by
-            measured signals), or ``"self_directed"`` (Firmiana's own
+            measured signals), or ``"self_directed"`` (the agent's own
             initiative when no owed duty is due).
         prompt: The instruction the IDLE self-run receives.
         max_turns: Hard turn ceiling for the run.
@@ -297,6 +333,8 @@ class ProactiveGovernor:
         self._last_plan_key: str = ""
         self._last_plan_at = 0.0
         self._usefulness = Ewma()
+        #: Clock reading of the last usefulness update (evidence decay anchor).
+        self._usefulness_at = time.time()
         self._budget = RollingBudget(
             window_seconds=86400.0,
             cap=_AUTONOMY_DAILY_BUDGET_DEFAULT,
@@ -312,10 +350,10 @@ class ProactiveGovernor:
 
     @staticmethod
     def _state_path() -> Any:
-        """Path of the governor's persisted state (ciphertext at rest)."""
-        from encre.paths import get_data_dir
+        """Logical key of the governor's persisted state (ciphertext at rest)."""
+        from encre.storage.keys import storage_key
 
-        return get_data_dir() / "memory" / "evolution" / "proactive_state.json"
+        return storage_key("memory", "evolution", "proactive_state.json")
 
     def _load_state(self) -> None:
         """Restore the learned usefulness score from the last process."""
@@ -324,8 +362,12 @@ class ProactiveGovernor:
 
             state = read_json(self._state_path(), default=None)
             if isinstance(state, dict):
-                value = float(state.get("usefulness", 0.5))
+                value = float(state.get("usefulness", _EWMA_PRIOR))
                 self._usefulness.restore(value)
+                self._usefulness_at = float(
+                    state.get("usefulness_at", self._usefulness_at) or self._usefulness_at
+                )
+                self._budget.restore(state.get("budget_stamps", []))
                 self._last_self_directed_at = float(
                     state.get("last_self_directed_at", 0.0) or 0.0
                 )
@@ -341,12 +383,33 @@ class ProactiveGovernor:
                 self._state_path(),
                 {
                     "usefulness": round(self._usefulness.value, 6),
+                    "usefulness_at": self._usefulness_at,
+                    "budget_stamps": [round(stamp, 3) for stamp in self._budget.stamps()],
                     "last_self_directed_at": self._last_self_directed_at,
                     "ts": time.time(),
                 },
             )
         except Exception:
             logger.debug("exception suppressed", exc_info=True)
+
+    def _relax_usefulness(self, ts: float) -> None:
+        """Decay stale verdicts toward the neutral prior (bounded recovery).
+
+        The admission gate blocks both discretionary duties while the score
+        is low, which would otherwise starve the governor of any new verdict
+        forever (permanent lockout after one ignored run).  Evidence
+        therefore has a half-life: with no fresh verdicts the score relaxes
+        back toward the prior, which re-opens exactly one probe run.
+        """
+        dt = ts - self._usefulness_at
+        if dt <= 0:
+            return
+        factor = 0.5 ** (dt / _EWMA_MEMORY_HALF_LIFE_SECONDS)
+        before = self._usefulness.value
+        self._usefulness.relax(_EWMA_PRIOR, factor)
+        self._usefulness_at = ts
+        if abs(self._usefulness.value - before) > 1e-9:
+            self._save_state()
 
     # -- activity feed (loop-side, additive, never blocking) ---------------
 
@@ -362,9 +425,9 @@ class ProactiveGovernor:
 
         The same idle clock and the same ``autonomy_idle_after`` config the
         planner uses -- one definition of "the user is away", never two.
-        This is the idle signal the nightly consolidator's idle-drive trigger
-        consumes: the dream may run whenever the machine is genuinely free,
-        not only at its nightly hour.
+        This is the idle signal the periodic consolidator's idle-drive trigger
+        consumes: the consolidation may run whenever the machine is genuinely free,
+        not only at its periodic hour.
         """
         ts = float(now if now is not None else time.time())
         try:
@@ -401,6 +464,7 @@ class ProactiveGovernor:
             An :class:`AutonomyPlan` or ``None``.
         """
         ts = float(now if now is not None else time.time())
+        self._relax_usefulness(ts)
         cfg = _hot_config()
         if not bool(cfg.get(_AUTONOMY_ENABLED_KEY, _AUTONOMY_ENABLED_DEFAULT)):
             return None
@@ -423,12 +487,13 @@ class ProactiveGovernor:
         )
         if not self._budget.allows(ts):
             return None
-        # Same duty twice in a row within the cooldown is a bug, not zeal.
-        if self._last_plan_key and ts - self._last_plan_at < idle_after:
-            return None
 
         plan = self._select_duty(cfg, entries, ts, memory_groom)
         if plan is None:
+            return None
+        # The same duty twice inside the cooldown is a bug, not zeal; a
+        # different duty (e.g. a newly due commitment) is not throttled by it.
+        if plan.key == self._last_plan_key and ts - self._last_plan_at < idle_after:
             return None
         self._in_flight = True
         self._budget.record(ts)
@@ -436,7 +501,7 @@ class ProactiveGovernor:
         self._last_plan_at = ts
         if plan.kind == "self_directed":
             self._last_self_directed_at = ts
-            self._save_state()
+        self._save_state()
         return plan
 
     def _select_duty(
@@ -469,13 +534,13 @@ class ProactiveGovernor:
         if bool(groom.get("qualifies")):
             if self._usefulness.value < self._usefulness.admission:
                 logger.debug(
-                    "[proactive] memory review withheld: usefulness %.3f < %.3f",
+                    "memory review withheld: usefulness %.3f < %.3f",
                     self._usefulness.value,
                     self._usefulness.admission,
                 )
             else:
                 return self.memory_review_plan(cfg, groom)
-        # 3) Self-directed work -- Firmiana's own 24/7 initiative.  Only when
+        # 3) Self-directed work -- the agent's own initiative.  Only when
         #    no owed duty is pending, inside its own cooldown, and only for an
         #    agent whose past self-runs the user actually engaged with.
         if not bool(cfg.get(_AUTONOMY_SELF_DIRECTED_KEY, _AUTONOMY_SELF_DIRECTED_DEFAULT)):
@@ -505,22 +570,21 @@ class ProactiveGovernor:
         reason: str = "",
         key: str = "self-directed",
     ) -> AutonomyPlan:
-        """Build one open-ended self-directed plan (Firmiana's own initiative).
+        """Build one open-ended self-directed plan (the agent's own initiative).
 
-        Nothing is owed and no deficit fired: the window belongs to Firmiana.
+        Nothing is owed and no deficit fired: the window belongs to the agent.
         It decides whether and what is useful -- study authorized context, tidy
         notes or memory, sharpen a skill, prepare something the user is likely
         to need, or initiate one concise conversation -- within its grants and
         turn budget.  The prompt makes "do nothing" an explicit, acceptable
         outcome so the agent never invents work to fill the window.
         """
-        from encre.improve.autonomy.persona import self_run_brief
         from encre.prompts.loader import PromptLoader
 
         body = PromptLoader().load("self_run_explore", category="evolution")
         return AutonomyPlan(
             kind="self_directed",
-            prompt=f"{self_run_brief()}\n{body}",
+            prompt=f"{_self_run_brief()}\n{body}",
             max_turns=self._run_turns(cfg),
             reason=reason or "self-directed work window",
             key=key,
@@ -541,7 +605,6 @@ class ProactiveGovernor:
         through the ``memory_*`` tools; the store still applies its own
         write-time math (confidence, decay, dedup, arbitration).
         """
-        from encre.improve.autonomy.persona import self_run_brief
         from encre.prompts.loader import PromptLoader
 
         groom = memory_groom or {}
@@ -581,7 +644,7 @@ class ProactiveGovernor:
         )
         return AutonomyPlan(
             kind="memory_groom",
-            prompt=f"{self_run_brief()}\n{body}",
+            prompt=f"{_self_run_brief()}\n{body}",
             max_turns=self._run_turns(cfg),
             reason=plan_reason,
             key=key,
@@ -592,7 +655,6 @@ class ProactiveGovernor:
         content = " ".join(str(getattr(entry, "content", "") or "").split())
         if not content:
             return None
-        from encre.improve.autonomy.persona import self_run_brief
         from encre.prompts.loader import PromptLoader
 
         meta = getattr(entry, "metadata", {}) or {}
@@ -606,7 +668,7 @@ class ProactiveGovernor:
         )
         return AutonomyPlan(
             kind="commitment",
-            prompt=f"{self_run_brief()}\n{body}",
+            prompt=f"{_self_run_brief()}\n{body}",
             max_turns=self._run_turns(cfg),
             reason=f"commitment due: {getattr(entry, 'id', '?')}",
             key=str(getattr(entry, "id", "") or content[:64]),
@@ -637,8 +699,9 @@ class ProactiveGovernor:
         while len(self._pending_outcomes) > 32:
             stale_key, _at = self._pending_outcomes.popleft()
             self._usefulness.update(0.0)
+            self._usefulness_at = time.time()
             self._save_state()
-            logger.debug("[proactive] stale verdict decayed: %s", stale_key)
+            logger.debug("stale verdict decayed: %s", stale_key)
 
     def _settle_outcomes(self, now: float, *, engaged: bool) -> None:
         """Score finished runs against the engagement horizon.
@@ -658,6 +721,7 @@ class ProactiveGovernor:
                 remaining.append((_key, finished_at))
         self._pending_outcomes = remaining
         if changed:
+            self._usefulness_at = now
             self._save_state()
 
     def heartbeat_maintenance(self) -> None:

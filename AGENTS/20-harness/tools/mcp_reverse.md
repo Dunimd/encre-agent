@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.tools` |
-| Size | 189 lines |
+| Size | 190 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [mcp_reverse.py](../../../harness/encre/tools/mcp_reverse.py) |

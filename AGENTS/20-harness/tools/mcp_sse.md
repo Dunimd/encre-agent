@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.tools` |
-| Size | 73 lines |
+| Size | 74 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [mcp_sse.py](../../../harness/encre/tools/mcp_sse.py) |

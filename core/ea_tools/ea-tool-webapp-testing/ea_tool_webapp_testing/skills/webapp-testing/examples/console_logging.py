@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Example: capturing console logs during Playwright browser automation.
+from __future__ import annotations
+
+__doc__ = """Example: capturing console logs during Playwright browser automation.
 
 Opens a page, attaches a console listener that records every message, performs
 an interaction that triggers log output, then writes the collected messages to
@@ -30,7 +32,6 @@ an interaction that triggers log output, then writes the collected messages to
 import.
 """
 
-from __future__ import annotations
 
 from playwright.sync_api import sync_playwright
 

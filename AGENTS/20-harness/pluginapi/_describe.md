@@ -9,7 +9,7 @@ consumed by the `plugin_api` tool, the system prompt and
 | Field | Value |
 |---|---|
 | Package | `encre.pluginapi` |
-| Size | 1250 lines |
+| Size | 1230 lines |
 | Tag | — |
 | `__all__` | describe, manifest, seams, surfaces, symbol, template, ui_contract |
 | Source | [_describe.py](../../../harness/encre/pluginapi/_describe.py) |
@@ -23,7 +23,7 @@ consumed by the `plugin_api` tool, the system prompt and
 | `seams` | function | `def seams(registry: Any = None) -> list[dict[str, Any]]` | Capability seams with the live provider when available. | EXPOSED |
 | `surfaces` | function | `def surfaces() -> list[dict[str, Any]]` | Surface name, permission, API class and real method signatures. | EXPOSED |
 | `symbol` | function | `def symbol(name: str) -> dict[str, Any] \| None` | Signature and first doc line of one exported symbol. | EXPOSED |
-| `template` | function | `def template(name: str='pomodoro', kind: str='full') -> dict[str, Any]` | Complete writable package (`dist`, `module`, `files`, `needs_sdk`, `next_steps`, `notes`). `kind` is `full` (working Pomodoro + sidebar panel), `sidebar` (alias), `backend`, `ui`, `tool` or `skill`. `next_steps` includes discovery, automatic activation on restart, PENDING approval and verification. The same generator backs `encre-plugin init`. | EXPOSED |
+| `template` | function | `def template(name: str='pomodoro', kind: str='full') -> dict[str, Any]` | Complete writable package (`dist`, `module`, `files`, `needs_sdk`, `next_steps`, `notes`). `kind` is `full` (working Pomodoro + sidebar panel), `backend`, `ui`, `tool` or `skill`. `next_steps` includes local installation via `manage(action="plugin_install", path=...)`, deferred activation, PENDING approval and verification. The same generator backs `encre-plugin init`. | EXPOSED |
 | `ui_contract` | function | `def ui_contract() -> dict[str, Any]` | Frontend contract: sdk/contract version, `ea-ui-*` classes, RPC names, iframe allowlist, slots, contribution kinds, widget markup, mount points, runtimes, data flow, plugins dir and build steps. Reads `sdk_dist/contract.json` when available. | EXPOSED |
 
 ## Internal-only symbols

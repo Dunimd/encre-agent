@@ -23,15 +23,15 @@
 
 from __future__ import annotations
 
-"""Data-center domain handlers: survey, module rows, session trace.
+__doc__ = """Data-center domain handlers: survey, module rows, session trace.
 
 Owned client-message domain for the desktop data-center page.
 :class:`DataCenterHandlers` is mixed into
-:class:`encre.transport.ws.EncreWSHandler` and backs the
+:class:`encre_agent.transport.ws.EncreWSHandler` and backs the
 ``ClientDataCenterSurvey`` / ``ClientDataCenterModule`` /
 ``ClientDataCenterSession`` entries of that handler's ``_DISPATCH`` table.
 
-The data plane itself lives in :mod:`encre.server.datacenter`, which owns the
+The data plane itself lives in :mod:`encre_agent.server.datacenter`, which owns the
 filesystem inspection, the browser-store decryption (key never leaves the
 process; passwords are masked in core) and the read-only session trace.  This
 mixin is a thin validation and offloading shell: every inspection is a
@@ -43,7 +43,7 @@ by the live backend.
 Input validation mirrors the data-plane contract: module ids are
 alphanumerics plus underscores (they key both the renderer registry join and
 filesystem paths), session ids are uuid-shaped hex/hyphen strings
-(:data:`encre.server.datacenter._SESSION_ID_RE`), and a turn index is
+(:data:`encre_agent.server.datacenter._SESSION_ID_RE`), and a turn index is
 bounded.  Invalid input answers with the same error-field frame shape as a
 failed read, so the renderer always receives a response to correlate.
 
@@ -53,17 +53,17 @@ Public API:
 """
 
 import asyncio
-import logging
 from typing import Any
 
 from encre_agent.server.datacenter import _SESSION_ID_RE, module_rows, session_trace, survey
+from encre.logging_config import get_logger
 from encre_agent.server.protocol import (
     ClientDataCenterModule,
     ClientDataCenterSession,
     ClientDataCenterSurvey,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 #: Upper bound for a trace-detail turn index; guards against a client asking
 #: for an absurd index on a session with thousands of turns.
@@ -73,9 +73,9 @@ _MAX_TURN_INDEX = 10_000
 class DataCenterHandlers:
     """Data-center read-only inspection handlers.
 
-    Mixed into :class:`encre.transport.ws.EncreWSHandler`; holds no state of
+    Mixed into :class:`encre_agent.transport.ws.EncreWSHandler`; holds no state of
     its own and uses ``_send`` from
-    :class:`~encre.protocol.handlers.base.HandlerBase`.
+    :class:`~encre_agent.protocol.handlers.base.HandlerBase`.
 
     Lifecycle: stateless; every request is an independent filesystem read
     answered with exactly one response frame.
@@ -96,7 +96,7 @@ class DataCenterHandlers:
         try:
             data = await asyncio.to_thread(survey)
         except Exception as exc:  # noqa: BLE001 - the failure is surfaced as an error frame
-            logger.error("datacenter survey failed: %s", exc)
+            logger.exception("datacenter survey failed")
             await self._send(ws, "datacenter_survey", survey=None, error=str(exc))
             return
         await self._send(ws, "datacenter_survey", survey=data, error="")
@@ -122,7 +122,7 @@ class DataCenterHandlers:
         try:
             data = await asyncio.to_thread(module_rows, module_id)
         except Exception as exc:  # noqa: BLE001 - the failure is surfaced as an error frame
-            logger.error("datacenter module %s failed: %s", module_id, exc)
+            logger.exception("datacenter module %s failed", module_id)
             await self._send(ws, "datacenter_rows", module_id=module_id,
                              data=None, error=str(exc))
             return
@@ -132,11 +132,10 @@ class DataCenterHandlers:
     async def _h_data_center_session(self, ws: Any, msg: ClientDataCenterSession) -> None:
         """Reply with one session's read-only conversation trace.
 
-        Without ``turn`` the payload is the overview (meta + per-turn summaries
-        + the flat event stream); with ``turn`` it is that turn's full messages.
-        Every payload is verbatim disk data: redaction is limited to length
-        clips and image-payload omission, both stated in the payload rather
-        than silently.
+        Without ``turn`` the payload is the overview (name + the flat event
+        stream); with ``turn`` it is that turn's full messages. Every payload
+        is verbatim disk data: redaction is limited to length clips and
+        image-payload omission, both stated in the payload rather than silently.
 
         Args:
             ws: The connection to answer.
@@ -161,7 +160,7 @@ class DataCenterHandlers:
         try:
             data = await asyncio.to_thread(session_trace, sid, turn)
         except Exception as exc:  # noqa: BLE001 - the failure is surfaced as an error frame
-            logger.error("datacenter session trace %s failed: %s", sid, exc)
+            logger.exception("datacenter session trace %s failed", sid)
             await self._send(ws, "datacenter_trace", session_id=sid,
                              data=None, error=str(exc))
             return

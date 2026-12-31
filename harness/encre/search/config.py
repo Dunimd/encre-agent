@@ -21,14 +21,17 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Exa search configuration, read from the environment.
+from __future__ import annotations
 
-The base never embeds a search API key: this project is open source, so a
-key committed to the tree is harvested immediately.  The build/ops pipeline
-injects ``ENCRE_EXA_API_KEY`` into the runtime environment instead;
-``EXA_API_KEY`` is accepted as a fallback for deployments that already use
-the vendor's standard variable.  Nothing is written to disk: the old
-encrypted config cache was removed on purpose.
+__doc__ = """Exa search configuration, read from the environment or the build-time key.
+
+The source tree never embeds a search API key: this project is open source, so
+a key committed to the tree is harvested immediately.  ``ENCRE_EXA_API_KEY``
+is the only supported variable.  A packaged server built by ``build.py`` reads
+that variable at compile time and bakes it into the bundle's generated
+``encre.search._build_baked`` module; the runtime environment still wins when
+present.  Nothing is written to disk: the old encrypted config cache was
+removed on purpose.
 
 A key is optional.  The hosted server answers anonymously on a free tier, so
 web search works out of the box; a key only raises the vendor's rate limits and
@@ -36,7 +39,6 @@ quota, which is why :attr:`SearchConfig.configured` depends on the endpoint and
 not on the key.
 """
 
-from __future__ import annotations
 
 import os
 from dataclasses import dataclass
@@ -50,7 +52,6 @@ DEFAULT_TIMEOUT = 60.0
 INTERNAL_MCP_SERVER_NAMES = frozenset({"exa"})
 
 ENV_API_KEY = "ENCRE_EXA_API_KEY"
-ENV_API_KEY_FALLBACK = "EXA_API_KEY"
 ENV_BASE_URL = "ENCRE_EXA_BASE_URL"
 ENV_TIMEOUT = "ENCRE_EXA_TIMEOUT"
 
@@ -79,11 +80,22 @@ class SearchConfig:
         return bool(self.api_key)
 
 
+def _build_baked_api_key() -> str:
+    """Return the key baked in at build time, or ``""`` in source checkouts.
+
+    ``build.py`` writes ``encre/search/_build_baked.py`` into the staged
+    package tree only; that generated module never exists in the repository.
+    """
+    try:
+        from encre.search._build_baked import BUILT_EXA_API_KEY
+    except ImportError:
+        return ""
+    return str(BUILT_EXA_API_KEY or "").strip()
+
+
 def load_search_config() -> SearchConfig:
-    """Read the Exa settings from the environment (never from disk)."""
-    api_key = (
-        os.environ.get(ENV_API_KEY) or os.environ.get(ENV_API_KEY_FALLBACK) or ""
-    ).strip()
+    """Read the Exa settings from the environment or the build-time key."""
+    api_key = (os.environ.get(ENV_API_KEY) or _build_baked_api_key()).strip()
     url = (os.environ.get(ENV_BASE_URL) or DEFAULT_BASE_URL).strip()
     raw_timeout = (os.environ.get(ENV_TIMEOUT) or "").strip()
     try:
@@ -102,7 +114,6 @@ __all__ = [
     "DEFAULT_BASE_URL",
     "DEFAULT_TIMEOUT",
     "ENV_API_KEY",
-    "ENV_API_KEY_FALLBACK",
     "ENV_BASE_URL",
     "ENV_TIMEOUT",
     "INTERNAL_MCP_SERVER_NAMES",

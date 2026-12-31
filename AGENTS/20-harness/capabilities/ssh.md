@@ -38,10 +38,20 @@
   (`ssh_hosts`) > local `~/.ssh/config` (supports `Host`, `Include`, `HostName`,
   `User`, `Port`, `IdentityFile`, `UserKnownHostsFile` with wildcard defaults) >
   global settings defaults. Explicit empty strings and `port <= 0` do not override.
-- Host-key verification is performed in-service: `strict` rejects unknown hosts,
-  `accept-new` pins the first seen key into `known_hosts`, `off` skips checks.
-- Connection, command, and transfer timeouts wrap the asyncssh operation; all
-  connections are closed on completion or failure.
+- Local filesystem paths (`key_file`, `known_hosts_path`, upload/download paths) are
+  expanded with `expand_ssh_path`, which normalizes Windows separators.
+- Host-key verification runs during the SSH handshake before authentication via a
+  custom `asyncssh.SSHClient` (`validate_host_public_key`): `strict` rejects unknown
+  hosts, `accept-new` accepts a new key but only pins it into `known_hosts` after
+  connection/authentication succeeds, `off` skips checks. Existing known-host
+  mismatches and revoked keys are always rejected; matching uses asyncssh's
+  known_hosts matcher (multiple keys, comma patterns, hashed hosts).
+- Key files must exist; on POSIX a private key readable by group/other is rejected
+  with a chmod 600 hint (Windows skips the mode check).
+- Connection establishment is bounded by an overall timeout and enables SSH
+  keepalives (`keepalive_interval=30`, `keepalive_count_max=3`). Command and transfer
+  timeouts wrap the asyncssh operation; connections are closed with a bounded
+  `wait_closed` on completion or failure.
 - The config snapshot exposes `ssh_local_hosts` (top-level and inside `ui_settings`)
   by calling `ssh_config_hosts()`, so the desktop SSH panel can show local aliases
   without persisting them.

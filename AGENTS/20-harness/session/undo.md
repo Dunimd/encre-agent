@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.session` |
-| Size | 292 lines |
+| Size | 318 lines |
 | Tag | — |
 | `__all__` | UndoStack |
 | Source | [undo.py](../../../harness/encre/session/undo.py) |

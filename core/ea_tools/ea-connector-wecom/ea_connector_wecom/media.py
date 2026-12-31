@@ -31,7 +31,6 @@ import base64
 
 import hashlib
 
-import logging
 
 import mimetypes
 
@@ -54,6 +53,7 @@ from encre.pluginapi.gateway import (
 )
 
 
+from encre.pluginapi.system import get_logger
 from .common import (
     APP_CMD_SEND,
     APP_CMD_UPLOAD_MEDIA_INIT,
@@ -69,7 +69,7 @@ from .common import (
 )
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _WeComMediaMixin:
@@ -605,7 +605,7 @@ class _WeComMediaMixin:
         except FileNotFoundError as exc:
             return SendResult(success=False, error=str(exc))
         except Exception as exc:
-            logger.error("[%s] Failed to prepare outbound media %s: %s", self.name, media_source, exc)
+            logger.error('%s Failed to prepare outbound media %s: %s', self.name, media_source, exc)
             return SendResult(success=False, error=str(exc))
 
         if prepared["rejected"]:
@@ -641,7 +641,7 @@ class _WeComMediaMixin:
         except asyncio.TimeoutError:
             return SendResult(success=False, error="Timeout sending media to WeCom")
         except Exception as exc:
-            logger.error("[%s] Failed to send media %s: %s", self.name, media_source, exc)
+            logger.error('%s Failed to send media %s: %s', self.name, media_source, exc)
             return SendResult(success=False, error=str(exc))
 
         caption_result = None

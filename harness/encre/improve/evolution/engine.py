@@ -1,4 +1,28 @@
-"""The Self-Evolution engine: one owner for everything that learns.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+from encre.utils.task_tracking import track_task
+
+__doc__ = """The Self-Evolution engine: one owner for everything that learns.
 
 Self-evolution and memory are one system, not two.  The memory graph
 (:mod:`encre.memdir`) is the *substrate* -- what the agent knows -- and the
@@ -23,10 +47,9 @@ one audit chain:
 * **Arbitration** -- the one model-assisted funnel
   (:class:`~encre.memdir.arbitration.ArbitrationQueue` +
   :class:`~encre.memdir.arbitration.ArbitrationExecutor`).
-* **Dream** -- :class:`~encre.memdir.consolidation.NightlyConsolidator`
+* **Consolidation** -- :class:`~encre.memdir.consolidation.ConsolidationPass`
   (decay / pruning / gray zone) plus
-  :class:`~encre.improve.evolution.distiller.DreamDistiller` (hypothesis
-  mining) sharing the dream window and the funnel.
+  mining) sharing the consolidation window and the funnel.
 * **Tool-level learning** -- the ``EvolutionConfig`` satellites (learner,
   optimizer, reflex, metacognition, reviewer, event store).
 
@@ -38,7 +61,6 @@ instead of gambling on query-driven recall.
 """
 
 
-from __future__ import annotations
 
 
 import asyncio
@@ -99,7 +121,7 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
     :func:`get_shared_evolution_engine`): every agent loop in the process
     binds itself as a *runtime* via :meth:`bind_runtime` and attaches its
     event bus via :meth:`attach`, so there is exactly one memory substrate,
-    one arbitration funnel, one dream and one governor -- never one set per
+    one arbitration funnel, one consolidation and one governor -- never one set per
     loop.  Backends and tool registries are loop-owned, so they resolve
     lazily through the live runtime bindings.
 
@@ -123,7 +145,7 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
         self._started = False
         # -- loop runtimes: weak refs; dead loops prune themselves on resolve
         self._runtime_bindings: list[weakref.ref] = []
-        # -- Firmiana control-plane requests (reflect / verify duties the Firmiana
+        # -- the host control-plane requests (reflect / verify duties the host
         #    surface or the manage tool asked for).  The governor drains this
         #    every tick; bounded so a runaway caller cannot grow it.
         self._control_requests: deque[dict[str, Any]] = deque()
@@ -163,10 +185,10 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
             _replay_stats = replay_telemetry_into(self.optimizer)
             if _replay_stats["events_replayed"]:
                 logger.debug(
-                    "[evolution] optimizer warmed from telemetry: %s", _replay_stats
+                    "optimizer warmed from telemetry: %s", _replay_stats
                 )
         except Exception:
-            logger.debug("[evolution] telemetry replay failed", exc_info=True)
+            logger.debug("telemetry replay failed", exc_info=True)
 
         # -- substrate: the memory graph and its single retrieval path -----
         from encre.memdir.layers import MemoryLayerStore
@@ -210,7 +232,7 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
                 submit_fn=make_arbitration_scorer(self._resolve_backend),
             )
         except Exception:
-            logger.warning("[evolution.engine] arbitration funnel unavailable", exc_info=True)
+            logger.warning("arbitration funnel unavailable", exc_info=True)
             self.arbitration_queue = None
             self.arbitration_executor = None
         # -- per-turn evolution ---------------------------------------------
@@ -230,71 +252,42 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
 
             self.competence_tracker = CompetenceTracker()
         except Exception:
-            logger.warning("[evolution.engine] competence tracker unavailable", exc_info=True)
+            logger.warning("competence tracker unavailable", exc_info=True)
         try:
             from encre.memdir.observe import SessionStyleTracker
 
             self.style_tracker = SessionStyleTracker()
         except Exception:
-            logger.warning("[evolution.engine] style tracker unavailable", exc_info=True)
+            logger.warning("style tracker unavailable", exc_info=True)
         try:
             from encre.memdir.observe import EnvironmentObserver
 
             self.env_observer = EnvironmentObserver()
         except Exception:
-            logger.warning("[evolution.engine] environment observer unavailable", exc_info=True)
-        # -- the dream: consolidation + distillation, one window ------------
-        self.tool_host = None
-        self.distiller = None
+            logger.warning("environment observer unavailable", exc_info=True)
+        # -- memory consolidation pass (pure algorithm, no model, no tools) ----
         self.consolidator = None
         try:
-            from encre.improve.evolution.distiller import DreamDistiller
-            from encre.memdir.consolidation import load_evolution_config
+            from encre.memdir.consolidation import ConsolidationPass, load_evolution_config
 
             _cfg = load_evolution_config()
-            # The dream's hands: the live tool registry under a night gate
-            # (read-only by default, budgeted, audited).  Resolved through the
-            # runtime bindings so it is always *some* live loop's registry.
-            from encre.improve.evolution.tool_host import EvolutionToolHost
-
-            self.tool_host = EvolutionToolHost(self._resolve_registry)
-            self.distiller = DreamDistiller(
-                self.memory_layers,
-                queue=self.arbitration_queue,
-                tool_host=self.tool_host,
-                workspace_getter=self._resolve_workspace,
-            )
-            from encre.memdir.consolidation import NightlyConsolidator
-
-            self.consolidator = NightlyConsolidator(
+            self.consolidator = ConsolidationPass(
                 self.memory_layers,
                 curator=self.memory_curator,
                 queue=self.arbitration_queue,
                 executor=self.arbitration_executor,
-                distiller=self.distiller,
-                dream_hour=int(_cfg.get("autonomy_quiet_start", 0) or 0),
+                consolidation_hour=int(_cfg.get("autonomy_quiet_start", 0) or 0),
                 enabled=bool(_cfg.get("autonomy_enabled", True)),
-                # Idle drive: the dream may run whenever the machine is
-                # genuinely free (the governor's idle clock), not only at its
-                # nightly hour.  Resolved lazily -- the governor is built
-                # right after this block, so the probe reads it live.
                 idle_probe=lambda: bool(
                     self.proactive.user_idle() if self.proactive else False
                 ),
-                # The dream announces itself: every completed pass reaches
-                # the surface listeners (renderer live feed + graph refresh).
                 on_run=lambda summary: self.notify_surface(
-                    "dream_run", "dream", summary if isinstance(summary, dict) else {}
+                    "consolidation_run", "consolidation", summary if isinstance(summary, dict) else {}
                 ),
-                # The scheduled pass goes through the evolution port's
-                # ``reflect`` (snapshot -> dream -> review -> rollback).  The
-                # lambda resolves lazily: the port is built a few lines below.
                 reflection_hook=lambda: self.reflect(),
             )
         except Exception:
-            logger.warning("[evolution.engine] nightly consolidator unavailable", exc_info=True)
-            self.tool_host = None
-            self.distiller = None
+            logger.warning("consolidation pass unavailable", exc_info=True)
             self.consolidator = None
         # -- the proactive governor (diurnal autonomy, pure math) ----------
         self.proactive = None
@@ -303,12 +296,12 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
 
             self.proactive = ProactiveGovernor()
         except Exception:
-            logger.warning("[evolution.engine] proactive governor unavailable", exc_info=True)
-        # -- the Firmiana governor (started in ``start()``): the ONE heartbeat ---
+            logger.warning("proactive governor unavailable", exc_info=True)
+        # -- the background driver (started in ``start()``): the ONE heartbeat ---
         self.governor: Any = None
         # -- the evolution port: one seam for observe / recall / reflect ----
         # The port is the *only* surface the turn engine talks to; strategies
-        # registered here (tool experience, the dream) plus the ones the agent
+        # registered here (tool experience, the consolidation) plus the ones the agent
         # surface adds later (feedback, skill crystallisation) share one
         # lifecycle, one snapshot gate and one probation ledger.
         self.write_gate = None
@@ -318,7 +311,7 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
             from encre.improve.evolution.port import (
                 DefaultEvolutionPort,
                 EvolutionWriteGate,
-                MemoryDreamStrategy,
+                MemoryConsolidationStrategy,
                 ProbationLedger,
                 ToolExperienceStrategy,
             )
@@ -334,10 +327,10 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
             self.evolution_port.register(ToolExperienceStrategy(self.learner))
             if self.consolidator is not None:
                 self.evolution_port.register(
-                    MemoryDreamStrategy(self.consolidator, tool_host=self.tool_host)
+                    MemoryConsolidationStrategy(self.consolidator)
                 )
         except Exception:
-            logger.warning("[evolution.engine] evolution port unavailable", exc_info=True)
+            logger.warning("evolution port unavailable", exc_info=True)
             self.evolution_port = None
         if event_bus is not None:
             self.attach(event_bus)
@@ -392,7 +385,7 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
     def notify_surface(self, kind: str, session_id: str = "", payload: Any = None) -> None:
         """Push a non-bus engine event to the surface listeners.
 
-        The dream's timer thread has no event loop and no bus, so its pass
+        The consolidation's timer thread has no event loop and no bus, so its pass
         completion rides this door instead: same event shape as the mirrored
         bus kinds (``kind`` / ``session_id`` / ``payload``), dispatched to
         the same listeners.  Callable from any thread -- a listener owns its
@@ -421,13 +414,13 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
             self.memory_layers.attach(bus)
             self.memory_curator.attach(bus)
         except Exception:
-            logger.warning("[evolution.engine] graph attach failed", exc_info=True)
+            logger.warning("graph attach failed", exc_info=True)
         if self.competence_tracker is not None:
             try:
                 self.competence_tracker.attach(bus)
             except Exception:
                 logger.warning(
-                    "[evolution.engine] satellite attach failed", exc_info=True,
+                    "satellite attach failed", exc_info=True,
                 )
         bridge_gateway_hooks(bus)
         # Surface mirror: newly seen buses get the listener subscription once
@@ -436,14 +429,13 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
             self._ensure_mirror_subscriptions(bus, late=False)
 
     def start(self) -> None:
-        """Start the engine's daemon side (the Firmiana governor heartbeat).
+        """Start the engine's daemon side: the harness autonomy governor.
 
-        The governor is the ONE scheduler of the self-evolution system: it
-        drives the dream window (``NightlyConsolidator.maybe_run``), the
-        commitment scan, the autonomy self-runs and the Firmiana control-plane
-        requests from a single heartbeat -- there is no private dream timer
-        thread any more.  Without a running event loop the governor defers;
-        loop binds retry via ``ensure_started``.
+        The shared engine owns the memory graph, the funnel and the proactive
+        math; the periodic scheduler that drives idle-time duties is the
+        harness-owned :class:`~encre.improve.autonomy.governor.AutonomyGovernor`.
+        Without a running event loop the start defers; the next call from a
+        running loop retries.
         """
         if self._started:
             return
@@ -459,18 +451,27 @@ class SelfEvolutionEngine(_SelfEvolutionProfileMixin, _SelfEvolutionRuntimeMixin
             from encre.improve.autonomy.governor import get_shared_autonomy_governor
 
             self.governor = get_shared_autonomy_governor(self)
-            self.governor.ensure_started()
+            starter = getattr(self.governor, "ensure_started", None)
+            if callable(starter):
+                starter()
         except Exception:
-            logger.warning("[evolution.engine] governor start failed", exc_info=True)
+            logger.warning("background driver start failed", exc_info=True)
 
     def stop(self) -> None:
         """Stop every daemon side the engine started."""
         governor = getattr(self, "governor", None)
         if governor is not None:
             try:
-                governor.stop()
+                import inspect
+
+                result = governor.stop()
+                if inspect.isawaitable(result):
+                    try:
+                        asyncio.get_running_loop().create_task(result)
+                    except RuntimeError:
+                        asyncio.run(result)
             except Exception:
-                logger.debug("[evolution.engine] governor stop failed", exc_info=True)
+                logger.debug("background driver stop failed", exc_info=True)
         self._started = False
 
     _MAX_CONTROL_REQUESTS = 32
@@ -482,7 +483,7 @@ _shared_engine: SelfEvolutionEngine | None = None
 def get_running_evolution_engine() -> SelfEvolutionEngine | None:
     """Return the shared engine when it is already running, else ``None``.
 
-    Product-layer surfaces (for example the Firmiana status card) use this
+    Product-layer surfaces (for example the status card) use this
     read-only accessor instead of touching the module-private singleton, and
     must not bootstrap the evolution system as a side effect of a poll.
     """
@@ -504,7 +505,7 @@ def record_user_feedback(
     ``<data>/memory/evolution/feedback.jsonl``.  The same click is handed to
     the existing answer-lesson store (thumbs down records a pending rejection,
     thumbs up pairs a surviving answer) and, when the shared engine is
-    running, enqueued as a Firmiana-judged arbitration task whose verdict
+    running, enqueued as a model-judged arbitration task whose verdict
     decides what durable lesson to write into memory through the regular
     intake path.  No second write path exists.
 
@@ -522,8 +523,8 @@ def record_user_feedback(
         invalid or the durable ledger append fails, and ``error`` carries the
         reason so the client never reports a record that was not written.
     """
-    from encre.paths import get_data_dir
     from encre.storage.io import append_jsonl
+    from encre.storage.keys import storage_key
 
     rating_value = str(rating or "").strip().lower()
     if rating_value not in ("up", "down"):
@@ -550,12 +551,12 @@ def record_user_feedback(
     ledger_error = ""
     try:
         append_jsonl(
-            str(get_data_dir() / "memory" / "evolution" / "feedback.jsonl"),
+            storage_key("memory", "evolution", "feedback.jsonl"),
             record,
         )
     except Exception as exc:
         ledger_error = str(exc) or "feedback ledger append failed"
-        logger.warning("[evolution.engine] feedback ledger append failed", exc_info=True)
+        logger.warning("feedback ledger append failed", exc_info=True)
     try:
         from encre.improve.evolution.answer_lessons import get_shared_lesson_store
 
@@ -569,7 +570,7 @@ def record_user_feedback(
         else:
             lessons.note_accepted_answer(record["prompt"], record["answer"])
     except Exception:
-        logger.debug("[evolution.engine] answer lesson feedback failed", exc_info=True)
+        logger.debug("answer lesson feedback failed", exc_info=True)
     task = None
     engine = get_running_evolution_engine()
     if engine is not None:
@@ -578,7 +579,7 @@ def record_user_feedback(
             try:
                 task = queue.enqueue_feedback(record)
             except Exception:
-                logger.warning("[evolution.engine] feedback enqueue failed", exc_info=True)
+                logger.warning("feedback enqueue failed", exc_info=True)
     return {
         "recorded": not ledger_error,
         "queued": task is not None,
@@ -594,7 +595,7 @@ def get_shared_evolution_engine(evolution: Any = None) -> SelfEvolutionEngine:
     """Return the process-wide :class:`SelfEvolutionEngine`, creating it once.
 
     This is the only supported construction path: every loop binds as a
-    runtime instead of building its own engine, so memory, the dream, the
+    runtime instead of building its own engine, so memory, the consolidation, the
     funnel and the governor are strictly one-per-process.  The *first*
     caller's ``evolution`` config is adopted (its satellites are restored
     exactly once); later callers' configs are ignored with a debug note --
@@ -611,7 +612,7 @@ def get_shared_evolution_engine(evolution: Any = None) -> SelfEvolutionEngine:
         _shared_engine = SelfEvolutionEngine(evolution=evolution)
     elif evolution is not None and evolution is not _shared_engine.evolution_config:
         logger.debug(
-            "[evolution.engine] later seed config ignored; the shared engine "
+            "later seed config ignored; the shared engine "
             "already owns one (one owner, never two)"
         )
     # Idempotent retry: an earlier creation from a thread without a running
@@ -644,7 +645,7 @@ _bridge_tokens: dict[int, list[Any]] = {}
 class _SurfaceEvent:
     """Minimal event shape for non-bus engine notifications.
 
-    The dream's completion has no bus behind it (the consolidator's timer
+    The consolidation's completion has no bus behind it (the consolidator's timer
     thread predates any loop), so it rides this shape through
     :meth:`SelfEvolutionEngine.notify_surface` -- ``kind`` / ``session_id``
     / ``payload``, exactly what mirrored bus events expose.
@@ -689,16 +690,15 @@ def emit_gateway_hook(kind: str, payload: Any) -> None:
             try:
                 await registry.emit(kind, payload if isinstance(payload, dict) else {})
             except Exception:
-                logger.debug("[evolution.engine] hook emit failed", exc_info=True)
+                logger.debug("hook emit failed", exc_info=True)
 
         loop = asyncio.get_running_loop()
         task = loop.create_task(_fire())
-        _hook_fire_tasks.add(task)
-        task.add_done_callback(_hook_fire_tasks.discard)
+        track_task(task, _hook_fire_tasks)
     except RuntimeError:
-        logger.debug("[evolution.engine] no running loop; hook %s dropped", kind)
+        logger.debug("no running loop; hook %s dropped", kind)
     except Exception:
-        logger.debug("[evolution.engine] gateway hooks unavailable", exc_info=True)
+        logger.debug("gateway hooks unavailable", exc_info=True)
 
 
 def bridge_gateway_hooks(bus: Any) -> None:
@@ -720,7 +720,7 @@ def bridge_gateway_hooks(bus: Any) -> None:
                 payload = getattr(event, "payload", None)
                 emit_gateway_hook(hook_kind, payload if isinstance(payload, dict) else {"raw": repr(payload)})
             except Exception:
-                logger.debug("[evolution.engine] bridge forward failed", exc_info=True)
+                logger.debug("bridge forward failed", exc_info=True)
         return _forward
 
     from encre.triggers import get_shared_registry
@@ -739,7 +739,7 @@ def bridge_gateway_hooks(bus: Any) -> None:
             tokens.append(token)
         except Exception:
             logger.debug(
-                "[evolution.engine] bridge subscribe failed for %s", bus_kind,
+                "bridge subscribe failed for %s", bus_kind,
                 exc_info=True,
             )
     _bridge_tokens[id(bus)] = tokens

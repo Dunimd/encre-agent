@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Reaction-based processing feedback for Discord.
 """
 
-from __future__ import annotations
 
 import asyncio
 import os
@@ -53,7 +54,7 @@ class DiscordReactionMixin:
             await message.add_reaction(emoji)
             return True
         except Exception as e:
-            logger.debug("[%s] add_reaction failed (%s): %s", self.name, emoji, e)
+            logger.debug('%s add_reaction failed (%s): %s', self.name, emoji, e)
             return False
 
     async def _remove_reaction(self, message: Any, emoji: str) -> bool:
@@ -72,7 +73,7 @@ class DiscordReactionMixin:
             await message.remove_reaction(emoji, self._client.user)
             return True
         except Exception as e:
-            logger.debug("[%s] remove_reaction failed (%s): %s", self.name, emoji, e)
+            logger.debug('%s remove_reaction failed (%s): %s', self.name, emoji, e)
             return False
 
     def _reactions_enabled(self) -> bool:

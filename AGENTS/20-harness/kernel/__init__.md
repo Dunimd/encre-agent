@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.kernel` |
-| Size | 47 lines |
+| Size | 48 lines |
 | Tag | — |
 | Source | [__init__.py](../../../harness/encre/kernel/__init__.py) |
 

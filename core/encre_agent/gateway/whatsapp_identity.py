@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Canonicalisation of WhatsApp sender identity across JID and LID forms.
+__doc__ = """Canonicalisation of WhatsApp sender identity across JID and LID forms.
 
 WhatsApp's bridge can surface one human under two different JID shapes inside
 a single conversation:
@@ -37,7 +37,7 @@ they will disagree.  Two call sites need this:
 
 - the authorisation path, which matches an inbound sender against an
   allow-list configured by the operator;
-- the session-key path in :mod:`encre.gateway.session`, which derives the
+- the session-key path in :mod:`encre_agent.gateway.session`, which derives the
   agent session key from a chat id or a group participant id.
 
 If each kept its own resolution logic the two would drift and the same person
@@ -69,11 +69,12 @@ session keys.
 """
 
 import json
-import logging
 import re
 from typing import Set
 
-logger = logging.getLogger(__name__)
+from encre.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 # Character whitelist gating path construction in
 # :func:`expand_whatsapp_aliases`.  A real WhatsApp JID carries only digits,
@@ -84,11 +85,10 @@ logger = logging.getLogger(__name__)
 # never appear in a ``lid-mapping-`` filename.
 _SAFE_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9@.+\-]+$")
 
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
 
-# Alias so callers expecting ``encre_dir`` do not need to know the underlying
-# accessor lives in :mod:`encre.paths` and is re-exported by
-# :mod:`encre.config`.
+# Alias so callers expecting ``encre_dir`` resolve the product-owned data root
+# through :mod:`encre_agent.paths`.
 get_encre_dir = get_data_dir
 
 
@@ -278,7 +278,7 @@ def canonical_whatsapp_identifier(identifier: str) -> str:
     This helper reads the bridge's ``whatsapp/session/lid-mapping-*.json``
     files, walks the mapping transitively, and picks the shortest
     (numeric-preferred) alias as the canonical identity.
-    :func:`encre.gateway.session.build_session_key` uses this for both
+    :func:`encre_agent.gateway.session.build_session_key` uses this for both
     WhatsApp DM chat_ids and WhatsApp group participant_ids, so callers get
     the same session-key identity.
 

@@ -18,9 +18,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """The in-process ledger and the wire envelope must stay in lockstep."""
 
-from __future__ import annotations
 
 from pathlib import Path
 

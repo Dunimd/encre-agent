@@ -184,7 +184,7 @@ const GRANT_ICONS: Record<string, string> = {
   file_read: "eye",
   file_write: "pencil-line",
   process_spawn: "terminal",
-  environment: "variable",
+  environment: "braces",
   clipboard: "clipboard",
   screen: "monitor",
   memory_read: "brain",
@@ -196,7 +196,7 @@ const GRANT_ICONS: Record<string, string> = {
   system_info: "cpu",
   all: "shield",
   providers: "layout-panel-left",
-  tool_meta: "wrench",
+  tool_meta: "component",
   contributions: "blocks",
 };
 

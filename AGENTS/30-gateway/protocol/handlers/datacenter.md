@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 169 lines |
+| Size | 168 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [datacenter.py](../../../../core/encre_agent/protocol/handlers/datacenter.py) |

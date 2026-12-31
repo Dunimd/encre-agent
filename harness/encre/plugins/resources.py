@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Tool / resource aggregation collaborator for :class:`PluginRegistry`.
+from __future__ import annotations
+
+__doc__ = """Tool / resource aggregation collaborator for :class:`PluginRegistry`.
 
 A pure leaf: it imports nothing from :mod:`encre.plugins.registry`, so the
 dependency arrow stays one-way (``registry -> resources``).  It owns the
@@ -36,7 +38,6 @@ The two module helpers here (``_tool_trust_rank`` /
 beside it rather than in the already-large registry module.
 """
 
-from __future__ import annotations
 
 from typing import Any
 
@@ -136,7 +137,13 @@ class PluginResources:
         permitted: list[str] = []
         for name in self._active_contributor_names():
             manifest = self._manifests.get(name)
-            if manifest is None or not surface_permitted(manifest, surface):
+            plugin = self._plugins.get(name)
+            declarative_static = bool(
+                getattr(plugin, "_declarative_static", False)
+            )
+            if manifest is None or not surface_permitted(
+                manifest, surface, allow_static=declarative_static
+            ):
                 continue
             permitted.append(name)
         return permitted

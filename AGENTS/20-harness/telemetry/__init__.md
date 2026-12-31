@@ -7,7 +7,7 @@
 | Package | `harness.encre.telemetry` |
 | Size | 54 lines |
 | Tag | — |
-| `__all__` | EncreTelemetry, RetryObservation, TelemetrySpanSubscriber, TelemetrySubscriber, ToolCallRecord, TurnRecord, redact_text |
+| `__all__` | EncreTelemetry, RetryObservation, TelemetrySpanSubscriber, TelemetrySubscriber, ToolCallRecord, TurnRecord |
 | Source | [__init__.py](../../../harness/encre/telemetry/__init__.py) |
 
 ## Exposed / public API

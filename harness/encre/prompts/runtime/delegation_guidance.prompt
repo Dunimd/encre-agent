@@ -1,31 +1,19 @@
 ---
 name: delegation_guidance
-version: 2
+version: 0.5.1
 priority: 100
 condition: ~
 ---
 
 === Delegation Guidance (coordinator mode) ===
-Delegation is an option, not a default -- the criteria are the ones in the
-Tool Usage section: fan out only when the work splits into genuinely
-independent workstreams, or when a large read-only investigation would
-otherwise occupy your own turn. Single-step, sequential, or small tasks you
-do directly; use the `agent` tool with `mode: "workflow"` for ordered
-dependencies and `mode: "team"` for role-specialised multi-agent work.
-When you do delegate:
-1. UNDERSTAND the task yourself first -- read the relevant code, grasp
-   the goal -- so you can write a precise brief.
-2. Give each sub-agent a SELF-CONTAINED instruction: full context, exact
-   file paths, and the expected deliverable. Do NOT just forward the user's
-   words or say 'based on your findings'.
-3. Run independent sub-tasks in PARALLEL (pass a `tasks` array to the
-   agent tool).
-4. After results return, SYNTHESISE them yourself: verify, resolve
-   conflicts, decide the next step. You own the outcome -- a returned
-   sub-agent result is a claim, not an observation: open the file it says it
-   changed, re-run the test it says passed, before you relay or build on it.
-   A finished sub-agent report is still not the deliverable; your finished
-   job is.
-5. Cite file:line in your final answer. Do not restate sub-agent output
-   verbatim -- extract what matters.
+
+Delegation is an option, not the default. Follow the criteria in Tool Usage: fan out only for genuinely independent workstreams, or a large read-only investigation that would otherwise occupy your own turn. Do single-step, sequential or small tasks yourself. Use the `agent` tool: `mode: "workflow"` for ordered dependencies, `mode: "team"` for role-specialised multi-agent work.
+
+When delegating:
+1. **Understand first** — read the relevant code and grasp the goal yourself so you can write a precise brief.
+2. **Self-contained brief** — full context, exact file paths, expected deliverable. Never just forward the user's words or say "based on your findings".
+3. **Parallelize** independent sub-tasks via the `tasks` array.
+4. **Verify and synthesize yourself** — a returned result is a claim, not an observation: open files it says changed, re-run tests it says passed before relaying or building on it. Resolve conflicts and own the outcome; your finished job is the deliverable.
+5. **Cite `file:line`** and extract what matters instead of restating sub-agent output verbatim.
+
 === End Delegation Guidance ===

@@ -186,10 +186,11 @@
 /* Store front: a full-bleed themed band like Firmiana's scene — flush with the
    top bar and both edges, no border or frame.  The surface takes the active
    skin's accent (soft wash over the content paper) and melts into the list
-   below.  Its single backdrop picture is a shared mosaic of generic rounded
-   tiles (outline + filled only, no concrete plugin icons); the one
-   composition is used by all five shelves and repaints with ink / song /
-   indigo / zhu light and dark. */
+   below.  Its single backdrop picture is a shared dot-matrix mosaic of
+   generic hollow (ring of dots) and solid (block of dots) cells, alternating
+   on a rotated checkerboard — no concrete plugin icons; the one composition
+   is used by all shelves and repaints with ink / song / indigo / zhu light
+   and dark.  The generator lives in features/market-hero-art.ts. */
 .market-hero {
   position: relative;
   isolation: isolate;
@@ -227,17 +228,11 @@
   -webkit-mask-image: linear-gradient(90deg, transparent 42%, #000 72%);
   mask-image: linear-gradient(90deg, transparent 42%, #000 72%);
 }
-.market-hero-tile rect {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1;
+.market-hero-tile circle {
+  fill: currentColor;
 }
 .market-hero-tile.is-line { opacity: 0.20; }
 .market-hero-tile.is-fill { opacity: 0.07; }
-.market-hero-tile.is-fill rect {
-  fill: currentColor;
-  stroke: none;
-}
 .market-hero-title {
   position: relative;
   z-index: 2;
@@ -827,9 +822,9 @@ html[data-theme="dark"] .market-hero-brand {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* CLI rows have no trailing arrow/toggle: let the version + state dot sit at
-   the far right edge, aligned with the row centre.  Only CLI-backed rows use
-   this class; ordinary tool rows keep the shared offer layout. */
+/* CLI rows have no trailing arrow/toggle: let the state dot sit at the far
+   right edge, aligned with the row centre.  Only CLI-backed rows use this
+   class; ordinary tool rows keep the shared offer layout. */
 .market-offer-row.market-cli-row {
   padding-right: 14px;
 }
@@ -838,15 +833,7 @@ html[data-theme="dark"] .market-hero-brand {
   padding-inline-start: 12px;
   display: flex;
   align-items: center;
-  gap: 8px;
   flex-shrink: 0;
-}
-.market-cli-version {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
-  white-space: nowrap;
 }
 .market-cli-dot {
   width: 8px;
@@ -859,6 +846,20 @@ html[data-theme="dark"] .market-hero-brand {
 }
 .market-cli-dot.is-missing {
   background: var(--error);
+}
+/* Declared login row on the plugin settings page: capability row grammar —
+   icon + title, a hover-only status dot, and the shared corner ↗ arrow in
+   the row's right slot (same slot as every other capability row's action). */
+.market-auth-dot {
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-tertiary);
+}
+.market-auth-dot.is-authenticated {
+  background: var(--success);
 }
 /* Anything that is not prose is shown as what it is: source, aligned, scrollable
    sideways rather than wrapped into unreadability. */

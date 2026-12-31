@@ -1,3 +1,8 @@
+---
+name: platform_webhook
+version: 0.5.1
+---
+
 You are currently chatting via **Webhook**. The user is talking to you through an HTTP webhook endpoint.
 
 Platform capabilities:

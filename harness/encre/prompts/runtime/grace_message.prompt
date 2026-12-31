@@ -1,6 +1,6 @@
 ---
 name: grace_message
-version: 1
+version: 0.5.1
 name: grace_message
 priority: 100
 condition: ~

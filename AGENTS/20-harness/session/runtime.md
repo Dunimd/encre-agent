@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.session` |
-| Size | 475 lines |
+| Size | 557 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [runtime.py](../../../harness/encre/session/runtime.py) |
@@ -15,6 +15,7 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `compact_notice_anchor` | function | `def compact_notice_anchor(context_msgs: list[dict[str, Any]]) -> tuple[str, str]` | Return ``(notice_id, anchor_id)`` for a compaction over *context_msgs*. | PUBLIC |
+| `compact_notice_position` | function | `def compact_notice_position(messages: list[dict[str, Any]], anchor_id: str) -> tuple[str, int]` | Resolve an anchor message/tool-result id to the owning assistant message id and canonical segment boundary at compaction time. | PUBLIC |
 | `EncreSession` | class | `class EncreSession` |  | PUBLIC |
 
 ## Module constants
@@ -38,6 +39,8 @@ Visibility: **PUBLIC**
 | `_current_user_turn` | `def _current_user_turn() -> int` | Index of the real user turn the next message belongs to. | INTERNAL |
 | `add_message` | `def add_message(role: str, content: str \| list[dict[str, Any]], **kwargs: Any) -> None` |  | PUBLIC |
 | `add_message_content` | `def add_message_content(role: str, blocks: list[dict[str, Any]]) -> None` | Add a message with raw content blocks (for advanced multimodal use). | PUBLIC |
+| `_record_redactions` | `def _record_redactions(count: int) -> None` | Funnel replacement counts into the telemetry channel when present. | INTERNAL |
+| `_sanitize_tool_calls` | `@staticmethod def _sanitize_tool_calls(tool_calls: Any) -> tuple[Any, int]` | Redact credential-shaped values from tool-call arguments for history; returns sanitized list plus replacement count. | INTERNAL |
 | `record_tool_resume_step` | `def record_tool_resume_step(name: str, key: str, summary: str='') -> None` | Journal one completed tool step into the turn-resume checkpoint. | PUBLIC |
 | `record_llm_attempt` | `def record_llm_attempt(model: str, status: str, error: str='') -> None` | Journal one model-call attempt into the turn-resume checkpoint. | PUBLIC |
 | `clear_tool_resume` | `def clear_tool_resume() -> None` | Drop the turn-resume checkpoint (clean turn end). | PUBLIC |
@@ -67,9 +70,9 @@ Visibility: **PUBLIC**
 | `get_context_messages` | `def get_context_messages() -> list[dict[str, Any]]` |  | PUBLIC |
 | `apply_compacted_view` | `def apply_compacted_view(branch_id: str, view_messages: list[dict[str, Any]], upto_seq: int, *, reason: str='unknown', source_count: int=0) -> None` | Install a compaction result as the model-context overlay and persist a structured boundary (`boundary_id`, `branch_id`, `upto`, `reason`, `view_count`, `source_count`, `created_at`) on the overlay and trajectory event. | PUBLIC |
 | `compaction_boundary` | `def compaction_boundary() -> dict[str, Any]` | Return the active structured compaction boundary (normalizing legacy overlays) or `{}`. | PUBLIC |
-| `record_ui_notice` | `def record_ui_notice(kind: str, payload: dict[str, Any], *, notice_id: str='', anchor_id: str='', branch_id: str='') -> dict[str, Any]` | Append a UI notice (``"compact"`` / ``"model_switch"``). | PUBLIC |
+| `record_ui_notice` | `def record_ui_notice(kind: str, payload: dict[str, Any], *, notice_id: str='', anchor_id: str='', branch_id: str='') -> dict[str, Any]` | Append a UI notice (``"compact"`` only). | PUBLIC |
 | `get_ui_notices` | `def get_ui_notices(branch_id: str='') -> list[dict[str, Any]]` | Return persisted UI notices for *branch_id* (active by default). | PUBLIC |
-| `get_summary` | `def get_summary() -> tuple[int, str]` |  | PUBLIC |
+| `get_summary` | `def get_summary() -> tuple[int, str]` | Count real user turns and derive preview, excluding synthetic/compaction user messages. | PUBLIC |
 | `replace_branch_messages` | `def replace_branch_messages(branch_id: str, new_messages: list[dict[str, Any]]) -> None` |  | PUBLIC |
 | `rebuild_runtime_caches` | `def rebuild_runtime_caches() -> None` |  | PUBLIC |
 | `prune_derived_state` | `def prune_derived_state(min_turn: int, *, inclusive: bool=False) -> None` | Drop metadata state derived from turns at/after ``min_turn``. | PUBLIC |
@@ -85,6 +88,10 @@ Visibility: **PUBLIC**
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `compact_notice_anchor` | `def compact_notice_anchor(context_msgs: list[dict[str, Any]]) -> tuple[str, str]` | Return ``(notice_id, anchor_id)`` for a compaction over *context_msgs*. | PUBLIC |
+
+## Persistence safety fields
+
+`__init__` seeds `_persisted_message_count` (canonical transcript size at last load/save) and `_allow_history_shrink` (armed only by explicit history rewrites); `save_to_dir` refuses destructive shrink unless the flag is armed. `load_from_dir` restores `_turn_digests` for unchanged-turn skipping.
 
 ## Phase 6.1 additions
 

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.memory` |
-| Size | 90 lines |
+| Size | 91 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [plugin.py](../../../../harness/encre/builtin_plugins/memory/plugin.py) |
@@ -19,6 +19,12 @@
 ## Internal-only symbols
 
 Do not import these across components: `_MemoryPlugin`
+
+## Module constants
+
+| Name | Value |
+|---|---|
+| `__doc__` | `'Built-in memory-graph plugin.'` |
 
 ## Classes
 

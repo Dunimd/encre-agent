@@ -1,3 +1,23 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
 import importlib.util
 import os
@@ -540,7 +560,7 @@ class _PluginDiscoveryLoaderMixin:
             spec._initializing = False
             self._extract_plugin(module, path.stem, source)
         except Exception as e:
-            logger.warning(f"Failed to load plugin package '{package_path}': {e}")
+            logger.warning("Failed to load plugin package '%s': %s", package_path, e)
             self._failed[path.stem] = str(e)
 
     def _enforce_sdk(self, path: str, source: PluginSource, plugin: str) -> None:
@@ -588,7 +608,7 @@ class _PluginDiscoveryLoaderMixin:
             spec._initializing = False
             self._extract_plugin(module, name, source)
         except Exception as e:
-            logger.warning(f"Failed to load plugin '{name}' from '{filepath}': {e}")
+            logger.warning("Failed to load plugin '%s' from '%s': %s", name, filepath, e)
             self._failed[name] = str(e)
 
     def _extract_plugin(self, module: Any, name: str, source: PluginSource) -> None:
@@ -606,7 +626,7 @@ class _PluginDiscoveryLoaderMixin:
                 if not plugin.manifest.pkg_dir and getattr(module, "__file__", None):
                     plugin.manifest.pkg_dir = str(Path(module.__file__).resolve().parent)
                 self.register(plugin)
-                logger.info(f"Loaded plugin '{plugin.manifest.name}' from {source.value}/{name}")
+                logger.info("Loaded plugin '%s' from %s/%s", plugin.manifest.name, source.value, name)
                 return
         # Look for a plugin instance
         for attr_name in dir(module):
@@ -630,5 +650,5 @@ class _PluginDiscoveryLoaderMixin:
             except Exception as e:
                 # A failing factory is a real plugin failure — surface it
                 # instead of silently dropping the plugin.
-                logger.warning(f"create_plugin() failed for plugin '{name}': {e}")
+                logger.warning("create_plugin() failed for plugin '%s': %s", name, e)
                 self._failed[name] = str(e)

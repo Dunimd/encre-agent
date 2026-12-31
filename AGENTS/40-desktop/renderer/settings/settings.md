@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 2712 lines |
+| Size | 2676 lines |
 | Source | [settings.ts](../../../../desktop/renderer/src/settings/settings.ts) |
 
 ## Exports
@@ -20,6 +20,10 @@
 
 `isDevModeEnabled`
 
+## Settings navigation
+
+- Sidebar settings-nav clicks are bound once by `initSettingsDomEvents` (`events_bind.ts`); `syncSidebarNavActive` (called from `switchPanelImpl` and compact layout events) is the single `.settings-nav-item.active` sync — desktop highlights the current panel, while the compact root page shows no active highlight because no content panel is open.
+
 ## Plugin-only rules/contributions (sync)
 
 - `renderRules()` is a read-only table of plugin-contributed rules (`globalRules` filtered by `pluginProvides('rules', …)` / `pluginProviderReady`); add/edit/delete rule dialogs and `save_global_rule` / `delete_global_rule` / `get_global_rule_content` sends were removed.
@@ -28,3 +32,4 @@
 - Saving a manual MCP server sends the unified `{ type: "plugin_install_connector", connector_kind: "mcp", name, config }` message; a rename uninstalls the previous package found via `findPluginByProvide("connectors", existing.name, "mcp")`. `openMcpServerConfig(name)` selects MCP mode and switches to the `gateway` panel before opening the editor; new MCP creation scopes its inline editor to `gateway`.
 - `renderSkills()` lists only `pluginSkillsCatalog(state.skillsList)`; the second per-skill `enabledSkills` toggle list and legacy "custom skill" copy are gone — skill enablement is the installed/enabled/activated plugin lifecycle in the market.
 - `renderAgent()` lists only `pluginAgentsCatalog(state.subAgents)` and exposes plugin-package removal; its old hand-written edit/create form is removed and creation goes through `openPluginAdd("agent", …)`.
+- Provider display names use `isCustomProviderBackend()` (`openai_compatible` / `anthropic_compatible` / `google_compatible`) so every custom compatible provider resolves to its user-defined name.

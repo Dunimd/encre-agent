@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Lazy dependency installation for platform feature groups.
+__doc__ = """Lazy dependency installation for platform feature groups.
 
 Platform adapters declare their third-party requirements as *feature groups*
 (e.g. ``platform.matrix``).  :func:`feature_missing` reports which packages in
@@ -38,14 +38,14 @@ machine missing one of the extras.
 """
 
 import importlib.util
-import logging
 import subprocess
 import sys
 from typing import Any, Callable
 
 from encre.capabilities.process import create_subprocess_run
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Feature group -> PyPI distribution names.  Top-level importable module names
 # are derived automatically by normalising the distribution name (see

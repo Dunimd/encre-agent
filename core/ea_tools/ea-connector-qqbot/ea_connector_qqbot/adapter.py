@@ -28,7 +28,6 @@ from __future__ import annotations
 import asyncio
 
 
-import logging
 
 
 import os
@@ -69,6 +68,7 @@ from .media import _QQMediaMixin
 from .interactions import _QQInteractionMixin
 from .outbound import _QQOutboundMixin
 from .bind import _QQBindMixin
+from encre.pluginapi.system import get_logger
 from .common import (
     QQCloseError,
     check_qq_requirements,
@@ -84,7 +84,7 @@ from .common import (
     QQ_BIND_STATUS_EXPIRED,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 __all__ = [
     "QQAdapter",

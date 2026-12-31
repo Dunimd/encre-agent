@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Lightweight intent and register classifier for dynamic prompt assembly.
 
 Two orthogonal judgements are made here because the prompt system needs two

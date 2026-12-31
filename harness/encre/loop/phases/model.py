@@ -21,19 +21,20 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Model phase: prepare the backend request and stream one model slot.
+from __future__ import annotations
+
+__doc__ = """Model phase: prepare the backend request and stream one model slot.
 
 Extracted verbatim from the original monolithic ``_run_impl``.  Contains the
 per-turn tool-payload refresh, the ``pre_model_request`` phase-bus emission,
 evolution/advisor/standing-orders message merging, the pre-API stability
 checks (interrupt, mid-conversation system injection, steer injection, message
-repair, checkpoint hard-gate, token-pressure compact, thinking prefill,
+repair, token-pressure compact, thinking prefill,
 cache-edits registration), the streaming ``backend.chat()`` loop with inline
 thinking-tag extraction, and the unified error recovery (reactive compact,
 model fallback, retry, consume, release).
 """
 
-from __future__ import annotations
 
 import contextlib
 from typing import Any
@@ -97,6 +98,12 @@ class PhaseModelMixin(ModelTurnMixin):
         t.extra_thinking = []
         t.tool_call_buffers.clear()
         t.extra_buffers.clear()
+        # Invalidate streaming pre-execution tasks and their cached results
+        # from the failed attempt: the retry reuses the same turn-local tool
+        # ids, so a late result from attempt N would otherwise be consumed as
+        # attempt N+1's result (or the same side-effecting tool executed
+        # twice concurrently).
+        self._reset_streaming_tool_state(cancel=True)
         t.tool_seen = False
         t.in_extra = False
         t.think_buf = ""
@@ -162,7 +169,7 @@ class PhaseModelMixin(ModelTurnMixin):
                     }
                 )
             except Exception:
-                logger.debug("[model] plugin context provider failed", exc_info=True)
+                logger.debug("plugin context provider failed", exc_info=True)
                 continue
 
             for _m in _msgs:
@@ -267,7 +274,7 @@ class PhaseModelMixin(ModelTurnMixin):
                 best = (rank, m)
         if best is None:
             logger.warning(
-                "[tier] escalation requested but no non-light model in pool (%s)", reason
+                "escalation requested but no non-light model in pool (%s)", reason
             )
             return False
         _next = best[1]
@@ -282,9 +289,11 @@ class PhaseModelMixin(ModelTurnMixin):
                 thinking_config=self._thinking_config,
                 context_window=getattr(_next, "context_window", 0) or 0,
                 protocol=getattr(_next, "protocol", "") or "",
+                capabilities=getattr(_next, "capabilities", None),
+                extra_headers=getattr(_next, "headers", None) or None,
             )
         except Exception:
-            logger.warning("[tier] escalation backend creation failed", exc_info=True)
+            logger.warning("escalation backend creation failed", exc_info=True)
             return False
 
         self.backend = fallback_backend
@@ -299,7 +308,7 @@ class PhaseModelMixin(ModelTurnMixin):
             self._recent_tool_names.clear()
             self._guardrail_call_counts.clear()
         logger.warning(
-            "[tier] escalated light model %s -> %s (%s)", current, _next.model_id, reason
+            "escalated light model %s -> %s (%s)", current, _next.model_id, reason
         )
         try:
             from encre.contracts.events import new_envelope
@@ -317,7 +326,7 @@ class PhaseModelMixin(ModelTurnMixin):
                 )
             )
         except Exception:
-            logger.debug("[tier] tier_escalation publish failed", exc_info=True)
+            logger.debug("tier_escalation publish failed", exc_info=True)
         if self._state is not None:
             self._state.transitions.record(
                 TurnTransition.TIER_ESCALATION,
@@ -351,7 +360,7 @@ class PhaseModelMixin(ModelTurnMixin):
                 )
             )
         except Exception:
-            logger.debug("[capability] capability_degraded publish failed", exc_info=True)
+            logger.debug("capability_degraded publish failed", exc_info=True)
 
 
 class ModelPhase(LoopPhase):

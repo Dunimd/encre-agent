@@ -23,10 +23,10 @@
 
 from __future__ import annotations
 
-"""Firmiana domain handlers: status, veto, authorization and wake.
+__doc__ = """Firmiana domain handlers: status, veto, authorization and wake.
 
 Owned client-message domain for the desktop Firmiana card.
-:class:`FirmianaHandlers` is mixed into :class:`encre.transport.ws.EncreWSHandler`
+:class:`FirmianaHandlers` is mixed into :class:`encre_agent.transport.ws.EncreWSHandler`
 and backs the ``ClientFirmianaStatus`` / ``ClientFirmianaVeto`` /
 ``ClientFirmianaAuthorize`` / ``ClientFirmianaWake``
 entries of that handler's ``_DISPATCH`` table.
@@ -48,9 +48,9 @@ Public API:
 """
 
 import asyncio
-import logging
 from typing import Any
 
+from encre.logging_config import get_logger
 from encre_agent.server.protocol import (
     ClientFirmianaAuthorize,
     ClientFirmianaStatus,
@@ -59,7 +59,7 @@ from encre_agent.server.protocol import (
     ClientMessageFeedback,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _firmiana_engine() -> Any:
@@ -97,9 +97,9 @@ def _message_text(content: Any) -> str:
 class FirmianaHandlers:
     """Firmiana card handlers: status and veto.
 
-    Mixed into :class:`encre.transport.ws.EncreWSHandler`; holds no state of
+    Mixed into :class:`encre_agent.transport.ws.EncreWSHandler`; holds no state of
     its own and uses ``_send`` from
-    :class:`~encre.protocol.handlers.base.HandlerBase`.
+    :class:`~encre_agent.protocol.handlers.base.HandlerBase`.
 
     Lifecycle: stateless; every request reads or mutates the shared engine
     synchronously (in-memory state, no I/O) and is answered with exactly one
@@ -120,7 +120,7 @@ class FirmianaHandlers:
             the ``task_id`` a veto targets).  A missing engine degrades to an
             ``error`` field, never to a fabricated snapshot.
         """
-        from encre.improve.autonomy.bus import get_firmiana_authority
+        from encre_agent.firmiana.authority import get_firmiana_authority
 
         authority = get_firmiana_authority()
         authority_payload = {
@@ -214,7 +214,7 @@ class FirmianaHandlers:
         self, ws: Any, msg: ClientFirmianaAuthorize
     ) -> None:
         """Grant or revoke one Firmiana capability scope from the user."""
-        from encre.improve.autonomy.bus import FIRMIANA_SCOPES, get_firmiana_authority
+        from encre_agent.firmiana.authority import FIRMIANA_SCOPES, get_firmiana_authority
 
         authority = get_firmiana_authority()
         scope = msg.scope.strip().lower()
@@ -279,7 +279,7 @@ class FirmianaHandlers:
         prompt = ""
         answer = ""
         if sid:
-            info = self._manager.get_session(sid)
+            info = self._manager.get_live_session(sid)
             if info is None and self._manager.index_entry(sid) is not None:
                 try:
                     info = await asyncio.to_thread(
@@ -344,13 +344,12 @@ class FirmianaHandlers:
                         await executor.drain_async(2)
                     except Exception:
                         logger.debug(
-                            "[firmiana] feedback arbitration drain failed",
+                            "feedback arbitration drain failed",
                             exc_info=True,
                         )
 
                 task = asyncio.create_task(_drain())
-                self._background_tasks.add(task)
-                task.add_done_callback(self._background_tasks.discard)
+                self._track_task(task, self._background_tasks)
         await self._send(
             ws,
             "message_feedback",
@@ -362,7 +361,33 @@ class FirmianaHandlers:
     async def _h_firmiana_wake(
         self, ws: Any, msg: ClientFirmianaWake
     ) -> None:
-        """Wake Firmiana to organize memory and queue a reflection pass."""
+        """Wake Firmiana to organize memory: queue a model-driven memory review.
+
+        The wake is a real control request on the shared evolution engine, not
+        a chat message: the harness governor drains the queue and runs the
+        memory-review self-run, where the model decides whether and how to use
+        the ``memory_*`` tools.  Requires the ``memory`` grant; refused wakes
+        are audited.
+        """
+        import time as _time
+
+        from encre_agent.firmiana.authority import get_firmiana_authority
+
+        authority = get_firmiana_authority()
+        if not authority.is_granted("memory"):
+            authority.audit(
+                "wake_denied",
+                reason=str(msg.reason or "")[:300],
+                source=msg.source,
+                missing_scope="memory",
+            )
+            await self._send(
+                ws,
+                "firmiana_wake",
+                result=None,
+                error="memory scope is not authorized for Firmiana",
+            )
+            return
         engine = _firmiana_engine()
         if engine is None:
             await self._send(
@@ -372,24 +397,34 @@ class FirmianaHandlers:
                 error="evolution engine not running",
             )
             return
-        governor = getattr(engine, "governor", None)
-        if governor is None or not hasattr(governor, "wake_firmiana"):
-            await self._send(
-                ws,
-                "firmiana_wake",
-                result=None,
-                error="autonomy governor is not available",
-            )
-            return
+        queued: dict[str, Any] = {}
         try:
-            result = governor.wake_firmiana(
-                reason=msg.reason,
-                source=msg.source,
-                session_id=msg.session_id,
-            )
+            request_review = getattr(engine, "request_memory_review", None)
+            if callable(request_review):
+                queued = dict(
+                    request_review(f"Firmiana wake: {msg.reason or msg.source}") or {}
+                )
         except Exception as exc:  # noqa: BLE001 - surfaced as an error frame
             logger.error("firmiana wake failed: %s", exc)
             await self._send(ws, "firmiana_wake", result=None, error=str(exc))
             return
-        error = "" if result.get("ok") else str(result.get("error") or "wake refused")
-        await self._send(ws, "firmiana_wake", result=result, error=error)
+        reason = str(msg.reason or "")[:300]
+        session_id = msg.session_id or ""
+        authority.audit(
+            "wake",
+            reason=reason,
+            source=msg.source,
+            session_id=session_id,
+            queued=queued,
+        )
+        result = {
+            "ok": True,
+            "woke": True,
+            "reason": reason,
+            "source": msg.source,
+            "session_id": session_id,
+            "queued": queued,
+            "at": _time.time(),
+            "grants": authority.grants(),
+        }
+        await self._send(ws, "firmiana_wake", result=result, error="")

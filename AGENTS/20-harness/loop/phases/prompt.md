@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.loop.phases` |
-| Size | 386 lines |
+| Size | 356 lines |
 | Tag | LOOP PHASE |
 | `__all__` | — |
 | Source | [prompt.py](../../../../harness/encre/loop/phases/prompt.py) |

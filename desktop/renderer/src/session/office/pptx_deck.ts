@@ -26,9 +26,10 @@
  * background, slide size, sections, final flag and review comments.
  *
  * Standard OOXML (`p:transition`, `p:sld/@show`, notes parts, theme part,
- * `p:bg`, `p:sldSz`) is written where PowerPoint understands it; editor-only
- * state (animation presets, sections, comments, transition sound, final flag)
- * lives in an `p:extLst` extension (`urn:encre:pptx`) that PowerPoint ignores.
+ * `p:bg`, `p:sldSz`, and PowerPoint `p14:sectionLst` sections) is written where
+ * PowerPoint understands it; editor-only state (animation presets, comments,
+ * transition sound, final flag) lives in a `p:extLst` extension
+ * (`urn:encre:pptx`) that PowerPoint ignores.
  */
 
 import JSZip from "jszip";
@@ -37,8 +38,10 @@ import {
   normalizePart,
   openDeck,
   parseXml,
+  readSectionList,
   readSlides,
   serializeXml,
+  writeSectionList,
 } from "./pptx_slides.js";
 
 const P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main";
@@ -87,7 +90,6 @@ export interface SlideCustomMeta {
 
 export interface DeckCustomMeta {
   theme?: string;
-  sections?: Array<{ name: string; start: number }>;
   final?: boolean;
   comments?: SlideComment[];
   lock?: { salt: string; hash: string };
@@ -343,7 +345,7 @@ export async function readDeckInfo(bytes: Uint8Array): Promise<DeckInfo> {
     theme: deckMeta.theme || "office-blue",
     final: !!deckMeta.final,
     locked: !!deckMeta.lock?.hash,
-    sections: Array.isArray(deckMeta.sections) ? deckMeta.sections : [],
+    sections: readSectionList(presDoc),
     slides,
   };
 }
@@ -641,11 +643,8 @@ export async function applyThemePreset(bytes: Uint8Array, preset: ThemePreset): 
 }
 
 export async function setDeckSections(bytes: Uint8Array, sections: Array<{ name: string; start: number }>): Promise<Uint8Array> {
-  return mutatePresentation(bytes, (_deck, meta) => {
-    meta.sections = sections
-      .filter((s) => Number.isFinite(s.start) && s.start >= 0)
-      .map((s) => ({ name: s.name || "Section", start: Math.floor(s.start) }))
-      .sort((a, b) => a.start - b.start);
+  return mutatePresentation(bytes, (deck) => {
+    writeSectionList(deck.presDoc, sections);
   });
 }
 

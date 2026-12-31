@@ -1,10 +1,31 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
 import contextlib
 
 
 import json as json
 
 
-import logging
 
 
 import os as os
@@ -39,7 +60,6 @@ from encre.session.checkpoints import SessionCheckpoints
 
 
 from encre.session.persistence import BranchMeta, SessionCheckpoint, SessionPersistence
-from encre.session.persistence import _extract_file_paths_from_messages  # noqa: F401
 
 
 from encre.utils.idgen import BranchIDGenerator
@@ -53,6 +73,7 @@ from encre.utils.tokens import count_message_tokens, estimate_tokens
 
 from ._runtime_helpers_part import _DIFF_BLOCK_RE as _DIFF_BLOCK_RE  # noqa: F401
 from ._runtime_helpers_part import compact_notice_anchor as compact_notice_anchor  # noqa: F401
+from ._runtime_helpers_part import compact_notice_position as compact_notice_position  # noqa: F401
 from ._runtime_helpers_part import _MEMORY_FILE_REF_PREFIXES as _MEMORY_FILE_REF_PREFIXES  # noqa: F401
 from ._runtime_helpers_part import _memory_ref_key as _memory_ref_key  # noqa: F401
 from ._runtime_helpers_part import _tool_to_icon as _tool_to_icon  # noqa: F401
@@ -60,9 +81,10 @@ from ._runtime_helpers_part import _tool_to_icon as _tool_to_icon  # noqa: F401
 from ._runtime_artifacts_part import _EncreSessionArtifactsMixin as _EncreSessionArtifactsMixin
 
 from ._runtime_branch_part import _EncreSessionBranchMixin as _EncreSessionBranchMixin
+from encre.logging_config import get_logger
 
 
-logger = logging.getLogger("encre.session")
+logger = get_logger("encre.session")
 
 
 class EncreSession(_EncreSessionArtifactsMixin, _EncreSessionBranchMixin, SessionPersistence, SessionCheckpoints):
@@ -120,6 +142,12 @@ class EncreSession(_EncreSessionArtifactsMixin, _EncreSessionBranchMixin, Sessio
         # keyed by store path.  A dirty save rewrites only the turns that
         # actually changed instead of re-encrypting the whole history.
         self._turn_digests: dict[str, bytes] = {}
+        # Canonical persisted transcript size at last load/save.  ``save_to_dir``
+        # refuses to write a shorter non-empty transcript unless an explicit
+        # history mutation armed ``_allow_history_shrink``; this prevents a
+        # stale/partial session object from deleting real history on disk.
+        self._persisted_message_count: int | None = 0
+        self._allow_history_shrink: bool = False
         # Paths touched by write tools since the last rollback commit.  The
         # commit stores their POST-turn content (commit-time file states) so
         # a checkout can restore files that were written by both kept and
@@ -185,6 +213,12 @@ class EncreSession(_EncreSessionArtifactsMixin, _EncreSessionBranchMixin, Sessio
         message["id"] = BranchIDGenerator.message_id(self.id, self.active_branch_id, seq)
         message["parent_id"] = self._branch_last_message_id.get(self.active_branch_id)
         message.update(kwargs)
+        _tool_calls = message.get("tool_calls")
+        if _tool_calls:
+            _sanitized, _tool_redactions = self._sanitize_tool_calls(_tool_calls)
+            if _tool_redactions:
+                message["tool_calls"] = _sanitized
+                self._record_redactions(_tool_redactions)
         # Turn stamping, computed AFTER kwargs so a synthetic flag is visible:
         #   * a REAL user message OPENS a turn (becomes turn N+1);
         #   * every other message CONTINUES the current real user turn, so an
@@ -204,6 +238,59 @@ class EncreSession(_EncreSessionArtifactsMixin, _EncreSessionBranchMixin, Sessio
         if callable(_sink):
             with contextlib.suppress(Exception):
                 _sink("message.appended", message)
+
+    def _record_redactions(self, count: int) -> None:
+        """Funnel replacement counts into the telemetry channel when present."""
+        if not count:
+            return
+        telemetry = getattr(self, "telemetry", None)
+        if telemetry is not None:
+            telemetry.add_redaction_count(count)
+
+    @staticmethod
+    def _sanitize_tool_calls(tool_calls: Any) -> tuple[Any, int]:
+        """Redact credential-shaped values from tool-call arguments for history.
+
+        Returns the sanitized list (or the original object when nothing
+        changed) plus the number of replacements.  Best effort: redaction
+        failures never block history writes.
+        """
+        if not isinstance(tool_calls, list):
+            return tool_calls, 0
+        try:
+            from encre.safety import redact_text
+        except Exception:
+            return tool_calls, 0
+        redactions = 0
+        sanitized: list[Any] = []
+        changed = False
+        for item in tool_calls:
+            if not isinstance(item, dict):
+                sanitized.append(item)
+                continue
+            function = item.get("function")
+            if not isinstance(function, dict):
+                sanitized.append(item)
+                continue
+            arguments = function.get("arguments")
+            if not isinstance(arguments, str):
+                sanitized.append(item)
+                continue
+            try:
+                redacted, count = redact_text(arguments)
+            except Exception:
+                redacted, count = arguments, 0
+            if not count:
+                sanitized.append(item)
+                continue
+            changed = True
+            redactions += count
+            new_item = dict(item)
+            new_function = dict(function)
+            new_function["arguments"] = redacted
+            new_item["function"] = new_function
+            sanitized.append(new_item)
+        return (sanitized if changed else tool_calls), redactions
 
     def add_message_content(self, role: str, blocks: list[dict[str, Any]]) -> None:
         """Add a message with raw content blocks (for advanced multimodal use)."""
@@ -281,18 +368,14 @@ class EncreSession(_EncreSessionArtifactsMixin, _EncreSessionBranchMixin, Sessio
         # tool result enters the session history (which is persisted with
         # the session context).  Best effort -- never block history writes.
         try:
-            from encre.telemetry import redact_text
+            from encre.safety import redact_text
             content, _redactions = redact_text(content)
         except Exception:
             _redactions = 0
         # Funnel the replacement count into the telemetry
         # ``total_redactions`` channel (the loop wiring exposes its
-        # telemetry on the session; absent when no loop is attached).  A
-        # zero count skips the lookup entirely.
-        if _redactions:
-            _t = getattr(self, "telemetry", None)
-            if _t is not None:
-                _t.add_redaction_count(_redactions)
+        # telemetry on the session; absent when no loop is attached).
+        self._record_redactions(_redactions)
         seq = self._get_next_seq(self.active_branch_id)
         msg: dict[str, Any] = {
             "role": "tool",
@@ -339,7 +422,6 @@ class EncreSession(_EncreSessionArtifactsMixin, _EncreSessionBranchMixin, Sessio
         self.updated_at = time.time()
 
     def add_artifact(self, file_path: str, tool_name: str = "file_write", diff_text: str = "") -> dict[str, Any]:
-        import os
         # A failed write must never become a change artifact: if the tool
         # reported success but the file is not on disk, drop the entry.
         if not os.path.isfile(file_path):

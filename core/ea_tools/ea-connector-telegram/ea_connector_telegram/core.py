@@ -662,7 +662,7 @@ class TelegramCoreMixin:
             ):
                 raise
             logger.warning(
-                "[%s] Reply target deleted for Telegram %s, retrying without reply/topic anchor: %s",
+                '%s Reply target deleted for Telegram %s, retrying without reply/topic anchor: %s',
                 self.name,
                 media_label,
                 _redact_telegram_error_text(send_err),

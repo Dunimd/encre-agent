@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 541 lines |
+| Size | 533 lines |
 | Tag | — |
 | `__all__` | Agent, AgentConfig, AgentError, AgentEvent, AgentMode, Backend, BackendError, BackendEvent, BackendFinish, BackendText, BaseBackend, Command, DelegationPort, EncreAgent, EncreConfig, EncreGoalLoop, EncreSDK, EncreScheduler, EncreSession, EncreTaskPlanner, ErrorKind, Event, EventPort, EvolutionPort, EvolutionStrategy, Finish, GoalDefinition, GoalEvent, GoalResult, GoalStatus, GoalTurn, Hook, MemoryLayerStore, MemoryPort, ModelConfig, ModelPort, ModelSwitch, PackageSpec, PermissionDecision, PermissionMode, PermissionRequest, Phase, PhaseContext, PhaseResult, Plugin, Policy, PolicyDecision, PolicyPort, RunMode, RunState, ScheduledJob, Session, SessionSnapshot, Skill, SlashCommandDef, SpecFile, SpecPackage, SpecStatus, Store, StoreEntry, StorePort, SubAgentConfig, SubAgentSpec, TextDelta, ThinkingDelta, Tool, ToolCallEnd, ToolCallStart, ToolPort, ToolRegistry, ToolResult, ToolSpec, delegate, run, stream, tool |
 | Source | [__init__.py](../../harness/encre/__init__.py) |

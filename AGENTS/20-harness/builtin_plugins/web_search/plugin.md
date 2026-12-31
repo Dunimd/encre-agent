@@ -1,11 +1,14 @@
 # `harness/encre/builtin_plugins/web_search/plugin.py`
 
-**Purpose** — Built-in web-search plugin.
+**Purpose** — Built-in web-search plugin. Its `PluginManifest` declares
+`resources={"network": ["*"]}` so the builtin plugin guard scope allows
+egress to the Exa hosted MCP endpoint (`mcp.exa.ai` by default, or
+`ENCRE_EXA_BASE_URL`), and `permissions=["tools:register"]`.
 
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.web_search` |
-| Size | 58 lines |
+| Size | 63 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [plugin.py](../../../../harness/encre/builtin_plugins/web_search/plugin.py) |

@@ -62,6 +62,9 @@ def durable_store():
     try:
         yield
     finally:
+        from encre.tools.runtime import set_parent_loop
+
+        set_parent_loop(None)
         set_store(None)
 
 

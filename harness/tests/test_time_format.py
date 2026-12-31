@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Tests for the configurable timezone/date/time display helpers."""
 
-from __future__ import annotations
 
 from datetime import UTC, datetime
 
@@ -90,9 +91,9 @@ def test_datetime_prompt_block_uses_preferences(settings) -> None:
 
     settings(timezone="Asia/Shanghai", date_format="DD/MM/YYYY", time_format="12h")
     content = _current_datetime_block().content
-    assert "Configured timezone: **Asia/Shanghai**" in content
-    assert "Preferred date format: **DD/MM/YYYY**" in content
-    assert "Preferred time format: **12h**" in content
+    assert "Timezone **Asia/Shanghai**" in content
+    assert "Date **DD/MM/YYYY**" in content
+    assert "Time **12h**" in content
     assert "**{{" not in content
 
 

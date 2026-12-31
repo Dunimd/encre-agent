@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Persistent vision-description cache for Telegram stickers.
+__doc__ = """Persistent vision-description cache for Telegram stickers.
 
 Stickers are images: turning one into text costs a vision-model round-trip.
 The same sticker (identified by ``file_unique_id``, which is stable across
@@ -49,9 +49,8 @@ try:
 
     logger = get_logger(__name__)
 except Exception:  # pragma: no cover - logging is best-effort
-    import logging
 
-    logger = logging.getLogger(__name__)
+    logger = get_logger(__name__)
 
 __all__ = [
     "STICKER_VISION_PROMPT",
@@ -87,7 +86,7 @@ _memory: dict[str, dict[str, Any]] | None = None
 
 def _cache_path() -> Path:
     """Return the on-disk cache path, ensuring its parent directory exists."""
-    from encre import get_data_dir
+    from encre_agent.paths import get_data_dir
 
     return get_data_dir("gateway") / _CACHE_FILENAME
 

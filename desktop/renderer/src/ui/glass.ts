@@ -5,7 +5,7 @@
  * The Encre Agent project belongs to the Dunimd Team.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
- * You may not use this file except in compliance with the License.
+ * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
@@ -55,18 +55,8 @@ type RGBA = [number, number, number, number];
  * glass, some do not".
  */
 const GLASS_TARGETS: ReadonlyArray<{ selector: string; kind: GlassKind }> = [
-  /* Modal SCRIMS are the glass (diffusion + the skin tint); every dialog CARD
-     itself is opaque — `surface-secondary` for confirm/prompt sheets, content
-     paper for editor forms — so a form never sits on a tinted pane
-     (styled in `styles.css`). */
-  { selector: ".encre-dialog-overlay", kind: "sheet" },
-  /* Connector auth/detail scrim: floats over the connector-card list. Being a
-     glass target means cards behind it are sampled against the real page, not
-     against this scrim, and the overlay itself uses the shared material
-     instead of its own backdrop-filter. */
-  { selector: ".connector-auth-overlay", kind: "sheet" },
-  { selector: ".toast-overlay", kind: "sheet" },
-  { selector: ".panel-editor", kind: "sheet" },
+  /* Modal SCRIMS are dimming layers styled in 000-foundation.css, NOT painted
+     with the menu skin tint; dialog cards themselves stay opaque surfaces. */
   { selector: ".summary-panel", kind: "sheet" },
   { selector: ".notification-panel", kind: "sheet" },
   /* Menus, dropdowns and anchored panels. */
@@ -114,12 +104,6 @@ const GLASS_TARGETS: ReadonlyArray<{ selector: string; kind: GlassKind }> = [
      opaque fill was what made them read as foreign boxes next to the rest of
      the UI: listed here they take the same sampled tint and diffusion as every
      other surface, and `--glass-tint` is only the first-frame fallback. */
-  { selector: ".dc-cat", kind: "chrome" },
-  { selector: ".dc-mod-row", kind: "chrome" },
-    /* Firmiana settings scene backing sheet: the leaf artwork sits above the
-     shared glass material so the hero band matches menus/dialogs while the
-     SVG stays crisp. */
-  { selector: ".firmiana-scene-glass", kind: "panel" },
 ];
 
 /**
@@ -129,6 +113,9 @@ const GLASS_TARGETS: ReadonlyArray<{ selector: string; kind: GlassKind }> = [
  * border — including the focus ring — with the glass rim.
  */
 const PSEUDO_TARGETS = [".input-wrapper"] as const;
+
+/** Menus and dropdowns use the slightly lighter --glass-tint-menu dye. */
+const MENU_GLASS_SELECTOR = ".context-menu, .encre-menu-dropdown, .settings-dropdown, .mention-dropdown, .dock-panel, .tab-add-dropdown, .history-calendar-dropdown, .time-picker-dropdown, .settings-color-picker-panel, .mem-graph-popover, .browser-bookmarks-menu, .browser-downloads-menu, .browser-bookmarks-ctx, .si-office-popover";
 
 let started = false;
 let rafId = 0;
@@ -147,6 +134,7 @@ type PassCache = {
   bodyBg: RGBA | null;
   layers: WeakMap<Element, RGBA>;
   canonical: CanonicalMaterial | null;
+  menuCanonical: CanonicalMaterial | null;
 };
 
 /** Opaque colour every pane should display, plus the tint coverage used to get it. */
@@ -356,8 +344,9 @@ function invalidateMaterials(): void {
  * surface is fitted to; contrast against the theme ink is settled here once,
  * independent of whatever happens to lie underneath the pane.
  */
-function canonicalMaterial(fill: RGBA, ink: RGBA, page: RGBA, cache: PassCache): CanonicalMaterial {
-  if (cache.canonical) return cache.canonical;
+function canonicalMaterial(fill: RGBA, ink: RGBA, page: RGBA, cache: PassCache, menu = false): CanonicalMaterial {
+  const cached = menu ? cache.menuCanonical : cache.canonical;
+  if (cached) return cached;
   const material = compositeOver(fill, page);
   let alpha = fill[3];
   let displayed = compositeOver([material[0], material[1], material[2], alpha], page);
@@ -377,7 +366,8 @@ function canonicalMaterial(fill: RGBA, ink: RGBA, page: RGBA, cache: PassCache):
     rgb: [displayed[0], displayed[1], displayed[2]],
     alpha,
   };
-  cache.canonical = value;
+  if (menu) cache.menuCanonical = value;
+  else cache.canonical = value;
   return value;
 }
 
@@ -450,10 +440,11 @@ function paint(target: HTMLElement, kind: GlassKind, cache: PassCache, mark = tr
   /* One tint for every pane. `kind` only records what the surface IS (kept for
      the attribute and for diagnostics); it no longer picks a density, because
      tiered densities are exactly what made neighbouring panes differ in shade. */
-  const fill = tokenColor("--glass-tint", "rgba(252,252,252,.45)", cache);
+  const softMenu = target.matches(MENU_GLASS_SELECTOR);
+  const fill = tokenColor(softMenu ? "--glass-tint-menu" : "--glass-tint", "rgba(252,252,252,.45)", cache);
   const page = pageColor(cache);
   const ink = tokenColor("--text-primary", "#1c1c1c", cache);
-  const canonical = canonicalMaterial(fill, ink, page, cache);
+  const canonical = canonicalMaterial(fill, ink, page, cache, softMenu);
   /* A surface without a measurable backdrop still gets a concrete material on
      the theme's own page colour, so no pane can sit on the bare CSS fallback
      with unreadable ink (the old early return left it half-transparent). */
@@ -514,7 +505,7 @@ function runPass(): void {
   if (!pending.length) {
     pending = collectTargets();
     pendingIndex = 0;
-    pendingCache = { tokens: new Map(), bodyBg: null, layers: new WeakMap(), canonical: null };
+    pendingCache = { tokens: new Map(), bodyBg: null, layers: new WeakMap(), canonical: null, menuCanonical: null };
   }
   const cache = pendingCache as PassCache;
   const start = performance.now();

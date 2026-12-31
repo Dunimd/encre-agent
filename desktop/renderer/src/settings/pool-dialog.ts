@@ -37,6 +37,7 @@
  */
 
 import { getState, setSettings, subscribe } from "../core/state.js";
+import { isCustomProviderBackend } from "../core/types.js";
 import { send } from "../core/ws.js";
 import { isDemoMode, demoModelName } from "../features/demo_mode.js";
 import { t } from "../features/i18n.js";
@@ -94,7 +95,7 @@ export function renderModelPoolSettingsDialogImpl(this: any, _idx: number): void
   const rebuildEntries = (): void => {
     entries = [];
     for (const p of getState().providers || []) {
-      const qualified = p.backend_type === "openai_compatible";
+      const qualified = isCustomProviderBackend(p.backend_type);
       const pkey = qualified ? (p.name?.trim() || p.backend_type) : p.backend_type;
       const label = qualified ? (p.name?.trim() || catalogLabel(p.backend_type)) : catalogLabel(p.backend_type);
       for (const m of p.models || []) {

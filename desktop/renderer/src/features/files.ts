@@ -50,13 +50,17 @@ import {
  * File & attachment handling for the composer.
  *
  * Owns the composer's attachment surface: drag-and-drop, paste and file/folder
- * pickers feed into base64-backed `AttachmentMeta` records stored in app state.
- * Attachments are rendered as read-only "chips" inserted at the caret or
- * appended to the input, and kept in sync with state via a subscription.
+ * pickers feed into `AttachmentMeta` records stored in app state. Every file
+ * or image brought in from outside the session (or the active workspace) is
+ * first staged under `<session files dir>/tmp/`, and the attachment carries
+ * that session-owned path. Attachments are rendered as read-only "chips"
+ * inserted at the caret or appended to the input, and kept in sync with state
+ * via a subscription.
  */
 
 import { AttachmentMeta } from "../core/types.js";
 import { addAttachments, clearAttachments, removeAttachment, getState, subscribe, attachmentPathKey } from "../core/state.js";
+import { send } from "../core/ws.js";
 import { t } from "./i18n.js";
 
 const MAX_SINGLE_SIZE = 10 * 1024 * 1024;
@@ -132,6 +136,144 @@ function readBatch<T, R>(items: T[], fn: (item: T) => Promise<R>, size: number):
     return results;
   };
   return run();
+}
+
+// ── Session attachment staging ───────────────────────────────────────────
+
+/** Comparable form of a filesystem path (forward slashes, no trailing slash,
+ *  case-folded like `attachmentPathKey`). */
+function comparePath(p: string): string {
+  return (p || "").replace(/\\/g, "/").replace(/\/+/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+/** True when `child` is `parent` itself or lives beneath it. */
+function pathWithin(child: string, parent: string): boolean {
+  const c = comparePath(child);
+  const p = comparePath(parent);
+  return !!c && !!p && (c === p || c.startsWith(p + "/"));
+}
+
+/** `<filesDir>/tmp` using the same separator style as the session files dir. */
+function sessionTmpDir(filesDir: string): string {
+  const sep = filesDir.includes("\\") ? "\\" : "/";
+  return filesDir.replace(/[\\/]+$/, "") + sep + "tmp";
+}
+
+let _sessionFilesDirWait: { sid: string; promise: Promise<string> } | null = null;
+
+/** Resolves the active session's files dir, requesting it from the backend
+ *  when it has not arrived yet (new sessions carry it in session_ready, and
+ *  `get_session_files_dir` covers races for older backends). */
+export async function ensureSessionFilesDir(): Promise<string> {
+  const st = getState();
+  const sid = st.sessionId || "";
+  if (!sid) return "";
+  const cached = st.sessionFilesDirs[sid];
+  if (cached) return cached;
+  if (_sessionFilesDirWait && _sessionFilesDirWait.sid === sid) return _sessionFilesDirWait.promise;
+  const promise = new Promise<string>((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let unsub: (() => void) | null = null;
+    const finish = (dir: string): void => {
+      if (settled) return;
+      settled = true;
+      unsub?.();
+      if (timer) clearTimeout(timer);
+      resolve(dir || "");
+    };
+    unsub = subscribe(() => {
+      const dir = getState().sessionFilesDirs[sid];
+      if (dir) finish(dir);
+    }, ["sessionFilesDirs", "sessionId"]);
+    timer = setTimeout(() => finish(getState().sessionFilesDirs[sid] || ""), 3000);
+    send({ type: "get_session_files_dir", session_id: sid } as any);
+  }).finally(() => {
+    if (_sessionFilesDirWait?.sid === sid) _sessionFilesDirWait = null;
+  });
+  _sessionFilesDirWait = { sid, promise };
+  return promise;
+}
+
+/** Builds an AttachmentMeta from a staged/read record. */
+function attachmentFromRecord(record: {
+  name?: string; path?: string; content?: string; mime_type?: string; size?: number; is_binary?: boolean;
+}): AttachmentMeta | null {
+  if (!record?.path) return null;
+  return {
+    name: record.name || baseNameOf(record.path),
+    path: record.path,
+    content: record.content ?? "",
+    mime_type: record.mime_type || "",
+    size: record.size ?? 0,
+    is_binary: !!record.is_binary,
+  };
+}
+
+export interface PreparedAttachment {
+  attachment: AttachmentMeta | null;
+  reason?: "too_large" | "failed";
+}
+
+/**
+ * Canonical single-path attach entry. Folders become directory attachments;
+ * files already inside the session files dir or active workspace attach in
+ * place; every other file/image is copied into `<session files dir>/tmp/`
+ * first and the attachment points at that staged copy.
+ */
+export async function prepareFileAttachment(sourcePath: string): Promise<PreparedAttachment> {
+  const api = window.electronAPI;
+  if (!api || !sourcePath) return { attachment: null, reason: "failed" };
+  const stat = await api.statFile(sourcePath);
+  if (!stat) return { attachment: null, reason: "failed" };
+  if (stat.isDirectory) {
+    const dir = await api.readDirectory(sourcePath);
+    if (!dir) return { attachment: null, reason: "failed" };
+    return {
+      attachment: { name: dir.name, path: dir.path, content: "", mime_type: "text/x-directory", size: 0, is_binary: false },
+    };
+  }
+  if (stat.size > MAX_SINGLE_SIZE) return { attachment: null, reason: "too_large" };
+  const st = getState();
+  const filesDir = await ensureSessionFilesDir();
+  const inPlace = (!!filesDir && pathWithin(sourcePath, filesDir))
+    || (!!st.activeWorkspace && pathWithin(sourcePath, st.activeWorkspace));
+  if (inPlace || !filesDir) {
+    const result = await api.readFile(sourcePath);
+    if (!result) return { attachment: null, reason: "failed" };
+    return {
+      attachment: attachmentFromRecord({ ...result, path: sourcePath, name: baseNameOf(sourcePath) }),
+    };
+  }
+  const staged = await api.stageAttachment({ dir: sessionTmpDir(filesDir), sourcePath });
+  if (!staged?.ok) return { attachment: null, reason: "failed" };
+  return { attachment: attachmentFromRecord(staged) };
+}
+
+/** Prepares and registers a list of paths; returns the attachments that were
+ *  actually added (duplicates already in state are skipped). */
+export async function attachFilePaths(paths: string[]): Promise<{ attached: AttachmentMeta[]; tooLarge: boolean; failed: boolean }> {
+  if (!paths.length) return { attached: [], tooLarge: false, failed: false };
+  const prepared = await readBatch(paths, (p) => prepareFileAttachment(p), BATCH_SIZE);
+  const atts = prepared.map((p) => p.attachment).filter((a): a is AttachmentMeta => !!a);
+  const attached = atts.length > 0 ? addAttachments(atts) : [];
+  return {
+    attached,
+    tooLarge: prepared.some((p) => p.reason === "too_large"),
+    failed: prepared.some((p) => p.reason === "failed"),
+  };
+}
+
+/** Stages inline text (editor buffer) into the session tmp dir and registers it. */
+export async function attachTextContent(name: string, content: string, mimeType = "text/plain"): Promise<AttachmentMeta | null> {
+  const api = window.electronAPI;
+  const filesDir = await ensureSessionFilesDir();
+  if (!api || !filesDir) return null;
+  const staged = await api.stageAttachment({ dir: sessionTmpDir(filesDir), textContent: content, name });
+  if (!staged?.ok) return null;
+  const att = attachmentFromRecord({ ...staged, mime_type: staged.mime_type || mimeType });
+  if (!att) return null;
+  return addAttachments([att])[0] || null;
 }
 
 // ── File icon resolution ─────────────────────────────────────────────
@@ -459,20 +601,16 @@ export class Files {
    * Attaches one absolute path picked from the workspace attachment browser.
    *
    * Directories are attached as directory attachments; files go through the
-   * same single-file size guard as drag/drop and the native picker
-   * (``MAX_SINGLE_SIZE``). Returns ``"too_large"`` when the file exceeds the
-   * limit so the caller can surface feedback instead of failing silently.
+   * same shared `attachFilePaths` flow (size guard, session tmp staging).
+   * Returns ``"too_large"`` when the file exceeds ``MAX_SINGLE_SIZE`` so the
+   * caller can surface feedback instead of failing silently.
    */
   async attachWorkspacePath(targetPath: string): Promise<"attached" | "too_large" | "failed"> {
-    const api = window.electronAPI;
-    if (!api || !targetPath) return "failed";
-    const stat = await api.statFile(targetPath);
-    if (!stat) return "failed";
-    if (stat.isDirectory) {
-      return (await this.readDirectory(targetPath)) ? "attached" : "failed";
-    }
-    if (stat.size > MAX_SINGLE_SIZE) return "too_large";
-    await this.readPaths([targetPath]);
+    if (!window.electronAPI || !targetPath) return "failed";
+    const { attached, tooLarge, failed } = await attachFilePaths([targetPath]);
+    if (tooLarge) return "too_large";
+    if (failed) return "failed";
+    if (attached.length > 0) this.batchInsertChips(attached);
     return "attached";
   }
 
@@ -492,86 +630,39 @@ export class Files {
       else fallback.push(file);
     }
     if (resolved.length > 0) await this.readPaths(resolved);
-    const arr = fallback.filter(f => f.size <= MAX_SINGLE_SIZE);
-    if (arr.length === 0) return;
-    const attachments = await readBatch(arr, async (file) => {
-      const content = await this.fileToBase64(file);
-      return {
-        name: file.name,
-        path: file.name,
-        content,
-        mime_type: file.type || "",
-        size: file.size || 0,
-        is_binary: false,
-      } as AttachmentMeta;
-    }, BATCH_SIZE);
-    if (attachments.length === 0) return;
-    const attached = addAttachments(attachments);
+    if (fallback.length === 0) return;
+    const attachments = await readBatch(
+      fallback,
+      (file) => this.stageDroppedFile(file),
+      BATCH_SIZE,
+    );
+    const valid = attachments.filter((a): a is AttachmentMeta => a !== null);
+    if (valid.length === 0) return;
+    const attached = addAttachments(valid);
     if (attached.length > 0) this.batchInsertChips(attached);
+  }
+
+  /** Stages a path-less dropped/pasted File (clipboard image) into the session
+   *  tmp dir and builds its attachment record. */
+  private async stageDroppedFile(file: File): Promise<AttachmentMeta | null> {
+    const api = window.electronAPI;
+    if (!api || file.size > MAX_SINGLE_SIZE) return null;
+    const filesDir = await ensureSessionFilesDir();
+    if (!filesDir) return null;
+    const dataBase64 = await this.fileToBase64(file);
+    const staged = await api.stageAttachment({
+      dir: sessionTmpDir(filesDir),
+      dataBase64,
+      name: file.name || "attachment",
+    });
+    if (!staged?.ok) return null;
+    return attachmentFromRecord({ ...staged, mime_type: staged.mime_type || file.type || "" });
   }
 
   /** Reads files and folders from absolute paths via the Electron bridge. */
   private async readPaths(paths: string[]): Promise<void> {
-    const api = window.electronAPI;
-    if (!api) return;
-    const dirAtts: AttachmentMeta[] = [];
-    const filePaths: string[] = [];
-    for (const fp of paths) {
-      const stat = await api.statFile(fp);
-      if (!stat) continue;
-      if (stat.isDirectory) {
-        const dir = await api.readDirectory(fp);
-        if (dir) {
-          dirAtts.push({
-            name: dir.name,
-            path: dir.path,
-            content: "",
-            mime_type: "text/x-directory",
-            size: 0,
-            is_binary: false,
-          });
-        }
-        continue;
-      }
-      if (stat.size > MAX_SINGLE_SIZE) continue;
-      filePaths.push(fp);
-    }
-    const fileAtts = await readBatch(filePaths, async (fp) => {
-      const result = await api.readFile(fp);
-      if (!result) return null;
-      const name = fp.split(/[/\\]/).pop() ?? fp;
-      return {
-        name,
-        path: fp,
-        content: result.content,
-        mime_type: result.mime_type || "",
-        size: result.size,
-        is_binary: result.is_binary,
-      } as AttachmentMeta;
-    }, BATCH_SIZE);
-    const valid = [...dirAtts, ...fileAtts.filter(a => a !== null) as AttachmentMeta[]];
-    if (valid.length === 0) return;
-    const added = addAttachments(valid);
-    if (added.length > 0) this.batchInsertChips(added);
-  }
-
-  /** Attaches a directory (represented as a special attachment) to the composer. */
-  async readDirectory(dirPath: string): Promise<boolean> {
-    const api = window.electronAPI;
-    if (!api) return false;
-    const result = await api.readDirectory(dirPath);
-    if (!result) return false;
-    const att: AttachmentMeta = {
-      name: result.name,
-      path: result.path,
-      content: "",
-      mime_type: "text/x-directory",
-      size: 0,
-      is_binary: false,
-    };
-    const attached = addAttachments([att]);
+    const { attached } = await attachFilePaths(paths);
     if (attached.length > 0) this.batchInsertChips(attached);
-    return true;
   }
 
   private fileToBase64(file: File): Promise<string> {
@@ -617,6 +708,7 @@ export function buildAttachChip(att: AttachmentMeta): HTMLSpanElement {
   chip.setAttribute("data-attach", "true");
   chip.setAttribute("data-path", att.path);
   chip.setAttribute("data-name", att.name);
+  chip.title = att.name;
   const isDir = att.mime_type === "text/x-directory";
   const isTerminal = att.mime_type === "text/x-terminal";
   const label = att.name;

@@ -157,7 +157,6 @@
 | [ea-tool-hyperframes.md](ea-tool-hyperframes.md) | ea_tool_hyperframes.plugin:create_plugin |
 | [ea-tool-iga-pages.md](ea-tool-iga-pages.md) | ea_tool_iga_pages.plugin:create_plugin |
 | [ea-tool-image.md](ea-tool-image.md) | ea_tool_image.plugin:create_plugin |
-| [ea-tool-image-generation.md](ea-tool-image-generation.md) | ea_tool_image_generation.plugin:create_plugin |
 | [ea-tool-imap-email.md](ea-tool-imap-email.md) | ea_tool_imap_email.plugin:create_plugin |
 | [ea-tool-info.md](ea-tool-info.md) | ea_tool_info.plugin:create_plugin |
 | [ea-tool-json-tool.md](ea-tool-json-tool.md) | ea_tool_json_tool.plugin:create_plugin |

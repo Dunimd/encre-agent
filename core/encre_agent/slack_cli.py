@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Construct the Slack app manifest JSON the gateway uploads to Slack.
+__doc__ = """Construct the Slack app manifest JSON the gateway uploads to Slack.
 
 Slack declares an app with a single JSON document: bot scopes, subscribed
 events, slash commands, and the assistant view are all fields in that one
@@ -40,7 +40,7 @@ passing the relevant keyword arguments.
 
 from typing import Any, Iterable
 
-__all__ = ["_build_full_manifest", "build_slack_manifest"]
+__all__ = ["build_slack_manifest"]
 
 # Bot scopes the adapter requires, grouped by feature so a missing scope is
 # easy to trace back to the handler that needs it.
@@ -148,7 +148,7 @@ def _slash_commands() -> list[dict[str, str]]:
     return entries
 
 
-def _build_full_manifest(
+def build_slack_manifest(
     bot_name: str = "Encre",
     bot_description: str = "Your Encre agent on Slack",
     *,
@@ -242,6 +242,3 @@ def _build_full_manifest(
         },
     }
 
-
-# Public alias so callers can use the underscore-free name.
-build_slack_manifest = _build_full_manifest

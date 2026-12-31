@@ -11,6 +11,14 @@ compact, steer, permission decisions, status and help.
 | `__all__` | — |
 | Source | [commands.py](../../../../core/encre_agent/protocol/handlers/commands.py) |
 
+## Manual compaction anchor metadata
+
+`/compact` computes `anchor_message_id` / `anchor_segment_index` from the live
+session messages through `compact_notice_position` when `compact_starting`
+fires, sends them on both `compact_starting` and the final `compact` frame, and
+reuses the authoritative notice id/anchor from `force_compact` so persisted and
+live notices dedupe consistently.
+
 ## Exposed / public API
 
 | Symbol | Kind | Signature | Purpose | Visibility |

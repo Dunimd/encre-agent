@@ -21,15 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Shared helpers, constants, and third-party imports for the Discord connector.
 """
 
-from __future__ import annotations
 
 import asyncio
 import discord
-import logging
 import os
 import re
 import struct
@@ -40,8 +40,9 @@ from encre.pluginapi.web import EncreSSRFGuard as _G
 from encre.pluginapi.system import write_json
 from pathlib import Path as _Path
 from typing import Any, Dict, List, Optional
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _Snowflake:
@@ -350,7 +351,7 @@ class _DiscordNonConversationalMessageTracker:
             if isinstance(data, list):
                 return [str(message_id) for message_id in data if str(message_id).strip()]
         except Exception:
-            logger.debug("[%s] Failed to load non-conversational Discord IDs", "Discord")
+            logger.debug("Failed to load non-conversational Discord IDs", "Discord")
         return []
 
     def _save(self) -> None:
@@ -372,7 +373,7 @@ class _DiscordNonConversationalMessageTracker:
         try:
             atomic_json_write(self._state_path(), ids, indent=None)
         except Exception:
-            logger.debug("[%s] Failed to save non-conversational Discord IDs", "Discord", exc_info=True)
+            logger.debug("Failed to save non-conversational Discord IDs", "Discord", exc_info=True)
 
     def mark_many(self, message_ids: List[str]) -> None:
         """Mark outbound message ids as non-conversational in one write.

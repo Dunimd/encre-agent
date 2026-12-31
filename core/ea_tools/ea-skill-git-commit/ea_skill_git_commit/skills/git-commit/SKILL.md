@@ -13,18 +13,11 @@ specification. Analyze the actual diff to determine appropriate type, scope, and
 
 ## Prerequisites
 
-- The `git` CLI must be on `PATH`. The `ea-skill-git-commit` plugin declares `git` in
-  `requires_bins` and automatically installs it on activation when missing (Windows:
-  `winget install --id Git.Git --exact`; macOS: `brew install git`; Linux:
-  `apt-get` / `dnf` / `pacman`).
-- Verify with `git --version`; make sure the workspace is a git repository
-  (`git rev-parse --show-toplevel`).
-- Manual fallback if auto-install is unavailable: install Git from <https://git-scm.com/downloads>
-  or with the platform package manager above, then re-activate the plugin.
+- Make sure the workspace is a git repository (`git rev-parse --show-toplevel`).
 - Auth is not required for local commits; pushing needs the user's existing git
   credentials/remote configuration — never ask for or echo secrets.
-- If `git` is missing or a command fails, report the real error output. Never fabricate
-  commit hashes, diffs, or command results.
+- If a command fails, report the real error output. Never fabricate commit
+  hashes, diffs, or command results.
 
 ## Tools You Use
 

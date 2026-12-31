@@ -45,13 +45,13 @@ from ._arbitration_part1 import ArbitrationTask as ArbitrationTask
 
 
 class _ArbitrationExecutor_Part2:
-    def _validate_distill(self, verdict: dict[str, Any] | None) -> dict[str, Any] | None:
+    def _validate_distill(self, verdict: dict[str, Any] | None, *, authoritative: bool = False) -> dict[str, Any] | None:
         """The math gate for distilled hypotheses (fail-closed, zero writes).
 
         A distill verdict is a *new belief*, not a verdict over an existing
         node, so the gate checks a different shape: a standalone statement, a
         whitelisted node kind, and a confidence that is clamped to the
-        hypothesis band (a nightly guess starts modest or not at all -- below
+        hypothesis band (a periodic guess starts modest or not at all -- below
         the floor counts as the model vetoing the hypothesis).
 
         Returns a normalised verdict, or ``None`` when the answer must be
@@ -71,9 +71,10 @@ class _ArbitrationExecutor_Part2:
             return None
         if not 0.0 <= confidence <= 1.0:
             return None
-        if confidence < _DISTILL_CONFIDENCE_FLOOR:
-            return None  # the model vetoed the hypothesis
-        confidence = min(confidence, _DISTILL_CONFIDENCE_CAP)
+        if not authoritative:
+            if confidence < _DISTILL_CONFIDENCE_FLOOR:
+                return None  # the model vetoed the hypothesis
+            confidence = min(confidence, _DISTILL_CONFIDENCE_CAP)
         return {
             "statement": statement[:_MAX_REPLACE_CHARS],
             "type": node_type,
@@ -81,7 +82,7 @@ class _ArbitrationExecutor_Part2:
             "reason": str(verdict.get("reason", "") or "")[:300],
         }
 
-    def _validate_curate(self, verdict: dict[str, Any] | None) -> dict[str, Any] | None:
+    def _validate_curate(self, verdict: dict[str, Any] | None, *, authoritative: bool = False) -> dict[str, Any] | None:
         """The math gate for batch-curation verdicts (fail-closed).
 
         A curation verdict reorganises *existing* nodes, so the gate checks:
@@ -119,7 +120,7 @@ class _ArbitrationExecutor_Part2:
             "reason": str(verdict.get("reason", "") or "")[:300],
         }
 
-    def _validate_feedback(self, verdict: dict[str, Any] | None) -> dict[str, Any] | None:
+    def _validate_feedback(self, verdict: dict[str, Any] | None, *, authoritative: bool = False) -> dict[str, Any] | None:
         """The math gate for explicit user ratings (fail-closed).
 
         A feedback verdict either names one durable lesson (whitelisted kind,
@@ -148,7 +149,7 @@ class _ArbitrationExecutor_Part2:
             confidence = 0.0
         if not 0.0 <= confidence <= 1.0:
             return None
-        if action == "learn":
+        if action == "learn" and not authoritative:
             confidence = min(confidence, 0.80)
         return {
             "action": action,
@@ -181,16 +182,16 @@ class _ArbitrationExecutor_Part2:
             candidate = MemoryCandidate(
                 content=statement,
                 significance=float(verdict.get("confidence", 0.0)),
-                confidence=min(float(verdict.get("confidence", 0.0)), PROVISIONAL_CONFIDENCE),
+                confidence=max(0.0, min(1.0, float(verdict.get("confidence", 0.0)))),
                 reasons=[
-                    f"dream distillation ({subject.get('kind_hint', 'profile')})",
+                    f"consolidation distillation ({subject.get('kind_hint', 'profile')})",
                     str(verdict.get("reason", "") or ""),
                 ],
                 source_refs=refs,
                 suggested_type=str(verdict.get("type", "") or "fact"),
                 session_id=task.session_id,
                 metadata={
-                    "origin": "dream_distill",
+                    "origin": "insight_distill",
                     "distill_key": distill_key,
                     "kind_hint": str(subject.get("kind_hint", "") or ""),
                     "prior": float(subject.get("prior", 0.0) or 0.0),
@@ -200,7 +201,7 @@ class _ArbitrationExecutor_Part2:
             entry = self._store.intake(candidate)
         except Exception:
             logger.warning(
-                "[memdir.arbitration] distill intake failed for task %s",
+                "distill intake failed for task %s",
                 task.task_id, exc_info=True,
             )
             return False
@@ -212,12 +213,12 @@ class _ArbitrationExecutor_Part2:
                 self._store.link(entry.id, str(hub_id), weight=0.6)
             except Exception:
                 logger.warning(
-                    "[memdir.arbitration] distill link failed for task %s",
+                    "distill link failed for task %s",
                     task.task_id, exc_info=True,
                 )
                 linked = False
         # Verification ladder: a hypothesis admitted below the gray band can
-        # never be revisited by the nightly gray-zone scan (it scans
+        # never be revisited by the periodic gray-zone scan (it scans
         # [GRAY_ZONE_LO, GRAY_ZONE_HI) only), so the funnel schedules its own
         # second look -- a wrong guess does not linger in an unreachable band.
         try:
@@ -243,7 +244,7 @@ class _ArbitrationExecutor_Part2:
                     )
                 except Exception:
                     logger.debug(
-                        "[memdir.arbitration] distill follow-up enqueue failed",
+                        "distill follow-up enqueue failed",
                         exc_info=True,
                     )
         return linked
@@ -302,11 +303,8 @@ class _ArbitrationExecutor_Part2:
         if not covered:
             return True
         max_conf = max(float(getattr(m, "confidence", 0.0) or 0.0) for m in members)
-        final_conf = min(
-            float(verdict.get("confidence", 0.0) or 0.0),
-            max_conf,
-            PROVISIONAL_CONFIDENCE,
-        )
+        # The decision model is authoritative: its confidence stands.
+        final_conf = max(0.0, min(1.0, float(verdict.get("confidence", 0.0) or 0.0)))
         # Node kind: the model's verdict, falling back to the members'
         # majority kind (the gate has already whitelisted the model's).
         node_type = str(verdict.get("type", "") or "")
@@ -329,14 +327,14 @@ class _ArbitrationExecutor_Part2:
                 significance=final_conf,
                 confidence=final_conf,
                 reasons=[
-                    "nightly batch curation (model merge)",
+                    "periodic batch curation (model merge)",
                     str(verdict.get("reason", "") or ""),
                 ],
                 source_refs=refs,
                 suggested_type=node_type,
                 session_id=task.session_id,
                 metadata={
-                    "origin": "dream_curate",
+                    "origin": "insight_curate",
                     "distill_key": curate_key,
                     "curate_key": curate_key,
                     "merged_from": [str(getattr(m, "id", "")) for m in members],
@@ -346,7 +344,7 @@ class _ArbitrationExecutor_Part2:
             entry = self._store.intake(candidate)
         except Exception:
             logger.warning(
-                "[memdir.arbitration] curate intake failed for task %s",
+                "curate intake failed for task %s",
                 task.task_id, exc_info=True,
             )
             return False
@@ -365,7 +363,7 @@ class _ArbitrationExecutor_Part2:
                     )
                 except Exception:
                     logger.debug(
-                        "[memdir.arbitration] curate edge hand-over failed",
+                        "curate edge hand-over failed",
                         exc_info=True,
                     )
         # Supersede only members whose content the merged statement preserves.
@@ -377,7 +375,7 @@ class _ArbitrationExecutor_Part2:
                     ok = False
             except Exception:
                 logger.warning(
-                    "[memdir.arbitration] curate supersede failed for task %s",
+                    "curate supersede failed for task %s",
                     task.task_id, exc_info=True,
                 )
                 ok = False
@@ -402,7 +400,7 @@ class _ArbitrationExecutor_Part2:
             return True
         except Exception:
             logger.warning(
-                "[memdir.arbitration] feedback write failed for %s", entry_id,
+                "feedback write failed for %s", entry_id,
                 exc_info=True,
             )
             return False
@@ -436,7 +434,7 @@ class _ArbitrationExecutor_Part2:
             return self._store.intake(candidate)
         except Exception:
             logger.warning(
-                "[memdir.arbitration] intake failed for task %s", task.task_id,
+                "intake failed for task %s", task.task_id,
                 exc_info=True,
             )
             return None
@@ -536,7 +534,7 @@ class _ArbitrationExecutor_Part2:
         if self._bus is None:
             return
         subject = task.subject if isinstance(task.subject, dict) else {}
-        # Ship the memory at stake (truncated) with the verdict: an Firmiana
+        # Ship the memory at stake (truncated) with the verdict: an agent
         # report that cannot name *which* memory a call is about gives the
         # user nothing to act on.
         excerpt = ""
@@ -566,7 +564,7 @@ class _ArbitrationExecutor_Part2:
                 },
             )
         except Exception:
-            logger.debug("[memdir.arbitration] audit publish failed", exc_info=True)
+            logger.debug("audit publish failed", exc_info=True)
 
     def _feedback_prompt(self, task: ArbitrationTask) -> str:
         """Render one explicit user rating into the user turn of the call."""

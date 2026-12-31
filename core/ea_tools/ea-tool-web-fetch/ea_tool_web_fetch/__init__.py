@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_web_fetch.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_web_fetch.
 
 Public entry point for the ``ea-tool-web-fetch`` plugin. The package init
 re-exports the ``web_fetch_tool`` object so the harness can register the tool
@@ -32,7 +34,6 @@ Importing the package is intentionally cheap: it only pulls in the tool
 definition, never any network dependency.
 """
 
-from __future__ import annotations
 
 from ea_tool_web_fetch.tool import web_fetch_tool
 

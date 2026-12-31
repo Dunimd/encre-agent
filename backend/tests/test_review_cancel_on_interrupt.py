@@ -110,6 +110,29 @@ def test_finalize_cancels_pending_review_of_tombstoned_submit():
     assert notice["status"] == "cancelled"
 
 
+def test_finalize_cancels_pending_review_with_openai_tool_call_shape():
+    """Real transcripts store the tool name under ``function.name``."""
+    loop = _make_loop()
+    loop.session.metadata["reviews"] = [_pending_review()]
+    loop.session.add_message(
+        "assistant",
+        None,
+        tool_calls=[
+            {
+                "id": "call_openai",
+                "type": "function",
+                "function": {"name": "submit_review", "arguments": "{}"},
+            }
+        ],
+    )
+
+    assert loop._finalize_cancelled_turn() == 1
+    assert loop.session.metadata["reviews"][0]["status"] == "cancelled"
+    notice = loop._pending_review_notice
+    assert notice and notice["review_id"] == "abc123"
+    assert notice["status"] == "cancelled"
+
+
 def test_finalize_leaves_decided_record_untouched():
     """An already-approved record is history -- cancelling must not rewrite it."""
     loop = _make_loop()
@@ -260,24 +283,24 @@ def test_live_pending_review_requires_a_blocked_waiter():
 class _StubManager:
     """SessionManager stand-in with the real accessor contract.
 
-    ``list_sessions()`` returns renderer *dicts*; only ``get_session()`` yields
-    a SessionInfo. Both review resolvers used to iterate ``list_sessions()`` and
-    read ``.session_id`` off each row, which raised ``AttributeError: 'dict'
-    object has no attribute 'session_id'`` and made every 执行/取消 click die
-    inside the handler.
+    ``list_sessions()`` returns renderer *dicts*; only ``get_live_session()``
+    yields a SessionInfo. Both review resolvers used to iterate
+    ``list_sessions()`` and read ``.session_id`` off each row, which raised
+    ``AttributeError: 'dict' object has no attribute 'session_id'`` and made
+    every 执行/取消 click die inside the handler.
     """
 
     def __init__(self, info) -> None:
         self._info = info
 
-    def get_session(self, session_id):
+    def get_live_session(self, session_id):
         return self._info if session_id == self._info.session_id else None
 
     def list_sessions(self):
         return [{"session_id": self._info.session_id, "title": "row"}]
 
 
-def test_resolve_loop_uses_get_session_not_renderer_rows():
+def test_resolve_loop_uses_get_live_session_not_renderer_rows():
     from encre_agent.protocol.handlers.base import HandlerBase
 
     loop = _make_loop()
@@ -293,6 +316,34 @@ def test_resolve_loop_uses_get_session_not_renderer_rows():
     assert HandlerBase._resolve_spec_engine.__get__(handler)("s1") is loop.spec_engine
     # An unknown id resolves to nothing instead of raising.
     assert HandlerBase._resolve_loop.__get__(handler)("nope") is None
+
+
+def test_cancel_pending_review_sets_event_to_unblock_waiter():
+    import asyncio
+
+    loop = _make_loop()
+    loop.session.metadata["reviews"] = [{"review_id": "abc123", "status": "review"}]
+
+    async def scenario():
+        event = asyncio.Event()
+        loop._review_event = event
+        loop._current_review = None
+        waiter = asyncio.create_task(event.wait())
+        loop._cancel_pending_review()
+        await asyncio.wait_for(waiter, timeout=0.5)
+        assert loop._review_event is None
+        assert event.is_set()
+
+    asyncio.run(scenario())
+
+
+def test_finalize_cancelled_turn_ignores_non_dict_tool_calls():
+    loop = _make_loop()
+    loop.session.messages.append(
+        {"role": "assistant", "content": "", "tool_calls": ["malformed", {"id": "tc1", "type": "function"}]}
+    )
+    added = loop._finalize_cancelled_turn()
+    assert added == 1
 
 
 # ── wire: the echo carries the real status ─────────────────────────────

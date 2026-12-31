@@ -35,12 +35,14 @@ use std::collections::HashMap;
 /// Substrings that mark an environment variable as sensitive.  Any variable
 /// whose upper-cased name contains one of these is stripped from the child
 /// environment to prevent credential leakage.
-const ENV_SENSITIVE: [&str; 6] = [
+const ENV_SENSITIVE: [&str; 8] = [
     "TOKEN",
     "KEY",
     "SECRET",
     "PASSWORD",
+    "PASSWD",
     "CREDENTIAL",
+    "AUTHORIZATION",
     "API_KEY",
 ];
 

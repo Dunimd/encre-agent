@@ -41,7 +41,6 @@ in its own arguments.
 """
 import asyncio
 import json
-import logging
 import re
 import time
 import urllib.parse
@@ -49,11 +48,12 @@ from typing import TYPE_CHECKING, Any
 
 from encre.pluginapi import runtime as _runtime
 from encre.pluginapi.tools import build_tool
+from encre.pluginapi.system import get_logger
 
 if TYPE_CHECKING:
     from encre.pluginapi.system import EncreBrowserSession
 
-logger = logging.getLogger("encre.tools.builtin.browser")
+logger = get_logger(__name__)
 
 # Per-session browser state - each chat session gets its own isolated browser
 _sessions: dict[str, EncreBrowserSession] = _runtime.browser_sessions
@@ -191,9 +191,9 @@ async def _ensure_connected():
     if session._connected:
         if session._transport is None or not session._transport.connected:
             session._connected = False
-            logger.info("[browser] transport disconnected, will reconnect")
+            logger.info("transport disconnected, will reconnect")
         elif cdp_url and session._page_ws_url and cdp_url != session._page_ws_url:
-            logger.info("[browser] CDP URL changed: %s -> %s, reconnecting", session._page_ws_url, cdp_url)
+            logger.info("CDP URL changed: %s -> %s, reconnecting", session._page_ws_url, cdp_url)
             await session.close()
             session._connected = False
 
@@ -206,15 +206,15 @@ async def _ensure_connected():
         if cdp_url:
             try:
                 await session.connect(cdp_url)
-                logger.info("[browser] connected to CDP relay at %s", cdp_url)
+                logger.info("connected to CDP relay at %s", cdp_url)
                 return
             except Exception as e:
                 session._connected = False
-                logger.warning("[browser] connect to %s failed: %s", cdp_url, e)
+                logger.warning("connect to %s failed: %s", cdp_url, e)
         if time.monotonic() >= deadline:
             break
         await asyncio.sleep(0.5)
-    logger.error("[browser] no working CDP relay within 30s, browser tool will not work")
+    logger.error("no working CDP relay within 30s, browser tool will not work")
 
 
 async def _browser_execute(**kwargs: Any) -> str:

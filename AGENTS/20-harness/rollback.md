@@ -2,10 +2,12 @@
 
 **Purpose** — Git-style session rollback: commit chain, checkout, and as-of file states.
 
+`checkout` restores snapshotted messages/state and arms the session's explicit `allow_history_shrink()` flag so persistence accepts the rewind.
+
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 700 lines |
+| Size | 738 lines |
 | Tag | — |
 | `__all__` | CommitEntry, EncreRollbackGit |
 | Source | [rollback.py](../../harness/encre/rollback.py) |
@@ -69,6 +71,6 @@ Visibility: **EXPOSED** · Git‑style versioned conversation history.
 
 - `commit` and `checkout` append `rollback_commit` / `rollback_checkout` markers to the session's `EventSourcedBus` state ledger through `StateManager`, so replay and audit see them. A session constructed without the loop wiring has no state manager and skips the marker.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Rollback/checkpoint metadata round-trips `excluded_message_ids` so messages excluded from rollback stay excluded across persistence and restore.

@@ -41,7 +41,11 @@ html[dir="rtl"] .summary-panel {
   flex: 1;
   overflow-y: auto;
   padding: 12px 16px;
+  /* No scrollbar in the summary popover: it is transient chrome and must not
+     paint a bar over the chat (opts out of the overlay scrollbar listener). */
+  scrollbar-width: none;
 }
+.summary-panel-body::-webkit-scrollbar { display: none; }
 
 .summary-panel-section {
   margin-bottom: 4px;
@@ -50,7 +54,7 @@ html[dir="rtl"] .summary-panel {
 .summary-panel-section + .summary-panel-section {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px solid var(--border-light);
+  border-top: 1px solid var(--border);
 }
 
 /* The context section is a single header row, so the full section gap
@@ -316,17 +320,6 @@ html[dir="rtl"] .summary-panel {
   color: var(--text-secondary);
 }
 
-/* Interactive reference rows: web URLs open externally, memory rows jump
-   to the Firmiana settings panel. Accent color + underline signal clickability. */
-.sp-ref-item-action {
-  cursor: pointer;
-  border-radius: var(--radius-xs);
-}
-
-.sp-ref-item-action:hover .sp-ref-item-text {
-  color: var(--accent);
-}
-
 .sp-ref-link {
   color: var(--accent);
   text-decoration: underline;
@@ -352,25 +345,20 @@ a.sp-ref-link {
   max-width: 100%;
 }
 
-/* Sub-agents entry pinned at the bottom of References (always present). */
-.orchestration-ref-entry {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
+/* Sub-agents entry: same chevron-right affordance and muted colour as the
+   sidebar Automation / Plugin market / Firmiana / ESD entries. */
+#summary-subagents .summary-panel-entry {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
 }
 
-.orchestration-ref-entry .lucide {
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
-  color: var(--text-tertiary);
-}
-
-.orchestration-ref-count {
-  margin-inline-start: auto;
-  font-size: 11px;
-  color: var(--text-tertiary);
-  font-variant-numeric: tabular-nums;
+#summary-subagents .summary-panel-entry:hover .lucide {
+  color: var(--text-secondary);
 }
 

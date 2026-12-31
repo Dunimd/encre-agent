@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Process-wide service locator owned by the kernel.
+from __future__ import annotations
+
+__doc__ = """Process-wide service locator owned by the kernel.
 
 Shared registries used to live in :mod:`encre.agent` -- the *surface* layer.
 The loop imported them from there, which made the kernel depend on the agent
@@ -37,7 +39,6 @@ Design rules
   is the supported way for a test to isolate itself from process-wide state.
 """
 
-from __future__ import annotations
 
 import threading
 from collections.abc import Callable
@@ -48,6 +49,7 @@ __all__ = [
     "create_profile",
     "create_summary_db",
     "get_store",
+    "host_scoped_call",
     "install_shared_plugin_registry",
     "protect_secret",
     "reset_shared_services",
@@ -171,8 +173,22 @@ def ensure_plugins_discovered(registry: Any) -> None:
         return
     with _PLUGIN_DISCOVERY_LOCK:
         if not _PLUGINS_DISCOVERED:
-            registry.discover_all()
+            # Agent construction must not block on slow third-party plugin
+            # activation: discovery registers and activates built-ins
+            # synchronously, and streams the rest in the background pool.
+            try:
+                registry.discover_all(wait=False)
+            except TypeError:
+                registry.discover_all()
             _PLUGINS_DISCOVERED = True
+
+
+def host_scoped_call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Run a trusted host-owned operation with the active guard scope suspended."""
+    from encre.sandbox.guard import host_scope
+
+    with host_scope():
+        return operation(*args, **kwargs)
 
 
 def install_shared_plugin_registry(registry: Any, *, discovered: bool = True) -> None:

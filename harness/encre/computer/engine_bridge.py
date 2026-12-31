@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Bridge between :class:`EncreBrowserSession` and the agent's event
+__doc__ = """Bridge between :class:`EncreBrowserSession` and the agent's event
 stream, used to surface *engine install* / *driver provisioning*
 prompts to the user (via the desktop frontend) **without** involving
 the LLM in the choice.
@@ -53,19 +53,19 @@ back-compat is preserved for any non-desktop deployment.
 """
 
 import asyncio
-import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from encre.logging_config import get_logger
 from encre.utils.types import (
     EngineInstallProgress,
     EngineInstallRequest,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 #: Maximum time to wait for the user to pick an option.  When this

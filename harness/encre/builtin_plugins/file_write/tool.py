@@ -21,14 +21,14 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA File Write Tool - mandatory builtin package."""
+from __future__ import annotations
+
+__doc__ = """EA File Write Tool - mandatory builtin package."""
 
 import re
 from typing import Any
 
-from encre.pluginapi.native_glob import compute_diff as _native_diff
-from encre.pluginapi.native_glob import read_file as _native_read
-from encre.pluginapi.native_glob import write_file as _native_write
+from encre.pluginapi.fs import compute_diff, read_text, write_text
 from encre.pluginapi.tools import build_tool, guard_tool_path
 from encre.pluginapi.ui import ui_dict
 
@@ -47,11 +47,10 @@ async def _file_write_execute(**kwargs: Any) -> str:
 
     try:
         try:
-            before = _native_read(file_path, 0, 0)
-        except FileNotFoundError:
+            before = read_text(file_path)
+        except (FileNotFoundError, UnicodeDecodeError):
             before = ""
-        if not _native_write(file_path, content):
-            return f"Error: Failed to write file: {file_path}"
+        write_text(file_path, content)
 
         # Skip expensive diff for large files.
         large_file = len(before) > 100_000 or len(content) > 100_000
@@ -70,7 +69,7 @@ async def _file_write_execute(**kwargs: Any) -> str:
                 f"(large file \u2014 diff omitted)"
             )
 
-        diff_text = _native_diff(before, content)
+        diff_text = compute_diff(before, content)
         add_count = len(_DIFF_ADD_RE.findall(diff_text))
         del_count = len(_DIFF_DEL_RE.findall(diff_text))
         return (
@@ -87,27 +86,20 @@ async def _file_write_execute(**kwargs: Any) -> str:
 file_write_tool = build_tool(
     name="file_write",
     description=(
-        "Create a new file or overwrite an existing one entirely. No need to "
-        "read the file first -- this tool accepts the full content. Use this "
-        "for new files, complete rewrites, or generating output files. Prefer "
-        "file_edit for targeted modifications to existing files -- it is safer "
-        "and produces smaller diffs. Returns a unified diff showing what changed, "
-        "with insertion/deletion counts. "
-        "TIP: Build the full final content in the content argument; partial "
-        "content overwrites the file. "
-        "AVOID: Using file_write for small tweaks to a large file -- file_edit "
-        "produces a far smaller diff and is less error-prone."
+        "Create a file or fully overwrite an existing one with the complete content "
+        "(not append). Creates parent directories and returns a unified diff with "
+        "insertion/deletion counts. Prefer file_edit for small changes to existing files."
     ),
     input_schema={
         "type": "object",
         "properties": {
             "file_path": {
                 "type": "string",
-                "description": "Path to the file: filename, relative path, or absolute path within the workspace (required).",
+                "description": "Target file path, relative or absolute (required).",
             },
             "content": {
                 "type": "string",
-                "description": "Full content to write to the file (required). Overwrites any existing content.",
+                "description": "Full final file content; overwrites existing content (required).",
             },
         },
         "required": ["file_path", "content"],

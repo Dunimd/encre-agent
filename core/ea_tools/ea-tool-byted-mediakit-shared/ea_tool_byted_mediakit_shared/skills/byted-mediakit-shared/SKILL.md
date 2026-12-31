@@ -1,6 +1,6 @@
 ---
 name: byted-mediakit-shared
-description: 'Canonical rules for driving Volcengine AI MediaKit via mediakit-cli — install, auth, initialization, command structure, schema discovery, mode overrides, async tasks, idempotency and error shapes.'
+description: 'Canonical rules for driving Volcengine AI MediaKit via mediakit-cli — auth, initialization, command structure, schema discovery, mode overrides, async tasks, idempotency and error shapes.'
 metadata:
   requires:
     bins:
@@ -17,7 +17,6 @@ Canonical rules for driving `mediakit-cli` from Encre Agent. Domain skills (`byt
 
 ## Prerequisites
 
-- **CLI**: MediaKit plugin packages declare `mediakit-cli` as a required binary and install `@volcengine/mediakit-cli` automatically on activation. Verify with `mediakit-cli --version`; manual fallback: `npm install -g @volcengine/mediakit-cli`.
 - **Auth**: environment variables take priority over `~/.mediakit/config.json`: `MEDIAKIT_API_KEY` (required in cloud mode), `MEDIAKIT_ENDPOINT`, `MEDIAKIT_OUTPUT_PATH`, `MEDIAKIT_SURFACE`, `MEDIAKIT_RUNTIME`. If a required field is missing, stop and report all missing items with fix suggestions.
 - **Source reporting**: every skill-invoked call must set `MEDIAKIT_SURFACE=skill` explicitly, e.g. `MEDIAKIT_SURFACE=skill mediakit-cli editing trim-video ...`.
 - **Init / status**:

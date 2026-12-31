@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Failover backend -- chains multiple backends with automatic failover.
 
 :class:`FailoverBackend` wraps an ordered list of :class:`BaseBackend`
@@ -41,7 +41,6 @@ Consecutive 529 errors are tracked separately and, once they reach
 
 import asyncio
 import contextlib
-import logging
 import re
 import time
 from collections.abc import AsyncGenerator
@@ -60,7 +59,7 @@ from encre.utils.types import BackendError, BackendEvent, BackendFinish
 
 logger = get_logger(__name__)
 
-logger = logging.getLogger("encre.backends.failover")
+logger = get_logger("encre.backends.failover")
 
 
 @dataclass

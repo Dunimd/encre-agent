@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 369 lines |
+| Size | 420 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [manifest.py](../../../harness/encre/plugins/manifest.py) |
@@ -35,6 +35,7 @@ Visibility: **PUBLIC** · A plugin defined purely by ``encre-plugin.json`` (no P
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
+| `_declarative_static` | `True` (class attribute; marks a pure declarative plugin whose static manifest surfaces are exempt from runtime permission tokens) | PUBLIC |
 | `__init__` | `def __init__(manifest: PluginManifest, plugin_dir: Path) -> None` |  | PUBLIC |
 | `get_skills` | `def get_skills() -> list[Any]` | Load skill files declared in ``contributes.skills``. | PUBLIC |
 | `get_commands` | `def get_commands() -> list[dict[str, Any]]` | Return slash-command definitions from ``contributes.commands``. | PUBLIC |

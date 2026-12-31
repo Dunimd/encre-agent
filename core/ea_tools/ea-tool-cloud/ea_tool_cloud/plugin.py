@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin entry point for ``ea-tool-cloud``.
+from __future__ import annotations
+
+__doc__ = """Plugin entry point for ``ea-tool-cloud``.
 
 This module defines the plugin object that the Encre Agent plugin loader
 instantiates when the user installs (or Encre Agent ships) this tool.
@@ -43,7 +45,6 @@ the metadata carrier. When the harness registers this plugin, it walks
 registry.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

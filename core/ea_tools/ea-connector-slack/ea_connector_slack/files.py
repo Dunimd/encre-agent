@@ -27,7 +27,6 @@ from __future__ import annotations
 """Attachment upload, download and media mixin for ``SlackAdapter``."""
 
 import asyncio
-import logging
 import os
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote
@@ -43,8 +42,9 @@ from encre.pluginapi.gateway import (
 from encre.pluginapi.web import is_safe_url, redirect_target_from_response
 
 from .common import is_retryable_slack_error, slack_retry_delay
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _SlackFilesMixin:
@@ -174,7 +174,7 @@ class _SlackFilesMixin:
                     raise
                 delay = slack_retry_delay(exc, attempt)
                 logger.debug(
-                    "[Slack] Upload retry %d/2 for %s: %s",
+                    "Upload retry %d/2 for %s: %s",
                     attempt + 1,
                     display_name,
                     exc,
@@ -250,7 +250,7 @@ class _SlackFilesMixin:
                         if image_url.startswith("file://"):
                             local_path = unquote(image_url[7:])
                             if not os.path.exists(local_path):
-                                logger.warning("[Slack] Skipping missing image: %s", local_path)
+                                logger.warning("Skipping missing image: %s", local_path)
                                 continue
                             file_uploads.append(
                                 {
@@ -260,7 +260,7 @@ class _SlackFilesMixin:
                             )
                         else:
                             if not is_safe_url(image_url):
-                                logger.warning("[Slack] Blocked unsafe image URL in batch")
+                                logger.warning("Blocked unsafe image URL in batch")
                                 continue
                             try:
                                 response = await http_client.get(image_url)
@@ -281,7 +281,7 @@ class _SlackFilesMixin:
                                 )
                             except Exception as dl_err:
                                 logger.warning(
-                                    "[Slack] Download failed for %s: %s",
+                                    "Download failed for %s: %s",
                                     safe_url_for_log(image_url),
                                     dl_err,
                                 )
@@ -292,7 +292,7 @@ class _SlackFilesMixin:
 
                 initial_comment = "\n".join(initial_comment_parts) if initial_comment_parts else ""
                 logger.info(
-                    "[Slack] Sending %d image(s) in single files_upload_v2 (chunk %d/%d)",
+                    "Sending %d image(s) in single files_upload_v2 (chunk %d/%d)",
                     len(file_uploads),
                     chunk_idx + 1,
                     len(chunks),
@@ -308,7 +308,7 @@ class _SlackFilesMixin:
                 self._record_uploaded_file_thread(chat_id, thread_ts)
             except Exception as e:
                 logger.warning(
-                    "[Slack] Multi-image files_upload_v2 failed (chunk %d/%d), falling back to per-image: %s",
+                    "Multi-image files_upload_v2 failed (chunk %d/%d), falling back to per-image: %s",
                     chunk_idx + 1,
                     len(chunks),
                     e,
@@ -360,7 +360,7 @@ class _SlackFilesMixin:
             return SendResult(success=False, error=f"Image file not found: {image_path}")
         except Exception as e:  # pragma: no cover - defensive logging
             logger.error(
-                "[%s] Failed to send local Slack image %s: %s",
+                '%s Failed to send local Slack image %s: %s',
                 self.name,
                 image_path,
                 e,
@@ -385,7 +385,7 @@ class _SlackFilesMixin:
             return SendResult(success=False, error="Not connected")
 
         if not is_safe_url(image_url):
-            logger.warning("[Slack] Blocked unsafe image URL (SSRF protection)")
+            logger.warning("Blocked unsafe image URL (SSRF protection)")
             text = f"{caption}\n{image_url}" if caption else image_url
             return await self.send(chat_id, text, reply_to=reply_to, metadata=metadata)
 
@@ -410,7 +410,7 @@ class _SlackFilesMixin:
 
         except Exception as e:  # pragma: no cover - defensive logging
             logger.warning(
-                "[Slack] Failed to upload image from URL %s, falling back to text: %s",
+                "Failed to upload image from URL %s, falling back to text: %s",
                 safe_url_for_log(image_url),
                 e,
                 exc_info=True,
@@ -440,7 +440,7 @@ class _SlackFilesMixin:
             return SendResult(success=False, error=f"Audio file not found: {audio_path}")
         except Exception as e:  # pragma: no cover - defensive logging
             logger.error(
-                "[Slack] Failed to send audio file %s: %s",
+                "Failed to send audio file %s: %s",
                 audio_path,
                 e,
                 exc_info=True,
@@ -473,7 +473,7 @@ class _SlackFilesMixin:
             )
         except Exception as e:  # pragma: no cover - defensive logging
             logger.error(
-                "[%s] Failed to send video %s: %s",
+                '%s Failed to send video %s: %s',
                 self.name,
                 video_path,
                 e,
@@ -514,7 +514,7 @@ class _SlackFilesMixin:
             )
         except Exception as e:  # pragma: no cover - defensive logging
             logger.error(
-                "[%s] Failed to send document %s: %s",
+                '%s Failed to send document %s: %s',
                 self.name,
                 file_path,
                 e,
@@ -544,7 +544,7 @@ class _SlackFilesMixin:
             }
         except Exception as e:  # pragma: no cover - defensive logging
             logger.error(
-                "[Slack] Failed to fetch chat info for %s: %s",
+                "Failed to fetch chat info for %s: %s",
                 chat_id,
                 e,
                 exc_info=True,

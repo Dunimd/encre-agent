@@ -23,56 +23,37 @@
 
 from __future__ import annotations
 
-"""Split, single-source configuration store for Encre.
+__doc__ = """Split, single-source configuration store for Encre.
 
-Background
-----------
-Configuration used to live in **one** file -- ``model/config.toml`` -- which
-despite its name held the entire :class:`~encre.config.EncreConfig` blob:
-model endpoints, *agents*, *sub-agents*, every platform adapter's
-credentials, MCP servers and all UI preferences.  A second, overlapping
-store (``settings.json``) duplicated ten of those keys plus the adapter
-credentials again, and won at runtime for the keys it held.  So the same
-value had two homes that could -- and did -- disagree, and "the model
-config file" was not a model config file at all.
+Every document lives under the logical ``config`` namespace through the active
+``StorePort`` (the product file store encrypts with AES-256-GCM), with one
+responsibility per key: ``models.json`` (endpoints/active model/fallback),
+``agents.json`` (personas/sub-agents/system prompt/skills), ``adapters.json``
+(adapter credentials), ``mcp.json`` (MCP servers), ``ui.json`` (presentation
+prefs + runtime overlay) and ``runtime.json`` (everything else).  Unknown/new
+fields land in ``runtime.json`` so adding a field never silently drops data.
 
-Layout
-------
-Every file below is written through the active ``StorePort`` (the product
-file store encrypts with AES-256-GCM) and holds exactly one responsibility:
-
-======================  =====================================================
-``config/models.json``  model endpoints, active model, fallback, slot budget
-``config/agents.json``  agent personas, sub-agents, system prompt, skills
-``config/adapters.json``platform adapter credentials (``adapter_*``)
-``config/mcp.json``     MCP server definitions
-``config/ui.json``      presentation prefs + the flat runtime overlay that
-                        used to be the top-level ``settings.json``
-``config/runtime.json``everything else (behaviour flags, permissions,
-                        tracing, device context) -- also the catch-all
-======================  =====================================================
-
-Unknown/new fields land in ``runtime.json`` so adding a field to
-:class:`~encre.config.EncreConfig` never silently drops data.
-
-Compatibility
--------------
 ``EncreConfig.from_file()`` / ``EncreConfig.save()`` keep their exact
-signatures and semantics; only the on-disk layout changes.  On first load
-the legacy ``model/config.toml`` and ``settings.json`` are read and split
-into the new files, then **renamed** (never deleted) to
-``*.migrated-<timestamp>`` so the original bytes stay recoverable.
+signatures and semantics; on first load the legacy ``model/config.toml`` and
+``settings.json`` are read and split into the new keys, then renamed (never
+deleted) to ``*.migrated-<timestamp>``.
 """
 
 import json
 import os
 import time
 from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Any
 
 from encre.logging_config import get_logger
-from encre.paths import get_data_dir
-from encre.storage.io import read_text as read_stored_text, write_text as write_stored_text
+from encre.storage.io import (
+    key_exists,
+    read_text as read_stored_text,
+    rename_stored,
+    write_text as write_stored_text,
+)
+from encre.storage.keys import storage_key
 
 logger = get_logger(__name__)
 
@@ -244,7 +225,7 @@ UI_SETTING_KEYS = frozenset({
     "browser_ask_before_download", "browser_download_dir",
     "browser_block_third_party_cookies", "browser_fresh_session",
     "browser_force_light_page", "browser_identity",
-    "browser_history_limit", "browser_autosave_credentials",
+    "browser_history_limit", "browser_autosave_credentials", "compact_mode",
     "theme", "theme_skin", "account_display_name", "esd_sidebar_launcher",
     "device_context_enabled", "device_permissions", "network_proxy_mode", "network_proxy_scheme",
     "network_proxy_host", "network_proxy_port", "network_proxy_username", "network_proxy_password",
@@ -344,6 +325,7 @@ _UI_KEY_TYPES: dict[str, type] = {
     "browser_fresh_session": bool,
     "browser_force_light_page": bool,
     "browser_history_limit": int,
+    "compact_mode": str,
     "device_context_enabled": bool,
     "device_permissions": dict,
     "network_proxy_port": int,
@@ -365,44 +347,51 @@ _GROUP_FIELDS: dict[str, frozenset[str]] = {
 # --------------------------------------------------------------------------
 
 
-def config_dir(ensure: bool = True) -> Path:
-    """Return the directory holding the split configuration files."""
-    return get_data_dir(CONFIG_DIR_NAME, ensure=ensure)
+def config_dir(ensure: bool = True) -> str:
+    """Return the logical namespace holding the split configuration files."""
+    return storage_key(CONFIG_DIR_NAME)
 
 
-def group_path(group: str, ensure: bool = True) -> Path:
-    """Return the file backing *group* (see :data:`GROUP_FILES`)."""
+def group_path(group: str, ensure: bool = True) -> str:
+    """Return the logical key backing *group* (see :data:`GROUP_FILES`)."""
     try:
         name = GROUP_FILES[group]
     except KeyError:
         raise ValueError(f"unknown config group: {group!r}") from None
-    if ensure:
-        config_dir(ensure=True)
-    return config_dir(ensure=False) / name
+    return storage_key(CONFIG_DIR_NAME, name)
 
 
-def legacy_config_path() -> Path:
-    """Return the pre-split ``model/config.toml`` path (read-only use)."""
-    return get_data_dir(*_LEGACY_CONFIG_PARTS, ensure=False)
+def legacy_config_path() -> str:
+    """Return the pre-split ``model/config.toml`` logical key (read-only)."""
+    return storage_key(*_LEGACY_CONFIG_PARTS)
 
 
-def legacy_settings_path() -> Path:
-    """Return the pre-split top-level ``settings.json`` path."""
-    return get_data_dir(_LEGACY_SETTINGS_NAME, ensure=False)
+def legacy_settings_path() -> str:
+    """Return the pre-split top-level ``settings.json`` logical key."""
+    return storage_key(_LEGACY_SETTINGS_NAME)
 
 
 def is_legacy_config_path(path: str | os.PathLike[str] | None) -> bool:
     """True when *path* refers to the pre-split config file.
 
     Used by :meth:`EncreConfig.save` to tell "persist the whole config"
-    (no path, or the legacy canonical path -- what ``_persist_config``
+    (no path, or the legacy canonical key -- what ``_persist_config``
     passes) apart from "export to this exact file" (a custom ``--config``
     path).  Both must keep working.
     """
     if path is None:
         return False
+    raw = str(path).replace("\\", "/")
+    legacy = legacy_config_path()
+    if raw == legacy:
+        return True
     try:
-        return Path(path).expanduser().resolve() == legacy_config_path().resolve()
+        from encre.storage.io import local_path
+
+        resolved = local_path(legacy)
+        if resolved is None:
+            return False
+        return Path(path).expanduser().resolve() == resolved.resolve()
     except OSError:
         return False
 
@@ -412,7 +401,7 @@ def is_legacy_config_path(path: str | os.PathLike[str] | None) -> bool:
 # --------------------------------------------------------------------------
 
 
-def _read_encrypted_json(path: Path) -> dict[str, Any] | None:
+def _read_encrypted_json(path: str | Path) -> dict[str, Any] | None:
     """Read and decode a config JSON file, or ``None`` if unusable.
 
     The active store decrypts the file and keeps a legacy plaintext file
@@ -430,7 +419,7 @@ def _read_encrypted_json(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _write_encrypted_json(path: Path, data: dict[str, Any]) -> None:
+def _write_encrypted_json(path: str | Path, data: dict[str, Any]) -> None:
     """Persist *data* through the store (encrypted, atomic replace)."""
     raw = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=False)
     write_stored_text(path, raw)
@@ -722,17 +711,17 @@ def delete_plugin_config(key: str) -> bool:
 # --------------------------------------------------------------------------
 
 
-def _rename_aside(path: Path, stamp: str) -> str | None:
+def _rename_aside(path: str, stamp: str) -> str | None:
     """Rename *path* to ``<name>.migrated-<stamp>``; return the new name."""
-    if not path.exists():
+    if not key_exists(path):
         return None
-    target = path.with_name(f"{path.name}.migrated-{stamp}")
+    p = PurePosixPath(str(path).replace("\\", "/"))
+    target = str(p.with_name(f"{p.name}.migrated-{stamp}"))
     try:
-        from encre.capabilities.fs import rename
-        rename(path, target)
-    except OSError:
+        rename_stored(path, target)
+    except Exception:
         return None
-    return target.name
+    return PurePosixPath(target).name
 
 
 def migrate_legacy(force: bool = False) -> dict[str, Any]:
@@ -751,7 +740,7 @@ def migrate_legacy(force: bool = False) -> dict[str, Any]:
     legacy_cfg = legacy_config_path()
     legacy_set = legacy_settings_path()
     already_split = any(
-        group_path(g, ensure=False).exists() for g in GROUP_FILES
+        key_exists(group_path(g, ensure=False)) for g in GROUP_FILES
     )
     if already_split and not force:
         return report
@@ -788,7 +777,7 @@ def migrate_legacy(force: bool = False) -> dict[str, Any]:
 
     report.update({
         "migrated": True,
-        "groups": [g for g in GROUP_FILES if group_path(g, ensure=False).exists()],
+        "groups": [g for g in GROUP_FILES if key_exists(group_path(g, ensure=False))],
         "renamed": renamed,
         "keys": len(merged) + len(extras),
         "extras": sorted(extras),

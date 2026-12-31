@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.contracts` |
-| Size | 189 lines |
+| Size | 190 lines |
 | Tag | — |
 | `__all__` | GatewayAdapterSpec, HomeChannel, Platform, PlatformConfig |
 | Source | [gateway.py](../../../harness/encre/contracts/gateway.py) |

@@ -22,7 +22,7 @@
 
 from __future__ import annotations
 
-"""Compatibility layer for OpenAI Codex CLI configuration.
+__doc__ = """Compatibility layer for OpenAI Codex CLI configuration.
 
 Encre reads Codex's standard configuration files so users can migrate without
 renaming or rewriting anything:
@@ -43,7 +43,6 @@ Sub-agents, skills and rules are plugin contributions only; Codex ``agents``
 and ``skills.config`` entries are intentionally not imported anymore.
 """
 
-import logging
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -51,8 +50,9 @@ from pathlib import Path
 from typing import Any
 
 from encre.capabilities._encoding import decode_bytes
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _CODEX_HOME_ENV = "CODEX_HOME"
 _DEFAULT_AGENTS_MAX_BYTES = 32768

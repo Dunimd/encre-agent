@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 414 lines |
+| Size | 438 lines |
 | Source | [adapter-dialog.ts](../../../../desktop/renderer/src/settings/adapter-dialog.ts) |
 
 ## Exports
@@ -24,3 +24,9 @@
   `fieldRules`: URL (`http/https/ws/wss`), e-mail, host name, port
   (`1–65535`), JSON object, webhook path (`/…`), and phone-number checks.
   Messages come from the shared `common.invalid*` locale keys.
+- `showAdapterConfigDialogImpl` forwards the adapter `ui.docs` URL as
+  `docsUrl` to `openConnectorAuth` for non-QR connectors; QR-scan connectors
+  (`ui.qr`) omit the docs link because the scan card is self-explanatory.
+- The connector model-pool card reads/persists
+  `adapter_<id>_models_enabled` alongside `adapter_<id>_models`; an enabled
+  empty pool saves `models_enabled=true` with `[]` and persists across reopen.

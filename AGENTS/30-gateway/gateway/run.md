@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway` |
-| Size | 1255 lines |
+| Size | 1294 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [run.py](../../../core/encre_agent/gateway/run.py) |
@@ -34,10 +34,10 @@ Visibility: **PUBLIC** · Owns and drives every IM platform adapter for the life
 | `get_adapter` | `def get_adapter(name: str) -> BasePlatformAdapter \| None` | Return a connected adapter instance by registry name. | PUBLIC |
 | `delivery` | `@property def delivery() -> DeliveryRouter` | Return the outbound delivery router, constructing it on first use. | PUBLIC |
 | `instances` | `@property def instances() -> dict[str, BasePlatformAdapter]` | Return the live adapter registry. | PUBLIC |
-| `sync_plugin_adapters` | `def sync_plugin_adapters() -> None` | Bridge plugin-registered adapter specs into the platform registry. | PUBLIC |
+| `sync_plugin_adapters` | `def sync_plugin_adapters() -> None` | Bridge plugin-registered adapter specs into the platform registry, skipping names whose spec object is unchanged (cached in `_plugin_adapter_objects`) and removing vanished specs. | PUBLIC |
 | `_spawn_plugin_stop` | `def _spawn_plugin_stop(name: str) -> None` | Asynchronously stop one plugin adapter, best-effort. | INTERNAL |
 | `_spawn_plugin_start` | `def _spawn_plugin_start(name: str) -> None` | Auto-start a newly bridged plugin adapter when a stored config | INTERNAL |
-| `stop_plugin_adapters` | `async def stop_plugin_adapters(plugin_name: str) -> None` | Stop and unregister every live adapter contributed by *plugin_name*. | PUBLIC |
+| `stop_plugin_adapters` | `async def stop_plugin_adapters(plugin_name: str) -> None` | Stop and unregister every live adapter contributed by *plugin_name*; also drops its cached spec objects. | PUBLIC |
 | `start` | `async def start() -> None` | Bring the gateway up: load config, discover adapters, load hooks. | PUBLIC |
 | `stop` | `async def stop() -> None` | Tear down every adapter, the WS bridge, and the session store. | PUBLIC |
 | `start_ws_bridge` | `async def start_ws_bridge(host: str='127.0.0.1', port: int=18792) -> None` | Serve remote/plugin adapters on a local WebSocket endpoint. | PUBLIC |
@@ -52,4 +52,11 @@ Visibility: **PUBLIC** · Owns and drives every IM platform adapter for the life
 | `_handle_adapter_fatal_error` | `async def _handle_adapter_fatal_error(adapter: BasePlatformAdapter) -> None` | Handle an adapter-reported fatal transport error. | INTERNAL |
 | `resolve_session` | `async def resolve_session(adapter_name: str, source: SessionSource) -> str` | Resolve or create a session id for one platform source. | PUBLIC |
 | `_notify_status` | `async def _notify_status() -> None` | Push the current status snapshot to the frontend. | INTERNAL |
+
+## Notes
+
+- `_resolve_adapter_target_models` returns `None` for an off/unconfigured
+  pool, a non-empty id list for a restricted pool, or `[]` for an enabled
+  empty pool. `_handle_message_with_agent` refuses a message with a visible
+  notice when the resolved pool is `[]`, before applying any `/model` pin.
 

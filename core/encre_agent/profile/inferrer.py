@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Infer user-profile traits from a conversation by asking an LLM.
+__doc__ = """Infer user-profile traits from a conversation by asking an LLM.
 
 :class:`ProfileInferrer` samples a bounded slice of recent messages, asks the
 backend to emit a strict JSON blob of inferred traits plus per-field
@@ -35,6 +35,8 @@ import json
 from typing import Any
 
 from encre.logging_config import get_logger
+from encre.utils.loop_helpers import tool_call_name
+from encre.utils.msg_shape import is_synthetic_user_message
 
 logger = get_logger("encre.profile.inferrer")
 
@@ -163,6 +165,8 @@ class ProfileInferrer:
                 sampled.insert(0, {"role": "user", "content": f"[tool result] {content[:200]}"})
                 continue
             if role == "user":
+                if is_synthetic_user_message(msg):
+                    continue
                 if char_count + len(content) > self.MAX_USER_TOKENS * 4:
                     content = content[:self.MAX_USER_TOKENS * 4]
                 sampled.insert(0, msg)
@@ -170,7 +174,7 @@ class ProfileInferrer:
             elif role == "assistant":
                 tool_calls = msg.get("tool_calls")
                 if tool_calls:
-                    names = [tc.get("function", {}).get("name", "") for tc in tool_calls if isinstance(tc, dict)]
+                    names = [tool_call_name(tc) for tc in tool_calls if isinstance(tc, dict)]
                     tool_text = f"[used tools: {', '.join(names)}]"
                     sampled.insert(0, {"role": "assistant", "content": tool_text})
                 else:

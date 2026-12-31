@@ -1,11 +1,11 @@
 # `harness/encre/dag/model.py`
 
-**Purpose** — Task graph data model shared by ``dag`` and ``swarm`` (no swarm dependency).
+**Purpose** — Task graph data model shared by ``dag`` and ``team`` (no team dependency).
 
 | Field | Value |
 |---|---|
 | Package | `harness.encre.dag` |
-| Size | 87 lines |
+| Size | 88 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [model.py](../../../harness/encre/dag/model.py) |
@@ -14,14 +14,14 @@
 
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
-| `TaskNode` | class | `class TaskNode` | A single node in a swarm ``TaskTree`` (one unit of planned work). | PUBLIC |
+| `TaskNode` | class | `class TaskNode` | A single node in a team ``TaskTree`` (one unit of planned work). | PUBLIC |
 | `TaskTree` | class | `class TaskTree` |  | PUBLIC |
 
 ## Classes
 
 ### `TaskNode`
 
-Visibility: **PUBLIC** · A single node in a swarm ``TaskTree`` (one unit of planned work).
+Visibility: **PUBLIC** · A single node in a team ``TaskTree`` (one unit of planned work).
 
 | Field | Type | Default |
 |---|---|---|

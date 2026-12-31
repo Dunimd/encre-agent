@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.host_tools` |
-| Size | 196 lines |
+| Size | 199 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [lazy_deps.py](../../../core/encre_agent/host_tools/lazy_deps.py) |

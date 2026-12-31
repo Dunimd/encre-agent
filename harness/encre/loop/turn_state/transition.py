@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Turn transition types and history tracking for the agent loop.
+__doc__ = """Turn transition types and history tracking for the agent loop.
 
 Mirrors Claude Code's transition types in ``src/query.ts``.  Each turn of the
 agent loop ends with one ``TurnTransition`` that describes *why* the next turn

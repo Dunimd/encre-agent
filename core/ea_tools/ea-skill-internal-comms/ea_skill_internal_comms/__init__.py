@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Re-export the plugin factory for the internal-comms skill.
+from __future__ import annotations
+
+__doc__ = """Re-export the plugin factory for the internal-comms skill.
 
 The package is the importable entry point of the ``ea-skill-internal-comms``
 plugin. It only re-exports ``create_plugin`` so the plugin loader can discover
 and instantiate the skill without importing implementation details.
 """
 
-from __future__ import annotations
 
 from ea_skill_internal_comms.plugin import create_plugin
 

@@ -5,10 +5,14 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 910 lines |
+| Size | 839 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [automation.py](../../../../core/encre_agent/protocol/handlers/automation.py) |
+
+## Session binding
+
+Every handler touches the resident session through `self._touch_active_session()` (never `_get_or_create_session()`): automation CRUD and history are read-only control paths and must not create a hidden persisted session after a deletion cleared `_current_session_id`.
 
 ## Exposed / public API
 
@@ -28,8 +32,7 @@ Visibility: **PUBLIC** · Scheduled-job CRUD, execution-history serialisation an
 | `_build_automation_agent_config` | `def _build_automation_agent_config(mc: ModelConfig, workspace: str='', permission_mode: str='') -> dict[str, Any]` | Snapshot one :class:`encre.config.ModelConfig` into a job agent config. | INTERNAL |
 | `_resolve_automation_model` | `def _resolve_automation_model(model_index: int, workspace: str='', permission_mode: str='') -> tuple[int, dict[str, Any] \| None]` | Resolve a requested model index to an *enabled* model, defensively. | INTERNAL |
 | `create_automation_job` | `def create_automation_job(*, name: str, prompt: str, cron: str='', fire_at: float \| None=None, tag: str='', model_index: int=-1, workspace: str='', permission_mode: str='', push_gateways: list[str] \| None=None, metadata: dict[str, Any] \| None=None) -> str` | Single job-creation path shared by the client handler and Firmiana's task bridge. | PUBLIC |
-| `_load_sub_agent_messages` | `def _load_sub_agent_messages(session_id: str) -> list[dict[str, Any]] \| None` | Re-read the conversation produced by one automation sub-agent run. | INTERNAL |
-| `_build_automation_history` | `def _build_automation_history() -> list[dict[str, Any]]` | Serialise the global execution history for the UI. | INTERNAL |
+| `_build_automation_history` | `def _build_automation_history() -> list[dict[str, Any]]` | Serialise the global execution history for the UI (messages loaded through the shared `HandlerBase._load_sub_agent_transcript` reader). | INTERNAL |
 | `broadcast_automation_update` | `def broadcast_automation_update(job: Any=None) -> None` | Push the refreshed history (and a finished result) to every client. | PUBLIC |
 | `broadcast_automation_progress` | `async def broadcast_automation_progress(job: Any=None, event_type: str='', event_data: dict[str, Any] \| None=None) -> None` | Relay one live streaming event from a running automation job. | PUBLIC |
 | `_h_automation_list_jobs` | `async def _h_automation_list_jobs(ws: Any, msg: ClientAutomationListJobs) -> None` | Reply with the current job definitions. | INTERNAL |

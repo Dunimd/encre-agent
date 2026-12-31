@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 1467 lines |
+| Size | 1397 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [agent.py](../../harness/encre/agent.py) |
@@ -59,19 +59,18 @@ Visibility: **PUBLIC** · The top-level agent facade: configuration, subsystems,
 | `reload_plugins` | `def reload_plugins() -> int` | Re-sync plugin contributions after an activation change. | PUBLIC |
 | `_on_plugins_changed` | `def _on_plugins_changed() -> None` | Resync live contributions after a registry plugin-set change (reload, then schedule MCP reconnect when the server set changed; re-entrant calls dropped). | INTERNAL |
 | `_load_plugins` | `def _load_plugins() -> None` | Auto-load plugins during agent initialization. | INTERNAL |
-| `aload_plugins` | `async def aload_plugins(discover: bool=True) -> int` | Load and activate plugins without blocking the event loop. | PUBLIC |
-| `ensure_plugins_loaded` | `async def ensure_plugins_loaded() -> None` | Ensure plugins (and bundled skills) are loaded once, off the loop. | PUBLIC |
+| `aload_plugins` | `async def aload_plugins(discover: bool=True) -> int` | Load and activate plugins without blocking the event loop through the shared bounded `run_plugin_operation` runner. | PUBLIC |
+| `ensure_plugins_loaded` | `async def ensure_plugins_loaded() -> None` | Ensure plugins (and bundled skills) are loaded once, off the loop through the shared bounded `run_plugin_operation` runner. | PUBLIC |
 | `_wire_tools` | `def _wire_tools() -> None` | Wire parent loop reference to tools that need it. | INTERNAL |
 | `_init_mcp` | `async def _init_mcp() -> None` | Connect configured MCP servers and register their tools; each server's handshake is bounded by `_MCP_CONNECT_TIMEOUT`, and a timeout logs, disconnects that server and continues with the rest. Skips internal MCP names (`exa`) that belong to built-in tool implementations such as `EncreSearchManager`. | INTERNAL |
 | `_disconnect_mcp` | `async def _disconnect_mcp() -> None` | Disconnect all MCP servers and remove their tools from the registry. | INTERNAL |
 | `reconnect_mcp` | `async def reconnect_mcp() -> None` | Disconnect old MCP connections and reconnect with current config. | PUBLIC |
 | `set_scheduler` | `def set_scheduler(scheduler: Any) -> None` | Wire a scheduler instance to the cron tools. | PUBLIC |
 | `reset` | `def reset() -> None` | Reset the agent to a fresh state, rebuilding the loop. | PUBLIC |
-| `aclose` | `async def aclose() -> None` | Release all resources held by this agent. | PUBLIC |
+| `aclose` | `async def aclose() -> None` | Release all resources held by this agent and clear its fallback parent-loop binding. | PUBLIC |
 | `activate_skill` | `def activate_skill(name: str, args: str \| None=None) -> str` | Activate a skill by name and return its rendered output. | PUBLIC |
 | `respond_permission` | `def respond_permission(decision: bool, remember: bool=False) -> None` | Approve or deny the pending permission request from the current turn. | PUBLIC |
 | `goal` | `def goal(description: str, success_criteria: str, max_attempts: int=20, timeout_seconds: int=3600) -> EncreGoalLoop` | Create a goal-driven autonomous loop for this agent. | PUBLIC |
-| `swarm` | `def swarm(goal: str, max_concurrent: int=5, enable_reviewer: bool=True, timeout_seconds: float=3600.0) -> EncreSwarmSession` | Create a multi-agent swarm session for this agent. | PUBLIC |
 | `evolution_port` | `@property def evolution_port() -> Any` | The kernel's self-evolution seam (read-only surface view). | PUBLIC |
 | `resolve_permission` | `def resolve_permission(decision: bool \| None=None, remember: bool=False, *, rule: str='', approve: bool \| None=None) -> None` | Resolve a pending permission prompt (``True``/``approve=True`` = allow). | PUBLIC |
 | `resume_approval` | `async def resume_approval(run_state_or_session_id: Any=None, decisions: dict[str, bool] \| None=None, *, approve: bool \| None=None, remember: bool=False)` | Resume a suspended approval in-process or from a persisted ``RunState``. | PUBLIC |
@@ -101,6 +100,15 @@ Visibility: **PUBLIC** · The top-level agent facade: configuration, subsystems,
 |---|---|---|
 | `sync_shared_plugin_skills` | `def sync_shared_plugin_skills() -> None` | Reconcile the shared skill registry with activated plugins' skills. |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - `resume_approval` / permission resolution use strict boolean validation and reject unknown `call_id` values without side effects (see `loop/control.py`).
+
+## Workspace skills
+
+`sync_workspace_skills(registry, workspace="", *, force=False) -> int` (canonical implementation in `harness/encre/skills/registry.py`, re-exported by `encre.agent`) loads
+repository-level skills from `<workspace>/.encre/skills` and
+`<workspace>/.agents/skills` as `SkillSource.PROJECT`, with `.encre` taking
+precedence. It tracks loaded project skills per registry, restores any shadowed
+registry entries when the workspace changes, and is the single implementation
+also used by `loop/hot_reload.py`.

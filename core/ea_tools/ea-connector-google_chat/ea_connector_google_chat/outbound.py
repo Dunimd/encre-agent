@@ -105,20 +105,20 @@ class _GoogleChatOutboundMixin:
                     # space is gone. For a first-chunk patch failure, create
                     # a fresh message instead.
                     if idx == 0 and typing_msg_name:
-                        logger.info("[GoogleChat] Typing card disappeared; creating new message")
+                        logger.info("Typing card disappeared; creating new message")
                         typing_msg_name = None
                         if thread_id:
                             body["thread"] = {"name": thread_id}
                         result = await self._create_message(chat_id, body)
                         last_result = result
                         continue
-                    logger.info("[GoogleChat] send target 404; skipping")
+                    logger.info("send target 404; skipping")
                     return SendResult(success=False, error="target not found")
                 if status == 429:
                     self._rate_limit_hits[chat_id] = self._rate_limit_hits.get(chat_id, 0) + 1
                     if self._rate_limit_hits[chat_id] >= _RATE_LIMIT_WARN_THRESHOLD:
                         logger.warning(
-                            "[GoogleChat] Rate limit hit %d times on chat; throttling",
+                            "Rate limit hit %d times on chat; throttling",
                             self._rate_limit_hits[chat_id],
                         )
                 raise
@@ -158,7 +158,7 @@ class _GoogleChatOutboundMixin:
                 self._rate_limit_hits[chat_id] = self._rate_limit_hits.get(chat_id, 0) + 1
             return SendResult(success=False, error=_redact_sensitive(str(exc)))
         except Exception as exc:
-            logger.debug("[GoogleChat] edit_message failed", exc_info=True)
+            logger.debug("edit_message failed", exc_info=True)
             return SendResult(success=False, error=_redact_sensitive(str(exc)))
 
     async def delete_message(self, chat_id: str, message_id: str) -> bool:
@@ -177,12 +177,12 @@ class _GoogleChatOutboundMixin:
             if status in {403, 404}:
                 return False
             logger.debug(
-                "[GoogleChat] delete_message failed: %s",
+                "delete_message failed: %s",
                 _redact_sensitive(str(exc)),
             )
             return False
         except Exception:
-            logger.debug("[GoogleChat] delete_message failed", exc_info=True)
+            logger.debug("delete_message failed", exc_info=True)
             return False
 
     async def _patch_message(self, message_name: str, body: Dict[str, Any]) -> SendResult:
@@ -266,7 +266,7 @@ class _GoogleChatOutboundMixin:
                 jitter = delay * _RETRY_JITTER * random.random()
                 wait = min(delay + jitter, _RETRY_MAX_DELAY + _RETRY_JITTER)
                 logger.warning(
-                    "[GoogleChat] %s attempt %d/%d failed (%s); retrying in %.2fs",
+                    "%s attempt %d/%d failed (%s); retrying in %.2fs",
                     op_name,
                     attempt,
                     _RETRY_MAX_ATTEMPTS,
@@ -313,7 +313,7 @@ class _GoogleChatOutboundMixin:
                 self._thread_count_store.incr(chat_id, resp_thread)
             except Exception:
                 logger.debug(
-                    "[GoogleChat] outbound thread-count incr failed",
+                    "outbound thread-count incr failed",
                     exc_info=True,
                 )
         return SendResult(success=True, message_id=resp.get("name"))
@@ -361,7 +361,7 @@ class _GoogleChatOutboundMixin:
                         self._orphan_typing_messages.setdefault(chat_id, []).append(result.message_id)
             except Exception:
                 logger.debug(
-                    "[GoogleChat] send_typing background create failed",
+                    "send_typing background create failed",
                     exc_info=True,
                 )
             finally:
@@ -406,7 +406,7 @@ class _GoogleChatOutboundMixin:
                     await self._patch_message(current, {"text": label})
                 except Exception:
                     logger.debug(
-                        "[GoogleChat] on_processing_complete patch fallback failed",
+                        "on_processing_complete patch fallback failed",
                         exc_info=True,
                     )
             orphans = self._orphan_typing_messages.pop(chat_id, [])
@@ -415,12 +415,12 @@ class _GoogleChatOutboundMixin:
                     await self._patch_message(orphan_id, {"text": "(no reply)"})
                 except Exception:
                     logger.debug(
-                        "[GoogleChat] orphan typing-card patch failed: %s",
+                        "orphan typing-card patch failed: %s",
                         orphan_id,
                         exc_info=True,
                     )
         except Exception:
-            logger.debug("[GoogleChat] cleanup in on_processing_complete failed", exc_info=True)
+            logger.debug("cleanup in on_processing_complete failed", exc_info=True)
 
     async def _consume_typing_card_with_text(self, chat_id: str, text: str) -> Optional[SendResult]:
         """Patch the tracked typing card with *text*, avoiding a tombstone.
@@ -452,7 +452,7 @@ class _GoogleChatOutboundMixin:
         try:
             info = await asyncio.to_thread(lambda: self._chat_api.spaces().get(name=chat_id).execute(http=self._new_authed_http()))
         except HttpError as exc:
-            logger.debug("[GoogleChat] get_chat_info failed: %s", _redact_sensitive(str(exc)))
+            logger.debug("get_chat_info failed: %s", _redact_sensitive(str(exc)))
             return {"name": chat_id, "type": "group", "chat_id": chat_id}
         space_type = (info.get("spaceType") or info.get("type") or "").upper()
         display = info.get("displayName") or chat_id

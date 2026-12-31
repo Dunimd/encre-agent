@@ -23,4 +23,4 @@ None required beyond a reachable Docker daemon.
 
 ## Requirements
 
-Bundled with Encre Agent. The plugin declares `requires_bins = ["docker"]` and installs the Docker CLI automatically on activation when missing (`winget install --id Docker.DockerDesktop` on Windows, `brew install --cask docker` on macOS, `apt-get`/`dnf`/`pacman` on Linux). The Docker daemon must be running; verify with `docker --version`.
+Bundled with Encre Agent. The plugin declares `requires_bins = ["docker"]`; activation and the runtime CLI readiness gate install the Docker CLI when missing (`winget install --id Docker.DockerDesktop` on Windows, `brew install --cask docker` on macOS, `apt-get`/`dnf`/`pacman` on Linux). The Docker daemon must be running.

@@ -24,8 +24,8 @@ documents how to use it:
 ## Requirements
 
 Bundled with Encre Agent. The plugin declares `requires_bins = ["ffmpeg"]` and
-installs `ffmpeg` automatically on activation (`winget Gyan.FFmpeg` on Windows,
-`brew install ffmpeg` on macOS, `apt-get`/`dnf`/`pacman` on Linux); verify with
-`ffmpeg -version`. Voice also needs the connector's `all` extra
+activation or the runtime CLI readiness gate installs `ffmpeg` when missing
+(`winget Gyan.FFmpeg` on Windows, `brew install ffmpeg` on macOS,
+`apt-get`/`dnf`/`pacman` on Linux). Voice also needs the connector's `all` extra
 (`discord.py>=2.3`, `PyNaCl>=1.5`), numpy for the mixer, and an Opus library
 loadable by `discord.py`.

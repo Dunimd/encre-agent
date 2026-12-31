@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Delivery backends for the ``notify`` tool."""
+from __future__ import annotations
+
+__doc__ = """Delivery backends for the ``notify`` tool."""
 
 from ea_tool_notify.backends.connector import send_connector
 from ea_tool_notify.backends.desktop import send_desktop

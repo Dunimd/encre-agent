@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 365 lines |
+| Size | 380 lines |
 | Source | [scope.ts](../../../../desktop/renderer/src/core/scope.ts) |
 
 ## Exports
@@ -13,6 +13,7 @@
 | `SurfaceMode` | type | `export type SurfaceMode = "detach" \| "self";` | PUBLIC |
 | `SurfaceOptions` | interface | `export interface SurfaceOptions {` | PUBLIC |
 | `activeContentRoot` | function | `export function activeContentRoot(): HTMLElement {` | PUBLIC |
+| `isChatContentVisible` | function | `export function isChatContentVisible(): boolean {` | PUBLIC |
 | `isContentSurfaceRoot` | function | `export function isContentSurfaceRoot(el: Element \| null): boolean {` | PUBLIC |
 | `surfaceRoot` | function | `export function surfaceRoot(scope: SurfaceScope): HTMLElement {` | PUBLIC |
 | `currentSurfaceSession` | function | `export function currentSurfaceSession(): string {` | PUBLIC |

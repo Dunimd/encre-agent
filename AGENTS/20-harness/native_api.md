@@ -1,6 +1,6 @@
 # `harness/encre/native_api.py`
 
-**Purpose** — Stable harness-level seam over the Rust kernel. Product code and plugins must use this module instead of importing `encre.native` or `encre._native` directly; the kernel ABI is internal, these wrappers are public. Imports `encre._native` once at import time and re-exports each compiled symbol through `_reexport(name)`.
+**Purpose** — Stable harness-level seam over the Rust kernel. Product code and plugins must use this module instead of importing `encre._native` directly; the kernel ABI is internal, these wrappers are public. Imports `encre._native` once at import time and re-exports each compiled symbol through `_reexport(name)`.
 
 | Field | Value |
 |---|---|
@@ -27,6 +27,7 @@
 - **LSP** — `parse_lsp_message`, `parse_diagnostics`, `build_lsp_request`, `build_content_length_header`
 - **Ledger / budget** — `ledger_scan_events`, `tool_ledger_record`, `tool_ledger_query`, `tool_ledger_snapshot`, `tool_budget_plan`
 - **Plugin UI / crypto** — `plugin_ui_allowed`, `hkdf_sha256_extract`, `hkdf_sha256_expand`
+- **Logging bridge** — `set_log_sink`, `set_log_level` (installed by `encre.logging_config.setup_logging`)
 
 ## Functions
 
@@ -54,15 +55,15 @@ Every other name in `__all__` is a thin `_reexport(name)` wrapper around the sam
 
 ## Dependencies
 
-Imports `encre._native` (base internal). Product code must not do the same; `encre.native` is a compatibility facade that re-exports this module.
+Imports `encre._native` (base internal). Product code must not do the same.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - `pluginapi_bind(target)` and `pluginapi_dispatcher` (a `FacadeDispatcher` pyclass singleton) were added to the native seam; `pluginapi_dispatch` was removed. `encre.pluginapi._resolver.wrap_function` registers callables in Rust through `pluginapi_bind` and dispatches through `pluginapi_dispatcher(token, args, kwargs)`. The token table lives in Rust (`OnceLock<Mutex<HashMap<u64, Py<PyAny>>>>`); unknown tokens raise `RuntimeError`. `_native.pyi` and `native_api.__all__` expose the new names.
 
 ## 2026-12-27 stub surface sync
 
-`strip_binary_payloads` is re-exported from `native_api` alongside the other Rust symbols. `harness/tools/gen_native_stub.py` now reads `encre/native_api.py` (the canonical facade, not the compatibility forwarder `encre/native.py`), emits raw native names (`PySandboxSession` with a `# Python alias: SandboxSession` comment), deduplicates private aliases, and regenerated `encre/_native.pyi` including `strip_binary_payloads`.
+`strip_binary_payloads` is re-exported from `native_api` alongside the other Rust symbols. `harness/tools/gen_native_stub.py` reads `encre/native_api.py` (the only native module), emits raw native names (`PySandboxSession` with a `# Python alias: SandboxSession` comment), deduplicates private aliases, and regenerated `encre/_native.pyi` including `strip_binary_payloads`.
 
 ## 2026-12-27 native guard and trust surface
 

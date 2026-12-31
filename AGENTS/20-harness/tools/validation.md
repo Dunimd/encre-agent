@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.tools` |
-| Size | 250 lines |
+| Size | 251 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [validation.py](../../../harness/encre/tools/validation.py) |

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 573 lines |
+| Size | 582 lines |
 | `__all__` | CapabilityAdmission, CapabilityDescriptor, CapabilityExecution, CapabilityGateway, CapabilityKind, IdempotencyMode, SideEffect |
 | Source | [capability_gateway.py](../../harness/encre/capability_gateway.py) |
 
@@ -71,9 +71,8 @@ Fields: `id`, `version`, `kind`, `side_effect`, `idempotency`, `input_schema`,
   through the gateway.
 - `loop/phases/tools_prepare.py` / `tools_secondary.py` record the
   permission-engine `PolicyDecision.allow(...)` on each prepared record.
-- `improve/evolution/tool_host.py` (`EvolutionToolHost.invoke_async`) routes
-  nightly autonomy tool calls through the gateway with its math gate as the
-  policy decision and an `evolution/tool_host` idempotency ledger.
+- Product-layer insight/tool probing is no longer served by the harness; the base exposes only the pure-algorithm consolidation pass.
+  periodic autonomy tool calls through the gateway with its math gate as the
 - Plugin worker/transport `tool.execute` sites are the inner implementation of
   a plugin capability already admitted on the host.
 

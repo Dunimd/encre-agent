@@ -21,14 +21,16 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Behaviour-to-safety-policy reflow: compile user corrections into policies.
+from __future__ import annotations
+
+__doc__ = """Behaviour-to-safety-policy reflow: compile user corrections into policies.
 
 The feedback learner (:class:`~encre.improve.feedback.learner.EncreFeedbackLearner`)
 remembers the corrections a user applies to tool errors, but those corrections
 only ever surfaced as advisory text in the prompt.  This module closes that
 loop: it reads the stored corrections, extracts the ones that express a
 *permission* preference, compiles them into tightening-only policy entries,
-persists them (encrypted, via :mod:`encre.secure_io`) and pushes them into the
+persists them (encrypted, via the injected storage seam) and pushes them into the
 Rust permission engine, which is the single source of truth for authorization.
 
 Hard safety invariants
@@ -52,12 +54,11 @@ path instead of the whole ``file_read`` tool::
     {"tool": "file_read", "path_scope": "~/.secrets", "policy": "deny", ...}
 
 The persisted file is a JSON document written through
-:func:`encre.secure_io.write_json`; the same entries are pushed to Rust with
+the storage seam ``write_json``; the same entries are pushed to Rust with
 ``permission_set_learned_policies`` and can be read back with
 ``permission_get_learned_policies`` / ``permission_get_policies``.
 """
 
-from __future__ import annotations
 
 import json
 import re
@@ -68,8 +69,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from encre.improve.feedback.learner import CorrectionRecord
-from encre.paths import get_data_dir
-from encre.storage.io import read_json, write_json
+from encre.storage.io import local_path, read_json, write_json
+from encre.storage.keys import storage_key
 from encre.utils.text import truncate_ellipsis
 
 __all__ = [
@@ -231,9 +232,9 @@ class EncreSafetyPolicyReflow:
     ) -> None:
         self._learner = learner
         self._storage_path = (
-            Path(storage_path)
+            str(storage_path)
             if storage_path is not None
-            else get_data_dir("safety") / "learned_policies.json"
+            else storage_key("safety", "learned_policies.json")
         )
         self._bus = bus
         self._entries: list[PolicyEntry] = []
@@ -244,8 +245,9 @@ class EncreSafetyPolicyReflow:
 
     @property
     def storage_path(self) -> Path:
-        """Path of the encrypted policy document."""
-        return self._storage_path
+        """Local backing path of the encrypted policy document."""
+        resolved = local_path(self._storage_path)
+        return resolved if resolved is not None else Path(self._storage_path)
 
     @property
     def entries(self) -> list[PolicyEntry]:

@@ -9,8 +9,7 @@ Use when the task involves Docker, Dockerfiles, container builds, Compose, image
 
 ## Availability
 
-- The `ea-tool-docker` plugin declares `docker` as a required binary and installs the Docker CLI on activation when missing (`winget install --id Docker.DockerDesktop` on Windows, `brew install --cask docker` on macOS, `apt-get`/`dnf`/`pacman` on Linux).
-- Verify once with `docker --version`; if the CLI or the daemon is unavailable, report that — never fabricate command output.
+- If the Docker daemon is unavailable, report that — never fabricate command output.
 - Inside Encre Agent, run simple commands through the `docker` tool (`command`, `options`, `image_or_container`); use the `bash` tool for subcommands outside its enum or operations longer than the 300s cap.
 
 ## Quick Reference

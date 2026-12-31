@@ -26,7 +26,6 @@ from __future__ import annotations
 """_WeComCallbackCryptoMixin extracted from callback_adapter.py."""
 
 
-import logging
 
 
 import time
@@ -39,9 +38,10 @@ import defusedxml.ElementTree as ET
 from encre.pluginapi.gateway import MessageEvent, MessageType
 
 from .wecom_crypto import WXBizMsgCrypt
+from encre.pluginapi.system import get_logger
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 DEFAULT_HOST = "0.0.0.0"
 
@@ -269,7 +269,7 @@ class _WeComCallbackCryptoMixin:
             "expires_at": time.time() + expires_in,
         }
         logger.info(
-            "[WecomCallback] Token refreshed for app '%s' (corp=%s), expires in %ss",
+            "Token refreshed for app '%s' (corp=%s), expires in %ss",
             app.get("name", "default"),
             app.get("corp_id", ""),
             expires_in,

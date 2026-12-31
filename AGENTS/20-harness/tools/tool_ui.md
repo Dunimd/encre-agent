@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.tools` |
-| Size | 449 lines |
+| Size | 451 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [tool_ui.py](../../../harness/encre/tools/tool_ui.py) |

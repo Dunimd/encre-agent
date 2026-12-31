@@ -27,7 +27,7 @@ import pytest
 
 from encre.contracts.delegation import DelegationRequest
 from encre.loop.sub_agent import _load_resumed_sub_agent_session
-from encre.paths import set_data_root
+from conftest import use_data_root as set_data_root
 
 
 def _write_sub_agent_session(root, sid: str, parent_id: str) -> None:
@@ -67,10 +67,15 @@ def test_resume_loads_only_owned_sub_agent_session(tmp_path):
     set_data_root(None)
 
 
-def test_delegation_request_and_agent_tool_expose_resume_session_id():
+def test_delegation_request_and_agent_tool_expose_resume_session_id(monkeypatch):
     request = DelegationRequest(prompt="continue", resume_session_id="sub-1")
     assert request.agent_kwargs()["resume_session_id"] == "sub-1"
 
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "core" / "ea_tools" / "ea-tool-agent")
+    )
     import ea_tool_agent.tool as agent_tool_module
 
     props = agent_tool_module.agent_tool.input_schema["properties"]

@@ -31,6 +31,7 @@ import { getState, setSettings, showToast } from "../core/state.js";
 import { send } from "../core/ws.js";
 import { t } from "../features/i18n.js";
 import { Dialog } from "../ui/dialog.js";
+import { createFetchPicker } from "../ui/fetch-picker.js";
 import { iconButton } from "../ui/icon-button.js";
 import {
   emptyCenter,
@@ -90,13 +91,11 @@ export function renderSshImpl(this: any): void {
     const port = Number(p.port) > 0 ? Math.floor(Number(p.port)) : defaultPort;
     const user = typeof p.user === "string" && p.user ? p.user : defaultUser;
     const endpoint = `${user}@${host}:${port}`;
-    const sourceLabel = isSaved ? t("settings.sshSourceSaved") : t("settings.sshSourceLocal");
     return `
-      <div class="model-table-row" data-ssh-alias="${this.esc(alias)}">
+      <div class="model-table-row">
         <div class="model-cell-name">
           <div class="model-name-wrap">
             <span class="model-name-text">${this.esc(alias)}</span>
-            <span class="badge badge-sm badge-outline">${this.esc(sourceLabel)}</span>
           </div>
         </div>
         ${modelTableCell("provider")}
@@ -106,7 +105,7 @@ export function renderSshImpl(this: any): void {
           <button class="btn-icon" data-action="edit" data-ssh-alias="${this.esc(alias)}" data-tooltip="${this.esc(t("settings.open"))}">
             ${lucideIcon("arrow-up-right")}
           </button>
-          ${isSaved ? iconButton({ attrs: { "data-action": "delete", "data-ssh-alias": alias }, tooltip: t("settings.sshDelete") }) : ""}
+          ${iconButton({ attrs: { "data-action": "delete", "data-ssh-alias": alias }, tooltip: t("settings.sshDelete") })}
         </div>
       </div>`;
   }).join("");
@@ -143,7 +142,7 @@ export function renderSshImpl(this: any): void {
 
   const panel = this.panels.ssh as HTMLElement;
   panel.onclick = (ev: MouseEvent) => {
-    const target = (ev.target as HTMLElement).closest("[data-action],#btn-add-ssh-connection,#btn-ssh-global-settings,.model-table-row[data-ssh-alias]") as HTMLElement | null;
+    const target = (ev.target as HTMLElement).closest("[data-action],#btn-add-ssh-connection,#btn-ssh-global-settings") as HTMLElement | null;
     if (!target) return;
     if (target.id === "btn-add-ssh-connection") {
       showSshEditorImpl.call(this, null);
@@ -156,26 +155,37 @@ export function renderSshImpl(this: any): void {
     const action = target.getAttribute("data-action");
     const alias = target.getAttribute("data-ssh-alias");
     if (action === "delete" && alias) {
+      const saved = parseSshHosts(getState().settings.ssh_hosts);
+      const local = parseSshHosts(getState().settings.ssh_local_hosts);
+      const isSaved = Object.prototype.hasOwnProperty.call(saved, alias);
+      const isLocal = Object.prototype.hasOwnProperty.call(local, alias);
+      const confirmKey = !isSaved && isLocal ? "settings.sshDeleteLocalConfirm" : "settings.sshDeleteConfirm";
       Dialog.confirm(
         t("settings.sshDeleteTitle"),
-        t("settings.sshDeleteConfirm").replace("{name}", alias),
+        t(confirmKey).replace("{name}", alias),
         { scope: "panel" },
       ).then((ok: boolean) => {
         if (!ok) return;
-        const next = { ...parseSshHosts(getState().settings.ssh_hosts) };
-        delete next[alias];
-        persistSshConfig.call(this, { ssh_hosts: next });
-        this.renderSsh();
+        if (isSaved) {
+          const next = { ...saved };
+          delete next[alias];
+          persistSshConfig.call(this, { ssh_hosts: next });
+          this.renderSsh();
+          return;
+        }
+        if (isLocal) {
+          const nextLocal = { ...local };
+          delete nextLocal[alias];
+          setSettings({ ...getState().settings, ssh_local_hosts: nextLocal });
+          send({ type: "delete_ssh_host", alias });
+          this.renderSsh();
+        }
       });
       return;
     }
     if (action === "edit" && alias) {
       showSshEditorImpl.call(this, alias);
       return;
-    }
-    if (target.classList.contains("model-table-row")) {
-      const rowAlias = target.getAttribute("data-ssh-alias");
-      if (rowAlias) showSshEditorImpl.call(this, rowAlias);
     }
   };
 }
@@ -192,17 +202,40 @@ export function showSshEditorImpl(this: any, alias: string | null): void {
   const defaultPort = Number(s.ssh_default_port) > 0 ? Math.floor(Number(s.ssh_default_port)) : 22;
   const title = isEdit ? `SSH : ${this.esc(alias)}` : "SSH";
 
+  const scanAliases = Object.keys(localHosts).sort((a, b) => a.localeCompare(b));
+  const modeOptions = [
+    { id: "custom", label: t("settings.sshModeCustom") },
+    { id: "scan", label: t("settings.sshModeScan") },
+  ];
+  const strategyOptions = [
+    { id: "merge", label: t("settings.sshScanMerge") },
+    { id: "replace", label: t("settings.sshScanReplace") },
+  ];
+  const modeHtml = isEdit ? "" : sshFormRow.call(
+    this,
+    "dd-ssh-add-mode",
+    "settings.sshAddMode",
+    `<div class="model-form-dropdown-row">${this.renderDropdown("dd-ssh-add-mode", modeOptions, "custom", () => {})}</div>`,
+  );
+
   const bodyHtml = `
-    ${sshFormRow.call(this, "ssh-alias", "settings.sshAlias", `<input type="text" id="ssh-alias" class="model-form-input" placeholder="prod-web" value="${this.esc(isEdit ? alias : "")}" autocomplete="off" spellcheck="false" ${isEdit ? "readonly" : ""} />`, { required: true })}
-    ${sshFormRow.call(this, "ssh-host", "settings.sshHost", `<input type="text" id="ssh-host" class="model-form-input" placeholder="192.168.1.10" value="${this.esc(existing.host ?? "")}" autocomplete="off" spellcheck="false" />`, { required: true })}
-    ${sshFormRow.call(this, "ssh-port", "settings.sshPort", `<input type="number" id="ssh-port" class="model-form-input" placeholder="${defaultPort}" value="${this.esc(String(existing.port ?? defaultPort))}" min="1" max="65535" step="1" />`)}
-    ${sshFormRow.call(this, "ssh-user", "settings.sshUser", `<input type="text" id="ssh-user" class="model-form-input" placeholder="${this.esc(defaultUser)}" value="${this.esc(existing.user ?? "")}" autocomplete="off" spellcheck="false" />`)}
-    ${sshFormRow.call(this, "ssh-key-file", "settings.sshKeyFile", `<input type="text" id="ssh-key-file" class="model-form-input" placeholder="~/.ssh/id_ed25519" value="${this.esc(existing.key_file ?? "")}" autocomplete="off" spellcheck="false" />`)}
-    ${sshFormRow.call(this, "ssh-password", "settings.sshPassword", `<div class="model-form-input-wrap">
-        <input type="password" id="ssh-password" class="model-form-input model-form-input--reveal" placeholder="${this.esc(t("settings.sshPasswordPlaceholder"))}" value="${this.esc(existing.password ?? "")}" autocomplete="off" spellcheck="false" />
-        <button class="model-form-eye-btn" type="button" data-eye-target="ssh-password" title="${this.esc(t("settings.revealSecret"))}"><i data-lucide="eye"></i></button>
-      </div>`)}
-    ${sshFormRow.call(this, "ssh-known-hosts-path", "settings.sshKnownHostsPath", `<input type="text" id="ssh-known-hosts-path" class="model-form-input" placeholder="~/.ssh/known_hosts" value="${this.esc(existing.known_hosts_path ?? "")}" autocomplete="off" spellcheck="false" />`, { hintKey: "settings.sshPathDesc" })}
+    ${modeHtml}
+    <div id="ssh-custom-fields">
+      ${sshFormRow.call(this, "ssh-alias", "settings.sshAlias", `<input type="text" id="ssh-alias" class="model-form-input" placeholder="prod-web" value="${this.esc(isEdit ? alias : "")}" autocomplete="off" spellcheck="false" />`, { required: true })}
+      ${sshFormRow.call(this, "ssh-host", "settings.sshHost", `<input type="text" id="ssh-host" class="model-form-input" placeholder="192.168.1.10" value="${this.esc(existing.host ?? "")}" autocomplete="off" spellcheck="false" />`, { required: true })}
+      ${sshFormRow.call(this, "ssh-port", "settings.sshPort", `<input type="number" id="ssh-port" class="model-form-input" placeholder="${defaultPort}" value="${this.esc(String(existing.port ?? defaultPort))}" min="1" max="65535" step="1" />`)}
+      ${sshFormRow.call(this, "ssh-user", "settings.sshUser", `<input type="text" id="ssh-user" class="model-form-input" placeholder="${this.esc(defaultUser)}" value="${this.esc(existing.user ?? "")}" autocomplete="off" spellcheck="false" />`)}
+      ${sshFormRow.call(this, "ssh-key-file", "settings.sshKeyFile", `<input type="text" id="ssh-key-file" class="model-form-input" placeholder="~/.ssh/id_ed25519" value="${this.esc(existing.key_file ?? "")}" autocomplete="off" spellcheck="false" />`)}
+      ${sshFormRow.call(this, "ssh-password", "settings.sshPassword", `<div class="model-form-input-wrap">
+          <input type="password" id="ssh-password" class="model-form-input model-form-input--reveal" placeholder="${this.esc(t("settings.sshPasswordPlaceholder"))}" value="${this.esc(existing.password ?? "")}" autocomplete="off" spellcheck="false" />
+          <button class="model-form-eye-btn" type="button" data-eye-target="ssh-password" title="${this.esc(t("settings.revealSecret"))}"><i data-lucide="eye"></i></button>
+        </div>`)}
+      ${sshFormRow.call(this, "ssh-known-hosts-path", "settings.sshKnownHostsPath", `<input type="text" id="ssh-known-hosts-path" class="model-form-input" placeholder="~/.ssh/known_hosts" value="${this.esc(existing.known_hosts_path ?? "")}" autocomplete="off" spellcheck="false" />`, { hintKey: "settings.sshPathDesc" })}
+    </div>
+    ${isEdit ? "" : `<div id="ssh-scan-fields" style="display:none">
+      ${sshFormRow.call(this, "ssh-scan-source", "settings.sshScanSource", `<div class="ssh-scan-picker" id="ssh-scan-picker"></div>`, { hintKey: "settings.sshScanDesc" })}
+      ${sshFormRow.call(this, "dd-ssh-scan-strategy", "settings.sshScanStrategy", `<div class="model-form-dropdown-row">${this.renderDropdown("dd-ssh-scan-strategy", strategyOptions, "merge", () => {})}</div>`, { hintKey: "settings.sshScanStrategyDesc" })}
+    </div>`}
   `;
 
   const { overlay, close } = this._showFormDialog(title, bodyHtml, true);
@@ -210,10 +243,79 @@ export function showSshEditorImpl(this: any, alias: string | null): void {
   if (okBtn) okBtn.textContent = t("common.save");
   this._bindEyeToggles(overlay);
 
+  const scanPicker = !isEdit ? createFetchPicker({
+    items: scanAliases.map((name) => {
+      const p = localHosts[name] || {};
+      const host = typeof p.host === "string" && p.host ? p.host : name;
+      const port = Number(p.port) > 0 ? Math.floor(Number(p.port)) : defaultPort;
+      const user = typeof p.user === "string" && p.user ? p.user : defaultUser;
+      return { id: name, detail: `${user}@${host}:${port}` };
+    }),
+    emptyText: t("settings.sshScanNone"),
+    alreadyAddedText: t("settings.fetchModelsAlreadyAdded"),
+    showSearch: false,
+  }) : null;
+  const scanMount = overlay.querySelector<HTMLElement>("#ssh-scan-picker");
+  if (scanPicker && scanMount) {
+    if (scanPicker.titleSearch) scanMount.appendChild(scanPicker.titleSearch);
+    scanMount.appendChild(scanPicker.contentEl);
+  }
+
+  let addMode = "custom";
+  let scanStrategy = "merge";
+  if (!isEdit) {
+    this.bindDropdown("dd-ssh-add-mode", (v: string) => {
+      addMode = v === "scan" ? "scan" : "custom";
+      const custom = overlay.querySelector<HTMLElement>("#ssh-custom-fields");
+      const scan = overlay.querySelector<HTMLElement>("#ssh-scan-fields");
+      if (custom) custom.style.display = addMode === "scan" ? "none" : "";
+      if (scan) scan.style.display = addMode === "scan" ? "" : "none";
+      if (okBtn) okBtn.textContent = addMode === "scan" ? t("settings.sshScanImport") : t("common.save");
+    });
+    this.bindDropdown("dd-ssh-scan-strategy", (v: string) => {
+      scanStrategy = v === "replace" ? "replace" : "merge";
+    });
+  }
+
   const readText = (id: string): string =>
     (overlay.querySelector<HTMLInputElement>(`#${id}`)?.value ?? "").trim();
 
   okBtn?.addEventListener("click", () => {
+    const current = parseSshHosts(getState().settings.ssh_hosts);
+    if (!isEdit && addMode === "scan") {
+      const scanned = parseSshHosts(getState().settings.ssh_local_hosts);
+      if (Object.keys(scanned).length === 0) {
+        showToast(t("settings.sshScanNone"), "", "error", "SSH");
+        return;
+      }
+      const selectedNames = scanPicker ? scanPicker.getSelected() : [];
+      if (selectedNames.length === 0) {
+        showToast(t("settings.sshScanSelectNone"), "", "error", "SSH");
+        return;
+      }
+      const imported: Record<string, SshProfile> = {};
+      for (const name of selectedNames) {
+        const p = scanned[name] || {};
+        const profile: SshProfile = {};
+        const scanHost = typeof p.host === "string" && p.host ? p.host : name;
+        if (scanHost) profile.host = scanHost;
+        const scanPort = Number(p.port);
+        if (Number.isFinite(scanPort) && scanPort > 0) profile.port = Math.floor(scanPort);
+        if (typeof p.user === "string" && p.user) profile.user = p.user;
+        if (typeof p.key_file === "string" && p.key_file) profile.key_file = p.key_file;
+        if (typeof p.known_hosts_path === "string" && p.known_hosts_path) profile.known_hosts_path = p.known_hosts_path;
+        imported[name] = profile;
+      }
+      if (Object.keys(imported).length === 0) {
+        showToast(t("settings.sshScanNone"), "", "error", "SSH");
+        return;
+      }
+      const next = scanStrategy === "replace" ? imported : { ...current, ...imported };
+      persistSshConfig.call(this, { ssh_hosts: next });
+      close();
+      this.renderSsh();
+      return;
+    }
     const nextAlias = readText("ssh-alias");
     const host = readText("ssh-host");
     const port = Math.floor(Number(readText("ssh-port") || defaultPort));
@@ -225,8 +327,8 @@ export function showSshEditorImpl(this: any, alias: string | null): void {
       showToast(t("settings.sshInvalidPort"), "", "error", "SSH");
       return;
     }
-    const current = parseSshHosts(getState().settings.ssh_hosts);
-    if (!isEdit && Object.prototype.hasOwnProperty.call(current, nextAlias)) {
+    const oldAlias = isSavedEdit ? (alias as string) : "";
+    if (nextAlias !== oldAlias && Object.prototype.hasOwnProperty.call(current, nextAlias)) {
       showToast(t("settings.sshAliasDuplicate"), "", "error", "SSH");
       return;
     }
@@ -243,10 +345,9 @@ export function showSshEditorImpl(this: any, alias: string | null): void {
     if (knownHosts) profile.known_hosts_path = knownHosts;
 
     const next: Record<string, SshProfile> = {};
-    const oldAlias = isEdit ? (alias as string) : "";
     let replaced = false;
     for (const key of Object.keys(current)) {
-      if (isEdit && key === oldAlias) {
+      if (oldAlias && key === oldAlias) {
         next[nextAlias] = profile;
         replaced = true;
       } else {
@@ -254,10 +355,21 @@ export function showSshEditorImpl(this: any, alias: string | null): void {
       }
     }
     if (!replaced) next[nextAlias] = profile;
+    const oldLocalAlias = oldAlias && nextAlias !== oldAlias
+      && Object.prototype.hasOwnProperty.call(localHosts, oldAlias)
+      ? oldAlias
+      : "";
     persistSshConfig.call(this, { ssh_hosts: next });
+    if (oldLocalAlias) {
+      // Keep one logical connection: the old local alias must not reappear as
+      // a duplicate row after the Encre profile is renamed.
+      const nextLocal = { ...parseSshHosts(getState().settings.ssh_local_hosts) };
+      delete nextLocal[oldLocalAlias];
+      setSettings({ ...getState().settings, ssh_local_hosts: nextLocal });
+      send({ type: "delete_ssh_host", alias: oldLocalAlias });
+    }
     close();
     this.renderSsh();
-    showToast(t("settings.sshSaved"), "", "success", "SSH");
   });
 }
 
@@ -329,6 +441,5 @@ export function showSshGlobalSettingsImpl(this: any): void {
     persistSshConfig.call(this, config);
     close();
     this.renderSsh();
-    showToast(t("settings.sshSaved"), "", "success", "SSH");
   });
 }

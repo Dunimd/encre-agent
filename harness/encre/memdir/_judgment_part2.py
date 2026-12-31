@@ -23,6 +23,8 @@
 
 from __future__ import annotations
 
+from encre.utils.task_tracking import track_task
+
 
 import asyncio
 import re
@@ -145,7 +147,7 @@ class _SignificanceJudge_Part2:
                 refs=list(candidate.source_refs),
             )
         except Exception:
-            logger.warning("[judge] failed to publish memory_candidate", exc_info=True)
+            logger.warning("failed to publish memory_candidate", exc_info=True)
             return None
 
     def schedule_judgment(self, experiences: Any, bus: Any) -> asyncio.Task | None:
@@ -168,8 +170,7 @@ class _SignificanceJudge_Part2:
         except RuntimeError:
             return None
         task = loop.create_task(self._judge_and_publish(list(experiences), bus))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        track_task(task, self._tasks)
         return task
 
     async def _judge_and_publish(self, experiences: list[Experience], bus: Any) -> None:
@@ -189,13 +190,13 @@ class _SignificanceJudge_Part2:
                         candidates = list(kept)
                 except Exception:
                     logger.warning(
-                        "[judge] model verification failed; publishing math-approved candidates",
+                        "model verification failed; publishing math-approved candidates",
                         exc_info=True,
                     )
             for candidate in candidates:
                 self.publish_candidate(bus, candidate)
         except Exception:
-            logger.warning("[judge] background judgment failed", exc_info=True)
+            logger.warning("background judgment failed", exc_info=True)
 
     @staticmethod
     def experience_from_event(event: Any) -> Experience | None:

@@ -23,14 +23,14 @@
 
 from __future__ import annotations
 
-"""Agent channel over raw HTTP with REST endpoints and NDJSON streaming.
+__doc__ = """Agent channel over raw HTTP with REST endpoints and NDJSON streaming.
 
 Implements :class:`HTTPChannel`, a concrete
 :class:`encre.channels.base.Channel` surface.  It serves clients that cannot
 hold a long-lived WebSocket open, such as shell scripts, CI jobs, and the
 backend benchmark runners, while still giving them a first-class path into
 the same agent runtime that the Electron renderer uses. Nothing here talks to
-IM vendors; those are :mod:`encre.gateway.platforms`.
+IM vendors; those are :mod:`encre_agent.gateway.platforms`.
 
 The transport is hand-rolled on top of :func:`asyncio.start_server` rather
 than ``aiohttp`` or ``http.server``.  The request path reads a single request
@@ -46,15 +46,15 @@ the unified WebSocket channel:
 
     * ``GET /health`` -- liveness probe plus the live session count.
     * ``GET /sessions`` -- the on-disk session index from
-      :class:`encre.server.session_manager.SessionManager`.
+      :class:`encre_agent.server.session_manager.SessionManager`.
     * ``POST /chat`` -- the work endpoint; JSON reply, or NDJSON deltas when
       the request sets ``"stream": true``.
     * ``DELETE /sessions/:id`` -- cancel then delete a session from disk.
     * ``POST /sessions/:id/cancel`` -- abort an in-flight run.
 
 Inbound direction: HTTP bytes -> a parsed ``prompt`` ->
-:meth:`encre.protocol.session_router.EventRouter.submit` or
-:meth:`~encre.protocol.session_router.EventRouter.submit_stream`, tagged with
+:meth:`encre_agent.protocol.session_router.EventRouter.submit` or
+:meth:`~encre_agent.protocol.session_router.EventRouter.submit_stream`, tagged with
 ``channel.name == "http_api"`` so telemetry and session badges attribute the
 run to this transport.  Outbound direction:
 :class:`~encre.utils.types.AgentEvent` instances are reduced to three wire
@@ -68,15 +68,15 @@ Public API:
 
 import asyncio
 import json
-import logging
 from typing import Any
 
 from encre_agent.channels.base import Channel
 from encre_agent.protocol.session_router import EventRouter
 from encre import TextDelta, ToolResult
 from encre import Finish
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.channels.http")
+logger = get_logger("encre_agent.transport.http")
 
 
 class HTTPChannel(Channel):
@@ -86,7 +86,7 @@ class HTTPChannel(Channel):
     Sessions are NOT owned by the connection: an HTTP client has no persistent
     identity, so a request names the session explicitly via ``session_id`` and
     the channel defers all session policy to the shared
-    :class:`encre.protocol.session_router.EventRouter` handed in by
+    :class:`encre_agent.protocol.session_router.EventRouter` handed in by
     :meth:`start`.  This is the opposite extreme of the WebSocket channel,
     which keeps one agent session per connection.
 
@@ -161,7 +161,7 @@ class HTTPChannel(Channel):
         therefore required to release the port.
 
         Args:
-            router: The shared :class:`encre.protocol.session_router.EventRouter`.
+            router: The shared :class:`encre_agent.protocol.session_router.EventRouter`.
                 Stored as ``_router`` and passed to every request; also the
                 source of the active-session count reported by ``/health``.
         """
@@ -338,8 +338,9 @@ class HTTPChannel(Channel):
                 self._respond(writer, 503, {"error": "Not ready"})
                 return
             sid = path.split("/sessions/", 1)[1]
-            router.cancel_session(sid)
-            ok = router.session_manager.delete_session_from_disk(sid)
+            # Canonical async delete: cancel + finalize via force-kill, close
+            # the loop runtime, purge stores/indexes off-loop.
+            ok = await router.session_manager.delete_session(sid)
             if ok:
                 self._respond(writer, 200, {"deleted": sid})
             else:

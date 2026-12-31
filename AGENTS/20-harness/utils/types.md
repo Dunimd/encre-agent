@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.utils` |
-| Size | 1209 lines |
+| Size | 1299 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [types.py](../../../harness/encre/utils/types.py) |
@@ -35,7 +35,7 @@
 | `CompactFailed` | class | `class CompactFailed` | Signals that a compaction did NOT produce a compacted result. | PUBLIC |
 | `CompactNotification` | class | `class CompactNotification` | Reports the before/after message and token counts of a compaction. | PUBLIC |
 | `SystemMessage` | class | `class SystemMessage` | A system-level notification to be rendered in the conversation. | PUBLIC |
-| `ModelSwitch` | class | `class ModelSwitch` | Records that the active model changed mid-session. | PUBLIC |
+| `ModelSwitch` | class | `class ModelSwitch` | The active model changed mid-session. | PUBLIC |
 | `EditProposal` | class | `class EditProposal` | A pending file edit the agent proposes but has not yet applied. | PUBLIC |
 | `create_edit_proposal` | function | `def create_edit_proposal(tool_call_id: str, file_path: str, diff_text: str, original: str, proposed: str, added: int, removed: int, summary: str='') -> EditProposal` |  | PUBLIC |
 | `AssistantBoundary` | class | `class AssistantBoundary` | Marker event separating two assistant turns (no payload). | PUBLIC |
@@ -304,6 +304,8 @@ Visibility: **PUBLIC** · Signals that a context compaction is about to begin.
 |---|---|---|
 | `notice_id` | `str` | `''` |
 | `anchor_id` | `str` | `''` |
+| `anchor_message_id` | `str` | `''` |
+| `anchor_segment_index` | `int` | `-1` |
 
 ### `CompactFailed`
 
@@ -326,6 +328,8 @@ Visibility: **PUBLIC** · Reports the before/after message and token counts of a
 | `new_tokens` | `int` | `` |
 | `notice_id` | `str` | `''` |
 | `anchor_id` | `str` | `''` |
+| `anchor_message_id` | `str` | `''` |
+| `anchor_segment_index` | `int` | `-1` |
 
 ### `SystemMessage`
 
@@ -338,7 +342,9 @@ Visibility: **PUBLIC** · A system-level notification to be rendered in the conv
 
 ### `ModelSwitch`
 
-Visibility: **PUBLIC** · Records that the active model changed mid-session.
+Visibility: **PUBLIC** · The active model changed mid-session.
+
+Internal loop event for refreshing the context gauge and model selector; it is not persisted or rendered as a transcript notice.
 
 | Field | Type | Default |
 |---|---|---|
@@ -346,8 +352,6 @@ Visibility: **PUBLIC** · Records that the active model changed mid-session.
 | `to_model` | `str` | `''` |
 | `reason` | `str` | `''` |
 | `source` | `str` | `'manual'` |
-| `notice_id` | `str` | `''` |
-| `anchor_id` | `str` | `''` |
 
 ### `EditProposal`
 
@@ -927,6 +931,16 @@ Visibility: **PUBLIC** · OpenAI Responses API response object.
 | `create_goal_mode_changed` | `def create_goal_mode_changed(active: bool, reason: str='') -> GoalModeChanged` |  | PUBLIC |
 | `create_review_data` | `def create_review_data(review_id: str, content: str, file_path: str, dir_path: str='', mode: str='goal', status: str='review', files: list \| None=None, feedback: str='', call_id: str='') -> ReviewData` |  | PUBLIC |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - `KIND_RETRY` and `RetryObservation` now live canonically in this module (with `to_payload()`), removing the `utils -> events` top-level import; `encre.events.retry` re-exports them. `AgentEvent` references the same class. This breaks the `utils <-> events` cycle without duplicating a second record type.
+
+## Extended backend result types
+
+Added dataclasses used by video, rerank, and decision backends/tools:
+
+- `VideoResult`, `VideoGenerationResponse`
+- `RerankResult`, `RerankResponse`
+- `DecisionAnswer`, `DecisionResponse`
+
+All six are included in the `BackendMultimodalResult` union.

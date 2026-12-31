@@ -13,15 +13,13 @@ exceptions; use it before importing anything across a component boundary.
 
 ### Native (`10-native/`)
 
-- `#[pyfunction]` / `#[pyclass]` in `encre-py` -> **EXPOSED**, reached from Python through
-  `harness/encre/native_api.py` (`from encre import native_api`). `encre.native` is a
-  compatibility facade that re-exports `native_api`; internal harness code imports
-  `encre.native_api` directly.
+- `#[pyfunction]` / `#[pyclass]` in `encre-py` -> **EXPOSED**, reached from Python only
+  through `harness/encre/native_api.py` (`from encre import native_api`).
 - `pub` items in `encre-core` -> **PUBLIC** to the bindings crate, not callable from Python
   directly.
 - Non-`pub` items -> **INTERNAL**.
 - `_native` is a compiled artifact: only `native_api.py` touches it; product code
-  (`core/encre_agent`, `cli/`, `ea-cwh/`) must never import `encre.native` or `encre._native`
+  (`core/encre_agent`, `cli/`, `ea-cwh/`) must never import `encre._native`
   (enforced by `product_kernel_imports()` in `harness/tools/arch_check.py`).
 
 ### Harness (`20-harness/`)

@@ -30,7 +30,7 @@ English | [简体中文](README.zh.md)
     <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square"/>
 </a>
 
-**Encre Agent Plugins** — the official extension set for Encre Agent. 256 standalone Python packages: 47 capability tools, 185 skills and 24 chat connectors. Every package is a normal wheel with its own `pyproject.toml`, and every package speaks the same frozen contract, `encre.pluginapi`.
+**Encre Agent Plugins** — the official extension set for Encre Agent. 205 standalone Python packages: 116 capability tools, 65 skills and 24 chat connectors. Every package is a normal wheel with its own `pyproject.toml`, and every package speaks the same frozen contract, `encre.pluginapi`.
 
 </div>
 
@@ -46,9 +46,9 @@ Encre Agent Plugins is the package set that gives Encre Agent its working hands.
 
 | Capability | What it covers |
 |:------|:------|
-| 🛠️ **47 tool packages** | Files, terminal, web, browser, data, documents, media, dev aids — each one a callable tool |
-| 🎯 **185 skill packages** | Markdown skill instructions with references, assets and scripts, loaded as `SKILL.md` |
-| 💬 **24 connector packages** | Telegram, Discord, Slack, DingTalk, Feishu, WeCom, WeChat, WhatsApp, Matrix and more |
+| 🛠️ **116 tool packages** | Files, terminal, web, browser, data, documents, media, dev aids — each one a callable tool |
+| 🎯 **65 skill packages** | Markdown skill instructions with references, assets and scripts, loaded as `SKILL.md` |
+| 💬 **24 connector packages** | Telegram, Discord, Slack, DingTalk, WeCom, WeChat, WhatsApp, Matrix and more |
 | 🧱 **One contract** | `EncrePlugin`, `PluginManifest`, `PluginSource` — all from `encre.pluginapi` |
 | 🔍 **Zero registration** | The directory scan finds, imports, registers and activates each package |
 | 🏷️ **Three tiers** | `mandatory`, `system-default`, `user`; declared in `[tool.ea] tier` |
@@ -70,10 +70,10 @@ Encre Agent Plugins is the package set that gives Encre Agent its working hands.
 
 | Prefix | Count | What it provides |
 |:------|:------|:------|
-| `ea-tool-*` | 47 | One or more callable tools (`provides_tools`) |
-| `ea-skill-*` | 185 | Skill instructions (`provides_skills`) |
+| `ea-tool-*` | 116 | One or more callable tools (`provides_tools`) |
+| `ea-skill-*` | 65 | Skill instructions (`provides_skills`) |
 | `ea-connector-*` | 24 | A chat platform adapter (IM connector subtype, `provides_connectors`) |
-| **Total** | **256** | |
+| **Total** | **205** | |
 
 Every package is standalone: its own `pyproject.toml`, its own `README.md`, its own entry point, its own signature.
 
@@ -161,7 +161,7 @@ Skills follow the same rule: every `<module>/skills/*.md` is picked up by `Encre
 | `memory` | Memory graph access |
 | `plugin_manage` | Plugin self-management |
 
-#### 🛠️ 47 Tool Packages
+#### 🛠️ 116 Tool Packages
 
 | Package | Tier | Tools |
 |:------|:------|:------|
@@ -194,11 +194,11 @@ Skills follow the same rule: every `<module>/skills/*.md` is picked up by `Encre
 | `ea-tool-lint-format` | system-default | `lint_format` |
 | `ea-tool-lsp` | system-default | `lsp` |
 | `ea-tool-media` | system-default | `media` |
-| `ea-tool-media-api` | system-default | `create_embeddings`, `create_moderation`, `transcribe_audio`, `translate_audio` |
+| `ea-tool-media-api` | system-default | `create_embeddings`, `create_moderation`, `create_speech`, `rerank`, `transcribe_audio`, `translate_audio` |
 | `ea-tool-notebook` | system-default | `notebook` |
 | `ea-tool-notify` | system-default | `notify` |
 | `ea-tool-pdf` | system-default | `pdf` |
-| `ea-tool-platform-api` | system-default | `batch_api`, `file_api`, `fine_tuning_api` |
+| `ea-tool-platform-api` | system-default | `batch_api`, `decide`, `file_api`, `fine_tuning_api` |
 | `ea-tool-presentation` | system-default | `presentation` |
 | `ea-tool-qr-code` | system-default | `qr_code` |
 | `ea-tool-question` | system-default | `question` |
@@ -210,15 +210,16 @@ Skills follow the same rule: every `<module>/skills/*.md` is picked up by `Encre
 | `ea-tool-test-runner` | system-default | `test_run` |
 | `ea-tool-todo` | system-default | `todo` |
 | `ea-tool-translation` | system-default | `translation` |
+| `ea-tool-video-generation` | system-default | `generate_video`, `retrieve_video` |
 | `ea-tool-web-fetch` | system-default | `web_fetch` |
 
-#### 🎯 185 Skill Packages
+#### 🎯 65 Skill Packages
 
 Skills are instruction files, not code. Each `ea-skill-<name>` package ships `<module>/skills/<name>/SKILL.md` with YAML frontmatter, together with the `references/`, `assets/` and scripts that the instructions point at.
 
-Eight first-party skills cover the everyday development loop:
+Seven first-party skills cover the everyday development loop:
 
-`debug`, `stuck`, `code-review`, `refactor`, `gen-test`, `verify`, `write-docs`, `chart-visualization`
+`debug`, `stuck`, `code-review`, `refactor`, `gen-test`, `verify`, `write-docs`
 
 The rest are grouped by domain — office documents (`docx`, `pdf`, `pptx`, `xlsx`), web and design (`frontend-design`, `canvas-design`, `web-design-guidelines`, `figma`), data and research (`data-analysis`, `deep-research`, `systematic-literature-review`), media and video (`hyperframes`, `video-generation`, `music-to-video`), travel (`travel-flights`, `travel-hotels`, `travel-visa`), messaging platforms (`feishu`, `slack`, `wecom`, `weixin-connect`, `wechat-toolkit`), and vendor-specific sets for ByteDance, Redis, GSAP and Vercel.
 

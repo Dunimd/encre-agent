@@ -1,7 +1,12 @@
+---
+name: connected_adapters
+version: 0.5.1
+---
+
 ### Connected IM Channels
 
-The following IM platforms are currently connected to Encre Agent via gateway adapters. Messages from these channels are routed to this session:
+These IM platforms are connected to Encre Agent via gateway adapters; messages from them route to this session:
 
 {{adapter_list}}
 
-When responding to a message from a specific platform, you can use the `MEDIA:/path/to/file` syntax in your reply to send native images, audio, video, or documents as supported by that platform. The platform-specific instructions that follow detail what formatting and media capabilities each channel supports.
+To send native images, audio, video or documents on a platform, use `MEDIA:/path/to/file` in your reply where that platform supports it. The platform-specific instructions below detail formatting and media capabilities.

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 """Outbound message, formatting, typing and reaction mixin for ``SlackAdapter``."""
 
-import logging
 import os
 import re
 import time
@@ -42,8 +41,9 @@ from encre.pluginapi.gateway import (
 
 from .block_kit import render_blocks
 from .common import _slash_user_id
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _SlackOutboundMixin:
@@ -133,13 +133,13 @@ class _SlackOutboundMixin:
                         return SendResult(success=True, message_id=None)
                     body = await resp.text()
                     logger.warning(
-                        "[Slack] response_url POST returned %s: %s",
+                        "response_url POST returned %s: %s",
                         resp.status,
                         body[:200],
                     )
         except Exception as e:
             logger.warning(
-                "[Slack] response_url POST failed: %s",
+                "response_url POST failed: %s",
                 e,
             )
         # Not fatal here: the user already saw the initial ack, so report success.
@@ -235,7 +235,7 @@ class _SlackOutboundMixin:
         except Exception as e:  # pragma: no cover - defensive logging
             if thread_ts:
                 await self.stop_typing(chat_id, metadata=metadata)
-            logger.error("[Slack] Send error: %s", e, exc_info=True)
+            logger.error("Send error: %s", e, exc_info=True)
             return SendResult(success=False, error=str(e))
 
     async def send_private_notice(
@@ -270,7 +270,7 @@ class _SlackOutboundMixin:
                 raw=result,
             )
         except Exception as e:  # pragma: no cover - defensive logging
-            logger.error("[Slack] Ephemeral send error: %s", e, exc_info=True)
+            logger.error("Ephemeral send error: %s", e, exc_info=True)
             return SendResult(success=False, error=str(e))
 
     async def edit_message(
@@ -313,7 +313,7 @@ class _SlackOutboundMixin:
             if finalize:
                 await self.stop_typing(chat_id, metadata=metadata)
             logger.error(
-                "[Slack] Failed to edit message %s in channel %s: %s",
+                "Failed to edit message %s in channel %s: %s",
                 message_id,
                 chat_id,
                 e,
@@ -362,7 +362,7 @@ class _SlackOutboundMixin:
             # Fail silently: the app may lack assistant:write scope or the thread may
             # not be in an assistant-enabled context. Reaction status takes
             # over instead.
-            logger.debug("[Slack] assistant.threads.setStatus failed: %s", e)
+            logger.debug("assistant.threads.setStatus failed: %s", e)
 
     async def stop_typing(self, chat_id: str, metadata=None) -> None:
         """Clear the Assistant thread status indicator."""
@@ -424,7 +424,7 @@ class _SlackOutboundMixin:
                 status="",
             )
         except Exception as e:
-            logger.debug("[Slack] assistant.threads.setStatus clear failed: %s", e)
+            logger.debug("assistant.threads.setStatus clear failed: %s", e)
 
     def _resolve_thread_ts(
         self,
@@ -530,7 +530,7 @@ class _SlackOutboundMixin:
             blocks = render_blocks(content, mrkdwn_fn=self.format_message)
             return self._append_feedback_block(blocks)
         except Exception:  # pragma: no cover - renderer already guards itself
-            logger.debug("[Slack] block render failed; using plain text", exc_info=True)
+            logger.debug("block render failed; using plain text", exc_info=True)
             return None
 
     def format_message(self, content: str) -> str:
@@ -685,7 +685,7 @@ class _SlackOutboundMixin:
         except Exception as e:
             # Not logged as an error -- this can fail when the emoji is already
             # present or the required scope is missing.
-            logger.debug("[Slack] reactions.add failed (%s): %s", emoji, e)
+            logger.debug("reactions.add failed (%s): %s", emoji, e)
             return False
 
     async def _remove_reaction(self, channel: str, timestamp: str, emoji: str, team_id: str = "") -> bool:
@@ -696,7 +696,7 @@ class _SlackOutboundMixin:
             await self._get_client(channel, team_id=team_id or None).reactions_remove(channel=channel, timestamp=timestamp, name=emoji)
             return True
         except Exception as e:
-            logger.debug("[Slack] reactions.remove failed (%s): %s", emoji, e)
+            logger.debug("reactions.remove failed (%s): %s", emoji, e)
             return False
 
     def _reactions_enabled(self) -> bool:
@@ -757,6 +757,6 @@ class _SlackOutboundMixin:
             self._user_name_cache[cache_key] = name
             return name
         except Exception as e:
-            logger.debug("[Slack] users.info failed for %s: %s", user_id, e)
+            logger.debug("users.info failed for %s: %s", user_id, e)
             self._user_name_cache[cache_key] = user_id
             return user_id

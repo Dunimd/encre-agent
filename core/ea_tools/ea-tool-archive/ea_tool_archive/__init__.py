@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_archive
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_archive
 
 Public entry points for the ``ea-tool-archive`` plugin.
 
@@ -32,7 +34,6 @@ I/O -- the tool object is assembled by ``build_tool`` in
 trivial constructor.
 """
 
-from __future__ import annotations
 
 from ea_tool_archive.tool import archive_tool
 from ea_tool_archive.plugin import create_plugin

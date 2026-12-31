@@ -1,24 +1,16 @@
 # Video Generation
 
-Generates or creates videos from structured prompts, optionally conditioned on a reference image.
+Generates videos through the active backend's video-generation API and retrieves the finished result.
 
-## What it does
+## Tools
 
-A structured-prompt video generation skill. It walks a three-step workflow to produce a prompt the video model can follow, then executes the generation:
-
-1. **Understand requirements** — identify the subject, style, motion, duration, and mood.
-2. **Create a structured JSON prompt** — write `{descriptive-name}.json` in `/mnt/user-data/workspace/` with the full prompt structure.
-3. **Add a reference image** (optional) when the `image-generation` skill is available.
-4. **Execute** — run the generation script and collect the output.
+- `generate_video` — submit a video generation request (`prompt`, optional `model`, `image`, `size`, `seconds`).
+- `retrieve_video` — poll a video job and, when finished, return or save the video (`video_id`, optional `model`, `download`, `save_path`).
 
 ## How to use
 
-Trigger it on "generate/create/imagine a video". Build the structured JSON prompt first, add a reference image when a specific look is wanted, then run the script.
-
-## Configuration
-
-None required.
+Trigger on "generate/create a video". Call `generate_video` first, then poll `retrieve_video` with the returned id until the video is ready.
 
 ## Requirements
 
-Bundled with Encre Agent; the active backend must support video generation.
+Bundled with Encre Agent; the active backend must support video generation (`supports_video_generation()`), for example OpenAI Videos or Google Gemini Omni.

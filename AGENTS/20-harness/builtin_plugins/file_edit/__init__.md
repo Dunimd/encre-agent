@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.file_edit` |
-| Size | 4 lines |
+| Size | 26 lines |
 | Tag | — |
 | `__all__` | create_plugin, file_edit_tool |
 | Source | [__init__.py](../../../../harness/encre/builtin_plugins/file_edit/__init__.py) |

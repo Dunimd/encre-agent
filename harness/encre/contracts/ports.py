@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Kernel ports: the only seam the turn engine may depend on.
+from __future__ import annotations
+
+__doc__ = """Kernel ports: the only seam the turn engine may depend on.
 
 The loop is the kernel of the harness.  Historically it imported concrete
 subsystems directly (``encre.agent`` for registries, ``encre.improve`` for
@@ -36,7 +38,6 @@ remain on the concrete classes.  ``runtime_checkable`` allows adapters to be
 validated at wiring time without nominal inheritance.
 """
 
-from __future__ import annotations
 
 import builtins
 from collections.abc import AsyncIterator
@@ -216,22 +217,28 @@ class StorePort(Protocol):
     :func:`encre.kernel.services.set_store`; the ``FileStore`` in the product
     layer encrypts every write with AES-256-GCM.
 
-    Keys are opaque strings.  The file-backed implementation treats them as
-    paths, the in-memory one as dictionary keys, and a third-party store may
-    map them to rows or object names.  Calls are synchronous because session
-    persistence is synchronous end to end; an async host store must wrap its
-    own event loop internally.
+    Keys are relative logical strings (see :func:`encre.storage.keys.storage_key`).
+    The host store decides where a key lives: the product's durable implementation
+    maps keys under its own data root and encrypts every write, the in-memory
+    default keeps them in process memory, and a third-party store may map them
+    to rows or object names.  The harness never resolves a filesystem data root
+    by itself.  Calls are synchronous because session persistence is synchronous
+    end to end; an async host store must wrap its own event loop internally.
 
-    The contract covers three groups:
+    The contract covers four groups:
 
     * **Key/value** -- :meth:`read` / :meth:`write` / :meth:`delete` /
-      :meth:`exists` / :meth:`is_dir` / :meth:`list` for documents, session
-      turns, metadata and JSON blobs.
+      :meth:`exists` / :meth:`is_dir` / :meth:`list` / :meth:`rename` /
+      :meth:`delete_tree` for documents, session turns, metadata and JSON blobs.
     * **Append log** -- :meth:`append` / :meth:`read_lines` for journals whose
       records are independent lines (JSONL-style).
     * **Binary object** -- :meth:`put_object` / :meth:`get_object` /
       :meth:`object_info` for attachments and snapshots that have no text
       representation.
+    * **Host-local bridge** -- :meth:`local_path` / :meth:`prepare_dir` let a
+      local file store expose a physical path for features that hand a
+      directory to an external process (workspace tools, plugin imports,
+      sandbox paths).  Non-local stores return ``None``.
     """
 
     # ---- key/value -----------------------------------------------------
@@ -271,6 +278,14 @@ class StorePort(Protocol):
         """Return the immediate children of directory ``key`` (``[]`` if absent)."""
         ...
 
+    def rename(self, key: str, new_key: str) -> None:
+        """Move the entry at ``key`` to ``new_key``, replacing an existing target."""
+        ...
+
+    def delete_tree(self, key: str) -> None:
+        """Remove ``key`` and every key nested below it; missing keys are ignored."""
+        ...
+
     # ---- append log ----------------------------------------------------
     def append(self, key: str, record: bytes) -> None:
         """Append ``record`` as one line of the log stored at ``key``."""
@@ -293,13 +308,21 @@ class StorePort(Protocol):
         """Return metadata for the object at ``key``, or ``None``."""
         ...
 
-    # ---- host-only escape hatch ---------------------------------------
-    def local_root(self, key: str) -> str | None:
-        """Return the filesystem directory backing ``key``, if the store is local.
+    # ---- host-local bridge ---------------------------------------------
+    def local_path(self, key: str) -> str | None:
+        """Return the filesystem path backing ``key`` for a local file store.
 
-        Only a local file store returns a path.  The memory store (and remote
-        stores) return ``None``, which tells local-only sidecars -- the SQLite
-        summary database -- to stay disabled.
+        The path is returned even when the entry does not exist yet so callers
+        can inspect or hand it to an external process.  The memory store (and
+        remote stores) return ``None``.
+        """
+        ...
+
+    def prepare_dir(self, key: str) -> str | None:
+        """Create the directory backing ``key`` and return its path.
+
+        Returns ``None`` for non-local stores; callers degrade honestly
+        instead of inventing a fallback directory.
         """
         ...
 

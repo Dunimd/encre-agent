@@ -21,16 +21,17 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Explainable memory signals that prompt a model-driven memory review.
+from __future__ import annotations
+
+__doc__ = """Explainable memory signals that prompt a model-driven memory review.
 
 This module only *measures* (pure read-side math).  It never mutates the
 store: organizing memory is the model's decision, executed through the
 ``memory_*`` tools, and the store applies its own write-time math.  Fade
 candidates come from :meth:`MemoryLayerStore.fade_candidates` -- the decay
-model measures, Firmiana decides.
+model measures, the host decides.
 """
 
-from __future__ import annotations
 
 import time
 from typing import Any

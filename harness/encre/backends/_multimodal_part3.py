@@ -35,9 +35,11 @@ from typing import TYPE_CHECKING
 from ._multimodal_common import (
     MULTIMODAL_INPUT_KINDS as MULTIMODAL_INPUT_KINDS,
     _ALL_NODES as _ALL_NODES,
+    _NODE_AUDIO_TRANSCRIPTION as _NODE_AUDIO_TRANSCRIPTION,
     _NODE_AUDIO_TRANSLATION as _NODE_AUDIO_TRANSLATION,
     _NODE_BATCHES as _NODE_BATCHES,
     _NODE_CHAT as _NODE_CHAT,
+    _NODE_DECISIONS as _NODE_DECISIONS,
     _NODE_EMBEDDINGS as _NODE_EMBEDDINGS,
     _NODE_FILES as _NODE_FILES,
     _NODE_FINE_TUNING as _NODE_FINE_TUNING,
@@ -48,7 +50,10 @@ from ._multimodal_common import (
     _NODE_MODERATION as _NODE_MODERATION,
     _NODE_MULTIMODAL_INPUT as _NODE_MULTIMODAL_INPUT,
     _NODE_REALTIME as _NODE_REALTIME,
+    _NODE_RERANK as _NODE_RERANK,
     _NODE_RESPONSES as _NODE_RESPONSES,
+    _NODE_TEXT_TO_SPEECH as _NODE_TEXT_TO_SPEECH,
+    _NODE_VIDEO_GENERATION as _NODE_VIDEO_GENERATION,
     _PROBE_NODE_TIMEOUT as _PROBE_NODE_TIMEOUT,
     logger as logger,
 )
@@ -313,35 +318,50 @@ async def _validate_chat(backend: Any, max_tokens: int) -> None:
 
 
 async def probe_backend_capabilities(
-    backend: Any, include_multimodal: bool = False
+    backend: Any,
+    include_multimodal: bool = False,
+    selected_nodes: Any = None,
 ) -> dict[str, str]:
-    """Probe every node/endpoint the backend protocol exposes.
+    """Probe the requested capability nodes exposed by a backend protocol.
 
-    Returns ``{node_name: "supported" | "unsupported" | "unknown"}``.  Runs
-    entirely in the background (never blocks model configuration).  Only
-    definitive negatives (404/405, connection refused) are recorded as
-    ``"unsupported"``; transient failures are recorded as ``"unknown"``.
-    The multimodal input probe only runs when ``include_multimodal`` is
-    set -- i.e. the multimodal option was enabled for this model.
+    Returns ``{node_name: "supported" | "unsupported" | "unknown"}``.  When
+    ``selected_nodes`` is provided only those nodes are probed and returned;
+    an empty collection therefore performs no capability requests at all.
+    ``None`` preserves the legacy full-surface probe for callers that do not
+    participate in selective capability configuration.
     """
+    selected = (
+        None
+        if selected_nodes is None
+        else {str(node) for node in selected_nodes if str(node)}
+    )
+    if selected is not None:
+        include_multimodal = _NODE_MULTIMODAL_INPUT in selected
     if hasattr(backend, "_post_json_async") and hasattr(backend, "_multimodal_base"):
         # OpenAI / OpenAI-compatible protocol (covers most backends).
-        return await _probe_openai_nodes(backend, include_multimodal)
-    try:
-        from encre.backends.anthropic import AnthropicBackend
-        if isinstance(backend, AnthropicBackend):
-            return await _probe_anthropic_nodes(backend, include_multimodal)
-    except Exception:
-        logger.debug("exception suppressed", exc_info=True)
-    try:
-        from encre.backends.google import GoogleBackend
-        if isinstance(backend, GoogleBackend):
-            return await _probe_google_nodes(backend, include_multimodal)
-    except Exception:
-        logger.debug("exception suppressed", exc_info=True)
-    # SDK-based / local / composite / anything else: probe through the
-    # backend's own methods (the SDK / in-process API is the node surface).
-    return await _probe_common_nodes(backend, include_multimodal)
+        result = await _probe_openai_nodes(backend, include_multimodal, selected)
+    else:
+        result = None
+        try:
+            from encre.backends.anthropic import AnthropicBackend
+            if isinstance(backend, AnthropicBackend):
+                result = await _probe_anthropic_nodes(backend, include_multimodal, selected)
+        except Exception:
+            logger.debug("exception suppressed", exc_info=True)
+        if result is None:
+            try:
+                from encre.backends.google import GoogleBackend
+                if isinstance(backend, GoogleBackend):
+                    result = await _probe_google_nodes(backend, include_multimodal, selected)
+            except Exception:
+                logger.debug("exception suppressed", exc_info=True)
+        if result is None:
+            # SDK-based / local / composite / anything else: probe through the
+            # backend's own methods (the SDK / in-process API is the node surface).
+            result = await _probe_common_nodes(backend, include_multimodal, selected)
+    if selected is not None:
+        result = {node: verdict for node, verdict in result.items() if node in selected}
+    return result
 
 
 async def _record_multimodal(out: dict[str, str], backend: Any) -> None:
@@ -368,46 +388,87 @@ async def _record_multimodal(out: dict[str, str], backend: Any) -> None:
         )
 
 
-async def _probe_openai_nodes(backend: Any, include_multimodal: bool) -> dict[str, str]:
+async def _probe_openai_nodes(
+    backend: Any,
+    include_multimodal: bool,
+    selected_nodes: set[str] | None = None,
+) -> dict[str, str]:
     out: dict[str, str] = {name: "unsupported" for name in _ALL_NODES}
+    want = lambda node: selected_nodes is None or node in selected_nodes
     png = base64.b64decode(_probe_png_b64())
+    wav_bytes = _probe_wav_bytes()
+    wav_b64 = base64.b64encode(wav_bytes).decode("ascii")
 
-    _may = _capability_probe(backend)
+    # An explicit user selection is probed live regardless of the profile's
+    # declarative defaults: defaults only describe the legacy full probe and
+    # the unconfigured runtime surface.  This lets gateways and native vendors
+    # whose capabilities depend on the routed model be verified on demand
+    # without hardcoding model or provider names.
+    if selected_nodes is not None:
+        def _may(_flag: str) -> bool:
+            return True
+    else:
+        _may = _capability_probe(backend)
 
-    out[_NODE_CHAT] = await _node_supported(backend._post_json_async("/chat/completions", {
+    if want(_NODE_CHAT):
+        out[_NODE_CHAT] = await _node_supported(backend._post_json_async("/chat/completions", {
             "model": backend.model,
             "messages": [{"role": "user", "content": "hi"}],
             "max_tokens": 8}))
-    out[_NODE_MODELS] = await _node_supported(backend._get_json_async("/models"))
-    if _may("supports_responses_api"):
+    if want(_NODE_MODELS):
+        out[_NODE_MODELS] = await _node_supported(backend._get_json_async("/models"))
+    if want(_NODE_RESPONSES) and _may("supports_responses_api"):
         out[_NODE_RESPONSES] = await _node_supported(
             backend._post_json_async("/responses", {
                 "model": backend.model, "input": "hi", "max_output_tokens": 8}))
-    if _may("supports_image_generation"):
+    if want(_NODE_IMAGES_GENERATION) and _may("supports_image_generation") and callable(getattr(backend, "generate_image", None)):
+        # Use the operation's official default size/model: GPT Image models
+        # reject legacy 256x256 sizes, so passing one here false-negatives a
+        # working endpoint.
         out[_NODE_IMAGES_GENERATION] = await _node_supported(
-            backend._post_json_async("/images/generations", {
-                "model": backend.model, "prompt": "a tiny test", "n": 1, "size": "256x256"}))
-    if _may("supports_image_edit"):
+            backend.generate_image("a tiny test"))
+    if want(_NODE_IMAGES_EDIT) and _may("supports_image_edit") and callable(getattr(backend, "edit_image", None)):
         out[_NODE_IMAGES_EDIT] = await _node_supported(
-            backend._post_multipart_async("/images/edits",
-                {"model": backend.model, "prompt": "test", "size": "256x256"},
-                {"image": ("probe.png", png, "image/png")}))
-    if _may("supports_image_variation"):
+            backend.edit_image("test", base64.b64encode(png).decode("ascii")))
+    if want(_NODE_IMAGES_VARIATION) and _may("supports_image_variation"):
+        variation_path = getattr(backend, "_endpoint_path", lambda _k, d: d)(
+            "image_variation", "/images/variations"
+        )
         out[_NODE_IMAGES_VARIATION] = await _node_supported(
-            backend._post_multipart_async("/images/variations",
-                {"model": backend.model, "n": 1, "size": "256x256"},
-                {"image": ("probe.png", png, "image/png")}))
-    out[_NODE_AUDIO_TRANSLATION] = await _node_supported(
-        backend._post_multipart_async("/audio/translations",
-            {"model": backend.model},
-            {"file": ("probe.wav", _probe_wav_bytes(), "audio/wav")}))
-    if _may("supports_embeddings"):
+            backend._post_multipart_async(
+                variation_path,
+                {"model": "dall-e-2", "n": 1, "size": "256x256"},
+                {"image": ("probe.png", png, "image/png")},
+            )
+        )
+    if want(_NODE_AUDIO_TRANSCRIPTION) and _may("supports_audio_transcription") and callable(getattr(backend, "transcribe_audio", None)):
+        out[_NODE_AUDIO_TRANSCRIPTION] = await _node_supported(
+            backend.transcribe_audio(
+                wav_b64, filename="probe.wav", mime_type="audio/wav"))
+    if want(_NODE_AUDIO_TRANSLATION) and _may("supports_audio_translation") and callable(getattr(backend, "translate_audio", None)):
+        out[_NODE_AUDIO_TRANSLATION] = await _node_supported(
+            backend.translate_audio(wav_b64, extra_params={"mime_type": "audio/wav"}))
+    if want(_NODE_TEXT_TO_SPEECH) and _may("supports_text_to_speech") and callable(getattr(backend, "create_speech", None)):
+        out[_NODE_TEXT_TO_SPEECH] = await _node_supported(
+            backend.create_speech("hi"))
+    if want(_NODE_VIDEO_GENERATION) and _may("supports_video_generation"):
+        out[_NODE_VIDEO_GENERATION] = await _node_supported(
+            backend._get_json_async("/videos"))
+    if want(_NODE_EMBEDDINGS) and _may("supports_embeddings") and callable(getattr(backend, "create_embeddings", None)):
         out[_NODE_EMBEDDINGS] = await _node_supported(
-            backend._post_json_async("/embeddings", {
-                "model": backend.model, "input": "hi"}))
-    if _may("supports_moderation"):
+            backend.create_embeddings("hi"))
+    if want(_NODE_MODERATION) and _may("supports_moderation") and callable(getattr(backend, "create_moderation", None)):
         out[_NODE_MODERATION] = await _node_supported(
-            backend._post_json_async("/moderations", {"input": "hi"}))
+            backend.create_moderation("hi"))
+    if want(_NODE_RERANK) and _may("supports_rerank") and callable(getattr(backend, "rerank", None)):
+        out[_NODE_RERANK] = await _node_supported(
+            backend.rerank("hi", ["a", "b"]))
+    if want(_NODE_DECISIONS) and _may("supports_decisions") and callable(getattr(backend, "create_decision", None)):
+        out[_NODE_DECISIONS] = await _node_supported(
+            backend.create_decision(
+                "probe",
+                [{"name": "probe", "type": "predicate", "instructions": "Is this a test?"}],
+            ))
 
     async def _files_probe() -> None:
         data = await backend._post_multipart_async(
@@ -419,13 +480,13 @@ async def _probe_openai_nodes(backend: Any, include_multimodal: bool) -> dict[st
         if file_id:
             await backend._delete_async(f"/files/{file_id}")
 
-    if _may("supports_files"):
+    if want(_NODE_FILES) and _may("supports_files"):
         out[_NODE_FILES] = await _node_supported(_files_probe())
-    if _may("supports_batch"):
+    if want(_NODE_BATCHES) and _may("supports_batch"):
         out[_NODE_BATCHES] = await _node_supported(backend._get_json_async("/batches"))
-    if _may("supports_fine_tuning"):
+    if want(_NODE_FINE_TUNING) and _may("supports_fine_tuning"):
         out[_NODE_FINE_TUNING] = await _node_supported(backend._get_json_async("/fine_tuning/jobs"))
-    if _may("supports_realtime"):
+    if want(_NODE_REALTIME) and _may("supports_realtime"):
         out[_NODE_REALTIME] = await _node_supported(
             backend._post_json_async("/realtime/sessions", {"model": backend.model}))
 
@@ -434,8 +495,20 @@ async def _probe_openai_nodes(backend: Any, include_multimodal: bool) -> dict[st
     return out
 
 
-async def _probe_anthropic_nodes(backend: Any, include_multimodal: bool) -> dict[str, str]:
+async def _probe_anthropic_nodes(
+    backend: Any,
+    include_multimodal: bool,
+    selected_nodes: set[str] | None = None,
+) -> dict[str, str]:
+    """Probe the official Claude API surface implemented by this backend.
+
+    Anthropic exposes Messages, Models, Files and Message Batches.  Media,
+    embedding, rerank, moderation, fine-tuning and decision endpoints do not
+    exist on this protocol, so they stay ``unsupported`` without issuing
+    speculative OpenAI-shaped requests that would only return 404.
+    """
     out: dict[str, str] = {name: "unsupported" for name in _ALL_NODES}
+    want = lambda node: selected_nodes is None or node in selected_nodes
     client = getattr(backend, "_client", None)
     if client is None:
         if include_multimodal:
@@ -455,52 +528,38 @@ async def _probe_anthropic_nodes(backend: Any, include_multimodal: bool) -> dict
         if resp.status_code >= 400:
             raise RuntimeError(f"HTTP {resp.status_code}")
 
-    out[_NODE_CHAT] = await _node_supported(_post("/messages", {
+    if want(_NODE_CHAT):
+        out[_NODE_CHAT] = await _node_supported(_post("/messages", {
             "model": backend.model, "max_tokens": 8,
             "messages": [{"role": "user", "content": "hi"}]}))
-    out[_NODE_MODELS] = await _node_supported(_get("/models"))
-    if _may("supports_files"):
-        out[_NODE_FILES] = await _node_supported(_get("/files"))
-    if _may("supports_batch"):
-        out[_NODE_BATCHES] = await _node_supported(_get("/messages/batches"))
-
-    # The OpenAI-style nodes are probed against the Anthropic host too: a
-    # definitive negative (404/405) confirms the endpoint is simply not
-    # offered, while other failures are recorded as "unknown".
-    if _may("supports_responses_api"):
-        out[_NODE_RESPONSES] = await _node_supported(_post("/responses", {"model": backend.model, "input": "hi", "max_output_tokens": 8}))
-    if _may("supports_image_generation"):
-        out[_NODE_IMAGES_GENERATION] = await _node_supported(_post("/images/generations", {"model": backend.model, "prompt": "test", "n": 1, "size": "256x256"}))
-    if _may("supports_image_edit"):
-        out[_NODE_IMAGES_EDIT] = await _node_supported(_post("/images/edits", {"model": backend.model, "prompt": "test"}))
-    if _may("supports_image_variation"):
-        out[_NODE_IMAGES_VARIATION] = await _node_supported(_post("/images/variations", {"model": backend.model, "n": 1}))
-    out[_NODE_AUDIO_TRANSLATION] = await _node_supported(_post("/audio/translations", {"model": backend.model}))
-    if _may("supports_embeddings"):
-        out[_NODE_EMBEDDINGS] = await _node_supported(_post("/embeddings", {"model": backend.model, "input": "hi"}))
-    if _may("supports_moderation"):
-        out[_NODE_MODERATION] = await _node_supported(_post("/moderations", {"input": "hi"}))
-    if _may("supports_fine_tuning"):
-        out[_NODE_FINE_TUNING] = await _node_supported(_get("/fine_tuning/jobs"))
-    if _may("supports_realtime"):
-        out[_NODE_REALTIME] = await _node_supported(_post("/realtime/sessions", {"model": backend.model}))
+    if want(_NODE_MODELS):
+        out[_NODE_MODELS] = await _node_supported(_get("/models"))
+    if want(_NODE_FILES) and _may("supports_files") and callable(getattr(backend, "list_files", None)):
+        out[_NODE_FILES] = await _node_supported(backend.list_files(limit=1))
+    if want(_NODE_BATCHES) and _may("supports_batch") and callable(getattr(backend, "list_batches", None)):
+        out[_NODE_BATCHES] = await _node_supported(backend.list_batches(limit=1))
 
     if include_multimodal:
         await _record_multimodal(out, backend)
     return out
 
 
-async def _probe_google_nodes(backend: Any, include_multimodal: bool) -> dict[str, str]:
-    """Probe Google / Gemini Generative Language API nodes.
+async def _probe_google_nodes(
+    backend: Any,
+    include_multimodal: bool,
+    selected_nodes: set[str] | None = None,
+) -> dict[str, str]:
+    """Probe Google's Gemini API surface using the backend's real methods.
 
-    Follows the exact endpoints :class:`GoogleBackend` uses (chat via
-    ``:generateContent``, read-only checks for models / files / tunedModels,
-    and the batch / embedding nodes).  Every failure is recorded as
-    ``unsupported``.  Nodes Google does not offer through this API
-    (image generation, audio, moderation, responses, realtime, ...) stay
-    seeded as ``unsupported`` without a network round-trip.
+    Covers GenerateContent, Models, Embeddings, Files, Batches and the
+    Interactions-backed image / speech / video operations.  Read-only
+    endpoints are preferred where the API offers one; generation probes call
+    the same methods the agent executes at runtime.
     """
+    from urllib.parse import quote
+
     out: dict[str, str] = {name: "unsupported" for name in _ALL_NODES}
+    want = lambda node: selected_nodes is None or node in selected_nodes
     client = getattr(backend, "_client", None)
     if client is None:
         if include_multimodal:
@@ -508,7 +567,8 @@ async def _probe_google_nodes(backend: Any, include_multimodal: bool) -> dict[st
         return out
     params = {"key": getattr(backend, "api_key", "")}
     base_url = str(getattr(backend, "base_url", "")).rstrip("/")
-    model = getattr(backend, "model", "")
+    model = str(getattr(backend, "model", "") or "").removeprefix("models/")
+    _may = _capability_probe(backend)
 
     async def _post(path: str, body: dict[str, Any]) -> None:
         resp = await client.post(f"{base_url}{path}", params=params, json=body)
@@ -520,21 +580,56 @@ async def _probe_google_nodes(backend: Any, include_multimodal: bool) -> dict[st
         if resp.status_code >= 400:
             raise RuntimeError(f"HTTP {resp.status_code}")
 
-    out[_NODE_CHAT] = await _node_supported(_post(f"/models/{model}:generateContent", {
-            "contents": [{"parts": [{"text": "hi"}]}]}))
-    out[_NODE_MODELS] = await _node_supported(_get("/models"))
-    out[_NODE_EMBEDDINGS] = await _node_supported(_post("/models/text-embedding-005:batchEmbedContents", {
-            "requests": [{"content": {"parts": [{"text": "hi"}]}}]}))
-    out[_NODE_FILES] = await _node_supported(_get("/files"))
-    out[_NODE_BATCHES] = await _node_supported(_post(f"/models/{model}:batchGenerateContent", {
-            "batch": {
-                "display_name": "encre-probe",
-                "input_config": {"requests": {"requests": [
-                    {"request": {"contents": [{"parts": [{"text": "hi"}]}]},
-                     "metadata": {"custom_id": "probe"}}
-                ]}},
-            }}))
-    out[_NODE_FINE_TUNING] = await _node_supported(_get("/tunedModels"))
+    if want(_NODE_CHAT):
+        out[_NODE_CHAT] = await _node_supported(_post(
+            f"/models/{quote(model, safe='')}:generateContent",
+            {"contents": [{"parts": [{"text": "hi"}]}],
+             "generationConfig": {"maxOutputTokens": 8}},
+        ))
+    if want(_NODE_MODELS):
+        out[_NODE_MODELS] = await _node_supported(_get("/models"))
+    if want(_NODE_EMBEDDINGS) and _may("supports_embeddings") and callable(getattr(backend, "create_embeddings", None)):
+        async def _google_embeddings_probe() -> None:
+            candidates = [model] if "embedding" in model.lower() else []
+            for candidate in ("gemini-embedding-2", "gemini-embedding-001"):
+                if candidate not in candidates:
+                    candidates.append(candidate)
+            last_error: BaseException | None = None
+            for candidate in candidates:
+                try:
+                    await backend.create_embeddings("hi", model=candidate)
+                    return
+                except httpx.HTTPStatusError as exc:
+                    last_error = exc
+                    if exc.response.status_code == 404:
+                        continue
+                    raise
+            if last_error is not None:
+                raise last_error
+            raise RuntimeError("HTTP 404")
+        out[_NODE_EMBEDDINGS] = await _node_supported(_google_embeddings_probe())
+    if want(_NODE_FILES) and _may("supports_files") and callable(getattr(backend, "list_files", None)):
+        out[_NODE_FILES] = await _node_supported(backend.list_files(limit=1))
+    if want(_NODE_BATCHES) and _may("supports_batch") and callable(getattr(backend, "list_batches", None)):
+        out[_NODE_BATCHES] = await _node_supported(backend.list_batches(limit=1))
+    if want(_NODE_FINE_TUNING):
+        out[_NODE_FINE_TUNING] = await _node_supported(_get("/tunedModels"))
+
+    png_b64 = base64.b64encode(base64.b64decode(_probe_png_b64())).decode("ascii")
+    if want(_NODE_IMAGES_GENERATION) and _may("supports_image_generation") and callable(getattr(backend, "generate_image", None)):
+        out[_NODE_IMAGES_GENERATION] = await _node_supported(
+            backend.generate_image("a tiny test", n=1))
+    if want(_NODE_IMAGES_EDIT) and _may("supports_image_edit") and callable(getattr(backend, "edit_image", None)):
+        out[_NODE_IMAGES_EDIT] = await _node_supported(
+            backend.edit_image("a tiny test", png_b64, n=1))
+    if want(_NODE_TEXT_TO_SPEECH) and _may("supports_text_to_speech") and callable(getattr(backend, "create_speech", None)):
+        out[_NODE_TEXT_TO_SPEECH] = await _node_supported(
+            backend.create_speech("hi", response_format="wav"))
+    if want(_NODE_VIDEO_GENERATION) and _may("supports_video_generation"):
+        video_model = backend._google_default_media_model(
+            None, model, ("omni",), "gemini-omni-1.1-flash")
+        out[_NODE_VIDEO_GENERATION] = await _node_supported(
+            _get(f"/models/{quote(video_model, safe='')}"))
 
     if include_multimodal:
         await _record_multimodal(out, backend)

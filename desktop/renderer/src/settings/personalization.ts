@@ -57,7 +57,7 @@ export function currentInterfaceSize(): InterfaceSize {
  * second copy of the app. Each entry mirrors themes/<skin>.css: the accent
  * blend (mid tone plus its subtle left/right neighbours) and the page/chassis
  * swatch. The content paper is NOT per skin — it is always pure white in light
- * mode and #0e0e0e in dark mode, matching the global content-area invariant in
+ * mode and #000000 in dark mode, matching the global content-area invariant in
  * themes/tokens.css. Keeping this table here (rather than scraping CSS
  * variables from the active skin) lets every card render its own palette
  * regardless of the currently selected skin.
@@ -73,28 +73,28 @@ const SKIN_SWATCHES: Record<string, {
   darkPage: string;
 }> = {
   ink: {
-    accent: "#4a4a4a", accentFrom: "#444444", accentTo: "#505050",
-    page: "#f4f4f4",
-    darkAccent: "#c2c2c2", darkAccentFrom: "#bcbcbc", darkAccentTo: "#c8c8c8",
-    darkPage: "#121212",
+    accent: "#4a4a4a", accentFrom: "#4a4a4a", accentTo: "#5a5a5a",
+    page: "#e8e8e8",
+    darkAccent: "#c2c2c2", darkAccentFrom: "#b8b8b8", darkAccentTo: "#cccccc",
+    darkPage: "#1b1b1b",
   },
   song: {
-    accent: "#4c6a3e", accentFrom: "#4e6b41", accentTo: "#48663a",
-    page: "#f2f3ed",
-    darkAccent: "#84a47a", darkAccentFrom: "#8aaa80", darkAccentTo: "#7da271",
-    darkPage: "#151613",
+    accent: "#1b6fd6", accentFrom: "#1b6fd6", accentTo: "#2d8ae0",
+    page: "#e4edf8",
+    darkAccent: "#66b0f5", darkAccentFrom: "#66b0f5", darkAccentTo: "#7faaf8",
+    darkPage: "#141d2b",
   },
   indigo: {
-    accent: "#3b6478", accentFrom: "#3e6679", accentTo: "#386074",
-    page: "#f1f4f6",
-    darkAccent: "#7fb1cb", darkAccentFrom: "#87b6ce", darkAccentTo: "#76acc9",
-    darkPage: "#131619",
+    accent: "#0c7f74", accentFrom: "#0c7f74", accentTo: "#189a8a",
+    page: "#e1f0eb",
+    darkAccent: "#4ec8b2", darkAccentFrom: "#4ec8b2", darkAccentTo: "#6ad4b6",
+    darkPage: "#112321",
   },
   zhu: {
-    accent: "#89564d", accentFrom: "#8a5950", accentTo: "#855249",
-    page: "#f5f1ef",
-    darkAccent: "#cfa295", darkAccentFrom: "#d2a99d", darkAccentTo: "#cc9b8c",
-    darkPage: "#171514",
+    accent: "#bf3468", accentFrom: "#bf3468", accentTo: "#cf4f79",
+    page: "#f3e6ee",
+    darkAccent: "#f07ca3", darkAccentFrom: "#f07ca3", darkAccentTo: "#f295b4",
+    darkPage: "#231624",
   },
 };
 
@@ -105,7 +105,7 @@ function skinCardHtml(id: string, active: boolean, demoOn: boolean, dark: boolea
   const accentFrom = dark ? sw.darkAccentFrom : sw.accentFrom;
   const accentTo = dark ? sw.darkAccentTo : sw.accentTo;
   const page = dark ? sw.darkPage : sw.page;
-  const paper = dark ? "#0e0e0e" : "#ffffff";
+  const paper = dark ? "#0c0c0c" : "#ffffff";
   return `<button type="button" class="personal-skin-card${active ? " active" : ""}" data-skin-id="${id}"
       aria-pressed="${active}" ${demoOn ? "disabled aria-disabled=\"true\"" : ""}
       style="--ps-accent:${accent};--ps-accent-from:${accentFrom};--ps-accent-to:${accentTo};--ps-page:${page};--ps-paper:${paper}"

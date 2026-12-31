@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Response filters for the gateway delivery pipeline.
+__doc__ = """Response filters for the gateway delivery pipeline.
 
 The gateway runs the agent on inbound IM messages and normally delivers
 whatever text the agent produced.  One exception: the agent sometimes
@@ -35,7 +35,7 @@ literally empty-looking message from the bot.
 
 This module owns the pattern matching for that case.  It is pure string logic:
 no adapters, no sessions, no I/O, so it is safe to call from the hot path of
-:meth:`encre.gateway.run.GatewayRunner` message handling and from stream
+:meth:`encre_agent.gateway.run.GatewayRunner` message handling and from stream
 consumers without worrying about blocking.
 
 Public API:
@@ -70,7 +70,7 @@ _PARTIAL_SILENCE_RE = re.compile(
 def is_intentional_silence_response(content: str | None) -> bool:
     """Return ``True`` when the response is only a silence narration token.
 
-    Delivery gate used by :meth:`encre.gateway.run.GatewayRunner` after an agent
+    Delivery gate used by :meth:`encre_agent.gateway.run.GatewayRunner` after an agent
     run finalises: when it returns ``True`` the response is suppressed rather
     than posted to the platform, and the suppression is logged for an operator
     to verify the agent behaved as intended.

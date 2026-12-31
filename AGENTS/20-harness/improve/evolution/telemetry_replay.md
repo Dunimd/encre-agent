@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.improve.evolution` |
-| Size | 129 lines |
+| Size | 133 lines |
 | Tag | — |
 | `__all__` | replay_telemetry_into |
 | Source | [telemetry_replay.py](../../../../harness/encre/improve/evolution/telemetry_replay.py) |

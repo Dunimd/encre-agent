@@ -28,6 +28,7 @@ import asyncio
 import contextlib
 import json
 import re
+import subprocess
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +37,7 @@ from typing import Any
 from encre.agent import EncreAgent
 from encre.backend import create_backend
 from encre.config import EncreConfig, ModelConfig
+from encre.improve.eval.benchmark_suite import score_task_output
 from encre.policy_version import policy_versions_stamped
 from encre.replay import ReplayResult, replay_session
 from encre.utils.types import (
@@ -58,7 +60,9 @@ from encre.utils.types import (
 # real model calls and real tool execution) against a suite of tasks defined in
 # a JSON file. For each task it spins up a fresh agent/session, streams the
 # run loop to termination, extracts the final assistant message, and scores it
-# (substring matching against required tokens). Per-run results are appended to
+# with real outcome checks: `verify` runs a command and checks exit code /
+# stdout, `expected_files` checks artifacts on disk, and `must_include`
+# substring tokens remain as a secondary signal. Per-run results are appended to
 # ``results/runs.jsonl`` with six canonical metrics (tokens_total, tool_calls,
 # turns, retries, wall_time_seconds, success), the session-termination
 # attribution from the event-sourced ``session_ended`` record, and the
@@ -136,36 +140,6 @@ def _load_tasks(path: str) -> list[dict[str, Any]]:
     if not isinstance(data, list):
         raise ValueError("Task file must be a JSON array.")
     return [item for item in data if isinstance(item, dict)]
-
-
-def _score_text(task: dict[str, Any], text: str) -> dict[str, Any]:
-    """Score an agent response against a task's required tokens.
-
-    A task may declare ``must_include`` tokens; the response "passes" only when
-    every required token (compared case-insensitively) appears somewhere in the
-    agent's final text. The returned dict also reports which tokens matched and
-    which were missing for diagnostics.
-
-    Args:
-        task: A task dict; only the ``must_include`` key is consulted.
-        text: The agent's final assistant text to be scored.
-
-    Returns:
-        A dict with ``passed`` (bool), ``matched``/``required``/``missing``
-        token lists.
-    """
-    required = [str(x).lower() for x in task.get("must_include", [])]
-    # Normalize to lower case once so every membership test is case-insensitive.
-    text_lower = (text or "").lower()
-    matched = [token for token in required if token in text_lower]
-    # Pass only when every required token was found in the response.
-    passed = len(matched) == len(required)
-    return {
-        "passed": passed,
-        "matched": matched,
-        "required": required,
-        "missing": [token for token in required if token not in matched],
-    }
 
 
 def _utc_now_iso() -> str:
@@ -277,25 +251,172 @@ def _check_expected_files(task: dict[str, Any], workspace: str) -> list[str]:
     return missing
 
 
+def _run_verifier(
+    task: dict[str, Any],
+    workspace: str,
+    *,
+    default_timeout: float = 120.0,
+) -> dict[str, Any]:
+    """Run the task's outcome verifier (a real command) and report the verdict.
+
+    The task may declare::
+
+        "verify": {
+            "cmd": ["python", "-m", "pytest", "-q"],   # or a shell string
+            "cwd": "subdir",                            # relative to workspace
+            "timeout_seconds": 120,
+            "expected_exit_code": 0,
+            "stdout_contains": ["3 passed"]
+        }
+
+    The verdict is the real process result, not the agent's own claim.  A
+    malformed specification or a process that cannot start is a *failed*
+    verification (never silently passed).
+
+    Args:
+        task: The task dict; only the ``verify`` key is consulted.
+        workspace: Agent workspace directory used as the default cwd.
+        default_timeout: Timeout applied when the spec omits one.
+
+    Returns:
+        A dict with ``configured``, ``passed`` and diagnostic fields.  When
+        the task declares no ``verify``, returns ``{"configured": False}``.
+    """
+    spec = task.get("verify")
+    if spec is None:
+        return {"configured": False}
+    if not isinstance(spec, dict):
+        return {
+            "configured": True,
+            "passed": False,
+            "error": "verify must be an object",
+            "command": "",
+            "returncode": None,
+            "timed_out": False,
+            "duration_ms": 0,
+        }
+
+    cmd = spec.get("cmd")
+    if not isinstance(cmd, (str, list)) or not cmd:
+        return {
+            "configured": True,
+            "passed": False,
+            "error": "verify.cmd must be a non-empty string or list",
+            "command": cmd if isinstance(cmd, str) else repr(cmd),
+            "returncode": None,
+            "timed_out": False,
+            "duration_ms": 0,
+        }
+
+    base = Path(workspace) if workspace else Path(".")
+    cwd = base / str(spec.get("cwd") or "")
+    try:
+        timeout = float(spec.get("timeout_seconds", default_timeout) or default_timeout)
+        expected_rc = int(spec.get("expected_exit_code", 0) or 0)
+    except (TypeError, ValueError):
+        return {
+            "configured": True,
+            "passed": False,
+            "error": "verify.timeout_seconds / expected_exit_code must be numeric",
+            "command": cmd if isinstance(cmd, str) else " ".join(map(str, cmd)),
+            "returncode": None,
+            "timed_out": False,
+            "duration_ms": 0,
+        }
+    required_stdout = [str(x) for x in (spec.get("stdout_contains") or [])]
+
+    started = time.time()
+    try:
+        completed = subprocess.run(  # noqa: S603 - benchmark spec is trusted test config
+            cmd,
+            cwd=str(cwd),
+            shell=isinstance(cmd, str),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+        duration_ms = int((time.time() - started) * 1000)
+        stdout = completed.stdout or ""
+        stderr = completed.stderr or ""
+        missing_stdout = [token for token in required_stdout if token not in stdout]
+        passed = completed.returncode == expected_rc and not missing_stdout
+        result: dict[str, Any] = {
+            "configured": True,
+            "passed": passed,
+            "command": cmd if isinstance(cmd, str) else " ".join(map(str, cmd)),
+            "returncode": completed.returncode,
+            "expected_exit_code": expected_rc,
+            "timed_out": False,
+            "duration_ms": duration_ms,
+            "stdout_tail": stdout[-4000:],
+            "stderr_tail": stderr[-4000:],
+            "missing_stdout": missing_stdout,
+        }
+        if not passed:
+            reasons = []
+            if completed.returncode != expected_rc:
+                reasons.append(f"exit code {completed.returncode} != {expected_rc}")
+            if missing_stdout:
+                reasons.append(f"stdout missing: {missing_stdout}")
+            result["error"] = "; ".join(reasons)
+        return result
+    except subprocess.TimeoutExpired as exc:
+        return {
+            "configured": True,
+            "passed": False,
+            "command": cmd if isinstance(cmd, str) else " ".join(map(str, cmd)),
+            "returncode": None,
+            "timed_out": True,
+            "duration_ms": int((time.time() - started) * 1000),
+            "stdout_tail": (exc.stdout or "")[-4000:] if isinstance(exc.stdout, str) else "",
+            "stderr_tail": (exc.stderr or "")[-4000:] if isinstance(exc.stderr, str) else "",
+            "error": f"timed out after {timeout}s",
+        }
+    except OSError as exc:
+        return {
+            "configured": True,
+            "passed": False,
+            "command": cmd if isinstance(cmd, str) else " ".join(map(str, cmd)),
+            "returncode": None,
+            "timed_out": False,
+            "duration_ms": int((time.time() - started) * 1000),
+            "error": f"verifier failed to start: {exc}",
+        }
+
+
 def _determine_success(
     task: dict[str, Any],
     score: dict[str, Any],
     attribution: dict[str, Any],
     missing_files: list[str],
+    verification: dict[str, Any] | None = None,
 ) -> bool:
     """Decide task success from real post-run checks.
 
-    When the task declares expected artifacts (``expected_files``) or text
-    assertions (``must_include``), success is the conjunction of those real
-    checks. Otherwise success means the loop attributed a normal completion
+    Any declared outcome signal is authoritative and all declared signals must
+    pass (conjunction): ``expected_files`` (artifacts on disk),
+    ``verify`` (a real verification command whose exit code/stdout is checked
+    -- see :func:`_run_verifier`), and ``must_include`` (text tokens, kept as a
+    secondary signal for non-verifiable prompt tasks).  Without any declared
+    signal, success means the loop attributed a normal completion
     (``reason == "completed"``) with no guardrail halt.
     """
     has_expected_files = bool(task.get("expected_files"))
     has_must_include = bool(task.get("must_include"))
-    if has_expected_files or has_must_include:
+    has_verify = bool(task.get("verify") is not None)
+    if has_expected_files or has_must_include or has_verify:
         if has_expected_files and missing_files:
             return False
-        return not (has_must_include and not score.get("passed"))
+        if has_must_include and not score.get("passed"):
+            return False
+        if has_verify:
+            verification = verification or {}
+            if not verification.get("configured") or not verification.get("passed"):
+                return False
+        return True
     detail = str(attribution.get("detail", "")).lower()
     guardrail_halt = "guardrail halt" in detail
     return attribution.get("reason") == "completed" and not guardrail_halt
@@ -316,7 +437,7 @@ async def _run_task(agent: EncreAgent, task: dict[str, Any]) -> dict[str, Any]:
 
     Returns:
         A dict summarizing the run: ids, timing in milliseconds, counts,
-        extracted ``final_text``, and the :func:`_score_text` result.
+        extracted ``final_text``, and the :func:`~encre.improve.eval.benchmark_suite.score_task_output` result.
     """
     started = time.time()
     tool_calls = 0
@@ -354,7 +475,7 @@ async def _run_task(agent: EncreAgent, task: dict[str, Any]) -> dict[str, Any]:
 
     elapsed_ms = int((time.time() - started) * 1000)
     elapsed_s = elapsed_ms / 1000.0
-    score = _score_text(task, final_text)
+    score = score_task_output(task, final_text)
     meta = agent.session.metadata or {}
     stuck_events = meta.get("stuck_events", []) or []
     delegate_history = meta.get("delegate_history", []) or []
@@ -363,7 +484,10 @@ async def _run_task(agent: EncreAgent, task: dict[str, Any]) -> dict[str, Any]:
     metrics = _collect_metrics(agent, elapsed_s)
     attribution = _collect_attribution(agent.session.id or "", agent)
     missing_files = _check_expected_files(task, str(agent.config.workspace or ""))
-    metrics["success"] = _determine_success(task, score, attribution, missing_files)
+    verification = _run_verifier(task, str(agent.config.workspace or ""))
+    metrics["success"] = _determine_success(
+        task, score, attribution, missing_files, verification
+    )
     return {
         "id": task.get("id", ""),
         "category": task.get("category", ""),
@@ -382,6 +506,7 @@ async def _run_task(agent: EncreAgent, task: dict[str, Any]) -> dict[str, Any]:
         "metrics": metrics,
         "attribution": attribution,
         "missing_expected_files": missing_files,
+        "verification": verification,
     }
 
 
@@ -807,8 +932,9 @@ async def _main() -> None:
             with contextlib.suppress(Exception):
                 await judge_backend.aclose()
 
-    # Tally how many tasks passed the scoring check.
-    passed = sum(1 for item in results if item.get("score", {}).get("passed"))
+    # Tally how many tasks passed the outcome check (metrics.success), the same
+    # signal analyze_results.py aggregates so both views agree.
+    passed = sum(1 for item in results if bool(item.get("metrics", {}).get("success")))
     # Assemble the summary (counts, pass rate, and averages) and serialize the
     # full payload to the requested output path.
     payload = {

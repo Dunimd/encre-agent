@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Zero-trust DM pairing: a user mints a code, another redeems it.
+__doc__ = """Zero-trust DM pairing: a user mints a code, another redeems it.
 
 Pairing lets an already-authorized operator onboard a new human without editing
 an allowlist by hand.  The operator mints a short-lived code; the new user DMs
@@ -36,7 +36,7 @@ Flow::
     New user:  /pair ABC123     ->  PairingStore.redeem(...)    ->  "Paired!"
 
 :class:`PairingStore` feeds the pairing layer of
-:class:`encre.gateway.authz.AuthorizationChecker` and is consulted on every
+:class:`encre_agent.gateway.authz.AuthorizationChecker` and is consulted on every
 inbound message, so :meth:`PairingStore.is_paired` must stay a lock-protected
 dict lookup.
 
@@ -48,17 +48,17 @@ Encre data file.  Every mutation persists immediately, which is why
 unflushed mutation.
 """
 
-import logging
 import secrets
 import threading
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
 from encre_agent.secure_io import read_json, write_json
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.pairing")
+logger = get_logger("encre_agent.gateway.pairing")
 
 # Lifetime of a minted pairing code, in seconds (default 10-minute window).
 PAIRING_CODE_TTL = 600.0
@@ -98,7 +98,7 @@ class PairedUser:
             platform-scoped, so redeeming on telegram does not authorize the
             same human on discord.
         user_id: Platform user id, in the form the adapter reports in
-            :attr:`encre.gateway.session.SessionSource.user_id`.
+            :attr:`encre_agent.gateway.session.SessionSource.user_id`.
         paired_at: Unix timestamp of the successful redemption.
     """
 
@@ -123,7 +123,7 @@ class PairingStore:
 
     This store is the source of truth for which users paired themselves via a
     code.  It is one of five inputs to
-    :class:`encre.gateway.authz.AuthorizationChecker` (the pairing layer);
+    :class:`encre_agent.gateway.authz.AuthorizationChecker` (the pairing layer);
     allow-all / allowlist / global flags are evaluated separately.
 
     Lifecycle: constructed (loads state) -> :meth:`create_code` /
@@ -189,7 +189,7 @@ class PairingStore:
                 self._codes = {str(k): PairingCode(**v) for k, v in (data.get("codes") or {}).items()}
                 self._paired = {str(k): PairedUser(**v) for k, v in (data.get("paired") or {}).items()}
             except Exception as e:
-                logger.warning("[pairing] failed to load %s: %s", self._path, e)
+                logger.warning("failed to load %s: %s", self._path, e)
                 self._codes = {}
                 self._paired = {}
 
@@ -212,7 +212,7 @@ class PairingStore:
             }
             write_json(self._path, data)
         except Exception as e:
-            logger.warning("[pairing] failed to save %s: %s", self._path, e)
+            logger.warning("failed to save %s: %s", self._path, e)
 
     def create_code(self, ttl: float = PAIRING_CODE_TTL) -> str:
         """Mint a fresh pairing code valid for ``ttl`` seconds.
@@ -238,7 +238,7 @@ class PairingStore:
         with self._lock:
             self._codes[code] = PairingCode(code, now, now + ttl)
             self._save()
-        logger.info("[pairing] minted code (ttl=%.0fs)", ttl)
+        logger.info("minted code (ttl=%.0fs)", ttl)
         return code
 
     def redeem(self, code: str, platform: str, user_id: str) -> bool:
@@ -281,13 +281,13 @@ class PairingStore:
             key = _binding_key(platform, user_id)
             self._paired[key] = PairedUser(platform, user_id, time.time())
             self._save()
-            logger.info("[pairing] redeemed code for %s", key)
+            logger.info("redeemed code for %s", key)
             return True
 
     def is_paired(self, platform: str, user_id: str) -> bool:
         """True if ``(platform, user_id)`` was bound by a prior redeem.
 
-        This is the hot path: :class:`encre.gateway.authz.AuthorizationChecker`
+        This is the hot path: :class:`encre_agent.gateway.authz.AuthorizationChecker`
         calls it for every inbound platform message, on every platform.  It is
         one lock acquisition plus a dict membership test and allocates nothing,
         which is why the store keeps bindings in a ``dict`` instead of a list.

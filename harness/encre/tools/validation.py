@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Tool argument schema validation and untrusted-result wrapping.
+from __future__ import annotations
+
+__doc__ = """Tool argument schema validation and untrusted-result wrapping.
 
 This module houses only pure tool validation and prompt-injection defense
 helpers (it is not an executor; live tool execution runs through
@@ -33,7 +35,6 @@ helpers (it is not an executor; live tool execution runs through
 * :func:`set_plugin_tool_names` -- called by the agent's plugin injection path.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

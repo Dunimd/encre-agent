@@ -667,7 +667,12 @@ class TestConvenienceEncoders:
         """
         msg = encode_error("something went wrong")
         parsed = decode(msg)
-        assert parsed == {"type": "error", "message": "something went wrong", "code": "internal"}
+        assert parsed == {
+            "type": "error",
+            "message": "something went wrong",
+            "code": "internal",
+            "scope": "request",
+        }
 
     def test_verify_encode_error_with_custom_code(self):
         """Validate that ``encode_error`` accepts a custom error code.

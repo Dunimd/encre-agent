@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Typed event infrastructure for the Encre agent.
+__doc__ = """Typed event infrastructure for the Encre agent.
 
 Exports:
 
@@ -61,7 +61,11 @@ from encre.events.ledger import (
 )
 from encre.events.lifecycle import (
     CheckpointCreated,
+    CompactionCompleted,
     ConfigReloaded,
+    EffectIntentRecorded,
+    EffectObservationRecorded,
+    PromptCacheReported,
     SessionEnded,
     SessionEvent,
     SessionStarted,
@@ -110,10 +114,14 @@ __all__ = [
     "PHASE_TURN_START",
     "BusEventPort",
     "CheckpointCreated",
+    "CompactionCompleted",
     "ConfigReloaded",
+    "EffectIntentRecorded",
+    "EffectObservationRecorded",
     "EventSourcedBus",
     "EventStream",
     "LedgerEvent",
+    "PromptCacheReported",
     "RetryObservation",
     "SessionEnded",
     "SessionEvent",

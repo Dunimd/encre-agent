@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_grep.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_grep.
 
 Public entry point for the ``ea-tool-grep`` plugin. The package init re-exports
 the ``create_plugin`` factory and the ``grep_tool`` object so the harness can
@@ -31,7 +33,6 @@ package. Importing the package is intentionally cheap: it only pulls in the
 plugin definition, never the search kernel's native bindings.
 """
 
-from __future__ import annotations
 
 from ea_tool_grep.plugin import create_plugin
 from ea_tool_grep.tool import grep_tool

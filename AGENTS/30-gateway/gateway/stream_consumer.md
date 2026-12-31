@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway` |
-| Size | 356 lines |
+| Size | 399 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [stream_consumer.py](../../../core/encre_agent/gateway/stream_consumer.py) |

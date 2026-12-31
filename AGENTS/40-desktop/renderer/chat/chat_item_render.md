@@ -6,7 +6,7 @@
 
 |---|---|
 
-| Size | 913 lines |
+| Size | 882 lines |
 
 | Source | [chat_item_render.ts](../../../../desktop/renderer/src/chat/chat_item_render.ts) |
 
@@ -70,8 +70,6 @@
 
 | `renderCompactNoticeImpl` | function | `export function renderCompactNoticeImpl(this: Chat, item: TimelineItem): string {` | PUBLIC |
 
-| `renderModelSwitchNoticeImpl` | function | `export function renderModelSwitchNoticeImpl(this: Chat, item: TimelineItem): string {` | PUBLIC |
-
 | `renderSystemMessageImpl` | function | `export function renderSystemMessageImpl(this: Chat, item: TimelineItem): string {` | PUBLIC |
 
 
@@ -80,7 +78,9 @@
 
 
 
-`noticeFrame`, `pickMessageField`, `firmianaReplyActionImpl`, `renderAIHeaderImpl`, `renderModeCardImpl`, `splitLeadingQuote`, `timeSepHtml`, `renderUserItemImpl`, `renderThinkingStripImpl`, `renderToolCallImpl`, `renderToolTimelineImpl`, `renderInfoCardImpl`, `peerField`, `renderPeerCardImpl`, `renderFileCardImpl`, `renderTerminalCardImpl`, `renderExpandableStripImpl`, `renderToolItemSimpleImpl`, `renderAgentImpl`, `renderQuestionCardImpl`, `_agentTaskDividersImpl`, `renderAssistantTextImpl`, `renderErrorCardImpl`, `renderWarningCardImpl`, `renderBranchSwitcherImpl`, `renderCompactStartingCardImpl`, `pickRetryReason`, `renderRetryNoticeImpl`, `renderCompactCardImpl`, `renderCompactNoticeImpl`, `renderModelSwitchNoticeImpl`, `renderSystemMessageImpl`
+`compactStrip`, `pickMessageField`, `firmianaReplyActionImpl`, `renderAIHeaderImpl`, `renderModeCardImpl`, `splitLeadingQuote`, `timeSepHtml`, `renderUserItemImpl`, `renderThinkingStripImpl`, `renderToolCallImpl`, `renderToolTimelineImpl`, `renderInfoCardImpl`, `peerField`, `renderPeerCardImpl`, `renderFileCardImpl`, `renderTerminalCardImpl`, `renderExpandableStripImpl`, `renderToolItemSimpleImpl`, `renderAgentImpl`, `renderQuestionCardImpl`, `_agentTaskDividersImpl`, `renderAssistantTextImpl`, `renderErrorCardImpl`, `renderWarningCardImpl`, `renderBranchSwitcherImpl`, `renderCompactStartingCardImpl`, `pickRetryReason`, `renderRetryNoticeImpl`, `renderCompactCardImpl`, `renderCompactNoticeImpl`, `renderSystemMessageImpl`
+
+Compaction rows (`compact`, live or completed) render through `compactStrip()` as a single non-expandable `.strip-item.compact-strip-item` bar matching the thinking strip (icon + caption, no chevron/body/click toggle). Completed rows use the same `fold-vertical` icon as the `/compact` slash command; live compaction uses the unified spinner in the icon slot. There is no parallel marker/notice rendering path: backend summaries and persisted notices both arrive as canonical `compact_notice` wire entries and normalize to frontend `notice` records mapped to the single `compact` timeline item. Legacy model-switch notices are no longer supported anywhere end-to-end.
 
 
 

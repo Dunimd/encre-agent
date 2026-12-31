@@ -21,17 +21,17 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""MCP Streamable HTTP transport (sessions, SSE, bearer/OAuth2, reverse requests).
+from __future__ import annotations
+
+__doc__ = """MCP Streamable HTTP transport (sessions, SSE, bearer/OAuth2, reverse requests).
 
 Reuses the async httpx client created by ``_mcp_transport.HttpTransport`` (the
 network seam owner); this module never imports httpx directly.
 """
 
-from __future__ import annotations
 
 import contextlib
 import json
-import logging
 from typing import Any
 
 from encre.capabilities import net as _net
@@ -44,8 +44,9 @@ from encre.tools._mcp_transport import (
 from encre.tools.mcp_auth import MCPAuthTokenProvider
 from encre.tools.mcp_reverse import MCPReverseRequestHandlers
 from encre.tools.mcp_sse import MCPSSEDecoder
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.tools.mcp.http")
+logger = get_logger("encre.tools.mcp.http")
 
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 

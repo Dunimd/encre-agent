@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Shared dataclass and type definitions for the Encre agent/backend.
+__doc__ = """Shared dataclass and type definitions for the Encre agent/backend.
 
 This module is the single source of truth for the value types passed between
 the agent loop, the backend adapters and the frontend:
@@ -277,6 +277,11 @@ class CompactStarting:
 
     notice_id: str = ""
     anchor_id: str = ""
+    # Intra-message position when the anchor is consumed inside an assistant
+    # message (post-tool compaction): owning assistant id + canonical segment
+    # count at compaction time.
+    anchor_message_id: str = ""
+    anchor_segment_index: int = -1
 
 
 @dataclass
@@ -313,6 +318,8 @@ class CompactNotification:
     # Server id of the compaction watermark message (where the divider
     # belongs), so the live line lands at the real compaction position.
     anchor_id: str = ""
+    anchor_message_id: str = ""
+    anchor_segment_index: int = -1
 
 
 @dataclass
@@ -330,11 +337,11 @@ class SystemMessage:
 
 @dataclass
 class ModelSwitch:
-    """Records that the active model changed mid-session.
+    """The active model changed mid-session.
 
-    Emitted for BOTH switch sources so the desktop can render one
-    persistent "Model switched from A to B" notice, exactly like a tool call:
-    the record lives in the session and survives reload.
+    Internal loop event: the dispatch layer refreshes the context gauge and
+    model selector from it. It is not persisted or rendered as a transcript
+    notice.
 
     Attributes:
         from_model: Model id that was active before the switch.
@@ -343,18 +350,12 @@ class ModelSwitch:
             fallback, empty for a manual switch).
         source: ``"manual"`` (user picked the model) or ``"pool"``
             (model-pool cycling after a failure).
-        notice_id: Stable id shared with the persisted session notice so
-            a reload does not duplicate the line.
     """
 
     from_model: str = ""
     to_model: str = ""
     reason: str = ""
     source: str = "manual"
-    notice_id: str = ""
-    # Server id of the message the switch happened AFTER.  The renderer
-    # inserts the notice there instead of at the tail of a growing reply.
-    anchor_id: str = ""
 
 
 @dataclass
@@ -1169,6 +1170,92 @@ class RealtimeSession:
 
 
 @dataclass
+class VideoResult:
+    """A single generated video returned by a provider.
+
+    Long-running providers may populate ``url`` after the job completes;
+    providers that return bytes inline populate ``b64_data``.
+    """
+
+    url: str = ""
+    b64_data: str = ""
+    mime_type: str = "video/mp4"
+    width: int | None = None
+    height: int | None = None
+    duration: float | None = None
+    model: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class VideoGenerationResponse:
+    """Provider-neutral video generation job/result envelope.
+
+    ``status`` follows the task vocabulary used by the agents:
+    ``queued``, ``in_progress``, ``completed``, ``failed`` or ``cancelled``.
+    ``id`` is the provider job/operation id used by ``retrieve_video``.
+    """
+
+    id: str = ""
+    status: str = "queued"
+    progress: int | None = None
+    created: int = 0
+    completed: int = 0
+    model: str = ""
+    provider: str = ""
+    data: list[VideoResult] = field(default_factory=list)
+    error: dict[str, Any] | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class RerankResult:
+    """A single reranked document."""
+
+    index: int = 0
+    score: float = 0.0
+    document: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class RerankResponse:
+    """Provider-neutral rerank response."""
+
+    model: str = ""
+    provider: str = ""
+    results: list[RerankResult] = field(default_factory=list)
+    usage: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class DecisionAnswer:
+    """A single answered decision question.
+
+    ``answer`` carries the provider-native value (boolean for predicate,
+    probability/score for score, selected value for choice).  ``raw`` keeps
+    the provider object so callers can inspect confidence details.
+    """
+
+    name: str = ""
+    type: str = ""
+    answer: Any = None
+    confidence: float | None = None
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class DecisionResponse:
+    """Provider-neutral decision-model response."""
+
+    model: str = ""
+    provider: str = ""
+    answers: list[DecisionAnswer] = field(default_factory=list)
+    usage: dict[str, Any] = field(default_factory=dict)
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class ResponseObject:
     """OpenAI Responses API response object.
 
@@ -1206,4 +1293,7 @@ BackendMultimodalResult = (
     | FineTuneJobList
     | RealtimeSession
     | ResponseObject
+    | VideoGenerationResponse
+    | RerankResponse
+    | DecisionResponse
 )

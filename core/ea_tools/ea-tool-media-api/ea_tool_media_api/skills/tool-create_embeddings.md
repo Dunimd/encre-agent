@@ -7,7 +7,7 @@ context: inline
 
 # tool-create_embeddings
 
-`create_embeddings` turns text into vectors using the configured provider's embedding model. Use it to build semantic indexes, cluster documents, detect near-duplicates, or score similarity between passages. The response includes a short sample of the first few dimensions per input; the full vectors live in the backend response, not in the tool output.
+`create_embeddings` turns text into vectors using the configured provider's embedding model. Use it to build semantic indexes, cluster documents, detect near-duplicates, or score similarity between passages. The tool returns the full embedding vectors from the backend response.
 
 ## When to Use
 
@@ -30,12 +30,14 @@ context: inline
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `input` | string | yes | Text to embed, or a **JSON-encoded array** of strings for batch embedding. |
+| `model` | string | no | Optional embedding model id. |
+| `dimensions` | integer | no | Optional output dimensionality. |
 
 ### Parameter Notes
 
 - Batching is expressed by passing a JSON string that decodes to an array: `["a", "b"]` as the `input` value, not a native array.
 - A single string embeds one item; the array form returns one vector per element.
-- Output is truncated to the first 5 dimensions per item for display — do not compute similarity from the sample.
+- Full vectors are returned in `data[].embedding`.
 - Input token limits are the model's, not the tool's; oversized inputs error out.
 
 ## Example

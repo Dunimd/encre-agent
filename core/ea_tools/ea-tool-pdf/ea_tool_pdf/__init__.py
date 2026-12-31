@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the ``ea-tool-pdf`` plugin.
+from __future__ import annotations
+
+__doc__ = """Package entry point for the ``ea-tool-pdf`` plugin.
 
 Re-exports the two symbols the Encre Agent plugin loader needs to discover
 and register the tool:
@@ -38,7 +40,6 @@ through ``create_plugin`` rather than importing the underscore-prefixed
 class from ``ea_tool_pdf.plugin``.
 """
 
-from __future__ import annotations
 
 from ea_tool_pdf.tool import pdf_tool
 from ea_tool_pdf.plugin import create_plugin

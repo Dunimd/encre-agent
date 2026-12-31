@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 171 lines |
+| Size | 188 lines |
 | Tag | FROZEN PLUGIN API |
 | `__all__` | 161 names (dynamic: `sorted(_EXPORTS)`) |
 | Source | [orchestration.py](../../../harness/encre/pluginapi/orchestration.py) |
@@ -23,7 +23,7 @@ module `encre_agent.*`).
 |---|---|
 | `AdaptiveThinking` | `encre.utils.types` |
 | `AgentEvent` | `encre.utils.types` |
-| `AgentRole` | `encre.swarm` |
+| `AgentRole` | `encre.team` |
 | `Artifact` | `encre.utils.types` |
 | `AssistantBoundary` | `encre.utils.types` |
 | `AudioResult` | `encre.utils.types` |
@@ -38,7 +38,6 @@ module `encre_agent.*`).
 | `BatchListResponse` | `encre.utils.types` |
 | `BatchObject` | `encre.utils.types` |
 | `BatchRequest` | `encre.utils.types` |
-| `BlackboardEntry` | `encre.swarm` |
 | `BranchEvent` | `encre.utils.types` |
 | `BranchMetaData` | `encre.utils.types` |
 | `BranchRolledBack` | `encre.utils.types` |
@@ -62,11 +61,8 @@ module `encre_agent.*`).
 | `EmbeddingResponse` | `encre.utils.types` |
 | `EmbeddingResult` | `encre.utils.types` |
 | `EnabledThinking` | `encre.utils.types` |
-| `EncreBlackboard` | `encre.swarm` |
-| `EncreMailbox` | `encre.dag.executor` |
 | `EncreNotebookSession` | `encre.notebook.session` |
-| `EncreSwarmSession` | `encre.swarm` |
-| `EncreTaskPlanner` | `encre.swarm` |
+| `EncreTaskPlanner` | `encre.dag.planner` |
 | `EngineInstallProgress` | `encre.utils.types` |
 | `EngineInstallRequest` | `encre.utils.types` |
 | `ExecutionConflict` | `encre.dag.executor` |
@@ -85,7 +81,6 @@ module `encre_agent.*`).
 | `ImageGenerationResponse` | `encre.utils.types` |
 | `ImageResult` | `encre.utils.types` |
 | `LostExecutionOwnership` | `encre.dag.executor` |
-| `MailboxMessage` | `encre.swarm` |
 | `ModelSwitch` | `encre.utils.types` |
 | `ModerationCategory` | `encre.utils.types` |
 | `ModerationResponse` | `encre.utils.types` |
@@ -102,30 +97,27 @@ module `encre_agent.*`).
 | `PermissionRequest` | `encre.utils.types` |
 | `PlanUpdate` | `encre.utils.types` |
 | `PolicyDecision` | `encre.utils.types` |
-| `PromptLoader` | `encre.swarm.planner` |
+| `PromptLoader` | `encre.prompts.loader` |
 | `ProviderFileContent` | `encre.utils.types` |
 | `QuestionRequest` | `encre.utils.types` |
-| `ROLE_ARCHITECT` | `encre.swarm` |
-| `ROLE_CODER` | `encre.swarm` |
-| `ROLE_DEBUGGER` | `encre.swarm` |
-| `ROLE_GENERAL` | `encre.swarm` |
-| `ROLE_RESEARCHER` | `encre.swarm` |
-| `ROLE_REVIEWER` | `encre.swarm` |
-| `ROLE_TESTER` | `encre.swarm` |
+| `ROLE_ARCHITECT` | `encre.team` |
+| `ROLE_CODER` | `encre.team` |
+| `ROLE_DEBUGGER` | `encre.team` |
+| `ROLE_GENERAL` | `encre.team` |
+| `ROLE_RESEARCHER` | `encre.team` |
+| `ROLE_REVIEWER` | `encre.team` |
+| `ROLE_TESTER` | `encre.team` |
 | `RealtimeSession` | `encre.utils.types` |
 | `RealtimeSessionConfig` | `encre.utils.types` |
 | `Reference` | `encre.utils.types` |
 | `ResponseObject` | `encre.utils.types` |
 | `RetryObservation` | `encre.utils.types` |
 | `ReviewData` | `encre.utils.types` |
-| `ReviewerGate` | `encre.dag.executor` |
-| `RoleRegistry` | `encre.swarm` |
+| `RoleRegistry` | `encre.team` |
 | `SkipNodeError` | `encre.dag.executor` |
-| `SwarmEvent` | `encre.swarm` |
-| `SwarmResult` | `encre.swarm` |
 | `SystemMessage` | `encre.utils.types` |
-| `TaskNode` | `encre.dag.executor` |
-| `TaskTree` | `encre.dag.executor` |
+| `TaskNode` | `encre.dag.model` |
+| `TaskTree` | `encre.dag.model` |
 | `TextContent` | `encre.utils.types` |
 | `TextDelta` | `encre.utils.types` |
 | `ThinkingConfig` | `encre.utils.types` |
@@ -172,10 +164,12 @@ module `encre_agent.*`).
 | `decode_bytes` | `encre.notebook.session` |
 | `delegate` | `encre.delegation` |
 | `get_execution_kernel` | `encre.dag.executor` |
-| `get_logger` | `encre.swarm.planner` |
+| `get_logger` | `encre.logging_config` |
 | `get_parent_cache_context` | `encre.tools.runtime` |
 | `get_sub_agent_depth` | `encre.tools.runtime` |
 | `list_sub_agents` | `encre.tools.runtime` |
+| `is_team_leader` | `encre.tools.runtime` |
+| `run_team_task` | `encre.team` |
 | `makedirs` | `encre.sub_agent.worktree` |
 | `remove_dir` | `encre.sub_agent.worktree` |
 | `remove_tree` | `encre.sub_agent.worktree` |

@@ -23,28 +23,30 @@
 
 from __future__ import annotations
 
-"""Relay adapter: fronts N platforms over a single connector WebSocket.
+from encre.utils.task_tracking import track_task
+
+__doc__ = """Relay adapter: fronts N platforms over a single connector WebSocket.
 
 :class:`RelayAdapter` is a
-:class:`encre.gateway.platforms.base.BasePlatformAdapter` subclass registered
-as the ``relay`` platform.  Where an adapter in :mod:`encre.gateway.platforms`
+:class:`encre_agent.gateway.platforms.base.BasePlatformAdapter` subclass registered
+as the ``relay`` platform.  Where an adapter in :mod:`encre_agent.gateway.platforms`
 speaks one vendor's protocol directly, this one dials out to a connector over a
-:class:`encre.gateway.relay.transport.RelayTransport` and lets the connector
+:class:`encre_agent.gateway.relay.transport.RelayTransport` and lets the connector
 front the real platform.  The gateway never learns which concrete platform it
 is fronting -- the connector owns all platform-specific socket handling,
 identity, and credential material.  Because of that, one ``RelayAdapter`` can
 stand in for Discord, Telegram, Matrix, and others at once; the per-platform
 behaviour is derived from the
-:class:`encre.gateway.relay.descriptor.CapabilityDescriptor` returned at
+:class:`encre_agent.gateway.relay.descriptor.CapabilityDescriptor` returned at
 handshake, which is why ``max_message_length`` and ``splits_long_messages`` here
 are properties rather than class constants.
 
-The adapter presents itself to :class:`encre.gateway.run.GatewayRunner` as an
+The adapter presents itself to :class:`encre_agent.gateway.run.GatewayRunner` as an
 ordinary platform, so the runner's authorization gate, session routing, stream
 consumer, and delivery router all apply unchanged.  What differs:
 
 - ``authorization_is_upstream`` is True, so
-  :meth:`encre.gateway.platforms.base.BasePlatformAdapter.handle_message` skips
+  :meth:`encre_agent.gateway.platforms.base.BasePlatformAdapter.handle_message` skips
   the local five-layer authorization check.  The connector has already applied
   the platform's authorization policy at the edge.
 - ``go_dormant()`` suspends the connection so the gateway can scale to zero.
@@ -63,15 +65,15 @@ consumer, and delivery router all apply unchanged.  What differs:
 """
 
 import asyncio
-import logging
 from typing import Any
 
 from encre_agent.gateway.platforms.base import BasePlatformAdapter, MessageEvent, MessageType, SendResult
 from encre_agent.gateway.relay.descriptor import CapabilityDescriptor
 from encre_agent.gateway.relay.transport import RelayTransport
 from encre_agent.gateway.session import SessionSource
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.relay.adapter")
+logger = get_logger("encre_agent.gateway.relay.adapter")
 
 # Fatal error code surfaced when the connector revokes the gateway.  It is the
 # value :class:`GatewayRunner` reports in the adapter panel, and it is recorded
@@ -83,7 +85,7 @@ class RelayAdapter(BasePlatformAdapter):
     """A platform adapter that fronts connector-backed platforms.
 
     Registered as the ``relay`` platform when ``GATEWAY_RELAY_URL`` or
-    ``gateway.relay_url`` is configured (see :mod:`encre.gateway.relay`).
+    ``gateway.relay_url`` is configured (see :mod:`encre_agent.gateway.relay`).
 
     Lifecycle: constructed with a transport -> :meth:`connect` opens the
     transport, runs the capability handshake, and spawns the revocation
@@ -147,9 +149,9 @@ class RelayAdapter(BasePlatformAdapter):
 
         This constructor deliberately does **not** call
         :meth:`BasePlatformAdapter.__init__`, which requires a
-        :class:`encre.gateway.config.PlatformConfig` and a
-        :class:`encre.gateway.config.Platform` enum member.  The relay platform
-        is not present in :mod:`encre.gateway.platform_registry`, so no
+        :class:`encre_agent.gateway.config.PlatformConfig` and a
+        :class:`encre_agent.gateway.config.Platform` enum member.  The relay platform
+        is not present in :mod:`encre_agent.gateway.platform_registry`, so no
         ``PlatformConfig`` is ever built for it.  Instead the same private
         attributes the base would set are initialized inline here, which keeps
         every inherited helper -- :meth:`handle_message`, ``_mark_connected``,
@@ -207,8 +209,8 @@ class RelayAdapter(BasePlatformAdapter):
     def max_message_length(self) -> int:
         """Return the maximum message length from the descriptor.
 
-        :class:`encre.gateway.stream_consumer` and
-        :class:`encre.gateway.delivery.DeliveryRouter` read this before deciding
+        :class:`encre_agent.gateway.stream_consumer` and
+        :class:`encre_agent.gateway.delivery.DeliveryRouter` read this before deciding
         whether to chunk or truncate an outbound payload, so it must reflect the
         connector's fronted platform rather than a relay-level constant.
 
@@ -300,8 +302,7 @@ class RelayAdapter(BasePlatformAdapter):
         self._mark_connected()
         # Watch for a post-handshake revocation (4401) in the background.
         _t = asyncio.ensure_future(self._monitor_revocation())
-        self._background_tasks.add(_t)
-        _t.add_done_callback(self._background_tasks.discard)
+        track_task(_t, self._background_tasks)
         return True
 
     async def _monitor_revocation(self) -> None:
@@ -378,8 +379,8 @@ class RelayAdapter(BasePlatformAdapter):
         """Send a message to *chat_id* via the relay transport.
 
         This is the outbound half of the adapter contract consumed by
-        :class:`encre.gateway.stream_consumer.GatewayStreamConsumer` and
-        :class:`encre.gateway.delivery.DeliveryRouter`: agent output arrives
+        :class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer` and
+        :class:`encre_agent.gateway.delivery.DeliveryRouter`: agent output arrives
         here as plain text and leaves as an ``outbound`` frame carrying a
         ``send`` action.  The platform stamp is looked up from
         ``_platform_by_chat`` so a chat_id that originated on one platform is
@@ -537,8 +538,7 @@ class RelayAdapter(BasePlatformAdapter):
             source=source,
         )
         _t = asyncio.ensure_future(self.handle_message(me))
-        self._background_tasks.add(_t)
-        _t.add_done_callback(self._background_tasks.discard)
+        track_task(_t, self._background_tasks)
 
     def _on_passthrough(self, forward: dict[str, Any]) -> None:
         """Bridge a ``passthrough_forward`` frame (Class-2/3 webhook).
@@ -560,7 +560,7 @@ class RelayAdapter(BasePlatformAdapter):
             that fronts a specific platform decodes it into a
             :class:`MessageEvent` and calls ``handle_message`` itself.
         """
-        logger.info("[relay] passthrough forward: platform=%s method=%s", forward.get("platform"), forward.get("method"))
+        logger.info("passthrough forward: platform=%s method=%s", forward.get("platform"), forward.get("method"))
         # Subclasses/connectors decode platform-specific bodies; the base
         # implementation logs and drops, since decoding is platform-specific.
 
@@ -582,7 +582,7 @@ class RelayAdapter(BasePlatformAdapter):
             an event that is not registered is harmless; the loop simply finds
             nothing to set.
         """
-        logger.info("[relay] interrupt_inbound session=%s chat=%s", session_key, chat_id)
+        logger.info("interrupt_inbound session=%s chat=%s", session_key, chat_id)
         # Setting the event is what the base guard checks; nothing else in the
         # relay path needs to react to an interrupt.
         for key in [session_key, chat_id]:

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Associative recall: similarity seeds + spreading activation over links.
+from __future__ import annotations
+
+__doc__ = """Associative recall: similarity seeds + spreading activation over links.
 
 Core principle (project-wide, non-negotiable): **context != memory**.
 
@@ -65,7 +67,6 @@ the behaviour is identical, only precision/speed differ, and nothing is ever
 raised into the caller.
 """
 
-from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -431,7 +432,7 @@ class RecallEngine:
             text = loader(entry)
         except Exception:
             logger.warning(
-                "[memdir.recall] detail load failed for %s", entry.id, exc_info=True,
+                "detail load failed for %s", entry.id, exc_info=True,
             )
             return entry.content
         return str(text or "") or entry.content
@@ -456,7 +457,7 @@ class RecallEngine:
                 self._store.record_access(hit.entry.id, kind="retrieve")
             except Exception:
                 logger.warning(
-                    "[memdir.recall] failed to record access entry_id=%s",
+                    "failed to record access entry_id=%s",
                     hit.entry.id, exc_info=True,
                 )
             if len(self._pending_evidence) < 16:
@@ -502,7 +503,7 @@ class RecallEngine:
                 native_scores = self._native_seed_scores(query, pool)
             except Exception:
                 logger.warning(
-                    "[memdir.recall] native seed scoring failed; using local",
+                    "native seed scoring failed; using local",
                     exc_info=True,
                 )
                 native_scores = None

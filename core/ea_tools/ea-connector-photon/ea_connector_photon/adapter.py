@@ -51,7 +51,6 @@ Outbound:
 import asyncio
 import base64
 import json
-import logging
 import mimetypes
 import os
 import re
@@ -93,8 +92,9 @@ from encre.pluginapi.system import (
 )
 
 from .auth import load_project_credentials
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +221,7 @@ def _write_sidecar_state(*, port: int, bind: str, token: str, pid: Optional[int]
             except OSError:
                 pass
     except Exception as exc:
-        logger.warning("[photon] could not publish sidecar state: %s", exc)
+        logger.warning("could not publish sidecar state: %s", exc)
 
 
 def _clear_sidecar_state(expected_pid: Optional[int]) -> None:
@@ -614,7 +614,7 @@ class PhotonAdapter(BasePlatformAdapter):
             try:
                 compiled.append(re.compile(text, re.IGNORECASE))
             except re.error as exc:
-                logger.warning("[photon] Invalid mention pattern %r: %s", text, exc)
+                logger.warning("Invalid mention pattern %r: %s", text, exc)
         return compiled
 
     def _message_matches_mention_patterns(self, text: str) -> bool:
@@ -677,7 +677,7 @@ class PhotonAdapter(BasePlatformAdapter):
             try:
                 await self._start_sidecar()
             except Exception as exc:
-                logger.error("[photon] failed to start sidecar: %s", exc)
+                logger.error("failed to start sidecar: %s", exc)
                 retryable = "HTTP 401" not in str(exc)
                 self._set_fatal_error(
                     "SIDECAR_FAILED",
@@ -729,7 +729,7 @@ class PhotonAdapter(BasePlatformAdapter):
         self._mark_connected()
 
         logger.info(
-            "[photon] connected: sidecar on %s:%d, streaming inbound over gRPC",
+            "connected: sidecar on %s:%d, streaming inbound over gRPC",
             self._sidecar_bind,
             self._sidecar_port,
         )
@@ -828,7 +828,7 @@ class PhotonAdapter(BasePlatformAdapter):
         if state == "error" and status == 401 and self._adopt_published_token():
             state, status, detail = await self._probe_sidecar(timeout=2.0)
         if state == "ok":
-            logger.info("[photon] reusing running sidecar on %s:%d", self._sidecar_bind, self._sidecar_port)
+            logger.info("reusing running sidecar on %s:%d", self._sidecar_bind, self._sidecar_port)
             _write_sidecar_state(
                 port=self._sidecar_port,
                 bind=self._sidecar_bind,
@@ -852,7 +852,7 @@ class PhotonAdapter(BasePlatformAdapter):
         await asyncio.to_thread(_sync_sidecar_files, runtime_dir)
 
         if not await asyncio.to_thread(_sidecar_deps_ready, runtime_dir):
-            logger.info("[photon] installing sidecar dependencies (spectrum-ts) into %s", runtime_dir)
+            logger.info("installing sidecar dependencies (spectrum-ts) into %s", runtime_dir)
             await asyncio.to_thread(_install_sidecar_deps, runtime_dir)
 
         node_path = shutil.which(self._node_bin)
@@ -936,11 +936,11 @@ class PhotonAdapter(BasePlatformAdapter):
                     line = await asyncio.to_thread(stdout.readline)
                     if not line:
                         break
-                    logger.info("[photon-sidecar] %s", decode_bytes(line).rstrip())
+                    logger.info("%s", decode_bytes(line).rstrip())
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.warning("[photon-sidecar] supervisor read error: %s", exc)
+                logger.warning("supervisor read error: %s", exc)
 
         if self._sidecar_proc is proc and self._inbound_running:
             exit_code = proc.poll()
@@ -950,7 +950,7 @@ class PhotonAdapter(BasePlatformAdapter):
                 except (subprocess.TimeoutExpired, OSError):
                     exit_code = proc.poll()
 
-            logger.error("[photon] sidecar exited unexpectedly (code %s)", exit_code)
+            logger.error("sidecar exited unexpectedly (code %s)", exit_code)
             self._inbound_running = False
             self._set_fatal_error(
                 "SIDECAR_CRASHED",
@@ -1066,7 +1066,7 @@ class PhotonAdapter(BasePlatformAdapter):
                 if not self._inbound_running:
                     break
                 logger.warning(
-                    "[photon] inbound stream dropped (%s); reconnecting in %.1fs",
+                    "inbound stream dropped (%s); reconnecting in %.1fs",
                     exc,
                     backoff,
                 )
@@ -1096,13 +1096,13 @@ class PhotonAdapter(BasePlatformAdapter):
             except Exception as exc:
                 failures += 1
                 logger.debug(
-                    "[photon] sidecar health check failed (%d/%d): %s",
+                    "sidecar health check failed (%d/%d): %s",
                     failures,
                     _HEALTH_FAILURE_LIMIT,
                     exc,
                 )
                 if failures >= _HEALTH_FAILURE_LIMIT:
-                    logger.error("[photon] Photon sidecar stopped answering health checks: %s", exc)
+                    logger.error("Photon sidecar stopped answering health checks: %s", exc)
                     self._inbound_running = False
                     self._set_fatal_error(
                         "SIDECAR_UNRESPONSIVE",
@@ -1122,14 +1122,14 @@ class PhotonAdapter(BasePlatformAdapter):
                 last_issue = str(stream.get("lastIssue") or "unknown stream issue")
                 if state != self._last_degraded_state:
                     logger.warning(
-                        "[photon] upstream stream degraded (state=%s): %s; the sidecar keeps reconnecting",
+                        "upstream stream degraded (state=%s): %s; the sidecar keeps reconnecting",
                         state,
                         last_issue,
                     )
                     self._last_degraded_state = state
             elif self._last_degraded_state is not None:
                 state = str(stream.get("state") or "connected") if isinstance(stream, dict) else "connected"
-                logger.info("[photon] upstream stream recovered (state=%s)", state)
+                logger.info("upstream stream recovered (state=%s)", state)
                 self._last_degraded_state = None
 
     async def _on_inbound_line(self, line: str) -> None:
@@ -1147,11 +1147,11 @@ class PhotonAdapter(BasePlatformAdapter):
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
-            logger.debug("[photon] skipping non-JSON inbound line")
+            logger.debug("skipping non-JSON inbound line")
             return
 
         if not isinstance(event, dict):
-            logger.debug("[photon] skipping non-object inbound event")
+            logger.debug("skipping non-object inbound event")
             return
 
         msg_id = event.get("messageId")
@@ -1161,7 +1161,7 @@ class PhotonAdapter(BasePlatformAdapter):
         try:
             await self._dispatch_inbound(event)
         except Exception:
-            logger.exception("[photon] inbound dispatch failed")
+            logger.exception("inbound dispatch failed")
             return
 
         if msg_id:
@@ -1235,12 +1235,12 @@ class PhotonAdapter(BasePlatformAdapter):
         content = event.get("content") or {}
 
         if not isinstance(space, dict) or not isinstance(content, dict):
-            logger.warning("[photon] inbound event has a malformed space or content")
+            logger.warning("inbound event has a malformed space or content")
             return
 
         space_id = space.get("id") or ""
         if not space_id:
-            logger.warning("[photon] inbound missing space.id")
+            logger.warning("inbound missing space.id")
             return
 
         chat_type = "group" if space.get("type") == "group" else "dm"
@@ -1304,7 +1304,7 @@ class PhotonAdapter(BasePlatformAdapter):
             target_id = content.get("targetMessageId")
             is_ours = content.get("targetDirection") == "outbound" or (target_id and target_id in self._sent_message_ids)
             if not is_ours:
-                logger.debug("[photon] ignoring reaction on a message we didn't send")
+                logger.debug("ignoring reaction on a message we didn't send")
                 return
 
             emoji = content.get("emoji") or ""
@@ -1383,7 +1383,7 @@ class PhotonAdapter(BasePlatformAdapter):
         # gated.
         if chat_type == "group" and self.require_mention:
             if not self._message_matches_mention_patterns(text):
-                logger.debug("[photon] ignoring group message (require_mention=true, no mention pattern matched)")
+                logger.debug("ignoring group message (require_mention=true, no mention pattern matched)")
                 return
             text = self._clean_mention_text(text)
 
@@ -1457,7 +1457,7 @@ class PhotonAdapter(BasePlatformAdapter):
         text = self.format_message(content)
         if len(text) > self.MAX_MESSAGE_LENGTH:
             logger.warning(
-                "[photon] truncating edit from %d to %d chars",
+                "truncating edit from %d to %d chars",
                 len(text),
                 self.MAX_MESSAGE_LENGTH,
             )
@@ -1510,7 +1510,7 @@ class PhotonAdapter(BasePlatformAdapter):
         try:
             local_path = await asyncio.to_thread(cache_image_from_url, image_url)
         except Exception as exc:
-            logger.debug("[photon] image URL cache failed: %s", exc)
+            logger.debug("image URL cache failed: %s", exc)
 
         if not local_path:
             return await super().send_image(chat_id, image_url, caption or "")
@@ -1633,7 +1633,7 @@ class PhotonAdapter(BasePlatformAdapter):
         try:
             await self._sidecar_call("/typing", {"spaceId": chat_id, "state": "start"})
         except Exception as exc:
-            logger.debug("[photon] send_typing failed: %s", exc)
+            logger.debug("send_typing failed: %s", exc)
 
     async def stop_typing(self, chat_id: str) -> None:
         """Clear the typing indicator for a chat."""
@@ -1642,7 +1642,7 @@ class PhotonAdapter(BasePlatformAdapter):
         try:
             await self._sidecar_call("/typing", {"spaceId": chat_id, "state": "stop"})
         except Exception as exc:
-            logger.debug("[photon] stop_typing failed: %s", exc)
+            logger.debug("stop_typing failed: %s", exc)
 
     # -- Reactions (tapbacks) ----------------------------------------------
 
@@ -1700,7 +1700,7 @@ class PhotonAdapter(BasePlatformAdapter):
             )
             return True
         except Exception as exc:
-            logger.debug("[photon] add_reaction failed: %s", exc)
+            logger.debug("add_reaction failed: %s", exc)
             return False
 
     async def _remove_reaction(self, chat_id: str, message_id: str) -> bool:
@@ -1710,7 +1710,7 @@ class PhotonAdapter(BasePlatformAdapter):
             await self._sidecar_call("/unreact", {"spaceId": chat_id, "messageId": message_id})
             return True
         except Exception as exc:
-            logger.debug("[photon] remove_reaction failed: %s", exc)
+            logger.debug("remove_reaction failed: %s", exc)
             return False
 
     async def add_reaction(
@@ -1816,7 +1816,7 @@ class PhotonAdapter(BasePlatformAdapter):
 
         if len(text) > self.MAX_MESSAGE_LENGTH:
             logger.warning(
-                "[photon] truncating outbound from %d to %d chars",
+                "truncating outbound from %d to %d chars",
                 len(text),
                 self.MAX_MESSAGE_LENGTH,
             )
@@ -1841,7 +1841,7 @@ class PhotonAdapter(BasePlatformAdapter):
                 failure = self._send_failure(exc)
                 last_failure = failure
                 if attempt + 1 < attempts and failure.retryable:
-                    logger.warning("[photon] send failed (%s); retrying once", failure.error)
+                    logger.warning("send failed (%s); retrying once", failure.error)
                     await asyncio.sleep(1.0)
                     continue
                 return failure
@@ -1896,7 +1896,7 @@ class PhotonAdapter(BasePlatformAdapter):
             return self._send_failure(exc)
 
         if data.get("captionError"):
-            logger.warning("[photon] attachment delivered but caption failed: %s", data["captionError"])
+            logger.warning("attachment delivered but caption failed: %s", data["captionError"])
 
         message_id = data.get("messageId")
         self._record_sent_message(message_id)
@@ -2021,7 +2021,7 @@ def _cache_inbound_attachment(
     try:
         raw = base64.b64decode(data_b64)
     except (ValueError, TypeError) as exc:
-        logger.warning("[photon] failed to decode inbound attachment bytes: %s", exc)
+        logger.warning("failed to decode inbound attachment bytes: %s", exc)
         return None
 
     mime = (mime or "").lower()
@@ -2044,7 +2044,7 @@ def _cache_inbound_attachment(
         # Video, application/*, and everything else -> document cache.
         return cache_document_from_bytes(raw, name)
     except Exception as exc:
-        logger.warning("[photon] failed to cache inbound attachment %s: %s", name, exc)
+        logger.warning("failed to cache inbound attachment %s: %s", name, exc)
         return None
 
 
@@ -2145,12 +2145,12 @@ async def _standalone_send(
                 try:
                     media_path, is_voice = item
                 except (TypeError, ValueError):
-                    logger.warning("[photon] standalone send skipping malformed media entry")
+                    logger.warning("standalone send skipping malformed media entry")
                     continue
 
                 safe_path = validate_media_delivery_path(str(media_path))
                 if not safe_path:
-                    logger.warning("[photon] standalone send skipping unsafe path")
+                    logger.warning("standalone send skipping unsafe path")
                     continue
 
                 guessed, _ = mimetypes.guess_type(safe_path)

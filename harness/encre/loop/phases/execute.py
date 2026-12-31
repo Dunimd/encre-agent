@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Execute phase: run the prepared (and already gated) tool calls.
+from __future__ import annotations
+
+__doc__ = """Execute phase: run the prepared (and already gated) tool calls.
 
 Extracted verbatim from the original monolithic ``_run_impl``.  Contains the
 safe/unsafe split with path-aware write parallelism, pre-write file
@@ -51,7 +53,13 @@ from encre.tools.validation import (
     unpack_tool_result,
 )
 from encre.tools.fault import annotate_tool_fault
-from encre.tools.runtime import reset_progress_emitter, set_progress_emitter
+from encre.tools.runtime import (
+    pop_pending_tool_images,
+    reset_current_tool_call_id,
+    reset_progress_emitter,
+    set_current_tool_call_id,
+    set_progress_emitter,
+)
 from encre.contracts.spans import DomainSpan
 from encre.utils.loop_helpers import (
     _ERROR_CASCADE_TOOLS,
@@ -88,6 +96,51 @@ logger = get_logger(__name__)
 
 class PhaseExecuteMixin:
     """Primary tool execution (safe-parallel and unsafe-sequential)."""
+
+    def _emit_effect_intent(self, intent: Any) -> None:
+        """Project one gateway effect intent into the session event ledger."""
+        stream = getattr(self, "event_stream", None)
+        if stream is None:
+            return
+        try:
+            from encre.events.lifecycle import EffectIntentRecorded
+
+            stream.publish(
+                EffectIntentRecorded(
+                    session_id=str(getattr(self.session, "id", "") or ""),
+                    intent_id=str(getattr(intent, "intent_id", "") or ""),
+                    capability_id=str(getattr(intent, "capability_id", "") or ""),
+                    side_effect=str(getattr(intent, "side_effect", "") or ""),
+                    idempotency=str(getattr(intent, "idempotency", "") or ""),
+                    turn_key=str(getattr(intent, "turn_key", "") or ""),
+                    args_hash=str(getattr(intent, "args_hash", "") or ""),
+                )
+            )
+        except Exception:
+            logger.debug("effect intent event failed", exc_info=True)
+
+    def _emit_effect_observation(self, intent: Any, observation: Any) -> None:
+        """Project the terminal effect observation into the event ledger."""
+        stream = getattr(self, "event_stream", None)
+        if stream is None:
+            return
+        try:
+            from encre.events.lifecycle import EffectObservationRecorded
+
+            status = getattr(observation, "status", "")
+            stream.publish(
+                EffectObservationRecorded(
+                    session_id=str(getattr(self.session, "id", "") or ""),
+                    intent_id=str(getattr(intent, "intent_id", "") or ""),
+                    capability_id=str(getattr(intent, "capability_id", "") or ""),
+                    status=str(getattr(status, "value", status) or ""),
+                    result_summary=str(getattr(observation, "result_summary", "") or "")[:500],
+                    error_code=str(getattr(observation, "error_code", "") or ""),
+                    verified=bool(getattr(observation, "verified", False)),
+                )
+            )
+        except Exception:
+            logger.debug("effect observation event failed", exc_info=True)
 
     async def _run_capability(
         self,
@@ -130,6 +183,11 @@ class PhaseExecuteMixin:
                 "tool.name": str(p["name"]),
                 "tool.call_id": call_id,
                 "tool.timeout_s": timeout,
+                # OTel GenAI semantic conventions (execute_tool operation).
+                "gen_ai.operation.name": "execute_tool",
+                "gen_ai.tool.name": str(p["name"]),
+                "gen_ai.tool.call.id": call_id,
+                "gen_ai.tool.type": "function",
             },
             session_id=self.session.id or "",
             turn=getattr(self.session, "turn_count", 0),
@@ -145,6 +203,8 @@ class PhaseExecuteMixin:
                 idem_key=self._idem_key_for(p["name"], p["args"], call_id=call_id),
                 turn_key=turn_key,
                 on_retry=on_retry,
+                on_intent=self._emit_effect_intent,
+                on_effect=self._emit_effect_observation,
                 call_id=call_id,
             )
             st = execution.state if hasattr(execution, "state") else execution
@@ -394,8 +454,12 @@ class PhaseExecuteMixin:
             _tool_sem = asyncio.Semaphore(self._model_profile().fan_out_for(self._profile.parallel_fan_out))
 
             async def _execute_safe_bounded(p: dict[str, Any]) -> dict[str, Any]:
-                async with _tool_sem:
-                    return await _execute_safe(p)
+                token = set_current_tool_call_id(str(p.get("id") or ""))
+                try:
+                    async with _tool_sem:
+                        return await _execute_safe(p)
+                finally:
+                    reset_current_tool_call_id(token)
 
             # Materialise child tasks so per-tool completion can still be
             # inspected after the gather is cancelled.
@@ -447,6 +511,7 @@ class PhaseExecuteMixin:
                     # The write never committed a known outcome -> drop the
                     # pending undo captures ("failed tools push nothing").
                     self._undo_discard_for_tool(p["name"], p["args"], _undo_pending)
+                    pop_pending_tool_images(self.session.id or "", p["id"])
                     if isinstance(item, BaseException):
                         err_msg = f"Tool execution crashed: {type(item).__name__}: {item}"
                     else:
@@ -500,6 +565,9 @@ class PhaseExecuteMixin:
                             p["result"] += "\n\n" + build_verify_instruction(fp)
                         # Track changed code in the verification ledger.
                         self._verif_ledger.mark_edited(fp)
+                pending_images = pop_pending_tool_images(self.session.id or "", p["id"])
+                if pending_images and "attached" not in p["result"][-200:]:
+                    p["result"] += "\n[screenshot attached]"
                 yield create_tool_result(
                     id=p["client_id"],
                     content=p["result"],
@@ -512,6 +580,7 @@ class PhaseExecuteMixin:
                     is_error=p["is_error"],
                     sub_agent_messages=p.get("sub_agent_messages"),
                     client_id=p["client_id"],
+                    images=pending_images or None,
                 )
                 # Step settled (result committed to history): journal it into
                 # the turn-resume checkpoint, persisted with the next save so
@@ -624,14 +693,16 @@ class PhaseExecuteMixin:
         # ── Execute unsafe tools sequentially ─────────
         _cascade_reason: str | None = None
         for p in unsafe_tools:
-            if self._cancelled():
-                break
-            if _cascade_reason is not None:
-                # Sibling error cascade (converged from the retired
-                # ToolPipeline): a failed bash-family command invalidates the
-                # context of the remaining calls; tombstone them so every
-                # tool_use still receives a tool_result.
-                _cascade_err = f"Tool execution was cancelled: {_cascade_reason}"
+            if self._cancelled() or _cascade_reason is not None:
+                # Turn cancelled or sibling error cascade: every remaining
+                # tool_call in this assistant message still needs a matching
+                # tool_result, otherwise the persisted history is rejected by
+                # the next backend request (400: tool_use without tool_result).
+                if self._cancelled():
+                    _cascade_err = "[Cancelled by user]"
+                else:
+                    _cascade_err = f"Tool execution was cancelled: {_cascade_reason}"
+                self._undo_discard_for_tool(p["name"], p.get("args", {}), _undo_pending)
                 self.session.add_tool_result(
                     p["id"],
                     _cascade_err,
@@ -678,6 +749,7 @@ class PhaseExecuteMixin:
                     agent_args["progress_callback"] = _sub_agent_progress
 
                     async def _run_agent_tool(p=p, agent_args=agent_args, progress_queue=progress_queue) -> Any:
+                        token = set_current_tool_call_id(str(p.get("id") or ""))
                         try:
                             return await self._run_capability(
                                 p,
@@ -685,10 +757,12 @@ class PhaseExecuteMixin:
                                 execute_fn=lambda args, p=p, agent_args=agent_args: p["tool"].execute(**{**agent_args, **args}),
                             )
                         finally:
+                            reset_current_tool_call_id(token)
                             await progress_queue.put(None)
 
                     agent_task = asyncio.create_task(_run_agent_tool())
                     _agent_cancel = asyncio.create_task(self._cancel_event.wait())
+                    _stream_finished = False
                     # Both waiters are REUSED across poll iterations.  The
                     # former loop re-created the queue getter and the cancel
                     # waiter every round, leaking 2-3 Task objects per poll
@@ -705,25 +779,28 @@ class PhaseExecuteMixin:
                             )
                             if _agent_cancel in done:
                                 agent_task.cancel()
-                                with contextlib.suppress(asyncio.CancelledError):
+                                # A sub-agent error raised during cancellation
+                                # must not replace the user cancellation.
+                                with contextlib.suppress(asyncio.CancelledError, Exception):
                                     await agent_task
                                 result = "[Cancelled by user]"
                                 tool_error = True
-                                self.session.add_tool_result(p["id"], result, is_error=True, client_id=p.get("client_id", ""))
-                                yield create_tool_result(id=p["client_id"], content=result, is_error=True)
-                                yield create_tool_call_end(id=p["client_id"])
-                                t.turn_events += 1
+                                # Common tail below owns result persistence,
+                                # events and bookkeeping; emitting them here
+                                # too would duplicate tool_result and
+                                # tool_call_end for the same call.
                                 break
                             live_messages = get_task.result()
                             get_task = None  # consumed; a fresh one is created next round
                             if live_messages is None:
+                                _stream_finished = True
                                 break
                             live_list = live_messages if isinstance(live_messages, list) else [live_messages]
                             workflow_events = [
                                 m
                                 for m in live_list
                                 if isinstance(m, dict)
-                                and m.get("role") in ("workflow", "swarm")
+                                and m.get("role") in ("workflow", "team")
                                 and m.get("type")
                                 in (
                                     "workflow_started",
@@ -779,6 +856,10 @@ class PhaseExecuteMixin:
                         for waiter in (get_task, _agent_cancel):
                             if waiter is not None:
                                 waiter.cancel()
+                        # Generator close / exception during progress yielding
+                        # must not leave the sub-agent task running detached.
+                        if not _stream_finished and not agent_task.done():
+                            agent_task.cancel()
                     if not tool_error:
                         execution = await agent_task
                         state = execution.state
@@ -820,6 +901,10 @@ class PhaseExecuteMixin:
                     else:
                         result_obj = None
                 else:
+                    # Clear BEFORE preparing/spawning this tool (never after
+                    # exec_task exists): a user stop arriving during setup must
+                    # not be wiped out by a late clear().
+                    self._tool_stop_event.clear()
                     # Wrap execution in a cancel-aware wait so the user's
                     # Stop button takes effect immediately, even if the
                     # tool is mid-execution (e.g. long-running bash command).
@@ -834,9 +919,9 @@ class PhaseExecuteMixin:
                         _chunks.append(chunk)
 
                     _emitter_token = set_progress_emitter(_on_tool_progress)
+                    _tcid_token = set_current_tool_call_id(str(p.get("id") or ""))
                     exec_task = asyncio.create_task(self._run_capability(p, turn_key=_turn_key))
                     cancel_task = asyncio.create_task(self._cancel_event.wait())
-                    self._tool_stop_event.clear()
                     stop_task = asyncio.create_task(self._tool_stop_event.wait())
                     done: set[asyncio.Future[Any]] = set()
                     try:
@@ -856,8 +941,17 @@ class PhaseExecuteMixin:
                                 _progress_chunks.clear()
                             if done:
                                 break
+                    except GeneratorExit:
+                        # Generator closed mid-tool: cancel and drain so the
+                        # tool cannot keep running detached after teardown.
+                        if not exec_task.done():
+                            exec_task.cancel()
+                            with contextlib.suppress(asyncio.CancelledError):
+                                await exec_task
+                        raise
                     finally:
                         reset_progress_emitter(_emitter_token)
+                        reset_current_tool_call_id(_tcid_token)
                         cancel_task.cancel()
                         stop_task.cancel()
                         if not exec_task.done():
@@ -866,16 +960,22 @@ class PhaseExecuteMixin:
                             # terminal shell kill) runs instead of leaving
                             # it executing detached.
                             exec_task.cancel()
-                    if stop_task in done and exec_task not in done:
+                    if (
+                        stop_task in done
+                        and exec_task not in done
+                        and cancel_task not in done
+                        and not self._cancelled()
+                    ):
                         # Per-tool stop (not a whole-turn cancel): abort the
                         # tool and surface a normal error result so the turn
                         # continues.
                         exec_task.cancel()
-                        with contextlib.suppress(asyncio.CancelledError):
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
                             await exec_task
                         result = "Tool stopped by user."
                         tool_error = True
                         self._undo_discard_for_tool(p["name"], p["args"], _undo_pending)
+                        pop_pending_tool_images(self.session.id or "", p["id"])
                         self.session.add_tool_result(
                             p["id"],
                             result,
@@ -892,11 +992,12 @@ class PhaseExecuteMixin:
                     else:
                         # Cancelled: abort the tool execution
                         exec_task.cancel()
-                        with contextlib.suppress(asyncio.CancelledError):
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
                             await exec_task
                         result = "[Cancelled by user]"
                         tool_error = True
                         self._undo_discard_for_tool(p["name"], p["args"], _undo_pending)
+                        pop_pending_tool_images(self.session.id or "", p["id"])
                         self.session.add_tool_result(
                             p["id"],
                             result,
@@ -949,6 +1050,9 @@ class PhaseExecuteMixin:
             # (web, MCP family, plugins, ...) in delimiters on the live path.
             if not tool_error and _is_untrusted_source(p["name"]):
                 result = _wrap_untrusted_result(p["name"], result)
+            pending_images = pop_pending_tool_images(self.session.id or "", p["id"])
+            if pending_images and not tool_error and "attached" not in result[-200:]:
+                result += "\n[screenshot attached]"
             yield create_tool_result(
                 id=p["client_id"],
                 content=result,
@@ -963,6 +1067,7 @@ class PhaseExecuteMixin:
                 sub_agent_messages=sub_agent_messages,
                 sub_agent_session_id=sub_agent_session_id,
                 client_id=p["client_id"],
+                images=pending_images or None,
             )
             t.turn_events += 1
 

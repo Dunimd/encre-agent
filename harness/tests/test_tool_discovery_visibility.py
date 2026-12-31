@@ -18,9 +18,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Tool-discovery visibility: default surface, activation, and discover cards."""
 
-from __future__ import annotations
 
 import asyncio
 import json
@@ -86,22 +87,56 @@ def test_base_tools_is_exactly_21() -> None:
     assert "plugin_api" in BASE_TOOLS and "web_search" in BASE_TOOLS
 
 
-def test_default_surface_includes_every_registered_tool() -> None:
+def test_default_payload_lists_only_builtin_tools_as_bare_specs() -> None:
     discovery, _ = _build()
-    names = discovery.get_active_tool_names()
-    assert set(names) == set(BASE_TOOLS) | {"ea_extra_tool"}
-    assert "ea_extra_tool" in names
-    payload_names = {t["function"]["name"] for t in discovery.get_active_tools_payload()}
+    names = discovery.get_default_tool_names()
+    assert set(names) == set(BASE_TOOLS)
+    payload = discovery.get_default_tools_payload()
+    payload_names = {t["function"]["name"] for t in payload}
     assert payload_names == set(names)
+    # Bare definitions: no usage prose, only name + argument structure.
+    for spec in payload:
+        fn = spec["function"]
+        assert fn["description"] == fn["name"]
+        assert "description" not in json.dumps(fn["parameters"])
+        assert fn["parameters"].get("type") == "object"
 
 
-def test_visibility_follows_registry_membership_only() -> None:
+def test_default_payload_strips_schema_text_but_keeps_structure() -> None:
+    tool = _FakeTool("file_read", "Read a file.\n" * 50)
+    tool.input_schema = {
+        "type": "object",
+        "title": "FileReadArgs",
+        "properties": {
+            "path": {"type": "string", "description": "long usage text " * 50},
+            "mode": {"type": "string", "enum": ["text", "bytes"], "title": "Mode"},
+        },
+        "required": ["path"],
+    }
+    registry = _FakeRegistry([tool])
+    payload = ToolDiscovery(registry).get_default_tools_payload()
+    spec = payload[0]["function"]
+    assert spec["name"] == "file_read"
+    assert spec["description"] == "file_read"
+    assert spec["parameters"] == {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string"},
+            "mode": {"type": "string", "enum": ["text", "bytes"]},
+        },
+        "required": ["path"],
+    }
+
+
+def test_plugin_tools_stay_callable_outside_default_payload() -> None:
     discovery, registry = _build()
-    assert discovery.is_tool_visible("ea_extra_tool") is True
-    assert discovery.is_tool_visible("nope") is False
+    assert discovery.is_tool_callable("ea_extra_tool") is True
+    assert discovery.is_default_tool("ea_extra_tool") is False
+    assert "ea_extra_tool" not in discovery.get_default_tool_names()
+    assert discovery.is_tool_callable("nope") is False
     registry._tools.pop("ea_extra_tool")
-    assert discovery.is_tool_visible("ea_extra_tool") is False
-    assert "ea_extra_tool" not in discovery.get_active_tool_names()
+    assert discovery.is_tool_callable("ea_extra_tool") is False
+    assert "ea_extra_tool" not in discovery.get_default_tool_names()
 
 
 def test_discover_reports_installed_and_active_without_activate_step() -> None:
@@ -125,6 +160,8 @@ def test_discover_marks_default_tools_active() -> None:
     assert card["installed"] is True
     assert card["active"] is True
     assert "activate" not in card
+    # Built-in tools already travel in the default payload: no duplicate schema.
+    assert "schema" not in card
 
 
 def test_discover_compacts_parameters_and_links_tool_guide() -> None:
@@ -156,6 +193,7 @@ def test_discover_compacts_parameters_and_links_tool_guide() -> None:
         "mode: string one of sync|async|workflow",
     ]
     assert card["guide"] == "skill(name='tool-agent')"
+    assert card["schema"] == tool.input_schema
     assert "\n" not in card["description"]
     assert len(card["description"]) <= 240
 
@@ -187,6 +225,9 @@ class _FakePluginRegistry:
 
     def snapshot_states(self) -> dict:
         return {"ea-tool-agent": self.state}
+
+    def list_plugin_summaries(self) -> list[dict]:
+        return [{"name": "ea-tool-agent", "display_name": "agent", "version": "0.5.1"}]
 
     def plugin_state(self, _name: str) -> PluginState:
         return self.state
@@ -237,57 +278,26 @@ def test_plugin_activate_activates_registered_inactive_plugin(monkeypatch) -> No
 
 
 class _RestartRegistry:
-    """Fake registry for plugin_restart: discovery auto-activates only auto names."""
+    """Fake registry for plugin_restart: the tool must delegate to restart_plugins."""
 
     def __init__(self) -> None:
-        self.states = {
-            "auto-active": PluginState.ACTIVATED,
-            "manual-active": PluginState.ACTIVATED,
-            "disabled-pkg": PluginState.ACTIVATED,
+        self.calls = 0
+
+    def restart_plugins(self) -> dict:
+        self.calls += 1
+        return {
+            "rediscovered": 3,
+            "active_total": 3,
+            "restored_manual": 1,
+            "failed": {},
         }
-        self.disabled = {"disabled-pkg"}
-        self.activate_calls: list[str] = []
-
-    def list_activated(self) -> list[str]:
-        return [name for name, state in self.states.items() if state == PluginState.ACTIVATED]
-
-    def deactivate_all(self) -> None:
-        for name in self.states:
-            self.states[name] = PluginState.DISCOVERED
-
-    async def adiscover_all(self) -> int:
-        self.states["auto-active"] = PluginState.ACTIVATED
-        self.states["new-auto"] = PluginState.ACTIVATED
-        self.states["new-manual"] = PluginState.DISCOVERED
-        return 2
-
-    def is_plugin_disabled(self, name: str) -> bool:
-        return name in self.disabled
-
-    def plugin_state(self, name: str) -> PluginState:
-        return self.states[name]
-
-    def activate(self, name: str, host=None) -> bool:
-        self.activate_calls.append(name)
-        self.states[name] = PluginState.ACTIVATED
-        return True
-
-    def default_host_dict(self) -> dict:
-        return {}
-
-    def list_failed(self) -> dict:
-        return {}
 
 
-def test_plugin_restart_relies_on_discovery_and_restores_manual_only(monkeypatch) -> None:
+def test_plugin_restart_delegates_to_registry_lifecycle(monkeypatch) -> None:
     registry = _RestartRegistry()
     monkeypatch.setattr(manage_mod, "_plugin_registry", lambda: registry)
     out = json.loads(asyncio.run(_plugin_restart(None, {})))
     assert out["status"] == "restarted"
     assert out["active_total"] == 3
     assert out["restored_manual"] == 1
-    # Discovery activates auto-active and new-auto; restart only explicitly
-    # restores the previously active manual plugin. Disabled/new-manual stay off.
-    assert registry.activate_calls == ["manual-active"]
-    assert registry.states["new-manual"] == PluginState.DISCOVERED
-    assert registry.states["disabled-pkg"] == PluginState.DISCOVERED
+    assert registry.calls == 1

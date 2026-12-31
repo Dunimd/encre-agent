@@ -309,7 +309,7 @@ async def decompose_task_with_model(
     try:
         prompt = PromptLoader().load("task_decomposer", category="evolution")
     except Exception:
-        logger.warning("[pdr] task_decomposer prompt missing; structural fallback")
+        logger.warning("task_decomposer prompt missing; structural fallback")
         return None
     full_text = ""
     try:
@@ -319,7 +319,7 @@ async def decompose_task_with_model(
         ]
         full_text = await ModelGateway(scorer).complete(messages, max_tokens=1200)
     except Exception:
-        logger.warning("[pdr] model decomposition call failed", exc_info=True)
+        logger.warning("model decomposition call failed", exc_info=True)
         return None
     # The model is instructed to answer with a bare JSON array; strip a
     # possible markdown fence before parsing.
@@ -332,7 +332,7 @@ async def decompose_task_with_model(
     try:
         data = json.loads(payload)
     except Exception:
-        logger.warning("[pdr] model decomposition unparsable; structural fallback")
+        logger.warning("model decomposition unparsable; structural fallback")
         return None
     if not isinstance(data, list) or not data:
         return None

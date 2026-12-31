@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_archive._shared
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_archive._shared
 
 Helpers shared by the archive tool's action modules.
 
@@ -31,7 +33,6 @@ Everything here is pure stdlib so the action modules stay dependency-free:
 thread-pool executor so the async tool runner never stalls the event loop.
 """
 
-from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable

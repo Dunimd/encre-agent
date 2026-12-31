@@ -23,7 +23,9 @@
 
 from __future__ import annotations
 
-"""WebSocket transport for the Encre client protocol.
+from encre.utils.task_tracking import track_task as _track_task
+
+__doc__ = """WebSocket transport for the Encre client protocol.
 
 This module is the wire layer of Encre's three-layer design.  The
 :class:`EncreWSHandler` class is instantiated once by
@@ -40,19 +42,19 @@ Responsibilities are split deliberately:
 * every client-message domain (sessions, run, chat, permissions, skills,
   history, workspaces, profile, automation, plugins, terminal, settings,
   gateway events) is implemented by one mixin under
-  :mod:`encre.protocol.handlers` and composed into the handler through
+  :mod:`encre_agent.protocol.handlers` and composed into the handler through
   inheritance;
-* typed message parsing lives in :mod:`encre.server.protocol`
-  (:func:`encre.server.protocol.parse_client_message`); the mapping from
+* typed message parsing lives in :mod:`encre_agent.server.protocol`
+  (:func:`encre_agent.server.protocol.parse_client_message`); the mapping from
   message class to handler function is the :data:`EncreWSHandler._DISPATCH`
   table below;
-* :mod:`encre.gateway.ws_bridge` is a separate WebSocket product for running
+* :mod:`encre_agent.gateway.ws_bridge` is a separate WebSocket product for running
   platform adapters in another process; it reuses this handler's event
   broadcasting rather than its own server.
 
 Inbound data flow: frame -> encryption latch -> protocol-version latch ->
-:func:`encre.server.protocol.parse_client_message` -> :data:`_DISPATCH` or
-plugin fallback -> domain handler on :mod:`encre.protocol.handlers`.
+:func:`encre_agent.server.protocol.parse_client_message` -> :data:`_DISPATCH` or
+plugin fallback -> domain handler on :mod:`encre_agent.protocol.handlers`.
 Outbound data flow: domain handlers and event publishers call
 :meth:`HandlerBase._send`, which applies the negotiated encryption mode.
 
@@ -64,7 +66,6 @@ harness package for slash-command loading.
 import asyncio
 import contextlib
 import json
-import logging
 import time
 from typing import Any
 
@@ -84,6 +85,7 @@ from encre_agent.protocol.handlers.run import RunHandlers
 from encre_agent.protocol.handlers.sessions import SessionsHandlers
 from encre_agent.protocol.handlers.settings import SettingsHandlers
 from encre_agent.protocol.handlers.skills import SkillsHandlers
+from encre_agent.protocol.handlers.team import TeamHandlers
 from encre_agent.protocol.handlers.documents import DocumentHandlers
 from encre_agent.protocol.handlers.terminal import TerminalHandlers
 from encre_agent.protocol.handlers.workspaces import WorkspacesHandlers
@@ -119,6 +121,7 @@ from encre_agent.server.protocol import (
     ClientMarketInstall,
     ClientDeleteMessage,
     ClientDeleteModel,
+    ClientDeleteSshHost,
     ClientDeleteModeHook,
     ClientDeleteWorkspaceHook,
     ClientClearAllSessions,
@@ -140,6 +143,8 @@ from encre_agent.server.protocol import (
     ClientGetConfig,
     ClientGetGatewayStatus,
     ClientGetSessionFilesDir,
+    ClientGetTeam,
+    ClientGetAgentTasks,
     ClientGetGitignore,
     ClientToolStop,
     ClientGetMemoryDetail,
@@ -188,6 +193,9 @@ from encre_agent.server.protocol import (
     ClientRollbackBranch,
     ClientPluginAuthClear,
     ClientPluginAuthGet,
+    ClientPluginAuthLoginCancel,
+    ClientPluginAuthLoginPoll,
+    ClientPluginAuthLoginStart,
     ClientPluginAuthSave,
     ClientPluginConfigGet,
     ClientPluginConfigSet,
@@ -195,6 +203,7 @@ from encre_agent.server.protocol import (
     ClientRollbackCheckout,
     ClientRollbackLog,
     ClientRun,
+    ClientBackgroundShellsList,
     ClientSaveModeHook,
     ClientSaveWorkspaceHook,
     ClientSaveWorkspaceConfig,
@@ -233,6 +242,7 @@ from encre_agent.settings_manager import (  # noqa: E402
 )
 from encre import set_custom_commands_provider
 from encre import BackendError, BackendFinish
+from encre import get_session_files_dir
 
 # Connect the harness-side slash-command loader to the shared slash-command
 # registry at import time.  Registering here keeps :mod:`encre.slash_commands`
@@ -241,7 +251,10 @@ from encre import BackendError, BackendFinish
 # loop).
 set_custom_commands_provider(load_custom_slash_commands)
 
-logger = logging.getLogger("encre.transport.ws")
+from encre.logging_config import get_logger, log_context
+
+logger = get_logger(__name__)
+
 
 # A plugin UI handler is a request/response action, not a long-running job.
 # Bounding it keeps a wedged plugin from blocking the socket's receive loop.
@@ -279,7 +292,7 @@ def _detect_client_encryption(raw: str | bytes) -> bool:
 
     Returns:
         ``True`` if the frame must be decoded with the encrypted client path
-        (see :func:`encre.server.protocol._parse_client_encrypted`), ``False``
+        (see :func:`encre_agent.server.protocol._parse_client_encrypted`), ``False``
         if it is plain JSON.
 
     Raises:
@@ -291,43 +304,6 @@ def _detect_client_encryption(raw: str | bytes) -> bool:
     except UnicodeDecodeError:
         return True
     return not text.strip().startswith("{")
-
-
-# Mirror this module's standard-library logging into the loguru sink so the
-# transport layer appears in Encre Agent Desktop's unified log output.  The
-# guard is total: if loguru is not installed (headless/harness runs) the
-# whole block is dropped and only the stdlib handler stays active.
-try:
-    from loguru import logger as _loguru_logger
-
-    class _LoguruHandler(logging.Handler):
-        """Forward records from this module's logger into the loguru sink."""
-
-        def emit(self, record):
-            """Copy a stdlib record to loguru, preserving tracebacks.
-
-            ``depth=6`` is how far the loguru call sits below in the stack; a
-            wrong depth does not lose the message, it only mis-attributes the
-            source file/line in the log record.  ``exception=record.exc_info``
-            is required: without it, ``logger.exception`` calls from the
-            handler mixins would log a traceback-free line.
-            """
-            try:
-                _loguru_logger.opt(depth=6, exception=record.exc_info).log(record.levelname, record.getMessage())
-            except Exception:
-                pass
-
-    _loguru_handler = _LoguruHandler()
-    _loguru_handler.setLevel(logging.DEBUG)
-    logging.getLogger("encre.transport.ws").addHandler(_loguru_handler)
-    logging.getLogger("encre.transport.ws").setLevel(logging.DEBUG)
-    # websockets is chatty at DEBUG/TRACE level (every PING/PONG is logged).
-    # Those frames are protocol plumbing, not Encre state, so clamp them to
-    # WARNING to keep connection churn out of the desktop log.
-    for _name in ("websockets.server", "websockets.client", "websockets"):
-        logging.getLogger(_name).setLevel(logging.WARNING)
-except Exception:
-    pass
 
 
 class EncreWSHandler(
@@ -347,6 +323,7 @@ class EncreWSHandler(
     PluginHandlers,
     TerminalHandlers,
     DocumentHandlers,
+    TeamHandlers,
     SettingsHandlers,
     EventDispatchMixin,
 ):
@@ -385,14 +362,14 @@ class EncreWSHandler(
         """Build a handler instance that is shared by every connection.
 
         Args:
-            session_manager: The :class:`encre.server.session_manager`
+            session_manager: The :class:`encre_agent.server.session_manager`
                 instance that owns session persistence and resume logic.
             config: Optional default configuration snapshot used when no
                 workspace-scoped config is available yet.
             adapter_manager: Optional gateway adapter manager; when present,
                 ``gateway_status`` is pushed to every new client.
             scheduler: Optional automation scheduler consumed by
-                :class:`encre.protocol.handlers.AutomationHandlers`.
+                :class:`encre_agent.protocol.handlers.AutomationHandlers`.
             plugin_host: Optional registry-owned plugin host whose
                 ``ws_handlers`` map backs the dispatch fallback for custom
                 message types and whose ``ui_provider_entries`` back
@@ -423,13 +400,18 @@ class EncreWSHandler(
         self._plugin_cache_task: asyncio.Task[None] | None = None
         self._plugin_ui_sync_task: asyncio.Task[None] | None = None
         self._plugin_ui_sync_pending: bool = False
+        # Bind the Team change listener eagerly: the handler is shared by every
+        # connection, so team.json mutations push to clients from server start.
+        # The old lazy bind (first get_team) silently dropped every live update
+        # for sessions whose Sub-agents tab had never been opened.
+        self._ensure_team_listener()
 
     # Client message class -> unbound handler function.  Functions are looked
     # up on the *mixin class*, not on ``self``, so a mixin can override a base
     # helper without affecting dispatch; dispatch itself then resolves ``self``
     # at call time (``handler(self, ws, msg)``), which keeps per-connection
     # state live.  To add a new client message type: define the typed class in
-    # :mod:`encre.server.protocol`, add its parser there, add one row here,
+    # :mod:`encre_agent.server.protocol`, add its parser there, add one row here,
     # and implement ``_h_*`` on the owning domain mixin.
     _DISPATCH: dict[type, Any] = {
         ClientPing: SettingsHandlers._h_ping,
@@ -460,8 +442,11 @@ class EncreWSHandler(
         ClientSpecApprove: PermissionHandlers._h_spec_approve,
         ClientSpecReject: PermissionHandlers._h_spec_reject,
         ClientGetConfig: SettingsHandlers._h_get_config,
+        ClientDeleteSshHost: SettingsHandlers._h_delete_ssh_host,
         ClientGetGatewayStatus: SettingsHandlers._h_get_gateway_status,
         ClientGetSessionFilesDir: SettingsHandlers._h_get_session_files_dir,
+        ClientGetTeam: TeamHandlers._h_get_team,
+        ClientGetAgentTasks: TeamHandlers._h_get_agent_tasks,
         ClientUpdateProviders: SettingsHandlers._h_update_providers,
         ClientSetActiveModel: SettingsHandlers._h_set_active_model,
         ClientDeleteModel: SettingsHandlers._h_delete_model,
@@ -481,6 +466,9 @@ class EncreWSHandler(
         ClientPluginAuthGet: PluginHandlers._h_plugin_auth_get,
         ClientPluginAuthSave: PluginHandlers._h_plugin_auth_save,
         ClientPluginAuthClear: PluginHandlers._h_plugin_auth_clear,
+        ClientPluginAuthLoginStart: PluginHandlers._h_plugin_auth_login_start,
+        ClientPluginAuthLoginPoll: PluginHandlers._h_plugin_auth_login_poll,
+        ClientPluginAuthLoginCancel: PluginHandlers._h_plugin_auth_login_cancel,
         ClientSearch: HistoryHandlers._h_search,
         ClientRollbackLog: HistoryHandlers._h_rollback_log,
         ClientRollbackCheckout: HistoryHandlers._h_rollback_checkout,
@@ -541,6 +529,7 @@ class EncreWSHandler(
         ClientLibrarySaveContent: ProfileHandlers._h_library_save_content,
         ClientResume: RunHandlers._h_resume,
         ClientTerminalListShells: TerminalHandlers._h_terminal_list_shells,
+        ClientBackgroundShellsList: TerminalHandlers._h_background_shells_list,
         ClientTerminalSpawn: TerminalHandlers._h_terminal_spawn,
         ClientTerminalWrite: TerminalHandlers._h_terminal_write,
         ClientTerminalResize: TerminalHandlers._h_terminal_resize,
@@ -631,7 +620,7 @@ class EncreWSHandler(
         _push_state = state
         _push_state.suppress_session_broadcast = True
         t_conn = time.time()
-        logger.info("[perf] backend ws.accept")
+        logger.info("backend ws.accept")
 
         # Determine the client's transport-encryption capability from its
         # first frame *before* anything is sent back.  Encryption is
@@ -644,20 +633,21 @@ class EncreWSHandler(
         try:
             _peeked_frame = await asyncio.wait_for(ws.recv(), timeout=_ENCRYPTION_PEEK_TIMEOUT_S)
         except Exception as _peek_err:  # timeout / already closing
-            logger.debug("[ws] encryption peek unavailable: %s", _peek_err)
+            logger.debug("encryption peek unavailable: %s", _peek_err)
             _peeked_frame = None
         if not _detect_client_encryption(_peeked_frame):
             logger.warning(
-                "[ws] rejecting plaintext client handshake on %s -- transport encryption is mandatory",
+                "rejecting plaintext client handshake on %s -- transport encryption is mandatory",
                 state.ws_id,
             )
             with contextlib.suppress(Exception):
                 await ws.close(code=_HANDSHAKE_PLAINTEXT_CLOSE_CODE, reason="transport encryption required")
+            await self._teardown_connection(state)
             self._connections_state.unregister(ws)
             self._connections_state.unbind(_conn_token)
             return
         state.client_encrypted = True
-        logger.info("[ws] client transport encryption=on (verified from first frame)")
+        logger.info("client transport encryption=on (verified from first frame)")
 
         # Emit a placeholder ``session_ready`` immediately so the frontend can
         # start filling sidebar/tray chrome without waiting for the session
@@ -675,9 +665,10 @@ class EncreWSHandler(
             plan_items=[],
             protocol_version=PROTOCOL_VERSION,
             active_model_index=getattr(placeholder.agent.config, "active_model_index", 0),
+            session_files_dir=str(get_session_files_dir(placeholder.session_id)),
             **self._session_mode_payload(placeholder),
         )
-        logger.info("[perf] placeholder session_ready sent in %.0fms", (time.time() - t_conn) * 1000)
+        logger.info("placeholder session_ready sent in %.0fms", (time.time() - t_conn) * 1000)
 
         # Resolve startup behaviour and resume the most recent session in the
         # background.  Running this off the frame loop keeps a slow session
@@ -709,7 +700,7 @@ class EncreWSHandler(
                     # session-list requests are still serviced while the
                     # snapshot builds.
                     resumed = await asyncio.to_thread(self._manager.try_resume_most_recent, self._default_config)
-                    logger.info("[perf] resume load took %.0fms", (time.time() - t_resume) * 1000)
+                    logger.info("resume load took %.0fms", (time.time() - t_resume) * 1000)
                     if resumed is not None:
                         self._info = resumed
                         self._current_session_id = resumed.session_id
@@ -723,7 +714,7 @@ class EncreWSHandler(
                         t_build = time.time()
                         msgs = self._renderer_session_messages(sess)
                         branches_list = [b.__dict__ for b in sess.branches.values()]
-                        logger.info("[perf] renderer message build took %.0fms (%d msgs)", (time.time() - t_build) * 1000, len(msgs))
+                        logger.info("renderer message build took %.0fms (%d msgs)", (time.time() - t_build) * 1000, len(msgs))
                         await self._send(
                             ws,
                             "session_ready",
@@ -735,6 +726,7 @@ class EncreWSHandler(
                             branches=branches_list,
                             active_branch_id=sess.active_branch_id,
                             active_model_index=getattr(resumed.agent.config, "active_model_index", 0),
+                            session_files_dir=str(get_session_files_dir(resumed.session_id)),
                             # The startup/reconnect auto-resume path is a real
                             # session open: it MUST carry the context usage
                             # payload like every other session_ready sender.
@@ -759,15 +751,11 @@ class EncreWSHandler(
                         await self._send_session_mode(ws, resumed)
                         await self._send_session_command(ws, resumed)
             except Exception as exc:
-                logger.warning("[resume] background resume failed: %s", exc)
+                logger.warning("background resume failed: %s", exc)
 
         _resume_task = asyncio.create_task(_background_resume())
-        # Prune finished tasks from the shared set: this handler serves every
-        # connection for the whole server lifetime, so an unpruned set would
-        # accumulate done task objects (and their frames) across a long-running
-        # deployment.
-        _resume_task.add_done_callback(self._tasks.discard)
-        self._tasks.add(_resume_task)
+        # Strong ref until completion; failures are logged by the callback.
+        _track_task(_resume_task, self._tasks)
 
         # Add the socket to the gateway status broadcast set.  This list is the
         # single source of truth every ``broadcast_*`` method iterates over.
@@ -777,7 +765,7 @@ class EncreWSHandler(
                 status = self._adapter_manager.get_status()
                 await self._send(ws, "gateway_status", status=status)
             except Exception as e:
-                logger.warning("[gateway_status] send error: %s", e)
+                logger.warning("send error: %s", e)
 
         # Unified initial push: config+models, sessions, workspaces in one
         # consistent snapshot so the renderer (GUI or TUI alike) never has to
@@ -787,7 +775,7 @@ class EncreWSHandler(
         try:
             await self._push_all_data(ws)
         except Exception as exc:
-            logger.warning("[push_all_data] initial push failed: %s", exc)
+            logger.warning("initial push failed: %s", exc)
         finally:
             # Bounded wait for the resume task: its session load also fires
             # the sessions-changed callback, so the broadcast suppression must
@@ -827,14 +815,14 @@ class EncreWSHandler(
 
                 await self._send(ws, "plugin_changed", plugins=shared_plugin_registry_raw().snapshot_states(), warmup_complete=True)
             except Exception as exc:
-                logger.warning("[plugin_changed] initial push failed: %s", exc)
+                logger.warning("initial push failed: %s", exc)
 
             # Send third-party plugins awaiting user confirmation (dynamic
             # authorisation) so the renderer pops the approval dialog.
             try:
                 await self._send_plugin_pending(ws)
             except Exception as exc:
-                logger.warning("[plugin_confirm_request] initial push failed: %s", exc)
+                logger.warning("initial push failed: %s", exc)
         else:
             # Warmup still running: replay the last persisted plugin snapshot so
             # the market's installed tab becomes usable immediately instead of
@@ -848,7 +836,7 @@ class EncreWSHandler(
                 if cached_plugins:
                     await self._send(ws, "plugin_changed", plugins=cached_plugins, cached=True, warmup_complete=False)
             except Exception as exc:
-                logger.debug("[plugin_states] cached snapshot push failed: %s", exc)
+                logger.debug("cached snapshot push failed: %s", exc)
 
         # Push the central-repository index unconditionally so the plugin market
         # never sits on its loader waiting for warmup activation to finish.
@@ -858,7 +846,7 @@ class EncreWSHandler(
 
             await self._send(ws, "market_catalog", **await asyncio.to_thread(load_catalog))
         except Exception as exc:
-            logger.warning("[market_catalog] initial push failed: %s", exc)
+            logger.warning("initial push failed: %s", exc)
             # Do not leave the market spinning on a frame that will never
             # arrive: an empty catalog is an honest, complete answer.
             with contextlib.suppress(Exception):
@@ -881,12 +869,12 @@ class EncreWSHandler(
                 auto_activate=shared_plugin_registry_raw().plugin_system_auto_activate(),
             )
         except Exception as exc:
-            logger.debug("[plugin_system_settings] initial push failed: %s", exc)
+            logger.debug("initial push failed: %s", exc)
 
         try:
             await self._send_plugin_ui_sync(ws)
         except Exception as exc:
-            logger.warning("[plugin_ui_sync] initial push failed: %s", exc)
+            logger.warning("initial push failed: %s", exc)
 
         async def _replay_first():
             """Yield the peeked first frame, then the live connection.
@@ -924,10 +912,10 @@ class EncreWSHandler(
                     _obj = self._decode_raw_data(raw)
                     if isinstance(_obj, dict) and _obj.get("protocol_version"):
                         self._protocol_version = int(_obj["protocol_version"])
-                        logger.info("[protocol] client protocol_version=%s (server=%s)", self._protocol_version, PROTOCOL_VERSION)
+                        logger.info("client protocol_version=%s (server=%s)", self._protocol_version, PROTOCOL_VERSION)
                         if self._protocol_version > PROTOCOL_VERSION:
                             logger.warning(
-                                "[protocol] client version %s newer than server %s",
+                                "client version %s newer than server %s",
                                 self._protocol_version,
                                 PROTOCOL_VERSION,
                             )
@@ -952,8 +940,8 @@ class EncreWSHandler(
                         _data = self._decode_raw_data(raw)
                         if isinstance(_data, dict):
                             _hint = str(_data.get("type", "?"))
-                    logger.warning("[ws] failed to parse client message: type=%s", _hint)
-                    await self._send(ws, "error", message="Failed to parse message", code="parse_error")
+                    logger.warning("failed to parse client message: type=%s", _hint)
+                    await self._send_error(ws, "parse_error", "Failed to parse message", scope="request")
                     continue
 
                 if msg is None:
@@ -967,11 +955,11 @@ class EncreWSHandler(
                         _ptype = str(plugin_data.get("type", "") or "")
                         _plugin_id = str(plugin_data.get("plugin", "") or "")
                         if _ptype == "plugin_ui_action" and not _plugin_id:
-                            await self._send(
+                            await self._send_error(
                                 ws,
-                                "error",
-                                message="Plugin UI action is missing its plugin id",
-                                code="plugin_action_unowned",
+                                "plugin_action_unowned",
+                                "Plugin UI action is missing its plugin id",
+                                scope="request",
                             )
                             continue
                         plugin_handler = self._lookup_plugin_ws_handler(_ptype, _plugin_id)
@@ -988,31 +976,30 @@ class EncreWSHandler(
                                 with contextlib.suppress(Exception):
                                     await self._emit_plugin_ui_result(ws, plugin_data, plugin_result)
                         except TimeoutError:
-                            logger.error(
-                                "[ws] plugin handler %s timed out after %.0fs",
+                            logger.warning(
+                                "plugin handler %s timed out after %.0fs",
                                 plugin_data.get("type", "?"),
                                 _PLUGIN_HANDLER_TIMEOUT_S,
                             )
                             with contextlib.suppress(Exception):
-                                await self._send(
+                                await self._send_error(
                                     ws,
-                                    "error",
-                                    message="Plugin handler timed out",
-                                    code="plugin_timeout",
+                                    "plugin_timeout",
+                                    "Plugin handler timed out",
+                                    scope="request",
+                                    retryable=True,
                                 )
                         except (ConnectionResetError, websockets.exceptions.ConnectionClosed):
                             raise
                         except Exception as exc:
-                            logger.error(
-                                "[ws] plugin handler %s failed: %s",
-                                plugin_data.get("type", "?"),
-                                exc,
-                                exc_info=True,
-                            )
                             with contextlib.suppress(Exception):
-                                await self._send(ws, "error", message=f"Internal error: {exc}", code="handler_error")
+                                await self._send_internal_error(
+                                    ws,
+                                    exc,
+                                    operation=f"plugin handler {plugin_data.get('type', '?')}",
+                                )
                         continue
-                    await self._send(ws, "error", message="Unknown message type", code="parse_error")
+                    await self._send_error(ws, "parse_error", "Unknown message type", scope="request")
                     continue
 
                 handler = self._DISPATCH.get(type(msg))
@@ -1024,43 +1011,45 @@ class EncreWSHandler(
                     # N round trips of sequential probing.
                     if type(msg) is ClientValidateModel:
                         task = asyncio.create_task(self._run_validation_handler(ws, handler, msg))
-                        task.add_done_callback(self._tasks.discard)
-                        self._tasks.add(task)
+                        _track_task(task, self._tasks)
                         continue
                     # A handler failure must never silently kill the
                     # connection: report it to the client as an error event
                     # and keep serving.  Only genuine connection-level
                     # failures propagate to the except clauses below.
                     try:
-                        await handler(self, ws, msg)
+                        with log_context(
+                            ws_id=state.ws_id,
+                            session_id=getattr(msg, "session_id", None) or None,
+                            request_id=getattr(msg, "request_id", None) or None,
+                        ):
+                            await handler(self, ws, msg)
                     except (ConnectionResetError, websockets.exceptions.ConnectionClosed):
                         raise
                     except Exception as exc:
-                        logger.error(
-                            "[ws] handler %s failed: %s",
-                            getattr(msg, "type", type(msg).__name__),
-                            exc,
-                            exc_info=True,
-                        )
                         with contextlib.suppress(Exception):
-                            await self._send(ws, "error", message=f"Internal error: {exc}", code="handler_error")
+                            await self._send_internal_error(
+                                ws,
+                                exc,
+                                operation=str(getattr(msg, "type", type(msg).__name__)),
+                            )
                 else:
                     # A parsed message with no dispatch entry would otherwise
                     # fall through the loop in silence: the client sees
                     # nothing and the server leaves no trace.
-                    logger.warning("[ws] no handler registered for %s", type(msg).__name__)
+                    logger.warning("no handler registered for %s", type(msg).__name__)
                     with contextlib.suppress(Exception):
-                        await self._send(
+                        await self._send_error(
                             ws,
-                            "error",
-                            message=f"No handler for {getattr(msg, 'type', type(msg).__name__)}",
-                            code="unhandled",
+                            "unhandled",
+                            f"No handler for {getattr(msg, 'type', type(msg).__name__)}",
+                            scope="request",
                         )
 
         except (ConnectionResetError, OSError) as _conn_err:
-            logger.debug("[ws] connection reset: %s", _conn_err)
+            logger.debug("connection reset: %s", _conn_err)
         except websockets.exceptions.ConnectionClosed:
-            logger.debug("[ws] connection closed")
+            logger.debug("connection closed")
         finally:
             # Release everything this connection owned: the writer task,
             # WeChat poll tasks, queued tasks, terminal sessions,
@@ -1083,7 +1072,7 @@ class EncreWSHandler(
         # Shut down the outbound writer first: marking the connection closed
         # keeps late producers from enqueueing more frames, and cancelling the
         # task releases any in-flight socket write.
-        state.closed = True
+        state.mark_closed()
         _writer = state.writer_task
         state.writer_task = None
         if _writer is not None and not _writer.done():
@@ -1108,7 +1097,7 @@ class EncreWSHandler(
         state.term_sessions.clear()
         state.spec_engines.clear()
         self._connections = [c for c in self._connections if c is not state.ws]
-        logger.info("[ws] connection torn down (%s)", ws_id)
+        logger.info("connection torn down (%s)", ws_id)
 
     # ---- Plugin dispatch fallback ----
 
@@ -1126,20 +1115,18 @@ class EncreWSHandler(
         except (ConnectionResetError, websockets.exceptions.ConnectionClosed):
             return
         except Exception as exc:
-            logger.error(
-                "[ws] handler %s failed: %s",
-                getattr(msg, "type", type(msg).__name__),
-                exc,
-                exc_info=True,
-            )
             with contextlib.suppress(Exception):
-                await self._send(ws, "error", message=f"Internal error: {exc}", code="handler_error")
+                await self._send_internal_error(
+                    ws,
+                    exc,
+                    operation=str(getattr(msg, "type", type(msg).__name__)),
+                )
 
     def _decode_raw_data(self, raw: Any) -> dict | None:
         """Decode a single raw frame into a dict, regardless of encryption mode.
 
         This is only used on the plugin fallback path, after
-        :func:`encre.server.protocol.parse_client_message` already failed to
+        :func:`encre_agent.server.protocol.parse_client_message` already failed to
         recognise the frame.  It re-runs the encrypted decode explicitly so a
         plugin message sent over an encrypted transport is still visible to
         the plugin registry.
@@ -1299,7 +1286,7 @@ class EncreWSHandler(
 
             _ui_gate = plugin_ui_allowed
         except Exception as exc:  # pragma: no cover - native permission engine is mandatory
-            logger.error("[plugin_ui_sync] permission engine unavailable: %s", exc)
+            logger.error("permission engine unavailable: %s", exc)
             _ui_gate = None
 
         # Builtin catalog/tool declarations are trusted core data, not
@@ -1338,7 +1325,7 @@ class EncreWSHandler(
             try:
                 all_tool_meta = [entry for entry in (getattr(self._plugin_host, "tool_meta_entries", []) or []) if isinstance(entry, dict)]
             except Exception as exc:
-                logger.warning("[plugin_ui_sync] tool_meta collect failed: %s", exc)
+                logger.warning("tool_meta collect failed: %s", exc)
                 all_tool_meta = []
             if _ui_gate is None:
                 # Engine unavailable: plugin surfaces stay fail-closed
@@ -1383,7 +1370,7 @@ class EncreWSHandler(
                             }
                         )
                 except Exception as exc:
-                    logger.warning("[plugin_ui_sync] collect failed: %s", exc)
+                    logger.warning("collect failed: %s", exc)
                 try:
                     tool_meta = [
                         entry
@@ -1398,7 +1385,7 @@ class EncreWSHandler(
                         )
                     ]
                 except Exception as exc:
-                    logger.warning("[plugin_ui_sync] tool_meta collect failed: %s", exc)
+                    logger.warning("tool_meta collect failed: %s", exc)
         contributions: list[dict[str, Any]] = []
         if _ui_gate is not None:
             try:
@@ -1412,7 +1399,7 @@ class EncreWSHandler(
                     and _ui_gate(str(entry.get("source", "") or ""), "contribution", str(entry.get("kind", "")))
                 ]
             except Exception as exc:
-                logger.warning("[plugin_ui_sync] contributions collect failed: %s", exc)
+                logger.warning("contributions collect failed: %s", exc)
         try:
             await self._send(
                 ws,
@@ -1422,7 +1409,7 @@ class EncreWSHandler(
                 contributions=contributions,
             )
         except Exception as exc:
-            logger.warning("[plugin_ui_sync] send failed: %s", exc)
+            logger.warning("send failed: %s", exc)
 
     def bind_plugin_registry(self, registry: Any) -> None:
         """Mirror registry lifecycle changes to every connected client.
@@ -1502,7 +1489,7 @@ class EncreWSHandler(
 
                 await asyncio.to_thread(write_plugin_states, plugins)
             except Exception as exc:
-                logger.debug("[plugin_states] cache write failed: %s", exc)
+                logger.debug("cache write failed: %s", exc)
             if self._plugin_cache_pending is None:
                 return
 
@@ -1559,7 +1546,7 @@ class EncreWSHandler(
 
             return shared_plugin_registry_raw().pending_plugins()
         except Exception as exc:
-            logger.debug("[plugin_confirm_request] collect failed: %s", exc)
+            logger.debug("collect failed: %s", exc)
             return []
 
     async def _send_plugin_pending(self, ws) -> None:
@@ -1582,7 +1569,7 @@ class EncreWSHandler(
         try:
             await self._send(ws, "plugin_confirm_request", plugins=self._pending_plugin_payload())
         except Exception as exc:
-            logger.warning("[plugin_confirm_request] send failed: %s", exc)
+            logger.warning("send failed: %s", exc)
 
     async def broadcast_plugin_confirm_request(self) -> None:
         """Broadcast the pending-plugin confirmation list to every client.
@@ -1626,7 +1613,7 @@ class EncreWSHandler(
 
         Used by the gateway and plugin layers to push arbitrary
         server-initiated frames (for example agent lifecycle events relayed
-        by :class:`encre.protocol.handlers.EventDispatchMixin`) without
+        by :class:`encre_agent.protocol.handlers.EventDispatchMixin`) without
         having to import this module's connection bookkeeping.
 
         Args:
@@ -1751,7 +1738,7 @@ class EncreWSHandler(
             if backend is None:
                 backend = loop_backend
             if backend is None:
-                logger.debug("[session] auto-name: backend is None")
+                logger.debug("auto-name: backend is None")
                 return ""
             prompt_text = first_user_msg.strip()[:500]
             if not prompt_text:
@@ -1781,15 +1768,15 @@ class EncreWSHandler(
                 elif isinstance(event, BackendFinish):
                     break
                 elif isinstance(event, BackendError):
-                    logger.debug("[session] auto-name: backend error: %s", event.error)
+                    logger.debug("auto-name: backend error: %s", event.error)
                     return ""
             name = self._truncate_name(full_text)
             if len(name) < 2:
-                logger.debug("[session] auto-name: generated name too short: '%s'", full_text[:50])
+                logger.debug("auto-name: generated name too short: '%s'", full_text[:50])
                 return ""
             return name
         except Exception as e:
-            logger.warning("[session] auto-name failed: %s", e, exc_info=True)
+            logger.warning("auto-name failed: %s", e, exc_info=True)
             return ""
         finally:
             # Only close the dedicated instance -- never the shared loop
@@ -1803,15 +1790,10 @@ class EncreWSHandler(
     async def _auto_name_and_rename(self, session: Any, prompt: str) -> None:
         """Generate a session title in the background (fire-and-forget).
 
-        Runs after the first user message of a session.  Two races are
-        defended against explicitly:
-
-        * temp chat sessions must never be renamed (nor have a rename
-          broadcast for them) because they are intentionally invisible to the
-          sidebar;
-        * a user rename arriving while title generation is still in flight
-          must win, so the live session is re-read before writing and a
-          ``name_manually_renamed`` flag short-circuits the write.
+        Runs after the first user message of a session.  A user rename
+        arriving while title generation is still in flight must win, so the
+        live session is re-read before writing and a
+        ``name_manually_renamed`` flag short-circuits the write.
 
         Args:
             session: The session that received the first message.
@@ -1825,23 +1807,16 @@ class EncreWSHandler(
             unnamed rather than blocking the caller.
         """
         try:
-            # Defense in depth: never rename (nor broadcast a rename for)
-            # temp chat sessions -- they must stay invisible to the sidebar.
-            live_check = self._manager.get_session(session.session_id)
-            _meta = getattr(live_check, "metadata", {}) or {}
-            _agent_sess = getattr(getattr(live_check, "agent", None), "session", None)
-            if _meta.get("temp_chat") or (_agent_sess is not None and _agent_sess.metadata.get("temp_chat")):
-                return
             name = await asyncio.wait_for(self._auto_name_session(session, prompt), timeout=15.0)
             if name:
                 # The user may rename the session while title generation is
                 # still running.  Never let this late background result
                 # replace the manual name.
-                live_session = self._manager.get_session(session.session_id)
+                live_session = self._manager.get_live_session(session.session_id)
                 if live_session and live_session.metadata.get("name_manually_renamed"):
                     return
                 self._manager.rename_session(session.session_id, name, manual=False)
-                logger.info("[session] auto-named %s -> %s", session.session_id[:8], name)
+                logger.info("auto-named %s -> %s", session.session_id[:8], name)
                 # Notify the frontend so it can update the session bar right
                 # away instead of waiting for the next snapshot.
                 await self._broadcast_session_renamed(session.session_id, name)
@@ -1851,18 +1826,18 @@ class EncreWSHandler(
                 # applies: a user rename that lands while title generation is
                 # in flight must win over the fallback too, otherwise the
                 # manual title is silently replaced by the first prompt.
-                live_fallback = self._manager.get_session(session.session_id)
+                live_fallback = self._manager.get_live_session(session.session_id)
                 if live_fallback and live_fallback.metadata.get("name_manually_renamed"):
                     return
                 fallback = self._truncate_name(prompt)
                 if fallback:
                     self._manager.rename_session(session.session_id, fallback, manual=False)
-                    logger.info("[session] auto-name fallback %s -> %s", session.session_id[:8], fallback)
+                    logger.info("auto-name fallback %s -> %s", session.session_id[:8], fallback)
                     await self._broadcast_session_renamed(session.session_id, fallback)
         except TimeoutError:
-            logger.debug("[session] auto-name timed out (15s)")
+            logger.debug("auto-name timed out (15s)")
         except Exception as e:
-            logger.debug("[session] auto-name failed: %s", e, exc_info=True)
+            logger.debug("auto-name failed: %s", e, exc_info=True)
 
     async def _broadcast_session_renamed(self, session_id: str, new_name: str) -> None:
         """Broadcast a session rename to every client and refresh the snapshot.

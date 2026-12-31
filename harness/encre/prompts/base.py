@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Prompt template base classes.
+__doc__ = """Prompt template base classes.
 
 Provides :class:`EncreBasePrompt` (an abstract interface for prompt
 templates) and :class:`EncrePromptTemplate` (a general-purpose concrete

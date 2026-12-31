@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Public API for the Encre agent evaluation framework.
+__doc__ = """Public API for the Encre agent evaluation framework.
 
 Re-exports :class:`EvalTask` / :class:`EvalResult` / :class:`EvalRunner`
 from :mod:`encre.eval.runner` and the :data:`BUILTIN_TASKS` list from

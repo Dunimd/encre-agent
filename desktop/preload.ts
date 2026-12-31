@@ -94,6 +94,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   writeFileBase64: (filePath: string, data: string): Promise<boolean> =>
     ipcRenderer.invoke("writeFileBase64", filePath, data),
 
+  // Stages one attachment into the session's tmp dir (copy from a path, write
+  // a base64 payload, or write inline text) and returns the attachment record.
+  stageAttachment: (options: { dir: string; sourcePath?: string; dataBase64?: string; textContent?: string; name?: string }) =>
+    ipcRenderer.invoke("attachments:stage", options),
+
   // File clipboard (cross-application copy/paste via Windows CF_HDROP)
   copyFilesToClipboard: (filePaths: string[]): Promise<boolean> =>
     ipcRenderer.invoke("clipboard:copy-files", filePaths),
@@ -134,6 +139,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   windowClose: (): Promise<void> => ipcRenderer.invoke("window-close"),
   windowIsMaximized: (): Promise<boolean> =>
     ipcRenderer.invoke("window-is-maximized"),
+  windowSetCompactMode: (enabled: boolean): Promise<boolean> =>
+    ipcRenderer.invoke("window-set-compact-mode", enabled),
   onWindowMaximizeChange: (cb: (maximized: boolean) => void): void => {
     ipcRenderer.on("window-maximized-state", (_event, maximized: boolean) => cb(maximized));
   },
@@ -204,14 +211,40 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("getDrives"),
 
   // Git
-  gitStatus: (repoPath: string): Promise<{ output?: string; error?: string }> =>
+  gitStatus: (repoPath: string): Promise<{ output?: string; in_repo?: boolean; error?: string }> =>
     ipcRenderer.invoke("gitStatus", repoPath),
-  gitDiff: (repoPath: string, filePath?: string): Promise<{ output?: string; error?: string }> =>
-    ipcRenderer.invoke("gitDiff", repoPath, filePath),
-  gitDiffEx: (repoPath: string, filter: string, filePath?: string, oldPath?: string): Promise<{ output?: string; error?: string }> =>
-    ipcRenderer.invoke("gitDiffEx", repoPath, filter, filePath, oldPath),
-  gitCommit: (repoPath: string, message: string): Promise<{ output?: string; error?: string }> =>
-    ipcRenderer.invoke("gitCommit", repoPath, message),
+  gitInit: (repoPath: string): Promise<{ output?: string; branch?: string; error?: string }> =>
+    ipcRenderer.invoke("gitInit", repoPath),
+  gitDiff: (repoPath: string, filter: string, filePath?: string, oldPath?: string): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitDiff", repoPath, filter, filePath, oldPath),
+  gitBranches: (repoPath: string): Promise<{ current?: string; base?: string; branches?: Array<{ name: string; current: boolean; upstream?: string }>; error?: string }> =>
+    ipcRenderer.invoke("gitBranches", repoPath),
+  gitSwitchBranch: (repoPath: string, name: string, create?: boolean): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitSwitchBranch", repoPath, name, create),
+  gitStage: (repoPath: string, paths?: string[]): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitStage", repoPath, paths),
+  gitUnstage: (repoPath: string, paths?: string[]): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitUnstage", repoPath, paths),
+  gitDiscard: (repoPath: string, paths?: string[]): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitDiscard", repoPath, paths),
+  gitFetch: (repoPath: string): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitFetch", repoPath),
+  gitUndoCommit: (repoPath: string): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitUndoCommit", repoPath),
+  gitRemotes: (repoPath: string): Promise<{ remotes?: Array<{ name: string; url: string }>; error?: string }> =>
+    ipcRenderer.invoke("gitRemotes", repoPath),
+  gitAddRemote: (repoPath: string, name: string, url: string): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitAddRemote", repoPath, name, url),
+  gitTags: (repoPath: string): Promise<{ tags?: string[]; error?: string }> =>
+    ipcRenderer.invoke("gitTags", repoPath),
+  gitCreateTag: (repoPath: string, name: string, message?: string): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitCreateTag", repoPath, name, message),
+  gitStash: (repoPath: string, action: string, opts?: { message?: string; includeUntracked?: boolean; index?: number }): Promise<{ output?: string; stashes?: Array<{ index: number; ref: string; message: string }>; error?: string }> =>
+    ipcRenderer.invoke("gitStash", repoPath, action, opts),
+  gitClone: (url: string, dest: string): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitClone", url, dest),
+  gitCommit: (repoPath: string, message: string, amend?: boolean): Promise<{ output?: string; error?: string }> =>
+    ipcRenderer.invoke("gitCommit", repoPath, message, amend),
   gitPush: (repoPath: string): Promise<{ output?: string; error?: string }> =>
     ipcRenderer.invoke("gitPush", repoPath),
   gitCreatePr: (repoPath: string): Promise<{ output?: string; error?: string; compare_url?: string }> =>
@@ -265,6 +298,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
   trayThemeUpdate: (themePreference: string): void => {
     ipcRenderer.send("tray-theme", themePreference);
   },
+  getInitialTrayData: (): Record<string, unknown> => ipcRenderer.sendSync("tray:get-initial-data"),
+  notifyTrayPopupFrameReady: (): void => {
+    ipcRenderer.send("tray-popup-frame-ready");
+  },
   traySkinUpdate: (skin: string): void => {
     ipcRenderer.send("tray-skin", skin);
   },
@@ -274,22 +311,20 @@ contextBridge.exposeInMainWorld("electronAPI", {
   trayPopupAction: (action: string | null, sessionId: string | null): void => {
     ipcRenderer.send("tray-popup-action", { action, sessionId });
   },
-  traySessionsUpdate: (sessions: any[]): void => {
-    ipcRenderer.send("tray-sessions-update", sessions);
-  },
-  traySessionsBothUpdate: (payload: { normal: any[]; workspace: any[] }): void => {
-    ipcRenderer.send("tray-sessions-both", payload);
+  traySessionsPublish: (payload: { normal: any[]; workspace: any[]; workspaces?: any[] }): void => {
+    ipcRenderer.send("tray-sessions", payload);
   },
   trayModeUpdate: (mode: string): void => {
     ipcRenderer.send("tray-mode", mode);
   },
   onTrayData: (callback: (data: {
-    sessions: any[];
     sessionsNormal?: any[];
     sessionsWorkspace?: any[];
+    workspaces?: Array<{ path: string; name: string; icon_data?: string }>;
     activeMode?: string;
     locale: string;
     theme: string;
+    skin?: string;
   }) => void): (() => void) => {
     const handler = (_event: any, data: any) => callback(data);
     ipcRenderer.on("tray-data", handler);
@@ -406,6 +441,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   setDocRegion: (region: string): Promise<void> => ipcRenderer.invoke("setDocRegion", region),
 
+  onDocRegionChanged: (callback: (region: string) => void): (() => void) => {
+    const handler = (_event: any, region: string) => callback(region);
+    ipcRenderer.on("doc-region-changed", handler);
+    return () => { ipcRenderer.removeListener("doc-region-changed", handler); };
+  },
+
   openChildWindow: (view: string, label: string): Promise<void> =>
     ipcRenderer.invoke("openChildWindow", view, label),
 
@@ -459,6 +500,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     dataDir: string;
     logFile: string;
     recentLogs: string[];
+    crashFile: string;
+    crashCount: number;
+    crashes: Array<Record<string, unknown>>;
+    checks: Array<{ id: string; status: "ok" | "warn" | "fail"; detail: string }>;
   }> => ipcRenderer.invoke("getDiagnostics"),
 
   getLogs: (filters: {
@@ -467,7 +512,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     offset?: number;
     limit?: number;
   }): Promise<{
-    entries: { timestamp: string; level: string; source: string; message: string }[];
+    entries: { timestamp: string; level: string; source: string; message: string; module?: string; extra?: string }[];
     total: number;
     fileExists: boolean;
     rawLines: number;

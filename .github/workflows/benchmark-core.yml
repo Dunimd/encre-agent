@@ -1,0 +1,219 @@
+name: Benchmark Core
+
+# Manual-only benchmark pipeline.  Never runs on untrusted PRs so secrets are
+# never exposed to forked code.  Only ever triggered explicitly via dispatch.
+"on":
+  workflow_dispatch:
+    inputs:
+      benchmark:
+        description: "Benchmark to run"
+        required: true
+        type: choice
+        default: swebench
+        options:
+          - swebench
+          - terminal-bench
+      model:
+        description: "Underlying model name (provider model id)"
+        required: false
+        type: string
+        default: ""
+      swe_limit:
+        description: "Maximum number of SWE-bench instances"
+        required: false
+        type: string
+        default: "5"
+      instance_ids:
+        description: "Comma-separated instance_id subset (explicit subset reporting)"
+        required: false
+        type: string
+        default: ""
+      tb_version:
+        description: "Terminal-Bench release tag / version pin for reporting"
+        required: false
+        type: string
+        default: ""
+      fixture_mode:
+        description: "Offline fixture pipeline verification (NOT official scores)"
+        required: false
+        type: boolean
+        default: false
+      dataset:
+        description: "SWE-bench dataset JSONL path or HTTP(S) URL (real mode only)"
+        required: false
+        type: string
+        default: ""
+      tb_instruction:
+        description: "Instruction for standalone terminal-bench agent run (non-leaderboard)"
+        required: false
+        type: string
+        default: "Create a file named answer.txt in the current directory containing 42."
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-core-${{ github.ref }}-${{ inputs.benchmark }}
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      PYTHONPATH: ${{ github.workspace }}/harness:${{ github.workspace }}/core
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Rust toolchain for native extension
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust native build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+
+      - name: Build native extension (_native.so)
+        run: |
+          cargo build --release -p encre-py --manifest-path native/Cargo.toml
+          cp native/target/release/lib_native.so harness/encre/_native.so
+
+      - name: Install harness and core packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ./core -e ./harness
+
+      - name: Prepare artifact directories
+        run: mkdir -p artifacts/swebench artifacts/terminal-bench/work
+
+      - name: Run SWE-bench offline fixture pipeline
+        if: ${{ inputs.fixture_mode == true && inputs.benchmark == 'swebench' }}
+        env:
+          MODEL_INPUT: ${{ inputs.model }}
+          SWE_LIMIT: ${{ inputs.swe_limit }}
+          INSTANCE_IDS: ${{ inputs.instance_ids }}
+        run: |
+          python harness/benchmarks/swebench_runner.py \
+            --fixture-mode \
+            --model "${MODEL_INPUT:-offline-scripted}" \
+            --limit "$SWE_LIMIT" \
+            --instance-ids "$INSTANCE_IDS" \
+            --output artifacts/swebench/predictions.jsonl \
+            --manifest artifacts/swebench/manifest.json
+
+      - name: Run Terminal-Bench offline fixture pipeline
+        if: ${{ inputs.fixture_mode == true && inputs.benchmark == 'terminal-bench' }}
+        env:
+          MODEL_INPUT: ${{ inputs.model }}
+          TB_INSTRUCTION: ${{ inputs.tb_instruction }}
+          TB_VERSION: ${{ inputs.tb_version }}
+        run: |
+          python harness/benchmarks/terminal_bench_agent.py \
+            --fixture-mode \
+            --model "${MODEL_INPUT:-offline-scripted}" \
+            --instruction "$TB_INSTRUCTION" \
+            --tb-version "$TB_VERSION" \
+            --workdir artifacts/terminal-bench/work \
+            --output artifacts/terminal-bench/trajectory.json \
+            --timeout 300
+          test -s artifacts/terminal-bench/work/answer.txt
+          grep -q "42" artifacts/terminal-bench/work/answer.txt
+
+      - name: Run SWE-bench real rollout (Docker isolation)
+        if: ${{ inputs.fixture_mode == false && inputs.benchmark == 'swebench' }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODEL_INPUT: ${{ inputs.model }}
+          DATASET_INPUT: ${{ inputs.dataset }}
+          SWE_LIMIT: ${{ inputs.swe_limit }}
+          INSTANCE_IDS: ${{ inputs.instance_ids }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENAI_API_KEY}" ] && [ -z "${ANTHROPIC_API_KEY}" ]; then
+            echo "Missing OPENAI_API_KEY / ANTHROPIC_API_KEY secret; refusing real run." >&2
+            exit 2
+          fi
+          MODEL_ARG="${MODEL_INPUT:-gpt-4o}"
+          DATASET_ARGS=()
+          if [ -n "${DATASET_INPUT}" ]; then
+            DATASET_ARGS=(--dataset "${DATASET_INPUT}")
+          fi
+          python harness/benchmarks/swebench_runner.py \
+            --docker \
+            --model "${MODEL_ARG}" \
+            --limit "$SWE_LIMIT" \
+            --instance-ids "$INSTANCE_IDS" \
+            --timeout 1200 \
+            --output artifacts/swebench/predictions.jsonl \
+            --manifest artifacts/swebench/manifest.json \
+            "${DATASET_ARGS[@]}"
+
+      - name: Run Terminal-Bench real agent run (container/sandbox env)
+        if: ${{ inputs.fixture_mode == false && inputs.benchmark == 'terminal-bench' }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODEL_INPUT: ${{ inputs.model }}
+          TB_INSTRUCTION: ${{ inputs.tb_instruction }}
+          TB_VERSION: ${{ inputs.tb_version }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENAI_API_KEY}" ] && [ -z "${ANTHROPIC_API_KEY}" ]; then
+            echo "Missing OPENAI_API_KEY / ANTHROPIC_API_KEY secret; refusing real run." >&2
+            exit 2
+          fi
+          MODEL_ARG="${MODEL_INPUT:-gpt-4o}"
+          # Standalone real agent rollout; official leaderboard scoring must run
+          # through the Harbor / terminal-bench evaluator with pinned tb_version.
+          python harness/benchmarks/terminal_bench_agent.py \
+            --instruction "$TB_INSTRUCTION" \
+            --tb-version "$TB_VERSION" \
+            --workdir "${{ github.workspace }}/artifacts/terminal-bench/work" \
+            --output "${{ github.workspace }}/artifacts/terminal-bench/trajectory.json" \
+            --model "${MODEL_ARG}" \
+            --timeout 1200
+
+      - name: Record run metadata (no secrets)
+        if: always()
+        env:
+          BENCHMARK_INPUT: ${{ inputs.benchmark }}
+          MODEL_INPUT: ${{ inputs.model }}
+          FIXTURE_MODE_INPUT: ${{ inputs.fixture_mode }}
+          SWE_LIMIT: ${{ inputs.swe_limit }}
+          INSTANCE_IDS: ${{ inputs.instance_ids }}
+          TB_VERSION: ${{ inputs.tb_version }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          os.makedirs("artifacts", exist_ok=True)
+          sha = subprocess.run(
+              ["git", "rev-parse", "HEAD"], capture_output=True, text=True
+          ).stdout.strip() or "unknown"
+          payload = {
+              "git_sha": sha,
+              "benchmark": os.environ.get("BENCHMARK_INPUT", ""),
+              "model_input": os.environ.get("MODEL_INPUT", ""),
+              "fixture_mode": os.environ.get("FIXTURE_MODE_INPUT", "").strip().lower() == "true",
+              "swe_limit": os.environ.get("SWE_LIMIT", ""),
+              "instance_ids": os.environ.get("INSTANCE_IDS", ""),
+              "tb_version": os.environ.get("TB_VERSION", ""),
+          }
+          with open("artifacts/run-info.json", "w", encoding="utf-8") as fh:
+              json.dump(payload, fh, indent=2)
+          PY
+
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-core-${{ inputs.benchmark }}-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn

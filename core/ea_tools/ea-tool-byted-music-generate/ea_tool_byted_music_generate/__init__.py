@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the ea-tool-byted-music-generate plugin.
+from __future__ import annotations
+
+__doc__ = """Package entry point for the ea-tool-byted-music-generate plugin.
 
 Re-exports ``create_plugin`` so the plugin registry has a canonical
 ``<package>.create_plugin`` symbol to resolve. All manifest metadata and
 lifecycle hooks live in ``plugin.py`` next door.
 """
 
-from __future__ import annotations
 
 from ea_tool_byted_music_generate.plugin import create_plugin
 

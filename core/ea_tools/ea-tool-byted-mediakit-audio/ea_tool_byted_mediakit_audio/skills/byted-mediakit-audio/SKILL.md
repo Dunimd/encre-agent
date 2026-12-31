@@ -28,7 +28,6 @@ Drive the `audio` domain of `mediakit-cli` to produce vocal/background stems or 
 
 ## Prerequisites
 
-- Install: `ea-tool-byted-mediakit-audio` installs `mediakit-cli` automatically on activation (`npm install -g @volcengine/mediakit-cli`); verify with `mediakit-cli --version`.
 - Non-interactive init: `mediakit-cli init --api-key <key> --credential-store config --yes`; check with `mediakit-cli config show`.
 - Auth comes from `MEDIAKIT_API_KEY` (console: <https://console.volcengine.com/imp/ai-mediakit/settings>), optionally `MEDIAKIT_ENDPOINT`, `MEDIAKIT_OUTPUT_PATH`; `--cloud` / `--local` override the mode per call.
 - When this skill calls the CLI, set `MEDIAKIT_SURFACE=skill` explicitly; do not rely on an inherited value.

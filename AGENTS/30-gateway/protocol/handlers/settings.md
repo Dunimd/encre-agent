@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 2029 lines |
+| Size | 2063 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [settings.py](../../../../core/encre_agent/protocol/handlers/settings.py) |
@@ -29,6 +29,7 @@ Visibility: **PUBLIC** 路 Model, config, MCP, agent and data-management mixin.
 | `_h_configure` | `async def _h_configure(ws: Any, msg: ClientConfigure) -> None` | Apply a config patch from the frontend, persist, and push. | INTERNAL |
 | `_h_wechat_scan` | `async def _h_wechat_scan(ws: Any, msg: ClientWechatScan) -> None` | Request a platform QR code for login and start background polling. | INTERNAL |
 | `_h_get_config` | `async def _h_get_config(ws: Any, msg: ClientGetConfig) -> None` | Return the current configuration data and available skills. | INTERNAL |
+| `_h_delete_ssh_host` | `async def _h_delete_ssh_host(ws: Any, msg: ClientDeleteSshHost) -> None` | Remove a literal local `~/.ssh/config` Host alias and reply with a fresh config snapshot. | INTERNAL |
 | `_h_get_gateway_status` | `async def _h_get_gateway_status(ws: Any, _msg: ClientGetGatewayStatus) -> None` | Reply with the current connector/gateway status snapshot for the requesting socket. | INTERNAL |
 | `_h_get_session_files_dir` | `async def _h_get_session_files_dir(ws: Any, msg: ClientGetSessionFilesDir) -> None` | Reply with the absolute per-session files directory for one session. | INTERNAL |
 | `_models_updated_payload` | `def _models_updated_payload(info: Any) -> dict[str, Any]` | Build the unified ``models_updated`` payload. | INTERNAL |
@@ -41,7 +42,7 @@ Visibility: **PUBLIC** 路 Model, config, MCP, agent and data-management mixin.
 | `_h_set_active_model` | `async def _h_set_active_model(ws: Any, msg: ClientSetActiveModel) -> None` | Activate a model by index and rebuild the backend. | INTERNAL |
 | `_h_delete_model` | `async def _h_delete_model(ws: Any, msg: ClientDeleteModel) -> None` | Delete a model from its owning provider and rebuild the backend. | INTERNAL |
 | `_h_fetch_models` | `async def _h_fetch_models(ws: Any, msg: ClientFetchModels) -> None` | Fetch the model catalogue from a provider endpoint. | INTERNAL |
-| `_h_validate_model` | `async def _h_validate_model(ws: Any, msg: ClientValidateModel) -> None` | Validate a model endpoint and probe its live capabilities; always returns the resolved `context_window`. | INTERNAL |
+| `_h_validate_model` | `async def _h_validate_model(ws: Any, msg: ClientValidateModel) -> None` | Validate a model endpoint and run only the requested probes: `probe_connectivity` controls the minimal connectivity chat, `probe_context_window` controls live context-window resolution (0 returned when skipped), `probe_reasoning` controls reasoning-level probing, and `capabilities` selects the capability nodes to probe (empty list probes none, `None` keeps full legacy probing). `protocol` is passed to the probe backend. | INTERNAL |
 | `_h_list_mode_hooks` | `async def _h_list_mode_hooks(ws: Any, msg: ClientListModeHooks) -> None` | List every hook the settings page manages. | INTERNAL |
 | `_hooks_workspace` | `def _hooks_workspace() -> str` | The workspace root the connection's agent is working in, if any. | INTERNAL |
 | `_agent_mode_scope` | `def _agent_mode_scope() -> str` | The hook scope the LIVE agent actually runs under. | INTERNAL |
@@ -76,7 +77,7 @@ Visibility: **PUBLIC** 路 Model, config, MCP, agent and data-management mixin.
 The frame is `configure {config: {...}}`; every key is routed by shape, and the write order
 below is what makes a patch survive a restart **and** take effect immediately:
 
-1. `network_proxy_*` and `ssh_*` -- written even when empty; an empty value deliberately clears a field. `ssh_hosts` accepts a JSON-object string or a profile object, and the persisted `ssh_*` values are read live by `encre.capabilities.ssh` on the next SSH tool call. The config snapshot additionally exposes read-only `ssh_local_hosts` parsed from local `~/.ssh/config` for the SSH settings panel.
+1. `network_proxy_*` and `ssh_*` -- written even when empty; an empty value deliberately clears a field. `ssh_hosts` accepts a JSON-object string or a profile object, and the persisted `ssh_*` values are read live by `encre.capabilities.ssh` on the next SSH tool call. The config snapshot additionally exposes read-only `ssh_local_hosts` parsed from local `~/.ssh/config` for the SSH settings panel. `_h_delete_ssh_host` runs `encre.capabilities.ssh_config.ssh_config_remove_host` in a worker thread and then re-sends `config_data`; it is the only path that mutates the local OpenSSH config.
 2. `plugin_config/<plugin>/<field>` -- collected into `_plugin_patch` and written through
    `config_store.set_plugin_config` after the main config save.
 3. `adapter_*`, `custom_slash_commands`, `keybinds`, `permission_settings` -- special-cased.
@@ -122,3 +123,9 @@ specialty, permission mode and turn limits out of the global config write.
   `set_plugin_config`, independent groups.
 - [`handlers/base.md`](base.md) -- `_build_config_data` (`ui_settings` bag), `_persist_config`.
 - [`server/app.md`](../../server/app.md) -- startup order: proxy applied before adapters start.
+
+## Custom provider names
+
+`_h_update_providers` detects custom providers with `provider_catalog.is_custom_provider`
+(all `*_compatible` protocol entries), requires a non-empty `name`, and checks duplicate
+names against both built-in labels and other custom provider names in the same namespace.

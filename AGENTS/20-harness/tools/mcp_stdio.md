@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.tools` |
-| Size | 187 lines |
+| Size | 189 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [mcp_stdio.py](../../../harness/encre/tools/mcp_stdio.py) |

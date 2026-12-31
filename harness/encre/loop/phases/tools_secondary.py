@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Secondary intra-turn tool execution for the tools phase.
+from __future__ import annotations
+
+__doc__ = """Secondary intra-turn tool execution for the tools phase.
 
 Split out of :mod:`encre.loop.phases.tools` (which composes this mixin into ``PhaseToolsMixin``): intra-turn split (merge post-tool content into the assistant message) and the secondary tool-call prepare/gate/execute loop."""
 
-from __future__ import annotations
 
 from encre.logging_config import get_logger
 import asyncio
@@ -162,7 +163,7 @@ class SecondaryToolsMixin:
                     t.turn_events += 1
                     continue
 
-                if not self.discovery.is_tool_visible(tc["name"]):
+                if not self.discovery.is_tool_callable(tc["name"]):
                     err_msg = (
                         f"Error: Tool '{tc['name']}' is not available. "
                         "Enable its plugin or use manage(action='discover', query=...) to find an active capability."
@@ -356,6 +357,10 @@ class SecondaryToolsMixin:
                 # Recovery correction inferred by the retry executor; folded
                 # into the turn-end experience signal below.
                 _recovery_correction = ""
+                pending_images: list[dict[str, str]] = []
+                # Clear before any setup await; clearing after exec_task is
+                # spawned would swallow a Stop clicked during tool setup.
+                self._tool_stop_event.clear()
                 try:
                     # Load this tool's usage guide before the call (see the
                     # safe path in ``_execute_safe`` for the rationale).
@@ -377,13 +382,13 @@ class SecondaryToolsMixin:
                     exec_task = asyncio.create_task(
                         self._run_capability(p, turn_key=_turn_key)
                     )
-                    self._tool_stop_event.clear()
                     stop_task = asyncio.create_task(self._tool_stop_event.wait())
+                    cancel_task = asyncio.create_task(self._cancel_event.wait())
                     done: set[asyncio.Future[Any]] = set()
                     try:
                         while True:
                             done, _pending = await asyncio.wait(
-                                {exec_task, stop_task},
+                                {exec_task, stop_task, cancel_task},
                                 timeout=_PROGRESS_POLL_INTERVAL,
                                 return_when=asyncio.FIRST_COMPLETED,
                             )
@@ -397,33 +402,50 @@ class SecondaryToolsMixin:
                                 _progress_chunks.clear()
                             if done:
                                 break
+                    except GeneratorExit:
+                        # The progress generator was closed (pipeline torn
+                        # down or turn aborted mid-tool): cancel the tool and
+                        # wait for its teardown so it cannot keep running
+                        # detached after the generator is gone.
+                        if not exec_task.done():
+                            exec_task.cancel()
+                            with contextlib.suppress(asyncio.CancelledError):
+                                await exec_task
+                        raise
                     finally:
                         reset_progress_emitter(_emitter_token)
                         reset_current_tool_call_id(_tcid_token)
                         stop_task.cancel()
+                        cancel_task.cancel()
                         if not exec_task.done():
                             # Turn cancelled or pipeline torn down mid-tool:
                             # cancel the tool so its own teardown runs instead
                             # of leaving it executing detached.
                             exec_task.cancel()
-                    stopped = exec_task not in done
+                    stopped_reason = ""
+                    if exec_task not in done:
+                        if stop_task in done:
+                            stopped_reason = "Tool stopped by user."
+                        elif cancel_task in done or self._cancelled():
+                            stopped_reason = "[Cancelled by user]"
                     # Screenshot payloads written by the tool into the runtime
                     # bypass slot (see encre.tools.runtime).  Popped BEFORE the
                     # str pipeline so safety/hooks/budget/wrapping only ever see
                     # the text part; the images ride along to the session as a
                     # side key and are projected into the model context at
                     # request-build time (backends/adaptive.py).
-                    pending_images = pop_pending_tool_images(self.session.id or "", p["id"])
-                    if stopped:
+                    if stopped_reason:
                         exec_task.cancel()
-                        with contextlib.suppress(asyncio.CancelledError):
+                        # A tool that raises while being cancelled must not
+                        # turn a user-requested stop into a crash result.
+                        with contextlib.suppress(asyncio.CancelledError, Exception):
                             await exec_task
                         norm_state: RecoveryState = RecoveryState(
                             tool_name=p["name"], tool_args=dict(p["args"])
                         )
                         norm_state.succeeded = False
-                        norm_state.final_result = "Tool stopped by user."
-                        norm_state.raw_result = "Tool stopped by user."
+                        norm_state.final_result = stopped_reason
+                        norm_state.raw_result = stopped_reason
                     else:
                         execution = exec_task.result()
                         norm_state = execution.state
@@ -444,6 +466,8 @@ class SecondaryToolsMixin:
                     outcome = await normalize_tool_result(self, p, err_state)
                     result = outcome.result
                     tool_error = True
+                finally:
+                    pending_images = pop_pending_tool_images(self.session.id or "", p["id"])
                 if pending_images and "attached" not in result[-200:]:
                     result = result + "\n[screenshot attached]"
                 yield create_tool_result(id=p["client_id"], content=result, is_error=tool_error)
@@ -455,7 +479,6 @@ class SecondaryToolsMixin:
                     images=pending_images or None,
                 )
                 t.turn_events += 1
-                tool_latency = (time.time() - tool_start) * 1000
                 self._emit_tool_call(
                     tool_name=p["name"],
                     latency_ms=tool_latency,

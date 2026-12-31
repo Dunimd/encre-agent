@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.soul` |
-| Size | 405 lines |
+| Size | 400 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [system.py](../../../core/encre_agent/soul/system.py) |
@@ -19,7 +19,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_SOUL_FILENAME`, `_IDENTITY_FILENAME`, `_USER_FILENAME`, `_read_file`, `_write_file`
+Do not import these across components: `_SOUL_FILENAME`, `_IDENTITY_FILENAME`, `_USER_FILENAME`, `_USER_PROMPT_MAX_CHARS`, `_USER_PROMPT_HEAD_CHARS`, `_clip_user_doc`, `_read_file`, `_write_file`
 
 ## Module constants
 
@@ -28,6 +28,8 @@ Do not import these across components: `_SOUL_FILENAME`, `_IDENTITY_FILENAME`, `
 | `_SOUL_FILENAME` | `'SOUL.md'` |
 | `_IDENTITY_FILENAME` | `'IDENTITY.md'` |
 | `_USER_FILENAME` | `'USER.md'` |
+| `_USER_PROMPT_MAX_CHARS` | `1600` |
+| `_USER_PROMPT_HEAD_CHARS` | `700` |
 
 ## Classes
 
@@ -51,7 +53,7 @@ Visibility: **PUBLIC** · Manages the agent's identity files (SOUL.md, IDENTITY.
 | `ensure_defaults` | `def ensure_defaults() -> None` | Create default soul files if they don't exist. | PUBLIC |
 | `load` | `def load() -> SoulFiles` | Load all three soul files from disk. | PUBLIC |
 | `get_soul_dir` | `def get_soul_dir() -> str` | Return the directory where the soul files are stored. | PUBLIC |
-| `build_prompt` | `def build_prompt() -> str` | Build the soul section to inject into the agent system prompt. | PUBLIC |
+| `build_prompt` | `def build_prompt() -> str` | Build the soul section to inject into the agent system prompt; `USER.md` is clipped to the prompt budget (head + latest entries, full copy via tools). | PUBLIC |
 | `update_soul` | `def update_soul(content: str) -> None` | Replace SOUL.md content and persist to disk. | PUBLIC |
 | `update_identity` | `def update_identity(content: str) -> None` | Replace IDENTITY.md content and persist to disk. | PUBLIC |
 | `update_user` | `def update_user(content: str) -> None` | Replace USER.md content. This is updated automatically over time. | PUBLIC |

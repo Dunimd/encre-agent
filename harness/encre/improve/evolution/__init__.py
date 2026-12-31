@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Evolution subsystem for Encre.
+__doc__ = """Evolution subsystem for Encre.
 
 Brings self-improving behaviour to the agent:
 
@@ -38,15 +38,13 @@ Brings self-improving behaviour to the agent:
 :class:`EvolutionConfig` wires the individual components together and
 toggles each one on or off.
 
-The flagship facade is :class:`~encre.improve.evolution.engine.SelfEvolutionEngine`:
+The core facade is :class:`~encre.improve.evolution.engine.SelfEvolutionEngine`:
 one owner for the memory graph substrate, the per-turn curator, the
-competence/perception satellites, the arbitration funnel and the nightly
-dream (consolidation + :class:`~encre.improve.evolution.distiller.DreamDistiller`
+competence/perception satellites, the arbitration funnel and the periodic
 hypothesis mining) -- self-evolution and memory are one system, never two.
 """
 
 from encre.improve.evolution.config import EvolutionConfig
-from encre.improve.evolution.distiller import DreamDistiller
 from encre.improve.evolution.engine import SelfEvolutionEngine
 from encre.improve.evolution.learner import EncreEvolutionLearner, ErrorRecord, SuccessRecord
 from encre.improve.evolution.meta import CapabilityProfile, EncreMetaCognition
@@ -62,7 +60,7 @@ from encre.improve.evolution.port import (
     DefaultEvolutionPort,
     EvolutionWriteGate,
     FeedbackStrategy,
-    MemoryDreamStrategy,
+    MemoryConsolidationStrategy,
     ProbationLedger,
     SkillCrystallisationStrategy,
     StrategyBase,
@@ -79,10 +77,9 @@ __all__ = [
     "EncreMetaCognition",
     "EncreReflexLoop",
     "EncreStrategyOptimizer",
-    "DreamDistiller",
     "EvolutionWriteGate",
     "FeedbackStrategy",
-    "MemoryDreamStrategy",
+    "MemoryConsolidationStrategy",
     "ProbationLedger",
     "SelfEvolutionEngine",
     "SkillCrystallisationStrategy",

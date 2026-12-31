@@ -133,11 +133,11 @@ export class ModeTransitionManager {
     this._automationPanel.show();
   }
 
-  /** Closes the automation PAGE. Reveals whatever mode was underneath. */
-  closeAutomation(): void {
-    if (!this._automationPanel.isActive) return;
-    this._onLeaveAutomation();
-    this._automationPanel.hide();
+  /** Closes the automation PAGE. Reveals whatever mode was underneath.
+   *  `immediate` skips the exit fade when another sidebar view takes over. */
+  closeAutomation(opts?: { immediate?: boolean }): void {
+    if (this._automationPanel.isActive) this._onLeaveAutomation();
+    this._automationPanel.hide(opts);
   }
 
   /** Keyboard shortcut / tray toggle for the automation PAGE. */

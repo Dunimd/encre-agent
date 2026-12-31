@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Auth management for LLM API calls.
 
 Provides credential lifecycle management — key rotation, automatic refresh on
@@ -46,12 +46,12 @@ Typical usage::
 """
 
 import asyncio
-import logging
 import time
 from dataclasses import dataclass
 from typing import Any
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.backends.auth")
+logger = get_logger("encre.backends.auth")
 
 
 @dataclass

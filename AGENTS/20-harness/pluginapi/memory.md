@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 96 lines |
+| Size | 111 lines |
 | Tag | FROZEN PLUGIN API |
 | `__all__` | 72 names (dynamic: `sorted(_EXPORTS)`) |
 | Source | [memory.py](../../../harness/encre/pluginapi/memory.py) |
@@ -71,12 +71,12 @@ module `encre_agent.*`).
 | `bridge_gateway_hooks` | `encre.improve.evolution.engine` |
 | `build_profile_system` | `encre.pluginapi.memory` |
 | `cfg_get` | `encre.config` |
-| `data_root` | `encre.paths` |
+| `data_root` | `@registered` group `system` |
 | `decay_half_life_seconds` | `encre.memdir.layers` |
 | `emit_gateway_hook` | `encre.improve.evolution.engine` |
-| `get_data_dir` | `encre.config` |
+| `get_data_dir` | `@registered` group `system` |
 | `get_env_value` | `encre.config` |
-| `get_logger` | `encre.memdir.system` |
+| `get_logger` | `encre.logging_config` |
 | `get_shared_evolution_engine` | `encre.improve.evolution.engine` |
 | `get_store` | `encre.memdir.system` |
 | `iter_due_commitments` | `encre.memdir._memdir_models` |
@@ -92,8 +92,8 @@ module `encre_agent.*`).
 | `provider_pool_key` | `encre.config` |
 | `retention_reference` | `encre.memdir.layers` |
 | `save_env_value` | `encre.config` |
-| `set_data_root` | `encre.paths` |
+| `set_data_root` | `@registered` group `system` |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - `build_profile_system` is a `("@registered", "profile")` product-backed export instead of a harness-side `encre_agent` import; canonical factory lives in `core/encre_agent/profile/system.py` (`build_profile_system(memory_dir)`), which registers its source and is imported by `protocol/handlers/profile.py` at server startup.

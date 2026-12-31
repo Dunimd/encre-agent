@@ -43,9 +43,7 @@ Use these exact names in user-facing text, docs, comments, and UI: **Encre Agent
 **Encre Agent Core**, **Encre Agent Harness**, **Encre Agent Desktop**,
 **Encre Agent Desktop Subwindow (ESD)**. Refer to `core/encre_agent/` as the **Encre Agent
 product layer**. Never use bare "Encre" as the product name; package paths and code
-identifiers stay unchanged. The global slogan is **For You.**; use **为了你。** in
-Chinese. **Firmiana** is the internal codename of Encre Agent Harness and the
-user-facing name of the persistent evolution assistant.
+identifiers stay unchanged.
 
 ## Component boundaries
 
@@ -127,7 +125,7 @@ There is no `python -m encre`; the gateway is `encre_agent.server.app` (or packa
 
 ## No feature stacking (mandatory)
 
-See the mandatory section at the top of this file. Encre Agent ships **one flagship
+See the mandatory section at the top of this file. Encre Agent ships **one core
 implementation per capability**. Never accumulate parallel
 implementations.
 

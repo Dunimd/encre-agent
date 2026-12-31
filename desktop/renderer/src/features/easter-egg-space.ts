@@ -2921,11 +2921,11 @@ export class SpaceStage {
     c.beginPath();
     c.arc(3.4 * s, -0.15 * s, 1.62 * s, 0, TAU);
     c.fill();
-    const glass = c.createRadialGradient(3.0 * s, -0.55 * s, 0.15 * s, 3.4 * s, -0.15 * s, 1.3 * s);
-    glass.addColorStop(0, "#e8fbff");
-    glass.addColorStop(0.45, rgbaFromHex(this.accent2Hex, 0.95));
-    glass.addColorStop(1, "#1d4f8f");
-    c.fillStyle = glass;
+    const lensGrad = c.createRadialGradient(3.0 * s, -0.55 * s, 0.15 * s, 3.4 * s, -0.15 * s, 1.3 * s);
+    lensGrad.addColorStop(0, "#e8fbff");
+    lensGrad.addColorStop(0.45, rgbaFromHex(this.accent2Hex, 0.95));
+    lensGrad.addColorStop(1, "#1d4f8f");
+    c.fillStyle = lensGrad;
     c.beginPath();
     c.arc(3.4 * s, -0.15 * s, 1.1 * s, 0, TAU);
     c.fill();

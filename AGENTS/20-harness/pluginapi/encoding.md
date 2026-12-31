@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 13 lines |
+| Size | 35 lines |
 | Tag | FROZEN PLUGIN API |
 | `__all__` | 3 names (dynamic: `sorted(_EXPORTS)`) |
 | Source | [encoding.py](../../../harness/encre/pluginapi/encoding.py) |

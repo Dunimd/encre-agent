@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.modes` |
-| Size | 510 lines |
+| Size | 511 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [goal.py](../../../harness/encre/modes/goal.py) |

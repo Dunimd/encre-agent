@@ -58,6 +58,7 @@ Admin routes (`admin.py`): `/health`, `/`, `/config`, `/reload`, `/sessions`,
 `/evolution/snapshot`, `/evolution/tree`, `/git/status`,
 
 `/git/diff`, `/git/commit`, `/git/push`, `/git/pull`, `/git/behind`, `/git/pr`,
+`/git/branches`, `/git/branch/switch`,
 
 `/git/worktree/add`, `/git/worktree/list`, `/git/worktree/remove`.
 
@@ -160,7 +161,7 @@ Firmiana domain (the desktop Firmiana card's wire contract, handlers in
 
 |---|---|---|
 
-| client→server | `firmiana_status` (`ClientFirmianaStatus`) | Snapshot: engine liveness, Firmiana governor heartbeat, authorization package, queued duties, pending arbitration tasks (each with `task_id`) |
+| client→server | `firmiana_status` (`ClientFirmianaStatus`) | Snapshot: engine liveness, autonomy governor heartbeat, authorization package, queued duties, pending arbitration tasks (each with `task_id`) |
 
 | client→server | `firmiana_veto` (`ClientFirmianaVeto`) | User veto over one evolution decision (`task_id` preferred / `entry_id` direct); executed by `SelfEvolutionEngine.submit_veto` as a real graph op |
 
@@ -240,7 +241,7 @@ Actual platform adapters are bundled plugins: `core/ea_tools/ea-connector-*/`.
 
 
 
-206 packages, split by prefix (the four canonical plugin kinds):
+205 packages, split by prefix (the four canonical plugin kinds):
 
 | Prefix | Count | Kind |
 

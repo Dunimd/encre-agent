@@ -1,0 +1,59 @@
+{
+  "openai_text_and_tool": {
+    "description": "OpenAI-style unpaired data frames with text delta, tool-call argument fragments and [DONE]",
+    "paired_events": false,
+    "lines": [
+      "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}",
+      "",
+      "data: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}",
+      "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"a\\\":\"}}]}}]}",
+      "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"1}\"}}]},\"finish_reason\":\"tool_calls\"}]}",
+      "data: [DONE]"
+    ],
+    "expected": [
+      {"choices": [{"delta": {"content": "Hel"}}]},
+      {"choices": [{"delta": {"content": "lo"}}]},
+      {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "{\"a\":"}}]}}]},
+      {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "1}"}}]}, "finish_reason": "tool_calls"}]}
+    ]
+  },
+  "malformed_and_empty_frames_are_skipped": {
+    "description": "Malformed JSON, non-object JSON and empty data payloads must not kill the stream",
+    "paired_events": false,
+    "lines": [
+      "data: {not-json",
+      "data: ",
+      "data: 123",
+      "data: \"text\"",
+      "event: ping",
+      "data: {\"ok\":true}",
+      "data: [DONE]"
+    ],
+    "expected": [{"ok": true}]
+  },
+  "anthropic_paired_events": {
+    "description": "Anthropic-style event:/data: pairs; unpaired data lines are ignored",
+    "paired_events": true,
+    "lines": [
+      "event: message_start",
+      "data: {\"type\":\"message_start\"}",
+      "data: {\"ignored\":\"no preceding event line\"}",
+      "event: content_block_delta",
+      "data: {\"delta\":{\"text\":\"hi\"}}",
+      "event: message_stop",
+      "data: {\"type\":\"message_stop\"}"
+    ],
+    "expected_types": ["message_start", "content_block_delta", "message_stop"],
+    "expected_frames": [
+      {"type": "message_start"},
+      {"delta": {"text": "hi"}},
+      {"type": "message_stop"}
+    ]
+  },
+  "no_done_sentinel_ends_at_eof": {
+    "description": "Protocols without [DONE] finish when the stream ends",
+    "paired_events": false,
+    "lines": ["data: {\"a\":1}", "data: {\"a\":2}"],
+    "expected": [{"a": 1}, {"a": 2}]
+  }
+}

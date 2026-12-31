@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import logging
 import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -45,8 +44,9 @@ from .common import (
     _QR_QUERY_URL,
 )
 from .media import _WeComMediaMixin
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _WeComOutboundMixin(_WeComMediaMixin):
@@ -139,7 +139,7 @@ class _WeComOutboundMixin(_WeComMediaMixin):
         try:
             await self._send_reply_stream(reply_req_id, stream_id, "正在处理，请稍候...", finish=False)
         except Exception as exc:
-            logger.debug("[%s] Placeholder stream failed: %s", self.name, exc)
+            logger.debug('%s Placeholder stream failed: %s', self.name, exc)
             return
         self._stream_req_ids[stream_id] = reply_req_id
         self._active_streams_by_req[reply_req_id] = stream_id
@@ -163,7 +163,7 @@ class _WeComOutboundMixin(_WeComMediaMixin):
         try:
             response = await self._send_reply_stream(reply_req_id, stream_id, content, finish=False)
         except Exception as exc:
-            logger.warning("[%s] Stream start failed (%s); falling back to text send", self.name, exc)
+            logger.warning('%s Stream start failed (%s); falling back to text send', self.name, exc)
             return await self.send(chat_id, content, reply_to=reply_to)
         self._stream_req_ids[stream_id] = reply_req_id
         self._active_streams_by_req[reply_req_id] = stream_id
@@ -248,7 +248,7 @@ class _WeComOutboundMixin(_WeComMediaMixin):
             return None
         result = await self.send(chat_id=chat_id, content=content, reply_to=reply_to)
         if not result.success:
-            logger.warning("[%s] Follow-up markdown send failed: %s", self.name, result.error)
+            logger.warning('%s Follow-up markdown send failed: %s', self.name, result.error)
         return result
 
     async def send(
@@ -304,7 +304,7 @@ class _WeComOutboundMixin(_WeComMediaMixin):
                     await self._send_reply_stream(reply_req_id, active_stream, chunks[0], finish=True)
                     delivered = True
                 except Exception as exc:
-                    logger.warning("[%s] Finalizing placeholder stream failed: %s", self.name, exc)
+                    logger.warning('%s Finalizing placeholder stream failed: %s', self.name, exc)
                     delivered = False
                 self._stream_req_ids.pop(active_stream, None)
                 self._active_streams_by_req.pop(reply_req_id, None)
@@ -323,7 +323,7 @@ class _WeComOutboundMixin(_WeComMediaMixin):
                         # during a long turn; try a proactive send so the
                         # answer still reaches direct chats.
                         logger.warning(
-                            "[%s] Reply send failed (%s); falling back to proactive send",
+                            '%s Reply send failed (%s); falling back to proactive send',
                             self.name,
                             error,
                         )
@@ -350,7 +350,7 @@ class _WeComOutboundMixin(_WeComMediaMixin):
         except asyncio.TimeoutError:
             return SendResult(success=False, error="Timeout sending message to WeCom")
         except Exception as exc:
-            logger.error("[%s] Send failed: %s", self.name, exc)
+            logger.error('%s Send failed: %s', self.name, exc)
             return SendResult(success=False, error=str(exc))
 
         return SendResult(
@@ -395,7 +395,7 @@ class _WeComOutboundMixin(_WeComMediaMixin):
         if result.success or not self._looks_like_url(image_url):
             return result
 
-        logger.warning("[%s] Falling back to text send for image URL %s: %s", self.name, image_url, result.error)
+        logger.warning('%s Falling back to text send for image URL %s: %s', self.name, image_url, result.error)
         fallback_text = f"{caption}\n{image_url}" if caption else image_url
         return await self.send(chat_id=chat_id, content=fallback_text, reply_to=reply_to)
 

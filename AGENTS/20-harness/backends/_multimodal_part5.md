@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 579 lines |
+| Size | 798 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_multimodal_part5.py](../../../harness/encre/backends/_multimodal_part5.py) |
@@ -53,3 +53,22 @@ Visibility: **INTERNAL**
 | `delete_response` | `async def delete_response(response_id: str) -> bool` | Delete a previously-created response by id. | PUBLIC |
 | `create_realtime_session` | `async def create_realtime_session(config: RealtimeSessionConfig \| None=None, extra_params: dict[str, Any] \| None=None) -> RealtimeSession` | Open a Realtime WebSocket session. | PUBLIC |
 | `_open_realtime_transport` | `async def _open_realtime_transport(_session_id: str, cfg: RealtimeSessionConfig) -> Any` | Best-effort open of a WebSocket transport for Realtime. | INTERNAL |
+
+## Extended video / rerank / decisions surface
+
+- `decision_dialect` defaults to `"openai"` (`/decisions`); System One providers set
+  `"systemone"` (`/systemone`).
+- `generate_video(prompt, model=None, image=None, size=None, seconds=None, extra_params=None)`
+  posts to `/videos` and returns `VideoGenerationResponse`.
+- `retrieve_video(video_id, model=None, download=True)` polls `/videos/{id}` and downloads
+  `/videos/{id}/content` when complete.
+- `rerank(query, documents, model=None, top_n=None)` posts to `/rerank` and returns
+  `RerankResponse`.
+- `create_decision(state, questions, model=None, images=None, keep_alive=None)` dispatches by
+  dialect and returns `DecisionResponse`; the video-status, decision-answer, and OpenAI /
+  System One payload helpers live in `_multimodal_part6.py` and are re-exported for these methods. OpenAI dialect sends `input` plus `input_text` /
+  `input_image` content blocks for images; System One answers include `noul` predicate
+  probabilities.
+- OpenAI operation defaults: embeddings `text-embedding-3-small`, moderation
+  `omni-moderation-latest`, videos `sora-2`, decisions `gpt-6-luna` (used only when no
+  operation-specific model is configured). Non-OpenAI profiles keep their configured model.

@@ -32,7 +32,7 @@
  * animation frame behind.
  */
 
-import { t, getLocale } from "./i18n.js";
+import { t } from "./i18n.js";
 import { openRoutedLink } from "../core/state.js";
 import { MarkdownPreviewView } from "../chat/markdown_preview.js";
 import { EALoader } from "./ealoader.js";
@@ -113,75 +113,17 @@ export function subappTabIcon(view: string): string {
   return SUBAPP_TAB_ICONS[view] || "square";
 }
 
-/** Best-effort geo region from the OS timezone (the machine's real physical
- *  environment — no IP lookups). Returns "" when the timezone is unknown. */
-function timezoneDocRegion(): string {
-  try {
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
-    const map: ReadonlyArray<readonly [RegExp, string]> = [
-      [/^Asia\/(Shanghai|Urumqi|Chongqing|Harbin|Kashgar)/, "cn"],
-      [/^Asia\/Tokyo$/, "jp"],
-      [/^Asia\/(Seoul|Pyongyang)$/, "kr"],
-      [/^Asia\/Taipei$/, "tw"],
-      [/^Asia\/Hong_Kong$/, "hk"],
-      [/^Asia\/Macau$/, "mo"],
-      [/^Asia\/Singapore$/, "sg"],
-      [/^Asia\/(Kolkata|Calcutta|Colombo)$/, "in"],
-      [/^Asia\/(Dubai|Muscat|Abu_Dhabi)$/, "ae"],
-      [/^Asia\/(Riyadh|Qatar|Kuwait|Bahrain)$/, "sa"],
-      [/^Asia\/(Jerusalem|Tel_Aviv|Gaza|Hebron)$/, "il"],
-      [/^Europe\/(London|Belfast)$/, "uk"],
-      [/^Europe\/(Zurich|Geneva)$/, "ch"],
-      [/^Europe\/Istanbul$/, "tr"],
-      [/^America\/(New_York|Chicago|Denver|Los_Angeles|Anchorage|Phoenix|Detroit|Honolulu|Boise|Indianapolis|Juneau)$/, "us"],
-      [/^America\/(Toronto|Vancouver|Winnipeg|Halifax|St_Johns|Edmonton|Regina|Iqaluit)$/, "ca"],
-      [/^America\/(Mexico_City|Monterrey|Tijuana|Cancun|Merida)$/, "mx"],
-      [/^America\/(Sao_Paulo|Bahia|Fortaleza|Manaus|Rio_Branco|Recife|Araguaina)$/, "br"],
-      [/^Australia\/(Sydney|Melbourne|Brisbane|Perth|Adelaide|Hobart|Darwin)$/, "au"],
-      [/^Pacific\/(Auckland|Fiji)$/, "nz"],
-      [/^Africa\/(Johannesburg|Cape_Town)$/, "za"],
-      [/^Africa\/(Lagos|Abuja)$/, "ng"],
-      [/^Africa\/Nairobi$/, "ke"],
-      [/^Africa\/Cairo$/, "eg"],
-    ];
-    for (const [re, region] of map) if (re.test(tz)) return region;
-  } catch {}
-  return "";
-}
-
-/** Default legal-doc region: OS timezone geo first (real physical location),
- *  then the UI locale as a weak fallback (used before the user picks one). */
-function defaultDocRegion(locale: string): string {
-  const tz = timezoneDocRegion();
-  if (tz) return tz;
-  switch (locale) {
-    case "zh": return "cn";
-    case "zh-Hant": return "tw";
-    case "ja": return "jp";
-    case "ko": return "kr";
-    case "de": return "ch";
-    case "tr": return "tr";
-    case "es": return "mx";
-    case "pt": return "br";
-    case "ar": return "ae";
-    case "he": return "il";
-    default: return "us";
-  }
-}
-
-/** The region the open documents use. Main holds the durable copy; this cache
- *  only keeps several doc tabs in one window on the same jurisdiction. */
+/** The region the open documents use. Main owns the single deterministic
+ *  resolution (stable auto-detection or explicit user choice); this cache only
+ *  mirrors it for the current window. */
 let _region = "";
 
 async function resolveDocRegion(): Promise<string> {
   if (_region) return _region;
-  const fallback = defaultDocRegion(getLocale());
   try {
     const saved = window.electronAPI ? await window.electronAPI.getDocRegion() : "";
-    _region = saved && DOC_REGION_LABEL_KEYS[saved] ? saved : fallback;
-  } catch {
-    _region = fallback;
-  }
+    if (saved && DOC_REGION_LABEL_KEYS[saved]) _region = saved;
+  } catch {}
   return _region;
 }
 
@@ -243,14 +185,36 @@ function mountLegalDoc(view: string, host: HTMLElement): () => void {
   // same time in one window and the dropdown helpers address elements by id.
   const dropdownId = `doc-region-${view.replace(/[^a-z0-9-]/gi, "-")}`;
   const options: DropdownOption[] = Object.entries(DOC_REGION_LABEL_KEYS).map(([id, key]) => ({ id, label: t(key) }));
+  let disposed = false;
+  let loadToken = 0;
+  let mountedRegion = "";
+
+  const renderToolbar = (region: string) => {
+    mountedRegion = region;
+    toolbar.innerHTML = renderDropdownImpl(dropdownId, options, region, onRegion);
+    bindDropdownImpl(dropdownId, onRegion);
+    if (typeof (window as any).lucide !== "undefined") {
+      (window as any).lucide.createIcons({ root: toolbar });
+    }
+  };
 
   const load = (region: string) => {
+    if (disposed) return;
+    const token = ++loadToken;
     EALoader.mountCentered(mdBody);
     const api = window.electronAPI;
     if (!api) return;
     void api.getDocumentContent(view, region).then((content) => {
+      if (disposed || token !== loadToken) return;
       preview.setContent(content);
     });
+  };
+
+  const applyRegion = (region: string) => {
+    if (!DOC_REGION_LABEL_KEYS[region]) return;
+    _region = region;
+    if (mountedRegion !== region) renderToolbar(region);
+    load(region);
   };
 
   const onRegion = (region: string) => {
@@ -259,16 +223,22 @@ function mountLegalDoc(view: string, host: HTMLElement): () => void {
     load(region);
   };
 
+  const unsubscribeRegion = window.electronAPI?.onDocRegionChanged?.((region) => {
+    if (disposed) return;
+    applyRegion(region);
+  });
+
   void resolveDocRegion().then((region) => {
-    toolbar.innerHTML = renderDropdownImpl(dropdownId, options, region, onRegion);
-    bindDropdownImpl(dropdownId, onRegion);
-    if (typeof (window as any).lucide !== "undefined") {
-      (window as any).lucide.createIcons({ root: toolbar });
+    if (disposed) return;
+    if (DOC_REGION_LABEL_KEYS[region]) {
+      renderToolbar(region);
+      load(region);
     }
-    load(region);
   });
 
   return () => {
+    disposed = true;
+    unsubscribeRegion?.();
     preview.destroy();
     wrap.remove();
   };

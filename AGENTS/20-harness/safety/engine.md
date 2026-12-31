@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.safety` |
-| Size | 718 lines |
+| Size | 706 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [engine.py](../../../harness/encre/safety/engine.py) |
@@ -89,10 +89,7 @@ Visibility: **PUBLIC** · Centralised safety gate for tool execution.
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `__init__` | `def __init__(config: EncreConfig, sandbox_enabled: bool \| None=None, sandbox_config: SandboxConfig \| None=None, workspace: str='', auto_classifier: EncreAutoSafetyClassifier \| None=None) -> None` |  | PUBLIC |
-| `native_sandbox_provides_fs_isolation` | `def native_sandbox_provides_fs_isolation() -> bool` | Return True when `native.sandbox_capabilities()` reports filesystem isolation **and** blocked outbound network on any of the three platforms. | PUBLIC |
-| `require_container_sandbox` | `def require_container_sandbox(tool_name: str) -> bool` | Check if a tool call should be routed through the container sandbox. | PUBLIC |
-| `execute_in_sandbox` | `def execute_in_sandbox(command: str, timeout: int \| None=None) -> SandboxResult` |  | PUBLIC |
+| `__init__` | `def __init__(config: EncreConfig, sandbox_enabled: bool \| None=None, workspace: str='', auto_classifier: EncreAutoSafetyClassifier \| None=None) -> None` |  | PUBLIC |
 | `analyze_bash` | `def analyze_bash(command: str) -> BashAnalysis` | Expose bash static analysis for pre-execution review. | PUBLIC |
 | `is_bash_safe` | `def is_bash_safe(command: str) -> tuple[bool, str]` | Quick check: is this bash command safe to run without sandbox? | PUBLIC |
 | `_permission_mode` | `def _permission_mode() -> str` | Return the active permission mode, defaulting to ``default``. | INTERNAL |
@@ -123,5 +120,10 @@ Visibility: **PUBLIC** · Centralised safety gate for tool execution.
 - `_ensure_danger_table` loads `dangerous_commands.txt` into the native
   permission engine. The `eval` rule matches only command-execution positions,
   not the word when it appears as a search pattern or source argument.
+- `EncreSafetyEngine.__init__` keeps the process-wide dangerous-pattern push
+  idempotent (`_DANGER_TABLE_PUSHED_TEXT` guarded by `_DANGER_TABLE_LOCK`):
+  each resumed session builds a fresh agent with the same table, and skipping
+  the unchanged native re-compilation avoids paying it on every session open.
+  Config-supplied extra patterns change the effective text and still push.
 - Output-discard redirects to `/dev/null`, `/dev/stdout`, and `/dev/stderr`
   are normalised away before native dangerous-pattern matching.

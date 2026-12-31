@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin entry point for ``ea-skill-chargeback-assistant``.
+from __future__ import annotations
+
+__doc__ = """Plugin entry point for ``ea-skill-chargeback-assistant``.
 
 This module defines the plugin object that the Encre Agent plugin loader
 instantiates when the user installs (or Encre Agent ships) this skill.
@@ -43,7 +45,6 @@ this plugin, it walks ``provides_skills`` and looks up each skill name in
 the shared skill registry.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

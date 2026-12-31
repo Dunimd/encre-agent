@@ -150,7 +150,7 @@ def _store_items(session: Any, items: list[dict[str, Any]]) -> None:
             session.plan_items = items
             return
         except Exception:  # pragma: no cover - session is a plain object
-            logger.warning("[todo] failed to persist items on session; using memory fallback")
+            logger.warning("failed to persist items on session; using memory fallback")
     _FALLBACK_STATE[_storage_key(session)] = [dict(i) for i in items]
 
 

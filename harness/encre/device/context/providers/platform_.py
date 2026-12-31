@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Platform info provider — cross-platform OS/arch/hostname/Python."""
+__doc__ = """Platform info provider — cross-platform OS/arch/hostname/Python."""
 
 import platform
 import socket

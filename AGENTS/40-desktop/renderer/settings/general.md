@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 1132 lines |
+| Size | 1131 lines |
 | Source | [general.ts](../../../../desktop/renderer/src/settings/general.ts) |
 
 ## Exports
@@ -63,3 +63,5 @@ The General page order is Service → Device Permissions → Domain Fetch Policy
 Network. The domain fetch policy field uses the shared `settings-text-input`
 control in a wide settings item (`settings-item-control--wide`), matching the
 project's standard inline input instead of a one-off class.
+
+The Preferences card does not expose the paused compact-mode toggle (removed from the page; compact mode is dormant until development resumes).

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""The model-adapter contract of the backend factory (P1.2).
+__doc__ = """The model-adapter contract of the backend factory (P1.2).
 
 The former hard-coded ``backend_map`` dispatch in
 :mod:`encre.backend` is driven by

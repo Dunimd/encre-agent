@@ -20,13 +20,6 @@ The sidebar lists all sessions. You can:
 
 ![Session sidebar and action menu](/screenshots/session-sidebar.png)
 
-## Temporary chat
-
-Keep nothing? Use **Temporary chat** — it clears itself on exit, ideal for quick, low-stakes Q&A.
-
-> [!NOTE]
-> Temporary chat is not written to persistent history. Copy anything you need.
-
 ## Message actions
 
 Hover over any message to reveal action buttons:

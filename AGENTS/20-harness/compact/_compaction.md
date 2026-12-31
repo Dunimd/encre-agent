@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.compact` |
-| Size | 549 lines |
+| Size | 564 lines |
 | Tag | — |
 | `__all__` | _ANALYSIS_BLOCK_RE, _COMPACT_PROMPT, _PRIMARY_REQUEST_RE, _SUMMARY_BLOCK_RE, _SUMMARY_SECTION_REMINDER, _SectionValidation, _budget_fallback, _build_compacted, _build_post_compact_attachments, _estimate_message_tokens, _fit_messages_to_budget, _generate_summary, _is_synthetic_user_message, _keep_recent_for_window, _prepare_compact_input, _sanitize_tool_groups, _segmented_rescue, _validate_summary_sections, extract_user_requirements |
 | Source | [_compaction.py](../../../harness/encre/compact/_compaction.py) |

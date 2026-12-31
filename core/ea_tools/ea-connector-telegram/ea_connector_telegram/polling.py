@@ -97,16 +97,16 @@ class TelegramPollingMixin:
             await asyncio.wait_for(polling_req.shutdown(), timeout=_DRAIN_TIMEOUT)
         except Exception:
             logger.debug(
-                "[%s] Polling request shutdown failed/timed out (non-fatal)",
+                "Polling request shutdown failed/timed out (non-fatal)",
                 self.name,
                 exc_info=True,
             )
         try:
             await asyncio.wait_for(polling_req.initialize(), timeout=_DRAIN_TIMEOUT)
-            logger.debug("[%s] Polling request pool drained before reconnect", self.name)
+            logger.debug("Polling request pool drained before reconnect", self.name)
         except Exception:
             logger.debug(
-                "[%s] Polling request re-initialize failed/timed out (non-fatal)",
+                "Polling request re-initialize failed/timed out (non-fatal)",
                 self.name,
                 exc_info=True,
             )
@@ -363,19 +363,19 @@ class TelegramPollingMixin:
                 await general_req.shutdown()
             except Exception:
                 logger.debug(
-                    "[%s] General request shutdown failed after pool timeout (non-fatal)",
+                    "General request shutdown failed after pool timeout (non-fatal)",
                     self.name,
                     exc_info=True,
                 )
             try:
                 await general_req.initialize()
                 logger.warning(
-                    "[%s] General request pool drained after Telegram pool timeout",
+                    "General request pool drained after Telegram pool timeout",
                     self.name,
                 )
             except Exception:
                 logger.debug(
-                    "[%s] General request re-initialize failed after pool timeout (non-fatal)",
+                    "General request re-initialize failed after pool timeout (non-fatal)",
                     self.name,
                     exc_info=True,
                 )
@@ -394,7 +394,7 @@ class TelegramPollingMixin:
             return
         if self._polling_error_task and not self._polling_error_task.done():
             logger.debug(
-                "[%s] Telegram polling recovery already scheduled; ignoring %s: %s",
+                '%s Telegram polling recovery already scheduled; ignoring %s: %s',
                 self.name,
                 reason,
                 _redact_telegram_error_text(error),
@@ -402,7 +402,7 @@ class TelegramPollingMixin:
             return
         self._send_path_degraded = True
         logger.warning(
-            "[%s] Telegram polling degraded (%s); gateway stays alive and will retry. Error: %s",
+            '%s Telegram polling degraded (%s); gateway stays alive and will retry. Error: %s',
             self.name,
             reason,
             _redact_telegram_error_text(error),
@@ -430,7 +430,7 @@ class TelegramPollingMixin:
         except Exception as err:
             if self._looks_like_network_error(err):
                 logger.warning(
-                    "[%s] deleteWebhook failed with a recoverable network error; continuing to polling so getUpdates/retry can recover: %s",
+                    '%s deleteWebhook failed with a recoverable network error; continuing to polling so getUpdates/retry can recover: %s',
                     self.name,
                     _redact_telegram_error_text(err),
                 )
@@ -469,7 +469,7 @@ class TelegramPollingMixin:
                 return False
             if self._looks_like_polling_conflict(err):
                 logger.warning(
-                    "[%s] Telegram polling bootstrap conflict; gateway stays alive while conflict retry runs: %s",
+                    '%s Telegram polling bootstrap conflict; gateway stays alive while conflict retry runs: %s',
                     self.name,
                     _redact_telegram_error_text(err),
                 )
@@ -510,7 +510,7 @@ class TelegramPollingMixin:
 
         if attempt > MAX_NETWORK_RETRIES:
             message = "Telegram polling could not reconnect after %d network error retries. Restarting encre.gateway." % MAX_NETWORK_RETRIES
-            logger.error("[%s] %s Last error: %s", self.name, message, _redact_telegram_error_text(error))
+            logger.error('%s %s Last error: %s', self.name, message, _redact_telegram_error_text(error))
             self._set_fatal_error("telegram_network_error", message, retryable=True)
             await self._notify_fatal_error()
             return
@@ -518,7 +518,7 @@ class TelegramPollingMixin:
         delay = min(BASE_DELAY * (2 ** (attempt - 1)), MAX_DELAY)
         safe_error = _redact_telegram_error_text(error)
         logger.warning(
-            "[%s] Telegram network error (attempt %d/%d), reconnecting in %ds. Error: %s",
+            '%s Telegram network error (attempt %d/%d), reconnecting in %ds. Error: %s',
             self.name,
             attempt,
             MAX_NETWORK_RETRIES,
@@ -551,7 +551,7 @@ class TelegramPollingMixin:
                     await asyncio.wait_for(app.updater.stop(), timeout=_UPDATER_STOP_TIMEOUT)
                 except asyncio.TimeoutError:
                     logger.warning(
-                        "[%s] updater.stop() timed out during network-error "
+                        "updater.stop() timed out during network-error "
                         "reconnect (likely CLOSE-WAIT socket); forcing drain "
                         "and restart without clean stop",
                         self.name,
@@ -575,7 +575,7 @@ class TelegramPollingMixin:
                 error_callback=self._polling_error_callback_ref,
             )
             logger.info(
-                "[%s] Telegram polling restarted after network error (attempt %d); health pending getUpdates progress",
+                '%s Telegram polling restarted after network error (attempt %d); health pending getUpdates progress',
                 self.name,
                 attempt,
             )
@@ -585,7 +585,7 @@ class TelegramPollingMixin:
             if getattr(self, "_polling_teardown_started", False):
                 return
             safe_retry_error = _redact_telegram_error_text(retry_err)
-            logger.warning("[%s] Telegram polling reconnect failed: %s", self.name, safe_retry_error)
+            logger.warning('%s Telegram polling reconnect failed: %s', self.name, safe_retry_error)
             # start_polling failed — polling is dead and no further error
             # callbacks will fire, so schedule the next retry here.
             if not self.has_fatal_error and not getattr(self, "_polling_teardown_started", False):
@@ -658,9 +658,7 @@ class TelegramPollingMixin:
                     elif now - stuck_task_since > _POLLING_ERROR_TASK_STUCK_TIMEOUT:
                         stuck_for = now - stuck_task_since
                         logger.error(
-                            "[%s] Telegram reconnect task wedged for %.0fs with no "
-                            "ladder progress; forcing retryable-fatal so the gateway "
-                            "reconnects instead of staying silently deaf.",
+                            '%s Telegram reconnect task wedged for %.0fs with no ladder progress; forcing retryable-fatal so the gateway reconnects instead of staying silently deaf.',
                             self.name,
                             stuck_for,
                         )
@@ -761,7 +759,7 @@ class TelegramPollingMixin:
             self._polling_pending_stuck_count = 0
             self._polling_not_running_count += 1
             logger.warning(
-                "[%s] Telegram polling heartbeat: updater stopped while in polling mode (stuck probe %d/2)",
+                '%s Telegram polling heartbeat: updater stopped while in polling mode (stuck probe %d/2)',
                 self.name,
                 self._polling_not_running_count,
             )
@@ -770,7 +768,7 @@ class TelegramPollingMixin:
                 if getattr(self, "_polling_teardown_started", False):
                     return
                 logger.warning(
-                    "[%s] Telegram updater is not running (long-poll task gone); triggering polling restart",
+                    "Telegram updater is not running (long-poll task gone); triggering polling restart",
                     self.name,
                 )
                 self._polling_error_task = self._spawn_task(
@@ -794,7 +792,7 @@ class TelegramPollingMixin:
             return
         self._polling_pending_stuck_count += 1
         logger.warning(
-            "[%s] Telegram polling heartbeat: %d update(s) queued but not consumed (stuck probe %d/2)",
+            '%s Telegram polling heartbeat: %d update(s) queued but not consumed (stuck probe %d/2)',
             self.name,
             pending,
             self._polling_pending_stuck_count,
@@ -804,7 +802,7 @@ class TelegramPollingMixin:
             if getattr(self, "_polling_teardown_started", False):
                 return
             logger.warning(
-                "[%s] getUpdates consumer appears wedged (queue not draining); triggering polling restart",
+                "getUpdates consumer appears wedged (queue not draining); triggering polling restart",
                 self.name,
             )
             self._polling_error_task = self._spawn_task(
@@ -852,7 +850,7 @@ class TelegramPollingMixin:
         app = self._app
         if not (app and app.updater and app.updater.running):
             logger.warning(
-                "[%s] Updater made no getUpdates progress and is not running",
+                "Updater made no getUpdates progress and is not running",
                 self.name,
             )
             self._schedule_polling_recovery(
@@ -874,13 +872,13 @@ class TelegramPollingMixin:
                 return
             if not self._looks_like_network_error(probe_err):
                 logger.warning(
-                    "[%s] Polling progress verifier hit a non-connectivity error (not retrying): %s",
+                    '%s Polling progress verifier hit a non-connectivity error (not retrying): %s',
                     self.name,
                     _redact_telegram_error_text(probe_err),
                 )
                 return
             logger.warning(
-                "[%s] Polling progress verifier connectivity probe failed: %s",
+                '%s Polling progress verifier connectivity probe failed: %s',
                 self.name,
                 _redact_telegram_error_text(probe_err),
             )
@@ -954,13 +952,13 @@ class TelegramPollingMixin:
                 if not stop_event.is_set():
                     stop_event.set()
                     logger.debug(
-                        "[%s] Disarmed PTB polling retry loop via %s",
+                        '%s Disarmed PTB polling retry loop via %s',
                         self.name,
                         attr,
                     )
                 return
         logger.debug(
-            "[%s] Could not disarm PTB polling retry loop (stop_event not found on this PTB version); falling back to async stop()",
+            "Could not disarm PTB polling retry loop (stop_event not found on this PTB version); falling back to async stop()",
             self.name,
         )
 
@@ -987,9 +985,7 @@ class TelegramPollingMixin:
 
         if self._polling_conflict_count <= MAX_CONFLICT_RETRIES:
             logger.warning(
-                "[%s] Telegram polling conflict (%d/%d) — previous session still "
-                "held open on Telegram's servers. Waiting %ds for it to expire. "
-                "Error: %s",
+                "%s Telegram polling conflict (%d/%d) — previous session still held open on Telegram's servers. Waiting %ds for it to expire. Error: %s",
                 self.name,
                 self._polling_conflict_count,
                 MAX_CONFLICT_RETRIES,
@@ -1007,7 +1003,7 @@ class TelegramPollingMixin:
                         await asyncio.wait_for(self._app.updater.stop(), timeout=_UPDATER_STOP_TIMEOUT)
                     except asyncio.TimeoutError:
                         logger.warning(
-                            "[%s] updater.stop() timed out during conflict retry (likely CLOSE-WAIT socket); continuing",
+                            "updater.stop() timed out during conflict retry (likely CLOSE-WAIT socket); continuing",
                             self.name,
                         )
             except Exception:
@@ -1036,7 +1032,7 @@ class TelegramPollingMixin:
                     error_callback=self._polling_error_callback_ref,
                 )
                 logger.info(
-                    "[%s] Telegram polling restarted after conflict retry %d/%d; health pending getUpdates progress",
+                    '%s Telegram polling restarted after conflict retry %d/%d; health pending getUpdates progress',
                     self.name,
                     self._polling_conflict_count,
                     MAX_CONFLICT_RETRIES,
@@ -1048,7 +1044,7 @@ class TelegramPollingMixin:
                 if getattr(self, "_polling_teardown_started", False):
                     return
                 logger.warning(
-                    "[%s] Telegram polling retry %d/%d failed: %s. Scheduling next attempt.",
+                    '%s Telegram polling retry %d/%d failed: %s. Scheduling next attempt.',
                     self.name,
                     self._polling_conflict_count,
                     MAX_CONFLICT_RETRIES,
@@ -1081,7 +1077,7 @@ class TelegramPollingMixin:
             % (MAX_CONFLICT_RETRIES, sum(10 + i * 10 for i in range(1, MAX_CONFLICT_RETRIES + 1)))
         )
         logger.error(
-            "[%s] %s Original error: %s",
+            '%s %s Original error: %s',
             self.name,
             message,
             _redact_telegram_error_text(error),
@@ -1099,12 +1095,12 @@ class TelegramPollingMixin:
                 await asyncio.wait_for(self._app.updater.stop(), timeout=_UPDATER_STOP_TIMEOUT)
         except asyncio.TimeoutError:
             logger.warning(
-                "[%s] updater.stop() timed out after exhausting conflict retries (likely CLOSE-WAIT socket); proceeding to fatal notify",
+                "updater.stop() timed out after exhausting conflict retries (likely CLOSE-WAIT socket); proceeding to fatal notify",
                 self.name,
             )
         except Exception as stop_error:
             logger.warning(
-                "[%s] Failed stopping Telegram updater after exhausting conflict retries: %s",
+                '%s Failed stopping Telegram updater after exhausting conflict retries: %s',
                 self.name,
                 stop_error,
                 exc_info=True,
@@ -1161,16 +1157,16 @@ class TelegramPollingMixin:
                     scope_name = getattr(scope_cls, "__name__", str(scope_cls))
                     try:
                         await self._bot.set_my_commands(bot_commands, scope=scope_cls())
-                        logger.info("[%s] set_my_commands OK for scope %s (%d cmds)", self.name, scope_name, len(bot_commands))
+                        logger.info('%s set_my_commands OK for scope %s (%d cmds)', self.name, scope_name, len(bot_commands))
                     except Exception as scope_err:
-                        logger.warning("[%s] set_my_commands FAILED for scope %s: %s", self.name, scope_name, scope_err)
+                        logger.warning('%s set_my_commands FAILED for scope %s: %s', self.name, scope_name, scope_err)
                 # Forum topics do not inherit AllGroupChats — Telegram resolves
                 # commands via BotCommandScopeChat(chat_id) for forum groups.
                 # Lazy registration happens in ``_ensure_forum_commands`` on
                 # first message from a forum topic (see _handle_text_message).
                 if hidden_count:
                     logger.info(
-                        "[%s] Telegram menu: %d commands registered, %d hidden (over %d limit). Use /commands for full list.",
+                        '%s Telegram menu: %d commands registered, %d hidden (over %d limit). Use /commands for full list.',
                         self.name,
                         len(menu_commands),
                         hidden_count,
@@ -1178,7 +1174,7 @@ class TelegramPollingMixin:
                     )
             except Exception as e:
                 logger.warning(
-                    "[%s] Could not register Telegram command menu: %s",
+                    '%s Could not register Telegram command menu: %s',
                     self.name,
                     _redact_telegram_error_text(e),
                     exc_info=True,
@@ -1200,7 +1196,7 @@ class TelegramPollingMixin:
                 await self._setup_dm_topics()
             except Exception as topics_err:
                 logger.warning(
-                    "[%s] DM topics setup failed (non-fatal): %s",
+                    '%s DM topics setup failed (non-fatal): %s',
                     self.name,
                     topics_err,
                     exc_info=True,
@@ -1242,7 +1238,7 @@ class TelegramPollingMixin:
         self._webhook_mode = False
 
         if not self.config.token:
-            logger.error("[%s] No bot token configured", self.name)
+            logger.error("No bot token configured", self.name)
             return False
 
         try:
@@ -1253,7 +1249,7 @@ class TelegramPollingMixin:
                 builder = builder.base_url(custom_base_url)
                 builder = builder.base_file_url(self.config.extra.get("base_file_url", custom_base_url))
                 logger.info(
-                    "[%s] Using custom Telegram base_url: %s",
+                    '%s Using custom Telegram base_url: %s',
                     self.name,
                     custom_base_url,
                 )
@@ -1264,7 +1260,7 @@ class TelegramPollingMixin:
             # readable by the Encre process (shared mount, same machine, etc.).
             if self.config.extra.get("local_mode"):
                 builder = builder.local_mode(True)
-                logger.info("[%s] Using Telegram local_mode (read files from disk)", self.name)
+                logger.info("Using Telegram local_mode (read files from disk)", self.name)
 
             # PTB defaults (pool_timeout=1s) are too aggressive on flaky networks
             # and can trigger "Pool timeout: All connections in the connection
@@ -1322,10 +1318,10 @@ class TelegramPollingMixin:
             disable_fallback = os.getenv("ENCRE_TELEGRAM_DISABLE_FALLBACK_IPS", "").strip().lower() in {"1", "true", "yes", "on"}
             fallback_ips = self._fallback_ips()
             if not fallback_ips:
-                logger.warning("[%s] Discovering Telegram API fallback IPs via DNS-over-HTTPS…", self.name)
+                logger.warning("Discovering Telegram API fallback IPs via DNS-over-HTTPS…", self.name)
                 fallback_ips = await discover_fallback_ips()
                 logger.info(
-                    "[%s] Auto-discovered Telegram fallback IPs: %s",
+                    '%s Auto-discovered Telegram fallback IPs: %s',
                     self.name,
                     ", ".join(fallback_ips),
                 )
@@ -1334,7 +1330,7 @@ class TelegramPollingMixin:
             proxy_url = resolve_proxy_url("TELEGRAM_PROXY", target_hosts=proxy_targets)
             if fallback_ips and not proxy_url and not disable_fallback:
                 logger.info(
-                    "[%s] Telegram fallback IPs active: %s",
+                    '%s Telegram fallback IPs active: %s',
                     self.name,
                     ", ".join(fallback_ips),
                 )
@@ -1359,12 +1355,12 @@ class TelegramPollingMixin:
                     httpx_kwargs={"transport": TelegramFallbackTransport(fallback_ips, **_transport_kwargs)},
                 )
             elif proxy_url:
-                logger.info("[%s] Proxy detected; passing explicitly to HTTPXRequest: %s", self.name, proxy_url)
+                logger.info('%s Proxy detected; passing explicitly to HTTPXRequest: %s', self.name, proxy_url)
                 request = HTTPXRequest(**request_kwargs, proxy=proxy_url, httpx_kwargs=_with_limits())
                 get_updates_request = HTTPXRequest(**request_kwargs, proxy=proxy_url, httpx_kwargs=_with_limits())
             else:
                 if disable_fallback:
-                    logger.info("[%s] Telegram fallback-IP transport disabled via env", self.name)
+                    logger.info("Telegram fallback-IP transport disabled via env", self.name)
                 request = HTTPXRequest(**request_kwargs, httpx_kwargs=_with_limits())
                 get_updates_request = HTTPXRequest(**request_kwargs, httpx_kwargs=_with_limits())
 
@@ -1396,7 +1392,7 @@ class TelegramPollingMixin:
             for _attempt in range(_max_connect):
                 try:
                     logger.warning(
-                        "[%s] Connecting to Telegram (attempt %d/%d)…",
+                        '%s Connecting to Telegram (attempt %d/%d)…',
                         self.name,
                         _attempt + 1,
                         _max_connect,
@@ -1417,7 +1413,7 @@ class TelegramPollingMixin:
                     if _attempt < _max_connect - 1:
                         wait = exponential_backoff(_attempt, cap=15)
                         logger.warning(
-                            "[%s] Connect attempt %d/%d timed out after %.0fs — retrying in %ds",
+                            '%s Connect attempt %d/%d timed out after %.0fs — retrying in %ds',
                             self.name,
                             _attempt + 1,
                             _max_connect,
@@ -1435,7 +1431,7 @@ class TelegramPollingMixin:
                     if _attempt < _max_connect - 1:
                         wait = exponential_backoff(_attempt, cap=15)
                         logger.warning(
-                            "[%s] Connect attempt %d/%d failed: %s — retrying in %ds",
+                            '%s Connect attempt %d/%d failed: %s — retrying in %ds',
                             self.name,
                             _attempt + 1,
                             _max_connect,
@@ -1451,7 +1447,7 @@ class TelegramPollingMixin:
                     if _attempt < _max_connect - 1:
                         wait = exponential_backoff(_attempt, cap=15)
                         logger.warning(
-                            "[%s] Connect attempt %d/%d failed: %s — retrying in %ds",
+                            '%s Connect attempt %d/%d failed: %s — retrying in %ds',
                             self.name,
                             _attempt + 1,
                             _max_connect,
@@ -1514,7 +1510,7 @@ class TelegramPollingMixin:
                 self._polling_progress_accepting = False
                 self._send_path_degraded = False
                 logger.info(
-                    "[%s] Webhook server listening on 0.0.0.0:%d%s",
+                    '%s Webhook server listening on 0.0.0.0:%d%s',
                     self.name,
                     webhook_port,
                     webhook_path,
@@ -1559,7 +1555,7 @@ class TelegramPollingMixin:
                         )
                     elif self._looks_like_network_error(error):
                         logger.warning(
-                            "[%s] Telegram network error, scheduling reconnect: %s",
+                            '%s Telegram network error, scheduling reconnect: %s',
                             self.name,
                             _redact_telegram_error_text(error),
                         )
@@ -1569,7 +1565,7 @@ class TelegramPollingMixin:
                         )
                     else:
                         logger.error(
-                            "[%s] Telegram polling error: %s",
+                            '%s Telegram polling error: %s',
                             self.name,
                             _redact_telegram_error_text(error),
                             exc_info=True,
@@ -1587,7 +1583,7 @@ class TelegramPollingMixin:
                 )
                 if not polling_started:
                     logger.warning(
-                        "[%s] Connected in degraded Telegram mode: gateway is alive, polling will be retried in the background",
+                        "Connected in degraded Telegram mode: gateway is alive, polling will be retried in the background",
                         self.name,
                     )
 
@@ -1596,7 +1592,7 @@ class TelegramPollingMixin:
 
             self._mark_connected()
             mode = "webhook" if self._webhook_mode else "polling"
-            logger.info("[%s] Connected to Telegram (%s mode)", self.name, mode)
+            logger.info('%s Connected to Telegram (%s mode)', self.name, mode)
 
             # Start the persistent heartbeat loop in polling mode. Webhook mode
             # receives updates via incoming pushes — there is no long-poll
@@ -1625,7 +1621,7 @@ class TelegramPollingMixin:
             safe_error = _redact_telegram_error_text(e)
             message = f"Telegram startup failed: {safe_error}"
             self._set_fatal_error("telegram_connect_error", message, retryable=True)
-            logger.error("[%s] Failed to connect to Telegram: %s", self.name, safe_error)
+            logger.error('%s Failed to connect to Telegram: %s', self.name, safe_error)
             return False
 
     async def _set_status_indicator(self, online: bool) -> None:
@@ -1650,10 +1646,10 @@ class TelegramPollingMixin:
         text = text[:120]
         try:
             await bot.set_my_short_description(short_description=text)
-            logger.info("[%s] Set bot status indicator to %r", self.name, text)
+            logger.info('%s Set bot status indicator to %r', self.name, text)
         except Exception as e:
             logger.debug(
-                "[%s] Failed to set bot status indicator to %r: %s",
+                '%s Failed to set bot status indicator to %r: %s',
                 self.name,
                 text,
                 _redact_telegram_error_text(e),
@@ -1813,7 +1809,7 @@ class TelegramPollingMixin:
                         await asyncio.wait_for(self._app.updater.stop(), timeout=_UPDATER_STOP_TIMEOUT)
                     except asyncio.TimeoutError:
                         logger.warning(
-                            "[%s] updater.stop() timed out during disconnect (likely CLOSE-WAIT socket); forcing app shutdown",
+                            "updater.stop() timed out during disconnect (likely CLOSE-WAIT socket); forcing app shutdown",
                             self.name,
                         )
                 if self._app.running:
@@ -1821,10 +1817,10 @@ class TelegramPollingMixin:
                 await self._app.shutdown()
             except Exception as e:
                 logger.warning(
-                    "[%s] Error during Telegram disconnect: %s",
+                    '%s Error during Telegram disconnect: %s',
                     self.name,
                     _redact_telegram_error_text(e),
                 )
         self._app = None
         self._bot = None
-        logger.info("[%s] Disconnected from Telegram", self.name)
+        logger.info("Disconnected from Telegram", self.name)

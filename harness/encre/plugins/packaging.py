@@ -1,4 +1,26 @@
-"""Unified install pipeline: convert anything into a standard EA plugin package.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """Unified install pipeline: convert anything into a standard EA plugin package.
 
 MCP servers, skills and sub-agents -- whatever their origin (the model's
 ``manage`` tool, the desktop settings UI, a dropped SKILL.md / zip) -- are
@@ -19,8 +41,6 @@ source package carrying ``pyproject.toml`` and an ``ea.plugins`` entry point),
 while plain skill zips (``SKILL.md``) and legacy manifest-only archives are
 converted into generated standard packages before installation.
 """
-
-from __future__ import annotations
 
 
 import base64 as base64
@@ -100,6 +120,7 @@ from ._packaging_write_part import _gen_pyproject_toml as _gen_pyproject_toml  #
 from ._packaging_write_part import write_package as write_package  # noqa: F401
 from ._packaging_write_part import InstallResult as InstallResult  # noqa: F401
 from ._packaging_write_part import install_package as install_package  # noqa: F401
+from ._packaging_write_part import install_local_package as install_local_package  # noqa: F401
 from ._packaging_write_part import uninstall_package as uninstall_package  # noqa: F401
 
 from ._packaging_zip_part import _ea_names as _ea_names  # noqa: F401
@@ -131,6 +152,7 @@ __all__ = [
     "PackageSpec",
     "agent_spec",
     "install_package",
+    "install_local_package",
     "install_uploaded_package",
     "connector_spec",
     "package_name",

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 3430 lines |
+| Size | 3486 lines |
 | Source | [sandbox.rs](../../../native/crates/encre-core/src/sandbox.rs) |
 | Tests | [sandbox/tests.rs](../../../native/crates/encre-core/src/sandbox/tests.rs), [sandbox/win/tests.rs](../../../native/crates/encre-core/src/sandbox/win/tests.rs) (declared as `#[cfg(test)] mod tests;`) |
 
@@ -101,11 +101,14 @@ succeeded), so it was removed instead of being reported as confinement.
 | `WinChild` | process/job handles + `File` pipes; `Drop` closes both handles |
 | `spawn` | `fn spawn(argv, cwd, env, policy) -> Result<Spawned, String>` — single `CreateProcessW` call |
 | `probe_appcontainer` | `fn probe_appcontainer() -> bool` |
-| `appcontainer_sid` | `fn appcontainer_sid(key: &str) -> Option<isize>` — cached `CreateAppContainerProfile` / `DeriveAppContainerSidFromAppContainerName` |
-| `read_capability_sid` | `fn read_capability_sid() -> Option<isize>` — cached custom capability SID (`DeriveCapabilitySidsFromName`) shared by all plugin workers for read-only runtime roots |
-| `profile_name` | `fn profile_name(key: &str) -> String` — `Encre.Sandbox.<fnv64>` |
-| `grant_desktop_access` | `fn grant_desktop_access(sid: PSID)` — minimal `WinSta0\Default` grant (memoized per SID) |
-| `grant_acl` | `fn grant_acl(policy, sid, read_sid) -> Result<(), String>` — read roots granted to shared `read_sid` (nested roots skipped, serialized under a process-wide lock); the first write path (confinement root) is granted to the per-profile `sid` and is mandatory |
+| `SANDBOX_PROFILE_NAME` / `LEGACY_PROFILE_PREFIX` | `const` — canonical `Encre.Sandbox` profile name and the retired `encre.sandbox.` per-root prefix |
+| `is_legacy_profile_name` | `fn is_legacy_profile_name(name: &str) -> bool` — case-insensitive match for retired per-root profile storage names |
+| `sandbox_sid` | `fn sandbox_sid() -> Option<isize>` — process-wide `OnceLock` over the single canonical `Encre.Sandbox` profile; its initializer runs `cleanup_legacy_sandbox()` once, then `create_appcontainer_sid` |
+| `create_appcontainer_sid` | `fn create_appcontainer_sid(name: &str) -> Option<isize>` — `CreateAppContainerProfile`, falling back to `DeriveAppContainerSidFromAppContainerName` |
+| `read_capability_sid` | `fn read_capability_sid() -> Option<isize>` — cached custom capability SID (`EncreAgent.PluginRuntimeRead` via the shared `derive_capability_sid`) |
+| `revoke_object_grants` | `fn revoke_object_grants(handle, sids)` — batch `REVOKE_ACCESS` via `SetEntriesInAclW` on one window-station/desktop handle |
+| `cleanup_legacy_sandbox` | `fn cleanup_legacy_sandbox()` — one-time migration: enumerates retired `%LOCALAPPDATA%\Packages\encre.sandbox.*` profiles, derives their SIDs, revokes them plus the canonical `Encre.Sandbox` SID from `WinSta0` and `Default`, then `DeleteAppContainerProfile` removes each legacy registry mapping + storage |
+| `grant_acl` | `fn grant_acl(policy, sid, read_sid) -> Result<(), String>` — read roots granted to shared `read_sid` (nested roots skipped, serialized under a process-wide lock); the first write path (confinement root) is granted to the single sandbox `sid` and is mandatory |
 | `grant_ancestors` | `fn grant_ancestors(path, sid) -> Result<(), String>` — non-inheriting RX on every strict ancestor below the volume root; an ancestor that cannot be re-DACL-ed is accepted only when `ancestor_already_traversable` proves its existing DACL already grants read/execute, otherwise `Err(first failing ancestor)` |
 | `ancestor_already_traversable` | `fn ancestor_already_traversable(path, sid) -> bool` — reads the existing DACL and checks `GetEffectiveRightsFromAclW` for the container SID or `Everyone` / built-in `Users` (groups carried by AppContainer tokens) |
 | `sid_effective_rights` | `fn sid_effective_rights(dacl, sid) -> u32` — effective access mask for one trustee SID via `GetEffectiveRightsFromAclW` |
@@ -145,9 +148,9 @@ succeeded), so it was removed instead of being reported as confinement.
 * `grant_this_folder` deliberately bypasses `SetNamedSecurityInfoW` /
   `SetSecurityInfo`: both re-propagate every inheritable ACE across the whole
   subtree (measured 30 s on a repo root).  The NT call writes exactly one ACE.
-* Plugin runtime read roots (Python prefix, stdlib, harness/core trees, `sys.path`) are granted once per process to a single custom capability SID passed in each worker's `SECURITY_CAPABILITIES`; per-plugin AppContainer profile SIDs still own only their private write roots and ancestor traverse ACEs.  Nested read roots are collapsed before granting and first-time propagation is serialized, so the second and later plugin spawns avoid re-propagating inherited ACLs over large trees (measured ~4 s first spawn, ~0.04 s subsequent spawns).
-* AppContainer profiles are permanent (windows-sys 0.59 exposes no delete API);
-  the SID is cached for the process lifetime.
+* Plugin runtime read roots (Python prefix, stdlib, harness/core trees, `sys.path`) are granted once per process to a single custom capability SID passed in each worker's `SECURITY_CAPABILITIES`; the private write roots and ancestor traverse ACEs are granted to the one shared sandbox SID.  Nested read roots are collapsed before granting and first-time propagation is serialized, so later plugin spawns avoid re-propagating inherited ACLs over large trees (measured ~4 s first spawn, ~0.04 s subsequent spawns).
+* Every sandboxed child shares the single canonical AppContainer profile `Encre.Sandbox` (no per-workspace hashing / per-root profiles): the profile store holds one entry, workspace/ancestor grants converge on the same SID, and no Encre ACE is ever written to `WinSta0` or `Default`.  The AppContainer token already carries `ALL APPLICATION PACKAGES`, whose default window-station/desktop grants are sufficient; Chromium's GPU sandbox rejects a `WinSta0`/`Default` DACL naming any other AppContainer SID (even one canonical Encre SID), so writing such ACEs crashed every Edge/Chromium GPU process until the ACE was removed.  Previously per-root `Encre.Sandbox.<fnv64>` profiles minted a new permanent SID each run and appended ACEs to the session-scoped `WinSta0`/`Default` DACLs; once those DACLs grew large, Chromium/Electron GPU-sandbox processes failed to start machine-wide until reboot.  `cleanup_legacy_sandbox` removes any retired `encre.sandbox.*` profile storage and revokes legacy SIDs plus the canonical `Encre.Sandbox` SID (left by an older build) from `WinSta0`/`Default` on first use (`DeleteAppContainerProfile` is available in windows-sys 0.59 and deletes registry mapping + package storage).
+* The sandbox SID is cached for the process lifetime (`OnceLock`); no AppContainer profile is created per spawn.
 * System directories are **not** ACL-edited: `ALL APPLICATION PACKAGES` already
   grants read/execute.  Only policy read/write roots get an AC SID ACE, plus
   traverse-only ACEs on their ancestors.

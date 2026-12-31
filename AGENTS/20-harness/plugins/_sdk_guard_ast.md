@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 498 lines |
+| Size | 595 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_sdk_guard_ast.py](../../../harness/encre/plugins/_sdk_guard_ast.py) |
@@ -19,7 +19,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_module_matches`, `_is_forbidden_module`, `_is_forbidden_sys_attr`, `_sdk_exports`, `_is_sdk_facade_module`, `_is_internal_module`, `_call_name`, `_resolve_alias`, `_fold_str`, `_callee_unsafe_details`, `_dynamic_target_allowed`, `_standalone_dynamic_allowed`
+Do not import these across components: `_module_matches`, `_is_forbidden_module`, `_is_forbidden_sys_attr`, `_StaticExports`, `_static_exports_for`, `_sdk_exports`, `_is_sdk_facade_module`, `_is_internal_module`, `_call_name`, `_resolve_alias`, `_fold_str`, `_callee_unsafe_details`, `_dynamic_target_allowed`, `_standalone_dynamic_allowed`
 
 ## Module constants
 
@@ -28,7 +28,7 @@ Do not import these across components: `_module_matches`, `_is_forbidden_module`
 | `logger` | `get_logger('encre.plugins.sdk_guard')` |
 | `FORBIDDEN_MODULES` | `frozenset({'socket', 'socketserver', 'subprocess', 'multiprocessing', 'pty', 'f…` |
 | `SDK_PACKAGE` | `'encre.pluginapi'` |
-| `INTERNAL_PACKAGES` | `('encre', 'encre_agent')` |
+| `_INTERNAL_PACKAGE_ROOTS` | `{'encre'}` (host layers add package roots via `register_internal_packages`; no product package name lives in the base) |
 | `_DYNAMIC_IMPORT_EXTRA_DENY` | `frozenset({'builtins', '__builtin__', 'importlib', 'os', 'sys', 'shutil'})` |
 | `_FORBIDDEN_SDK_NAMES` | `frozenset({'os', 'sys', 'subprocess', 'socket', 'socketserver', 'shutil', 'http…` |
 | `FORBIDDEN_CALLS` | `frozenset({'os.system', 'os.popen', 'os.fork', 'os.forkpty', 'os.execv', 'os.ex…` |
@@ -46,6 +46,7 @@ Do not import these across components: `_module_matches`, `_is_forbidden_module`
 | `_STRICT_FS_FROM_OS` | `frozenset({'open', 'symlink', 'link', 'mknod'})` |
 | `_CALLEE_FORBIDDEN_NAMES` | `frozenset({'__builtins__', '__import__', 'builtins'})` |
 | `_SDK_EXPORTS_CACHE` | `None` |
+| `_SDK_DIR` | `Path(...) / 'pluginapi'` |
 | `_STANDALONE_DYNAMIC_DENY` | `('builtins', '__builtin__', 'importlib', 'sys')` |
 
 ## Classes
@@ -68,4 +69,8 @@ Visibility: **PUBLIC** · One SDK-conformance violation, with the exact location
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `__str__` | `def __str__() -> str` |  | INTERNAL |
+
+## Core hardening (2026-12-30)
+
+- `_sdk_exports()` parses the SDK facade export tables from static AST literals under `encre/pluginapi/` instead of importing `encre.pluginapi` at runtime. The base plugin guard therefore never imports the plugin SDK, plugin scans do not trigger product imports, and the dependency direction stays `SDK -> base`; missing or malformed tables fail closed with empty export sets.
 

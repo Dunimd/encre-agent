@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""In-memory :class:`~encre.contracts.ports.StorePort` implementation.
+from __future__ import annotations
+
+__doc__ = """In-memory :class:`~encre.contracts.ports.StorePort` implementation.
 
 This is the harness default: sessions, checkpoints and memory live in plain
 dictionaries for the lifetime of the process and vanish on exit.  It exists so
@@ -29,7 +31,6 @@ Keys are treated as path-like strings so the same call sites work against the
 product file store; directory listing splits on both ``/`` and ``\\``.
 """
 
-from __future__ import annotations
 
 import threading
 import time
@@ -122,6 +123,37 @@ class MemoryStore:
                 )
             return sorted(entries.values(), key=lambda entry: entry.name)
 
+    def rename(self, key: str, new_key: str) -> None:
+        with self._lock:
+            for mapping in (self._documents, self._logs, self._objects, self._mtimes):
+                if key in mapping:
+                    mapping[new_key] = mapping.pop(key)
+            prefix = _normalize(key) + "/"
+            for stored in list(self._documents):
+                if _normalize(stored).startswith(prefix):
+                    suffix = _normalize(stored)[len(prefix):]
+                    self._documents[f"{_normalize(new_key)}/{suffix}"] = self._documents.pop(stored)
+            for stored in list(self._logs):
+                if _normalize(stored).startswith(prefix):
+                    suffix = _normalize(stored)[len(prefix):]
+                    self._logs[f"{_normalize(new_key)}/{suffix}"] = self._logs.pop(stored)
+            for stored in list(self._objects):
+                if _normalize(stored).startswith(prefix):
+                    suffix = _normalize(stored)[len(prefix):]
+                    self._objects[f"{_normalize(new_key)}/{suffix}"] = self._objects.pop(stored)
+
+    def delete_tree(self, key: str) -> None:
+        root = _normalize(key)
+        if not root:
+            raise ValueError("cannot delete the store root")
+        prefix = root + "/"
+        with self._lock:
+            for mapping in (self._documents, self._logs, self._objects, self._mtimes):
+                for stored in list(mapping):
+                    normalized = _normalize(stored)
+                    if normalized == root or normalized.startswith(prefix):
+                        mapping.pop(stored, None)
+
     # ---- append log ----------------------------------------------------
 
     def append(self, key: str, record: bytes) -> None:
@@ -175,7 +207,10 @@ class MemoryStore:
                 )
             return None
 
-    # ---- host-only escape hatch ---------------------------------------
+    # ---- host-local bridge ---------------------------------------------
 
-    def local_root(self, _key: str) -> str | None:
+    def local_path(self, _key: str) -> str | None:
+        return None
+
+    def prepare_dir(self, _key: str) -> str | None:
         return None

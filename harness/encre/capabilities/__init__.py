@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Capability seams: single-implementation boundaries for core powers.
+__doc__ = """Capability seams: single-implementation boundaries for core powers.
 
 Every capability the agent uses (processes, filesystem safety, networking,
 search, UI feedback) lives behind one module with one implementation.

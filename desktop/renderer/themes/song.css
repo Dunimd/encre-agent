@@ -19,100 +19,96 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
-/* Theme skin "song" (晨光 / Daybreak) — first light through the forest:
- * misty warm-grey chassis, moss-shadow controls and text, and an
- * olive-to-moss accent blended only between neighbouring natural greens.
- * The content paper itself is a global white / #0e0e0e invariant owned by
- * tokens.css and never set here; the skin styles the chassis, controls,
- * text, status tones and glass. One file per skin; the mode ("light" /
- * "dark") stays on [data-theme], the skin on [data-skin]. */
+/* Theme skin "song" (晨光 / Daybreak) — crisp morning sky blue accent with rising-sun gold secondary; cool morning-sky mist chassis.
+ * Placement of colour: the environment atmosphere lives on the chassis (--surface-chassis),
+ * primary actions and selection/focus accents; input wells (--surface-input) and inner
+ * secondary plates stay clean neutral in dark mode, and --paper-primary is never set here
+ * (pure #ffffff in light, #0c0c0c in dark, owned by tokens.css). */
 
-/* ═══ 晨光 · 浅（晨雾白 / 苔绿）═══ */
+/* ═══ 晨光 · 浅（晨曦晴空蓝 / 旭日暖金辅色） ═══ */
 html[data-skin="song"]:not([data-theme="dark"]) {
-  --surface-chassis: #f2f3ed;
-  --surface-secondary: #f7f8f4;
+  --surface-chassis: #e4edf8;
+  --glass-tint: rgba(228, 237, 248, 0.88);
+  --glass-tint-menu: rgba(228, 237, 248, 0.88);
+  --surface-secondary: #f9fbfe;
   --surface-input: #ffffff;
-  --surface-tertiary: #ecefe7;
-  --text-primary: #1d2519;
-  --text-secondary: #4f5a47;
-  --text-tertiary: #5d6854;
-  --text-muted: #7d8775;
-  --tool-text: #4f5a47;
-  --accent: #4c6a3e;
-  --accent-from: #4e6b41;
-  --accent-to: #48663a;
-  --accent-hover: #425f35;
-  --accent-light: rgba(76, 106, 62, 0.12);
-  --accent-contrast: #f8faf6;
-  --success: #4a6b43;
-  --error: #9d4c43;
-  --warning: #8b642c;
-  --info-accent: #4e6675;
-  --focus-ring-accent: rgba(76, 106, 62, 0.55);
-  --focus-ring-halo-accent: rgba(76, 106, 62, 0.22);
+  --surface-tertiary: #eff4fa;
+  --text-primary: #1d2733;
+  --text-secondary: #495766;
+  --text-tertiary: #5c6a78;
+  --text-muted: #82909e;
+  --tool-text: #495766;
+  --accent: #1b6fd6;
+  --accent-from: #1b6fd6;
+  --accent-to: #2d8ae0;
+  --accent-hover: #155bb5;
+  --accent-light: rgba(27, 111, 214, 0.11);
+  --accent-contrast: #ffffff;
+  --success: #2f7a52;
+  --error: #b83632;
+  --warning: #a8761a;
+  --info-accent: #2e7fb8;
+  --focus-ring-accent: rgba(27, 111, 214, 0.58);
+  --focus-ring-halo-accent: rgba(27, 111, 214, 0.17);
   --page: var(--surface-chassis);
-  --border: #dce2d5;
-  --border-light: #e8ece3;
-  --card-border: #e3e8dd;
-  --card-fill: rgba(255, 255, 255, 0.66);
-  --border-control: #cbd4c2;
-  --checkbox-border: #b8c2ae;
-  --selection-bg: rgba(76, 106, 62, 0.16);
-  --seg-track: #ecefe7;
+  --border: #d8e3f0;
+  --border-light: #e8eff8;
+  --card-border: #dce6f2;
+  --card-fill: rgba(255, 255, 255, 0.72);
+  --border-control: #c3d4e8;
+  --checkbox-border: #aebfcf;
+  --selection-bg: rgba(27, 111, 214, 0.19);
+  --seg-track: #e3edf8;
   --seg-pill: #ffffff;
-  --seg-inactive-text: #4f5a47;
-  --seg-hover-text: #1d2519;
-  --seg-active-text-color: #1d2519;
-  --elev-sm: 0 1px 2px hsl(220 15% 8% / 0.06), 0 1px 1px hsl(220 15% 8% / 0.04);
-  --elev-md: 0 2px 4px hsl(220 15% 8% / 0.05), 0 8px 24px -8px hsl(220 15% 8% / 0.12);
-  --elev-lg: 0 4px 8px hsl(220 15% 8% / 0.04), 0 20px 48px -16px hsl(220 15% 8% / 0.18);
-  --elev-xl: 0 8px 16px hsl(220 15% 8% / 0.05), 0 32px 80px -24px hsl(220 15% 8% / 0.24);
-  /* ONE tint for every pane: morning haze lightened towards paper, so glass
-     keeps a faint green-warm cast instead of collapsing into neutral grey. */
-  --glass-tint: rgba(249, 250, 248, 0.56);
+  --seg-inactive-text: #495766;
+  --seg-hover-text: #1d2733;
+  --seg-active-text-color: #1d2733;
+  --elev-sm: 0 1px 2px hsl(30 12% 12% / 0.06), 0 1px 1px hsl(30 12% 12% / 0.04);
+  --elev-md: 0 2px 4px hsl(30 12% 12% / 0.05), 0 8px 24px -8px hsl(30 12% 12% / 0.11);
+  --elev-lg: 0 4px 8px hsl(30 12% 12% / 0.04), 0 20px 48px -16px hsl(30 12% 12% / 0.16);
+  --elev-xl: 0 8px 16px hsl(30 12% 12% / 0.05), 0 32px 80px -24px hsl(30 12% 12% / 0.22);
 }
 
-/* ═══ 晨光 · 深（林影炭黑 / 柔苔绿）═══ */
+/* ═══ 晨光 · 深（晨曦夜空蓝 / 清亮天青 + 日光金辅色） ═══ */
 html[data-skin="song"][data-theme="dark"] {
-  --surface-chassis: #151613;
-  --surface-secondary: #292b27;
-  --surface-input: #292b27;
-  --surface-tertiary: #33362f;
-  --text-primary: #eef0e8;
-  --text-secondary: #b6bbae;
-  --text-tertiary: #909686;
-  --text-muted: #767d6d;
-  --tool-text: #eef0e8;
-  --accent: #84a47a;
-  --accent-from: #8aaa80;
-  --accent-to: #7da271;
-  --accent-hover: #91ad88;
-  --accent-light: rgba(132, 164, 122, 0.16);
-  --accent-contrast: #0d180c;
-  --success: #88a97f;
-  --error: #c69588;
-  --warning: #c8a572;
-  --info-accent: #91a5b4;
-  --focus-ring-accent: rgba(132, 164, 122, 0.55);
-  --focus-ring-halo-accent: rgba(132, 164, 122, 0.24);
+  --surface-chassis: #141d2b;
+  --glass-tint: rgba(20, 29, 43, 0.92);
+  --glass-tint-menu: rgba(20, 29, 43, 0.92);
+  --surface-secondary: #252527;
+  --surface-input: #101010;
+  --surface-tertiary: #303034;
+  --text-primary: #e5e5e5;
+  --text-secondary: #b8b8b8;
+  --text-tertiary: #949494;
+  --text-muted: #7c7c7c;
+  --tool-text: #e5e5e5;
+  --accent: #66b0f5;
+  --accent-from: #66b0f5;
+  --accent-to: #7faaf8;
+  --accent-hover: #8bc3fa;
+  --accent-light: rgba(102, 176, 245, 0.15);
+  --accent-contrast: #071c33;
+  --success: #6fb598;
+  --error: #e27a7e;
+  --warning: #e8b75c;
+  --info-accent: #7fb8e8;
+  --focus-ring-accent: rgba(102, 176, 245, 0.58);
+  --focus-ring-halo-accent: rgba(102, 176, 245, 0.22);
   --page: var(--surface-chassis);
-  --border: #343a32;
-  --border-light: #292e27;
-  --card-border: #343a32;
-  --card-fill: rgba(255, 255, 255, 0.03);
-  --border-control: #434b40;
-  --checkbox-border: #596353;
-  --selection-bg: rgba(132, 164, 122, 0.18);
-  --seg-track: #292b27;
-  --seg-pill: #353b33;
-  --seg-inactive-text: #b6bbae;
-  --seg-hover-text: #eef0e8;
-  --seg-active-text-color: #eef0e8;
-  --elev-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --elev-md: 0 2px 6px rgba(0, 0, 0, 0.35), 0 10px 28px -10px rgba(0, 0, 0, 0.55);
-  --elev-lg: 0 4px 10px rgba(0, 0, 0, 0.35), 0 22px 52px -16px rgba(0, 0, 0, 0.65);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-light: rgba(255, 255, 255, 0.07);
+  --card-border: rgba(255, 255, 255, 0.10);
+  --card-fill: rgba(255, 255, 255, 0.035);
+  --border-control: rgba(255, 255, 255, 0.18);
+  --checkbox-border: rgba(255, 255, 255, 0.28);
+  --selection-bg: rgba(102, 176, 245, 0.26);
+  --seg-track: #222222;
+  --seg-pill: #333333;
+  --seg-inactive-text: #b4c4d8;
+  --seg-hover-text: #eef3fa;
+  --seg-active-text-color: #eef3fa;
+  --elev-sm: 0 1px 2px rgba(0, 0, 0, 0.38);
+  --elev-md: 0 2px 6px rgba(0, 0, 0, 0.36), 0 10px 28px -10px rgba(0, 0, 0, 0.55);
+  --elev-lg: 0 4px 10px rgba(0, 0, 0, 0.36), 0 22px 52px -16px rgba(0, 0, 0, 0.65);
   --elev-xl: 0 10px 24px rgba(0, 0, 0, 0.40), 0 36px 88px -24px rgba(0, 0, 0, 0.75);
-  /* Dark glass carries the moss accent as a faint tint, like light bleeding
-     through frosted glass, so it never settles into a dead grey slab. */
-  --glass-tint: rgba(52, 61, 48, 0.56);
 }

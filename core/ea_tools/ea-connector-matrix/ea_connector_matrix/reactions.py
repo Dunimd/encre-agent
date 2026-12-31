@@ -29,7 +29,6 @@ Matrix emoji-reaction lifecycle and reaction-driven prompt handling.
 """
 
 import asyncio
-import logging
 import os
 import time
 from typing import Any, Optional
@@ -46,8 +45,9 @@ from encre.pluginapi.gateway import (
 
 
 from .interactions import _MatrixApprovalPrompt, _MatrixChoicePickerPrompt, _MatrixModelPickerPrompt
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _MatrixReactionMixin:

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_task.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_task.
 
 Lazy re-export of the ``ea-tool-task`` plugin package.
 
@@ -41,7 +43,6 @@ without paying for the ``encre.plugins.types`` import until the plugin
 loader actually needs it.
 """
 
-from __future__ import annotations
 
 from ea_tool_task.plugin import create_plugin
 from ea_tool_task.tool import task_tool

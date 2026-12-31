@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Shared text helpers: canonical truncation and JSON-object extraction.
+__doc__ = """Shared text helpers: canonical truncation and JSON-object extraction.
 
 These are the single implementations of two algorithms that used to be
 hand-rolled (with drift) across the codebase:
@@ -45,6 +45,28 @@ hand-rolled (with drift) across the codebase:
 import json
 from collections.abc import Iterator
 from typing import Any
+
+
+def utf16_len(text: str) -> int:
+    """Count UTF-16 code units (vendor message-length unit)."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def prefix_within_utf16_limit(text: str, limit: int) -> str:
+    """Return the longest prefix of *text* within *limit* UTF-16 code units."""
+    if limit <= 0:
+        return ""
+    encoded = text.encode("utf-16-le")
+    if len(encoded) // 2 <= limit:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(text[:mid].encode("utf-16-le")) // 2 <= limit:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo]
 
 
 def truncate_ellipsis(text: str, max_len: int) -> str:

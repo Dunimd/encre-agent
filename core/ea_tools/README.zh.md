@@ -30,7 +30,7 @@
     <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square"/>
 </a>
 
-**Encre Agent Plugins** — Encre Agent 的官方扩展集。256 个独立 Python 包：47 个能力工具、185 个技能、24 个聊天连接器。每个包都是普通 wheel，各自带 `pyproject.toml`，并且都只说同一套冻结契约 —— `encre.pluginapi`。
+**Encre Agent Plugins** — Encre Agent 的官方扩展集。205 个独立 Python 包：116 个能力工具、65 个技能、24 个聊天连接器。每个包都是普通 wheel，各自带 `pyproject.toml`，并且都只说同一套冻结契约 —— `encre.pluginapi`。
 
 </div>
 
@@ -46,9 +46,9 @@ Encre Agent Plugins 是给 Encre Agent 装上双手的包集合。把包目录�
 
 | 能力 | 具体做什么 |
 |:------|:------|
-| 🛠️ **47 个工具包** | 文件、终端、网络、浏览器、数据、文档、媒体、开发辅助，每个包提供可调用工具 |
-| 🎯 **185 个技能包** | 带参考文档、素材与脚本的 Markdown 技能说明，以 `SKILL.md` 加载 |
-| 💬 **24 个连接器包** | Telegram、Discord、Slack、钉钉、飞书、企业微信、微信、WhatsApp、Matrix 等 |
+| 🛠️ **116 个工具包** | 文件、终端、网络、浏览器、数据、文档、媒体、开发辅助，每个包提供可调用工具 |
+| 🎯 **65 个技能包** | 带参考文档、素材与脚本的 Markdown 技能说明，以 `SKILL.md` 加载 |
+| 💬 **24 个连接器包** | Telegram、Discord、Slack、钉钉、企业微信、微信、WhatsApp、Matrix 等 |
 | 🧱 **一套契约** | `EncrePlugin`、`PluginManifest`、`PluginSource`，全部来自 `encre.pluginapi` |
 | 🔍 **零注册** | 目录扫描完成发现、导入、注册与激活 |
 | 🏷️ **三个层级** | `mandatory`、`system-default`、`user`，写在 `[tool.ea] tier` |
@@ -70,10 +70,10 @@ Encre Agent Plugins 是给 Encre Agent 装上双手的包集合。把包目录�
 
 | 前缀 | 数量 | 提供什么 |
 |:------|:------|:------|
-| `ea-tool-*` | 47 | 一个或多个可调用工具（`provides_tools`） |
-| `ea-skill-*` | 185 | 技能说明（`provides_skills`） |
+| `ea-tool-*` | 116 | 一个或多个可调用工具（`provides_tools`） |
+| `ea-skill-*` | 65 | 技能说明（`provides_skills`） |
 | `ea-connector-*` | 24 | 一个聊天平台适配器（IM 连接器子类型，`provides_connectors`） |
-| **合计** | **256** | |
+| **合计** | **205** | |
 
 每个包都独立：自己的 `pyproject.toml`、自己的 `README.md`、自己的入口点、自己的签名。
 
@@ -161,7 +161,7 @@ tier = "system-default"
 | `memory` | 记忆图访问 |
 | `plugin_manage` | 插件自管理 |
 
-#### 🛠️ 47 个工具包
+#### 🛠️ 116 个工具包
 
 | 包 | 层级 | 工具 |
 |:------|:------|:------|
@@ -194,11 +194,11 @@ tier = "system-default"
 | `ea-tool-lint-format` | system-default | `lint_format` |
 | `ea-tool-lsp` | system-default | `lsp` |
 | `ea-tool-media` | system-default | `media` |
-| `ea-tool-media-api` | system-default | `create_embeddings`、`create_moderation`、`transcribe_audio`、`translate_audio` |
+| `ea-tool-media-api` | system-default | `create_embeddings`、`create_moderation`、`create_speech`、`rerank`、`transcribe_audio`、`translate_audio` |
 | `ea-tool-notebook` | system-default | `notebook` |
 | `ea-tool-notify` | system-default | `notify` |
 | `ea-tool-pdf` | system-default | `pdf` |
-| `ea-tool-platform-api` | system-default | `batch_api`、`file_api`、`fine_tuning_api` |
+| `ea-tool-platform-api` | system-default | `batch_api`、`decide`、`file_api`、`fine_tuning_api` |
 | `ea-tool-presentation` | system-default | `presentation` |
 | `ea-tool-qr-code` | system-default | `qr_code` |
 | `ea-tool-question` | system-default | `question` |
@@ -210,15 +210,16 @@ tier = "system-default"
 | `ea-tool-test-runner` | system-default | `test_run` |
 | `ea-tool-todo` | system-default | `todo` |
 | `ea-tool-translation` | system-default | `translation` |
+| `ea-tool-video-generation` | system-default | `generate_video`、`retrieve_video` |
 | `ea-tool-web-fetch` | system-default | `web_fetch` |
 
-#### 🎯 185 个技能包
+#### 🎯 65 个技能包
 
 技能是说明文件，不是代码。每个 `ea-skill-<name>` 包带 `<module>/skills/<name>/SKILL.md`（含 YAML frontmatter），以及说明里引用到的 `references/`、`assets/` 与脚本。
 
 8 个一方技能覆盖日常开发闭环：
 
-`debug`、`stuck`、`code-review`、`refactor`、`gen-test`、`verify`、`write-docs`、`chart-visualization`
+`debug`、`stuck`、`code-review`、`refactor`、`gen-test`、`verify`、`write-docs`
 
 其余按领域分布 —— 办公文档（`docx`、`pdf`、`pptx`、`xlsx`）、网页与设计（`frontend-design`、`canvas-design`、`web-design-guidelines`、`figma`）、数据与研究（`data-analysis`、`deep-research`、`systematic-literature-review`）、媒体与视频（`hyperframes`、`video-generation`、`music-to-video`）、出行（`travel-flights`、`travel-hotels`、`travel-visa`）、消息平台（`feishu`、`slack`、`wecom`、`weixin-connect`、`wechat-toolkit`），以及字节跳动、Redis、GSAP、Vercel 的厂商专用系列。
 

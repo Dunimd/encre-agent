@@ -21,6 +21,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Tests for the catalog memo and the persisted check stamp.
 
 ``load_catalog`` memoizes the loaded payload until ``invalidate_catalog_cache``
@@ -30,7 +32,6 @@ of the last successful market refresh so a subsequent run can skip a download
 that already succeeded.
 """
 
-from __future__ import annotations
 
 import concurrent.futures
 import threading

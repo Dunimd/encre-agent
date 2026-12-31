@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Network info provider — interfaces, IP, MAC via psutil."""
+__doc__ = """Network info provider — interfaces, IP, MAC via psutil."""
 
 import socket
 from typing import Any

@@ -137,7 +137,7 @@ _None._
 | `json_value_to_py` | `fn json_value_to_py(py: Python, value: &serde_json::Value) -> PyResult<PyObject>` |
 | `_native` | `fn _native(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()>` |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Added `#[pyfunction] pluginapi_bind(target) -> u64` (opaque token registry, `AtomicU64` IDs) and `#[pyclass(module="encre._native", frozen)] struct FacadeDispatcher` with a module-level singleton `pluginapi_dispatcher`; `dispatch_facade(token, args, kwargs)` raises `PyRuntimeError` for unknown tokens. No Python fallback copy of the dispatcher exists.
 

@@ -72,6 +72,7 @@ PHOTON_ADAPTER_SPEC = GatewayAdapterSpec(
     ui={
         "name": "Photon",
         "desc": "Connect to the Photon social platform for messaging and interaction",
+        "docs": "https://photon.codes/docs/spectrum-ts/getting-started",
         "qr": False,
         "fields": [
             {

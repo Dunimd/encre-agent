@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.delegation` |
-| Size | 50 lines |
+| Size | 51 lines |
 | Tag | — |
 | `__all__` | DelegationEngine, delegate |
 | Source | [__init__.py](../../../harness/encre/delegation/__init__.py) |

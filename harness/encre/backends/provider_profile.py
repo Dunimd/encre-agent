@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Provider profiles -- declarative configuration on top of the four protocols.
+__doc__ = """Provider profiles -- declarative configuration on top of the four protocols.
 
 The base layer ships exactly four wire-protocol adapters (OpenAI Responses,
 OpenAI Chat, Anthropic Messages, Google Gemini).  Everything a concrete
@@ -233,7 +233,7 @@ class ProviderProfile:
     base_url: str = ""
     docs: str = ""
     auth: str = "api_key"
-    include_stream_usage: bool = False
+    include_stream_usage: bool = True
     normalize_openai_url: bool = False
     multimodal_kinds: tuple[str, ...] = ("image",)
     thinking_mode: str = "none"
@@ -249,6 +249,10 @@ class ProviderProfile:
     supports_thinking: bool = True
     supports_prompt_caching: bool = False
     capabilities: tuple[tuple[str, bool], ...] = ()
+    decision_dialect: str = "openai"
+    decision_path: str = ""
+    endpoint_paths: tuple[tuple[str, str], ...] = ()
+    video_transport: str = "multipart"
 
 
 def _normalize_openai_base_url(base_url: str) -> str:
@@ -301,6 +305,10 @@ class ProfileBackend(OpenAISSEBackend):
         self._include_stream_usage = profile.include_stream_usage
         self.multimodal_input_kinds = frozenset(profile.multimodal_kinds)
         self._capability_map = dict(profile.capabilities)
+        self.decision_dialect = profile.decision_dialect or "openai"
+        self.decision_path = profile.decision_path
+        self._endpoint_paths = dict(profile.endpoint_paths)
+        self._video_transport = profile.video_transport or "multipart"
 
     # ── Capability flags ────────────────────────────────────────────────
 
@@ -308,8 +316,18 @@ class ProfileBackend(OpenAISSEBackend):
         value = self._capability_map.get(name)
         return default if value is None else bool(value)
 
+    def _endpoint_path(self, key: str, default: str) -> str:
+        """Return the profile-declared path override for one endpoint."""
+        return self._endpoint_paths.get(key, default)
+
+    def _video_request_transport(self) -> str:
+        """Return the request encoding used by video generation jobs."""
+        return self._video_transport
+
     def supports_thinking(self) -> bool:
         if not self.profile.supports_thinking:
+            return False
+        if (self.profile.thinking_mode or "none").strip().lower() == "none":
             return False
         return self._capability("supports_thinking", True)
 
@@ -347,6 +365,24 @@ class ProfileBackend(OpenAISSEBackend):
 
     def supports_responses_api(self) -> bool:
         return self._capability("supports_responses_api", super().supports_responses_api())
+
+    def supports_audio_transcription(self) -> bool:
+        return self._capability("supports_audio_transcription", super().supports_audio_transcription())
+
+    def supports_audio_translation(self) -> bool:
+        return self._capability("supports_audio_translation", super().supports_audio_translation())
+
+    def supports_text_to_speech(self) -> bool:
+        return self._capability("supports_text_to_speech", super().supports_text_to_speech())
+
+    def supports_video_generation(self) -> bool:
+        return self._capability("supports_video_generation", super().supports_video_generation())
+
+    def supports_rerank(self) -> bool:
+        return self._capability("supports_rerank", super().supports_rerank())
+
+    def supports_decisions(self) -> bool:
+        return self._capability("supports_decisions", super().supports_decisions())
 
     # ── Context window ──────────────────────────────────────────────────
 

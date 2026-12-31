@@ -46,12 +46,10 @@ agent creation never triggers a double-discovery.
 
 import asyncio
 import contextlib
-import os
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from encre.delegation.orchestration import EncreSwarmSession
     from encre.goal import EncreGoalLoop
 
 from encre.config import EncreConfig
@@ -59,7 +57,10 @@ from encre.contracts.evolution import EvolutionSignal, EvolutionSignalKind
 from encre.hooks.file_loader import load_project_hooks
 from encre.hooks.system import EncreHookSystem
 from encre.improve.evolution.config import EvolutionConfig
-from encre.improve.feedback.learner import EncreFeedbackLearner
+from encre.improve.feedback.learner import (
+    EncreFeedbackLearner,
+    get_shared_feedback_learner,
+)
 
 # Shared registries and project-layout constants are owned by the kernel
 # (``encre.kernel.services``) so the loop never has to import this surface
@@ -76,15 +77,17 @@ from encre.kernel.services import (
     shared_skill_registry_raw as _get_shared_skill_registry_raw,
 )
 from encre.loop import EncreLoop
+from encre.loop.control import _resolve_loop_permission
 from encre.memdir.system import EncreMemorySystem
 from encre.modes.mode_profiles import AgentMode
+from encre.plugins.guard import run_plugin_operation
 from encre.plugins.host import PluginHost
 from encre.plugins.registry import PluginRegistry
 from encre.recovery import RecoveryEngine
 from encre.safety import EncreSafetyEngine
 from encre.session import EncreSession
 from encre.skills.bundled import create_bundled_skills
-from encre.skills.registry import EncreSkillRegistry
+from encre.skills.registry import EncreSkillRegistry, sync_workspace_skills
 from encre.slash_commands import (
     EncreCommandRegistry,
     load_project_commands,
@@ -103,29 +106,6 @@ logger = get_logger(__name__)
 # plugins (``sync_shared_plugin_skills``) instead.
 _BUNDLED_SKILLS_LOADED = False
 _SHARED_PLUGIN_SKILLS: dict[str, Any] = {}
-
-
-def _ensure_bundled_skills_loaded(registry: EncreSkillRegistry) -> None:
-    """Register the harness-internal built-in skills on *registry*.
-
-    Only programmatic skills (``create_bundled_skills``) and the static
-    ``skills/builtin`` guides for the mandatory built-in tools live here.
-    User, project and EA-package skill directories are intentionally not
-    scanned: every user-facing skill is owned by an activated plugin.
-    """
-    global _BUNDLED_SKILLS_LOADED
-    if _BUNDLED_SKILLS_LOADED and registry.list_all():
-        return
-    create_bundled_skills(registry)
-    from encre.skills.types import SkillSource
-
-    _builtin_skills_dir = os.path.join(os.path.dirname(__file__), "skills", "builtin")
-    if os.path.isdir(_builtin_skills_dir):
-        try:
-            registry.load_from_dir(_builtin_skills_dir, source=SkillSource.BUNDLED)
-        except Exception as e:  # pragma: no cover - defensive
-            logger.warning(f"Failed to load builtin tool skills: {e}")
-    _BUNDLED_SKILLS_LOADED = True
 
 
 def sync_shared_plugin_skills() -> None:
@@ -179,6 +159,15 @@ class _PluginBackendAdapter:
         return None
 
 
+def _ensure_bundled_skills_loaded(registry: EncreSkillRegistry) -> None:
+    """Register programmatic bundled skills once per process."""
+    global _BUNDLED_SKILLS_LOADED
+    if _BUNDLED_SKILLS_LOADED:
+        return
+    create_bundled_skills(registry)
+    _BUNDLED_SKILLS_LOADED = True
+
+
 def _get_shared_skill_registry() -> EncreSkillRegistry:
     """Return the process-wide skill registry, populated from active plugins.
 
@@ -225,7 +214,7 @@ class EncreAgent:
         mode: Any = None,
         defer_plugins: bool = False,
     ) -> None:
-        from encre.config import get_data_dir
+        from encre.storage.keys import storage_key
 
         self.config = config or EncreConfig()
         self.tool_registry = tool_registry or ToolRegistry()
@@ -233,7 +222,7 @@ class EncreAgent:
         if memory_system is not None:
             self.memory_system = memory_system
         else:
-            self.memory_system = EncreMemorySystem(str(get_data_dir() / "memory"))
+            self.memory_system = EncreMemorySystem(storage_key("memory"))
         if profile_system is not None:
             self.profile_system = profile_system
         else:
@@ -247,12 +236,10 @@ class EncreAgent:
         # neither collaborator; a host that registered nothing keeps both
         # ``None`` and the agent writes no persona files.
         if self.profile_system is None and self.soul_system is None:
-            self.profile_system, self.soul_system = create_persona(str(get_data_dir() / "memory"))
-        self.safety = safety or EncreSafetyEngine(
-            self.config, workspace=str(self.config.workspace or "")
-        )
+            self.profile_system, self.soul_system = create_persona(None)
+        self.safety = safety or EncreSafetyEngine(self.config, workspace=str(self.config.workspace or ""))
         self.recovery = recovery or RecoveryEngine()
-        self.feedback = feedback or EncreFeedbackLearner()
+        self.feedback = feedback or get_shared_feedback_learner()
         self.session = EncreSession(self.config)
         # Inject built-in sub-agents (hidden from settings UI).  These are
         # appended only when the user has not already defined a same-named
@@ -295,9 +282,9 @@ class EncreAgent:
         # The callback is inert until this agent has loaded its plugins.
         with contextlib.suppress(Exception):
             self.plugin_registry.add_change_listener(self._on_plugins_changed)
-        self.skill_registry = skill_registry or (
-            _get_shared_skill_registry_raw() if defer_plugins else _get_shared_skill_registry()
-        )
+        self.skill_registry = skill_registry or (_get_shared_skill_registry_raw() if defer_plugins else _get_shared_skill_registry())
+        if skill_registry is None:
+            sync_workspace_skills(self.skill_registry, self.config.workspace)
         # Slash commands follow the same project-discovery pattern as
         # skills: builtin commands stay registered, project-level
         # ``.encre/commands`` and ``.claude/commands`` files are layered
@@ -485,13 +472,6 @@ class EncreAgent:
         # Ensure deferred plugin loading has completed before the first turn,
         # so the full tool/skill set is registered without blocking construction.
         await self.ensure_plugins_loaded()
-        try:
-            from encre.improve.autonomy.governor import get_shared_autonomy_governor
-
-            governor = get_shared_autonomy_governor(getattr(self.loop, "evolution_engine", None))
-            governor.ensure_started()
-        except Exception:
-            logger.debug("[agent] firmiana governor start failed", exc_info=True)
         # Lazy-init MCP connections on first run
         if not self._mcp_initialized:
             await self._init_mcp()
@@ -594,10 +574,10 @@ class EncreAgent:
         now = _time.time()
         state_path = None
         try:
-            from encre.paths import get_data_dir
             from encre.storage.io import read_json, write_json
+            from encre.storage.keys import storage_key
 
-            state_path = str(get_data_dir() / "memory" / "evolution" / "inline_learn.json")
+            state_path = storage_key("memory", "evolution", "inline_learn.json")
             try:
                 state = read_json(state_path)
             except Exception:
@@ -608,7 +588,7 @@ class EncreAgent:
                 return
             write_json(state_path, {"ts": now})
         except Exception:
-            logger.debug("[agent] deep-learn throttle state unavailable", exc_info=True)
+            logger.debug("deep-learn throttle state unavailable", exc_info=True)
 
         # Recent user turns as the extraction corpus (current prompt last).
         corpus: list[str] = []
@@ -667,7 +647,7 @@ class EncreAgent:
         try:
             full_text = await ModelGateway(learner).complete(messages, max_tokens=400)
         except Exception:
-            logger.warning("[agent] deep-learn model call failed", exc_info=True)
+            logger.warning("deep-learn model call failed", exc_info=True)
             return
         match = None
         try:
@@ -736,7 +716,7 @@ class EncreAgent:
                         )
                     )
                 except Exception:
-                    logger.debug("[agent] deep-learn intake failed", exc_info=True)
+                    logger.debug("deep-learn intake failed", exc_info=True)
         if notes:
             with contextlib.suppress(Exception):
                 soul.append_user_note("Learned about the user: " + "; ".join(notes) + ".")
@@ -791,11 +771,7 @@ class EncreAgent:
         # collide.  The sampling keys are spread explicitly, so a stale
         # backend_kwargs copy is dropped too.
         _sampling = self.config.active_model_sampling_overrides()
-        _backend_kwargs = {
-            k: v
-            for k, v in self.config.backend_kwargs.items()
-            if k != "context_window" and k not in _sampling
-        }
+        _backend_kwargs = {k: v for k, v in self.config.backend_kwargs.items() if k != "context_window" and k not in _sampling}
         self.loop.backend = _cb(
             self.config.backend_type,
             api_key=self.config.api_key,
@@ -805,6 +781,7 @@ class EncreAgent:
             thinking_config=thinking_config,
             context_window=getattr(active_model, "context_window", 0) or 0,
             protocol=getattr(active_model, "protocol", "") or "",
+            capabilities=getattr(active_model, "capabilities", None),
             extra_headers=getattr(active_model, "headers", None) or None,
             # Provider "advanced config" sampling overrides; omitted keys
             # keep the backend's internal defaults.
@@ -842,7 +819,7 @@ class EncreAgent:
             try:
                 shared_host.replay_phase_handlers_into(self.hook_system)
             except Exception:
-                logger.debug("[plugins] phase handler replay failed", exc_info=True)
+                logger.debug("phase handler replay failed", exc_info=True)
         # Expose this agent's host for surfaces the prompt phase collects
         # (context providers registered through the agent path).
         with contextlib.suppress(Exception):
@@ -879,9 +856,7 @@ class EncreAgent:
             for tool_name in manifest.provides_tools
         }
         set_plugin_tool_names(
-            getattr(t, "name", "")
-            for t in self.plugin_registry.get_all_tools()
-            if getattr(t, "name", "") not in builtin_tool_names
+            getattr(t, "name", "") for t in self.plugin_registry.get_all_tools() if getattr(t, "name", "") not in builtin_tool_names
         )
 
         # Inject plugin skills.  Reconciled like tools/hooks: skills this pass
@@ -921,12 +896,8 @@ class EncreAgent:
                 source = str(meta.get("source", "?"))
                 ref = str(meta.get("handler_ref", "") or getattr(handler, "__qualname__", ""))
                 hid = f"plugin:{source}:{event_type}:{ref}"
-                metadata = {
-                    k: v for k, v in meta.items() if k not in ("handler",) and v is not None
-                }
-                self.hook_system.register_handler(
-                    event_type, handler, handler_id=hid, metadata=metadata
-                )
+                metadata = {k: v for k, v in meta.items() if k not in ("handler",) and v is not None}
+                self.hook_system.register_handler(event_type, handler, handler_id=hid, metadata=metadata)
                 new_hook_ids.add(hid)
         self._plugin_hook_ids = new_hook_ids
 
@@ -949,10 +920,7 @@ class EncreAgent:
         from encre.search.config import is_internal_mcp_server_name
 
         plugin_connectors = self.plugin_registry.get_all_connectors("mcp")
-        plugin_mcp = [
-            {key: value for key, value in entry.items() if key != "kind"}
-            for entry in plugin_connectors
-        ]
+        plugin_mcp = [{key: value for key, value in entry.items() if key != "kind"} for entry in plugin_connectors]
         plugin_mcp_names = {str(e.get("name", "")) for e in plugin_mcp}
         # Drop both the servers a previous reload injected and any pre-existing
         # config entry shadowed by a current plugin-provided server so the
@@ -964,8 +932,7 @@ class EncreAgent:
         self.config.mcp_servers = [
             s
             for s in self.config.mcp_servers
-            if not is_internal_mcp_server_name(str(s.get("name", "")))
-            and str(s.get("name", "")) not in stale_mcp_names
+            if not is_internal_mcp_server_name(str(s.get("name", ""))) and str(s.get("name", "")) not in stale_mcp_names
         ] + plugin_mcp
         self._plugin_mcp_names = plugin_mcp_names
 
@@ -974,9 +941,7 @@ class EncreAgent:
         # Plugin-registered slash commands
         for name, cmd_def in host.commands.items():
             try:
-                cmd_plugin = (
-                    str(cmd_def.get("plugin", "") or "") if isinstance(cmd_def, dict) else ""
-                )
+                cmd_plugin = str(cmd_def.get("plugin", "") or "") if isinstance(cmd_def, dict) else ""
                 if cmd_plugin and self.plugin_registry.is_plugin_disabled(cmd_plugin):
                     continue
                 self.command_registry.register(cmd_def)
@@ -997,20 +962,14 @@ class EncreAgent:
             except Exception:
                 return None
 
-        plugin_agents: list[Any] = [
-            a
-            for a in (_to_sub_agent(d) for d in self.plugin_registry.get_all_sub_agent_defs())
-            if a is not None
-        ]
+        plugin_agents: list[Any] = [a for a in (_to_sub_agent(d) for d in self.plugin_registry.get_all_sub_agent_defs()) if a is not None]
         for _name, definition in host.sub_agents.items():
             converted = _to_sub_agent(definition)
             if converted is not None:
                 plugin_agents.append(converted)
         plugin_agent_names = {getattr(a, "name", "") for a in plugin_agents}
         self.config.sub_agents = [
-            a
-            for a in self.config.sub_agents
-            if getattr(a, "name", "") not in getattr(self, "_plugin_agent_names", set())
+            a for a in self.config.sub_agents if getattr(a, "name", "") not in getattr(self, "_plugin_agent_names", set())
         ] + plugin_agents
         self._plugin_agent_names = plugin_agent_names
 
@@ -1096,7 +1055,7 @@ class EncreAgent:
         injection) is executed in a worker thread so the event loop stays
         responsive to incoming WebSocket messages while discovery runs.
         """
-        return await asyncio.to_thread(self.load_plugins, discover)
+        return await run_plugin_operation("plugin loading", self.load_plugins, discover)
 
     async def ensure_plugins_loaded(self) -> None:
         """Ensure plugins (and bundled skills) are loaded once, off the loop.
@@ -1123,7 +1082,7 @@ class EncreAgent:
             if getattr(self, "_plugins_loaded", False):
                 return
             await self.aload_plugins(discover=True)
-            await asyncio.to_thread(_get_shared_skill_registry)
+            await run_plugin_operation("skill registry loading", _get_shared_skill_registry)
             self._plugins_loaded = True
 
     def _wire_tools(self) -> None:
@@ -1160,7 +1119,7 @@ class EncreAgent:
             if not isinstance(server, dict):
                 continue
             if is_internal_mcp_server_name(str(server.get("name", ""))):
-                logger.debug("[mcp] ignoring internal MCP server '%s'", server.get("name", ""))
+                logger.debug("ignoring internal MCP server '%s'", server.get("name", ""))
                 continue
             enabled_old = server.get("enabled", True)
             if isinstance(enabled_old, bool) and not enabled_old:
@@ -1191,16 +1150,16 @@ class EncreAgent:
             try:
                 specs.append(MCPServerSpec.from_dict(label, raw))
             except Exception as exc:
-                logger.warning("[mcp] skipping invalid server %s: %s", label, exc)
+                logger.warning("skipping invalid server %s: %s", label, exc)
 
         manager = MCPManager(self.tool_registry)
         self._mcp_manager = manager
         results = await manager.start_all(specs)
         for name, status in results.items():
             if status == "ok":
-                logger.info("[mcp] connected %s", name)
+                logger.info("connected %s", name)
             elif status.startswith("error"):
-                logger.warning("[mcp] %s: %s", name, status)
+                logger.warning("%s: %s", name, status)
 
     async def _disconnect_mcp(self) -> None:
         """Disconnect all MCP servers and remove their tools from the registry."""
@@ -1273,6 +1232,12 @@ class EncreAgent:
         prevent the rest of the cleanup from running — a broken MCP server
         for example should not stop telemetry from flushing.
         """
+        # Drop the fallback parent binding before tearing the loop down so
+        # tool resolution outside a turn never reaches a closed loop.
+        from encre.capabilities._loop_context import _clear_parent_loop
+
+        _clear_parent_loop(self.loop)
+
         # Disconnect MCP servers
         with contextlib.suppress(Exception):
             await self._disconnect_mcp()
@@ -1328,17 +1293,7 @@ class EncreAgent:
         approve: bool | None = None,
     ) -> None:
         """Resolve a pending permission prompt (``True``/``approve=True`` = allow)."""
-        if decision is None and approve is None:
-            raise TypeError("resolve_permission requires a decision (or approve=)")
-        effective = approve if decision is None else decision
-        if not isinstance(effective, bool) or not isinstance(remember, bool):
-            raise TypeError("resolve_permission requires boolean decision and remember values")
-        try:
-            self.loop.resolve_permission(effective, remember, rule=rule)
-        except TypeError as exc:
-            if "rule" not in str(exc):
-                raise
-            self.loop.resolve_permission(effective, remember)
+        _resolve_loop_permission(self.loop, decision, remember, rule=rule, approve=approve)
 
     async def resume_approval(
         self,
@@ -1384,38 +1339,6 @@ class EncreAgent:
             description=description,
             success_criteria=success_criteria,
             max_attempts=max_attempts,
-            timeout_seconds=timeout_seconds,
-        )
-
-    def swarm(
-        self,
-        goal: str,
-        max_concurrent: int = 5,
-        enable_reviewer: bool = True,
-        timeout_seconds: float = 3600.0,
-    ) -> EncreSwarmSession:
-        """Create a multi-agent swarm session for this agent.
-
-        Decomposes the goal, assigns roles, and executes in parallel with
-        shared blackboard and optional reviewer gates.
-
-        Usage:
-            result = await agent.swarm(
-                "Build a full-stack TODO app with auth"
-            ).execute()
-
-        The swarm forks child agents from this one (sharing config,
-        registry, and subsystems) so each worker sees the same tools and
-        skills.  ``enable_reviewer`` gates each worker's output through a
-        critic sub-agent before merging back to the blackboard.
-        """
-        from encre.delegation.orchestration import EncreSwarmSession
-
-        return EncreSwarmSession(
-            self,
-            goal=goal,
-            max_concurrent=max_concurrent,
-            enable_reviewer=enable_reviewer,
             timeout_seconds=timeout_seconds,
         )
 

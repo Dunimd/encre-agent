@@ -32,6 +32,7 @@
 
 import { getState, subscribe } from "../core/state.js";
 import { scheduleRender } from "../core/render_scheduler.js";
+import { animateWidthPanelState, readPanelExpandedWidth } from "../ui/animate.js";
 import { t } from "./i18n.js";
 import { safeCreateIcons } from "../core/ui_boundary.js";
 import { toolIconHtml } from "../chat/tool_meta.js";
@@ -74,6 +75,36 @@ export class Tools {
     scheduleRender("tools", () => this.render(), 40);
   }
 
+  /** Single writer for `#detail-panel.hidden`: the panel's content opacity is
+   *  derived from its live rendered width each frame by the shared width
+   *  panel controller instead of an independent CSS transition. */
+  private setPanelVisible(visible: boolean): void {
+    if (visible === !this.panel.classList.contains("hidden")) return;
+    animateWidthPanelState(this.panel, () => {
+      this.panel.classList.toggle("hidden", !visible);
+    }, {
+      targetWidth: () =>
+        this.panel.classList.contains("hidden")
+          ? 0
+          : readPanelExpandedWidth(this.panel),
+      channels: [{
+        el: this.panel,
+        property: "--panel-content-opacity",
+        target: () => this.panel.classList.contains("hidden") ? 0 : 1,
+      }],
+    });
+  }
+
+  /** Hide the detail panel (content reset is optional so live state changes
+   *  keep the panel's last paint until the next selection). */
+  public hidePanel(clearContent = false): void {
+    this.setPanelVisible(false);
+    if (clearContent) {
+      this.content.innerHTML = "";
+      this.paintedToolId = null;
+    }
+  }
+
   /**
    * Paints the detail panel for the active tool call.
    *
@@ -84,17 +115,17 @@ export class Tools {
   render(): void {
     const state = getState();
     if (!state.activeToolId) {
-      this.panel.classList.add("hidden");
+      this.hidePanel();
       return;
     }
 
     const toolCall = this.findToolCall(state.activeToolId);
     if (!toolCall) {
-      this.panel.classList.add("hidden");
+      this.hidePanel();
       return;
     }
 
-    this.panel.classList.remove("hidden");
+    this.setPanelVisible(true);
     const statusLabel = toolCall.status === "done"
       ? (toolCall.isError ? t("chat.workflowFailed") : t("chat.workflowDone"))
       : toolCall.status === "pending"

@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Path isolation for file operations.
+from __future__ import annotations
+
+__doc__ = """Path isolation for file operations.
 
 Provides **strict** path remapping to prevent the agent from reading,
 writing, or deleting files outside the allowed sandbox directory.
@@ -45,7 +47,6 @@ drives the pipes; it never applies a privilege checkpoint a child could
 bypass.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
@@ -55,6 +56,7 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -64,9 +66,8 @@ try:
     from encre.logging_config import get_logger
     logger = get_logger(__name__)
 except Exception:  # pragma: no cover - standalone use
-    import logging
 
-    logger = logging.getLogger("encre.sandbox")
+    logger = get_logger("encre.sandbox")
 
 @dataclass(frozen=True)
 class SandboxDegradedEvent:
@@ -77,6 +78,67 @@ class SandboxDegradedEvent:
     command: str = ""
     #: Why confinement was unavailable.
     reason: str = ""
+
+
+class SandboxPosture(str, Enum):
+    """Declared confinement level for a spawned process.
+
+    The single posture vocabulary shared by every confined spawn path.  Each
+    value maps onto an existing Rust policy (there is no second policy
+    builder here):
+
+    - ``read-only``: the workspace is readable but not writable, the system is
+      read-only, temp stays writable (Rust plugin policy with
+      ``read_paths=[workspace]`` and no write roots).
+    - ``workspace-write``: the workspace is read-write, the system is
+      read-only, no network (Rust ``SandboxPolicy::workspace``).  The default.
+    - ``danger-full-access``: explicitly trusted, every dimension open, no
+      confinement root (Rust ``SandboxPolicy::none``).
+    """
+
+    READ_ONLY = "read-only"
+    WORKSPACE_WRITE = "workspace-write"
+    DANGER_FULL_ACCESS = "danger-full-access"
+
+
+def parse_sandbox_posture(value: SandboxPosture | str) -> SandboxPosture:
+    """Strictly parse a posture value; unknown values raise ``ValueError``."""
+    if isinstance(value, SandboxPosture):
+        return value
+    raw = str(value).strip().lower().replace("_", "-")
+    try:
+        return SandboxPosture(raw)
+    except ValueError:
+        raise ValueError(f"unknown sandbox posture: {value!r}") from None
+
+
+def resolve_sandbox_posture(value: SandboxPosture | str | None) -> SandboxPosture:
+    """Normalise *value* to a :class:`SandboxPosture`.
+
+    When *value* is ``None`` the active loop config (``EncreConfig.sandbox_posture``)
+    is consulted, so every spawn path that does not pass an explicit posture
+    follows the single configured value.  Unknown values fail closed to
+    ``workspace-write`` so a typo in a configuration can never widen
+    confinement to full access.
+    """
+    if isinstance(value, SandboxPosture):
+        return value
+    if value is None:
+        try:
+            from encre.capabilities._loop_context import resolve_loop
+
+            loop = resolve_loop()
+            config = getattr(loop, "config", None) if loop is not None else None
+            value = getattr(config, "sandbox_posture", None)
+        except Exception:
+            value = None
+        if not value:
+            return SandboxPosture.WORKSPACE_WRITE
+    try:
+        return parse_sandbox_posture(value)
+    except ValueError:
+        logger.warning("unknown sandbox posture %r; falling back to workspace-write", value)
+        return SandboxPosture.WORKSPACE_WRITE
 
 
 #: Process-wide warning stream for sandbox degradations, created on first use.
@@ -106,31 +168,39 @@ def _publish_sandbox_degraded(event: SandboxDegradedEvent) -> None:
             stream.publish(event)
 
 
+def _host_local_dir(key: str) -> Path:
+    from encre.storage.io import prepare_local_dir
+
+    resolved = prepare_local_dir(key)
+    if resolved is None:
+        raise RuntimeError(
+            f"host store does not expose a local filesystem for {key!r}"
+        )
+    return resolved
+
+
 def get_session_files_dir(session_id: str = "") -> Path:
     """Return the per-session files directory for *session_id*.
 
     In general mode, user-created files are persisted here instead of the
     sandbox so they live alongside the session and survive as artifacts.
-    Creates the directory if it does not exist.
+    The host store resolves the logical key to a prepared local directory.
     """
-    from encre.config import get_data_dir
-    root = get_data_dir() / "sessions"
-    root = root / session_id / "files" if session_id else root / "files"
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    from encre.storage.keys import storage_key
+
+    key = storage_key("sessions", session_id, "files") if session_id else storage_key("sessions", "files")
+    return _host_local_dir(key)
 
 
 def get_sandbox_root(session_id: str = "") -> Path:
     """Return the sandbox root directory for *session_id*.
 
-    Creates the directory if it does not exist.
+    The host store resolves the logical key to a prepared local directory.
     """
-    from encre.config import get_data_dir
-    root = get_data_dir() / "cache" / "sandbox"
-    if session_id:
-        root = root / session_id
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    from encre.storage.keys import storage_key
+
+    key = storage_key("cache", "sandbox", session_id) if session_id else storage_key("cache", "sandbox")
+    return _host_local_dir(key)
 
 
 def _loop_is_general(loop: Any) -> bool:
@@ -174,7 +244,17 @@ def confinement_workspace(loop: Any) -> str:
     if loop is None:
         return ""
     if _loop_is_general(loop):
-        return str(loop_session_files_dir(loop))
+        try:
+            return str(loop_session_files_dir(loop))
+        except RuntimeError:
+            # Host store without a local filesystem (ephemeral MemoryStore):
+            # no confinement root can be derived.  Return empty so plain model
+            # turns still run; shell tools fail closed on the missing root.
+            logger.debug(
+                "confinement_workspace: host store has no local files directory for session %s",
+                getattr(getattr(loop, "session", None), "id", ""),
+            )
+            return ""
     ws = str(getattr(getattr(loop, "config", None), "workspace", "") or "").strip()
     if ws and os.path.isdir(ws):
         return ws
@@ -348,6 +428,11 @@ class ConfinedProcess:
     def close(self) -> None:
         """Release pipe handles (best-effort; native sessions self-reap)."""
 
+    @property
+    def enforcement(self) -> str:
+        """Honest enforcement report: ``full`` when OS isolation is active, else ``partial``."""
+        return "full" if self.isolation not in ("", "none") else "partial"
+
 
 class _NativeConfined(ConfinedProcess):
     """Handle over a Rust ``SandboxSession``; blocking calls run off-thread.
@@ -476,6 +561,7 @@ async def spawn_confined(
     env: dict[str, str] | None = None,
     workspace: str | None = None,
     grants: dict[str, Any] | None = None,
+    posture: SandboxPosture | str | None = None,
 ) -> ConfinedProcess:
     """Spawn *argv* under the Rust-owned OS confinement.
 
@@ -501,20 +587,39 @@ async def spawn_confined(
             given, the Rust policy is the workspace policy widened/shrunk by
             these grants via the single ``SandboxSession.spawn_confined``
             entry point; requires *workspace*.
+        posture: Confinement level (:class:`SandboxPosture` or its wire
+            string).  Defaults to ``workspace-write`` — the historical
+            behaviour; ``read-only`` makes *workspace* readable with no
+            writable workspace root; ``danger-full-access`` drops the
+            confinement root entirely (explicit opt-in, no grants allowed).
     """
     from encre import native_api as _native
 
     if grants is not None and not workspace:
         raise ValueError("spawn_confined grants require a workspace confinement root")
+    posture_value = resolve_sandbox_posture(posture)
+    policy_workspace = workspace
+    read_paths: list[str] | None = None
+    write_paths: list[str] | None = None
+    if posture_value is SandboxPosture.READ_ONLY:
+        if not workspace:
+            raise ValueError("read-only sandbox posture requires a workspace confinement root")
+        read_paths = [workspace]
+        write_paths = []
+        policy_workspace = None
+    elif posture_value is SandboxPosture.DANGER_FULL_ACCESS:
+        if grants is not None:
+            raise ValueError("danger-full-access sandbox posture cannot be combined with plugin grants")
+        policy_workspace = None
     if getattr(_native, "_HAS_NATIVE", False):
         session, level = await asyncio.to_thread(
             _native.SandboxSession.spawn_confined,
             list(argv),
             cwd,
             env,
-            workspace,
-            None,
-            None,
+            policy_workspace,
+            read_paths,
+            write_paths,
             json.dumps(grants, ensure_ascii=False) if grants is not None else None,
             None,
         )
@@ -536,6 +641,7 @@ async def spawn_confined_shell(
     workspace: str | None = None,
     grants: dict[str, Any] | None = None,
     env: dict[str, str] | None = None,
+    posture: SandboxPosture | str | None = None,
 ) -> ConfinedProcess:
     """Spawn a tool shell under the Rust OS confinement, degrading loudly.
 
@@ -555,22 +661,32 @@ async def spawn_confined_shell(
         argv: Command vector (executable + arguments).
         cwd: Working directory for the child.
         workspace: Confinement root (writable workspace; read-only system).
+        grants: Optional plugin resource grants forwarded to the policy builder.
+        env: Extra environment variables merged over the parent environment.
+        posture: Confinement level (:class:`SandboxPosture`); defaults to
+            ``workspace-write``.  ``danger-full-access`` is the only posture
+            allowed without a workspace.
     """
-    if not workspace:
+    posture_value = resolve_sandbox_posture(posture)
+    if not workspace and posture_value is not SandboxPosture.DANGER_FULL_ACCESS:
         raise ValueError(
             "spawn_confined_shell requires a workspace confinement root; "
             "refusing to run the shell unconfined"
         )
     if sys.platform != "win32":
-        return await spawn_confined(argv, cwd=cwd, env=env, workspace=workspace, grants=grants)
+        return await spawn_confined(
+            argv, cwd=cwd, env=env, workspace=workspace, grants=grants, posture=posture_value,
+        )
 
     try:
-        return await spawn_confined(argv, cwd=cwd, env=env, workspace=workspace, grants=grants)
+        return await spawn_confined(
+            argv, cwd=cwd, env=env, workspace=workspace, grants=grants, posture=posture_value,
+        )
     except Exception as exc:
         reason = f"AppContainer spawn failed: {exc}"
         command = argv[0] if argv else "?"
         logger.error(
-            "[sandbox] %s; refusing to run the shell unconfined: %s",
+            "%s; refusing to run the shell unconfined: %s",
             reason, command,
         )
         _publish_sandbox_degraded(SandboxDegradedEvent(command=command, reason=reason))
@@ -578,7 +694,7 @@ async def spawn_confined_shell(
 
 
 _SECRET_ENV_RE = re.compile(
-    r"(?i)(api[_-]?key|token|secret|password|passwd|credential|auth)"
+    r"(?i)(token|key|secret|password|passwd|credential|authorization)"
 )
 
 

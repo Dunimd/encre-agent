@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.capabilities` |
-| Size | 812 lines |
+| Size | 698 lines |
 | Tag | — |
-| `__all__` | FsDenied, add_root, atomic_write, confine, copy_file, copy_tree, ensure_private_dir, exists, file_lock, is_safe_plugin_write_root, is_writable, iter_bytes, protected_plugin_write_reason, list_dir, makedirs, move, open_append, read_bytes, read_text, remove, remove_dir, remove_root, remove_tree, rename, set_roots, temp_dir, temp_file, use_roots, writable_roots, write_bytes, write_exclusive, write_text |
+| `__all__` | FsDenied, add_root, atomic_write, compute_diff, confine, copy_file, copy_tree, ensure_private_dir, exists, file_lock, file_size, is_dir, is_file, is_safe_plugin_write_root, is_writable, iter_bytes, protected_plugin_write_reason, list_dir, makedirs, move, open_append, read_bytes, read_text, remove, remove_dir, remove_root, remove_tree, rename, set_roots, temp_dir, temp_file, use_roots, writable_roots, write_bytes, write_exclusive, write_text |
 | Source | [fs.py](../../../harness/encre/capabilities/fs.py) |
 
 ## Exposed / public API
@@ -26,6 +26,10 @@
 | `is_writable` | function | `def is_writable(path: str \| os.PathLike[str], *, root: str \| os.PathLike[str] \| None=None) -> bool` | Non-raising :func:`confine` used by policy checks and the UI. | PUBLIC |
 | `read_text` | function | `def read_text(path: str \| os.PathLike[str], encoding: str='utf-8') -> str` | Read a text file. | PUBLIC |
 | `read_bytes` | function | `def read_bytes(path: str \| os.PathLike[str]) -> bytes` | Read a binary file (same read policy as :func:`read_text`). | PUBLIC |
+| `is_file` | function | `def is_file(path: str \| os.PathLike[str]) -> bool` | True when *path* resolves to an existing regular file. | PUBLIC |
+| `is_dir` | function | `def is_dir(path: str \| os.PathLike[str]) -> bool` | True when *path* resolves to an existing directory. | PUBLIC |
+| `file_size` | function | `def file_size(path: str \| os.PathLike[str]) -> int` | Size of *path* in bytes (raises ``OSError`` when missing or unreadable). | PUBLIC |
+| `compute_diff` | function | `def compute_diff(before: str, after: str) -> str` | Unified diff body between two text snapshots (headerless hunks). | PUBLIC |
 | `atomic_write` | function | `def atomic_write(path: str \| os.PathLike[str], data: bytes, *, root: str \| os.PathLike[str] \| None=None, mkdirs: bool=True, mode: int \| None=None) -> str` | Atomically replace *path* with *data*, inside the mounted roots. | PUBLIC |
 | `file_lock` | function | `@contextlib.contextmanager def file_lock(path: str \| os.PathLike[str], *, timeout_seconds: float=30.0) -> Iterator[None]` | Hold the single exclusive lock for *path* (thread- and process-wide). | PUBLIC |
 | `write_text` | function | `def write_text(path: str \| os.PathLike[str], text: str, *, encoding: str='utf-8', root: str \| os.PathLike[str] \| None=None, mkdirs: bool=True) -> str` | Atomically write *text* (UTF-8 by default). | PUBLIC |
@@ -83,6 +87,10 @@ Visibility: **INTERNAL** · Per-path lock state: a thread reentrant guard over o
 | `is_writable` | `def is_writable(path: str \| os.PathLike[str], *, root: str \| os.PathLike[str] \| None=None) -> bool` | Non-raising :func:`confine` used by policy checks and the UI. | PUBLIC |
 | `read_text` | `def read_text(path: str \| os.PathLike[str], encoding: str='utf-8') -> str` | Read a text file. | PUBLIC |
 | `read_bytes` | `def read_bytes(path: str \| os.PathLike[str]) -> bytes` | Read a binary file (same read policy as :func:`read_text`). | PUBLIC |
+| `is_file` | `def is_file(path: str \| os.PathLike[str]) -> bool` | True when *path* resolves to an existing regular file. | PUBLIC |
+| `is_dir` | `def is_dir(path: str \| os.PathLike[str]) -> bool` | True when *path* resolves to an existing directory. | PUBLIC |
+| `file_size` | `def file_size(path: str \| os.PathLike[str]) -> int` | Size of *path* in bytes (raises ``OSError`` when missing or unreadable). | PUBLIC |
+| `compute_diff` | `def compute_diff(before: str, after: str) -> str` | Unified diff body between two text snapshots (headerless hunks). | PUBLIC |
 | `atomic_write` | `def atomic_write(path: str \| os.PathLike[str], data: bytes, *, root: str \| os.PathLike[str] \| None=None, mkdirs: bool=True, mode: int \| None=None) -> str` | Atomically replace *path* with *data*, inside the mounted roots. | PUBLIC |
 | `file_lock` | `@contextlib.contextmanager def file_lock(path: str \| os.PathLike[str], *, timeout_seconds: float=30.0) -> Iterator[None]` | Hold the single exclusive lock for *path* (thread- and process-wide). | PUBLIC |
 | `write_text` | `def write_text(path: str \| os.PathLike[str], text: str, *, encoding: str='utf-8', root: str \| os.PathLike[str] \| None=None, mkdirs: bool=True) -> str` | Atomically write *text* (UTF-8 by default). | PUBLIC |

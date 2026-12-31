@@ -29,12 +29,7 @@ content (article, docs, blog) rather than an application.
 
 ## Prerequisites
 
-The `ea-tool-defuddle` plugin declares `defuddle` as a required binary and
-installs it automatically on activation with `npm install -g defuddle`.
-
-Verify once with `defuddle --version`. If `defuddle` is still missing (no npm,
-restricted network), report that and fall back to `web_fetch` with
-`format="markdown"`; never fabricate extracted page content.
+If extraction fails, fall back to `web_fetch` with `format="markdown"`; never fabricate extracted page content.
 
 ## Workflow
 

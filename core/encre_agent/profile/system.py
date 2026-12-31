@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Durable, privacy-aware user profile storage and inference merging.
+__doc__ = """Durable, privacy-aware user profile storage and inference merging.
 
 :class:`EncreProfileSystem` loads and saves a :class:`UserProfile` as
 encrypted markdown carrying a YAML frontmatter, and exposes helpers to update
@@ -34,21 +34,21 @@ prompt context that reaches the model *without* being shown to the user.
 import contextlib
 import dataclasses
 import json
-import os
 import re
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from encre.logging_config import get_logger
+from encre.storage.io import read_text as _store_read_text
+from encre.storage.io import write_text as _store_write_text
+from encre.storage.keys import join_storage_path
 
-# Register the product profile backing module for the optional SDK facade
-# (``encre.pluginapi.memory.build_profile_system`` resolves via this registry;
-# the harness package itself carries no product imports).
-from encre.pluginapi._resolver import register_sources as _register_sdk_sources
+# Register the product profile backing module as an optional host extension
+# for the plugin SDK; the product layer depends on the base contract only.
+from encre.contracts.host_extensions import register_host_sources as _register_host_sources
 
-_register_sdk_sources("profile", ("encre_agent.profile.system",))
-from encre.capabilities.fs import makedirs
+_register_host_sources("profile", ("encre_agent.profile.system",))
 
 logger = get_logger("encre.profile.system")
 
@@ -75,6 +75,7 @@ class UserProfile:
         confidence: Per-field-name confidence in ``[0.0, 1.0]``; absent fields
             have no recorded confidence.
     """
+
     schema_version: int = 1
     last_updated: float = 0.0
     update_count: int = 0
@@ -140,6 +141,10 @@ class UserProfile:
         parts.append("## User Profile")
 
         details: list[str] = []
+        if self.name:
+            details.append(f"Name: {self.name}")
+        if self.timezone:
+            details.append(f"Timezone: {self.timezone}")
         if self.expertise_level:
             details.append(f"Expertise: {self.expertise_level}")
         if self.domain:
@@ -158,6 +163,8 @@ class UserProfile:
             details.append(f"Languages: {', '.join(self.preferred_languages)}")
         if self.preferred_frameworks:
             details.append(f"Frameworks: {', '.join(self.preferred_frameworks)}")
+        if self.skill_levels:
+            details.append(f"Skills: {', '.join(f'{k}={v}' for k, v in self.skill_levels.items())}")
         if self.os:
             details.append(f"OS: {self.os}")
         if self.editor:
@@ -166,6 +173,8 @@ class UserProfile:
             details.append(f"Testing: {self.testing_preference}")
         if self.learning_style:
             details.append(f"Learning: {self.learning_style}")
+        if self.typical_session_length:
+            details.append(f"Typical session length: {self.typical_session_length}")
         if self.error_tolerance:
             details.append(f"Error tolerance: {self.error_tolerance}")
         if self.common_goals:
@@ -203,17 +212,79 @@ class UserProfile:
         return words
 
     # Words too common to carry any signal when comparing a query to a field.
-    _STOPWORDS = frozenset({
-        "the", "and", "for", "are", "but", "not", "you", "all", "can", "had",
-        "her", "was", "one", "our", "out", "has", "have", "been", "some",
-        "same", "also", "than", "that", "this", "very", "just", "with",
-        "without", "from", "they", "what", "when", "where", "which",
-        "who", "how", "would", "should", "could", "does", "doing", "done",
-        "your", "their", "its", "about", "into", "over", "after", "before",
-        "between", "under", "again", "further", "then", "once", "here",
-        "there", "each", "few", "more", "most", "other", "such", "only",
-        "own", "too", "will", "now",
-    })
+    _STOPWORDS = frozenset(
+        {
+            "the",
+            "and",
+            "for",
+            "are",
+            "but",
+            "not",
+            "you",
+            "all",
+            "can",
+            "had",
+            "her",
+            "was",
+            "one",
+            "our",
+            "out",
+            "has",
+            "have",
+            "been",
+            "some",
+            "same",
+            "also",
+            "than",
+            "that",
+            "this",
+            "very",
+            "just",
+            "with",
+            "without",
+            "from",
+            "they",
+            "what",
+            "when",
+            "where",
+            "which",
+            "who",
+            "how",
+            "would",
+            "should",
+            "could",
+            "does",
+            "doing",
+            "done",
+            "your",
+            "their",
+            "its",
+            "about",
+            "into",
+            "over",
+            "after",
+            "before",
+            "between",
+            "under",
+            "again",
+            "further",
+            "then",
+            "once",
+            "here",
+            "there",
+            "each",
+            "few",
+            "more",
+            "most",
+            "other",
+            "such",
+            "only",
+            "own",
+            "too",
+            "will",
+            "now",
+        }
+    )
 
     def _field_relevant(self, field_name: str, field_value: Any, query_words: set[str]) -> bool:
         """Report whether the query shares keywords with this field.
@@ -358,6 +429,67 @@ MAX_CONFIDENCE = 0.98
 LEARNING_RATE_NEW = 0.3
 LEARNING_RATE_EXISTING = 0.15
 
+_PROFILE_BOOKKEEPING_FIELDS = frozenset(
+    {
+        "schema_version",
+        "last_updated",
+        "update_count",
+        "confidence",
+    }
+)
+_EDITABLE_PROFILE_FIELDS: tuple[str, ...] = tuple(
+    field_def.name for field_def in dataclasses.fields(UserProfile) if field_def.name not in _PROFILE_BOOKKEEPING_FIELDS
+)
+
+
+def _coerce_profile_value(field_name: str, value: Any) -> Any:
+    """Coerce an incoming profile value to the field's declared shape."""
+    field_def = UserProfile.__dataclass_fields__[field_name]
+    factory = field_def.default_factory
+    if factory is list:
+        if isinstance(value, list | tuple | set):
+            return [str(item).strip() for item in value if str(item).strip()]
+        text = str(value or "").strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                loaded = json.loads(text)
+            except json.JSONDecodeError:
+                loaded = None
+            if isinstance(loaded, list):
+                return [str(item).strip() for item in loaded if str(item).strip()]
+        return [item.strip() for item in text.split(",") if item.strip()]
+    if factory is dict:
+        if isinstance(value, dict):
+            return {str(key).strip(): str(item).strip() for key, item in value.items() if str(key).strip()}
+        text = str(value or "").strip()
+        if not text:
+            return {}
+        if text.startswith("{"):
+            try:
+                loaded = json.loads(text)
+            except json.JSONDecodeError:
+                loaded = None
+            if isinstance(loaded, dict):
+                return {str(key).strip(): str(item).strip() for key, item in loaded.items() if str(key).strip()}
+        result: dict[str, str] = {}
+        for part in text.split(","):
+            piece = part.strip()
+            if not piece:
+                continue
+            separator = "=" if "=" in piece else (":" if ":" in piece else "=")
+            key, _, item = piece.partition(separator)
+            key = key.strip()
+            if key:
+                result[key] = item.strip()
+        return result
+    if isinstance(value, list | tuple):
+        return ", ".join(str(item).strip() for item in value if str(item).strip())
+    if isinstance(value, dict):
+        return ", ".join(f"{key}: {item}" for key, item in value.items())
+    return str(value).strip() if value is not None else ""
+
 
 def _compute_decay(update_count: int) -> float:
     """Compute the confidence decay factor for the current update count.
@@ -399,15 +531,17 @@ class EncreProfileSystem:
       Latin words and individual CJK characters alike, which is what lets the
       relevance filter work for both word-separating and CJK scripts.
     """
-    def __init__(self, memory_dir: str) -> None:
-        """Create a profile manager whose data lives under *memory_dir*.
+
+    def __init__(self, memory_dir: str = "memory") -> None:
+        """Create a profile manager whose document lives under *memory_dir*.
 
         Args:
-            memory_dir: Directory holding ``_profile.md``.  It is created on
-                demand by :meth:`save` and never created at construction time.
+            memory_dir: Logical memory namespace or explicit host directory
+                holding ``_profile.md``.  The document is created lazily on
+                :meth:`save`.
         """
-        self._memory_dir = memory_dir
-        self._profile_path = os.path.join(memory_dir, PROFILE_FILENAME)
+        self._memory_dir = str(memory_dir)
+        self._profile_path = join_storage_path(self._memory_dir, PROFILE_FILENAME)
         self._profile = UserProfile()
 
     def load(self) -> None:
@@ -418,30 +552,32 @@ class EncreProfileSystem:
         treated as ciphertext and decrypted first.  Any parse failure is logged
         and replaced by an empty profile so a corrupt file cannot block startup.
         """
-        if not os.path.isfile(self._profile_path):
+        raw = _store_read_text(self._profile_path, default=None)  # type: ignore[arg-type]
+        if raw is None:
             self._profile = UserProfile()
             return
         try:
-            from encre_agent.crypto import decrypt
-            with open(self._profile_path, encoding="utf-8") as f:
-                raw = f.read().strip()
+            raw = raw.strip()
             if not raw:
                 return
             decrypted = raw
             if not decrypted.startswith("---"):
+                from encre_agent.crypto import decrypt
+
                 with contextlib.suppress(Exception):
                     decrypted = decrypt(raw)
             match = re.search(r"^---\s*\n(.*?)\n---", decrypted, re.DOTALL)
             if not match:
                 return
             import yaml
+
             fm = yaml.safe_load(match.group(1))
             if isinstance(fm, dict) and "data" in fm:
                 data = json.loads(fm["data"])
                 self._profile = UserProfile.from_dict(data)
         except Exception:
-            import traceback
-            logger.warning("Failed to load profile, starting fresh: %s", traceback.format_exc())
+
+            logger.warning("Failed to load profile, starting fresh", exc_info=True)
             self._profile = UserProfile()
 
     def save(self) -> None:
@@ -451,7 +587,6 @@ class EncreProfileSystem:
         update count and the whole profile as a JSON string; the body is the
         rendered prompt text so the file is human-inspectable once decrypted.
         """
-        makedirs(self._memory_dir)
         data_json = json.dumps(self._profile.to_dict(), ensure_ascii=False)
         frontmatter = {
             "schema_version": self._profile.schema_version,
@@ -460,14 +595,12 @@ class EncreProfileSystem:
             "data": data_json,
         }
         import yaml
+
         fm_str = yaml.dump(frontmatter, default_flow_style=False, allow_unicode=True).strip()
         body = self._profile.to_prompt_text()
         content = f"---\n{fm_str}\n---\n\n{body}\n"
-        from encre.capabilities.fs import atomic_write
-        from encre_agent.crypto import encrypt
-        # Fail closed: an encryption error propagates instead of writing plaintext.
-        encrypted = encrypt(content)
-        atomic_write(self._profile_path, encrypted.encode("utf-8"))
+        # The active store encrypts at rest (product FileStore owns the cipher).
+        _store_write_text(self._profile_path, content)
 
     def build_profile_prompt(self) -> str:
         """Return the prompt text describing the entire profile.
@@ -490,6 +623,10 @@ class EncreProfileSystem:
         """Return the profile fields as the dictionary the settings UI consumes."""
         return self._profile.get_frontend_data()
 
+    def available_fields(self) -> tuple[str, ...]:
+        """Return the editable profile field names in canonical order."""
+        return _EDITABLE_PROFILE_FIELDS
+
     def update_field(self, field: str, value: Any, confidence: float = 0.6) -> None:
         """Record one field observation, blending confidence with decay, and save.
 
@@ -499,15 +636,21 @@ class EncreProfileSystem:
         ``[MIN_CONFIDENCE, MAX_CONFIDENCE]``.  The new value is written only when
         its confidence reaches half of the resulting score, so weak signals
         cannot overwrite strong ones, but the blended score is always recorded.
-        Unknown field names are ignored.
+        Unknown or bookkeeping field names are ignored.  Values are coerced to
+        the field's declared shape (text, comma/JSON list, or key=value/JSON map).
 
         Args:
             field: Attribute name on :class:`UserProfile` to update.
             value: Value to store when it wins the confidence comparison.
             confidence: Confidence of this observation, in ``[0.0, 1.0]``.
         """
-        if not hasattr(self._profile, field):
+        if field not in _EDITABLE_PROFILE_FIELDS:
             return
+        try:
+            confidence = max(0.0, min(1.0, float(confidence)))
+        except (TypeError, ValueError):
+            confidence = 0.6
+        value = _coerce_profile_value(field, value)
         old_val = getattr(self._profile, field)
         if old_val and old_val != "" and old_val != [] and old_val != {}:
             decay = _compute_decay(self._profile.update_count)
@@ -563,6 +706,7 @@ class EncreProfileSystem:
         never disturb the caller's own turn.
         """
         from encre_agent.profile.inferrer import ProfileInferrer
+
         inferrer = ProfileInferrer()
         try:
             result = await inferrer.infer(messages, backend)
@@ -574,10 +718,6 @@ class EncreProfileSystem:
             logger.warning("Profile inference failed: %s", e)
 
 
-def build_profile_system(memory_dir: str) -> EncreProfileSystem:
-    """Return a profile manager rooted at *memory_dir*.
-
-    Single canonical factory shared by product profile handlers and the SDK
-    facade / builtin memory tool.
-    """
+def build_profile_system(memory_dir: str = "memory") -> EncreProfileSystem:
+    """Return a profile manager rooted at *memory_dir* (logical namespace by default)."""
     return EncreProfileSystem(str(memory_dir))

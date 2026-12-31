@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Built-in plugin-API discovery plugin."""
-
 from __future__ import annotations
+
+__doc__ = """Built-in plugin-API discovery plugin."""
+
 
 from encre.builtin_plugins.plugin_api.tool import plugin_api_tool
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource

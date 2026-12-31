@@ -272,14 +272,13 @@ The playing HUD is deliberately clean and mostly frameless: the telemetry and
 spec readouts are typography, two-tone labels and thin SVG instrument marks
 floating directly over the starfield, with no panels, cards, pills or
 box-in-box containers behind text. Interactive controls reuse the app's single
-liquid-glass material instead of inventing their own chrome:
+Fluent-styled dark pane material instead of inventing their own chrome:
 `.ee-root` defines
-`--ee-glass-surface: color-mix(in srgb, rgba(20, 24, 34, .58) 42%, rgba(4, 7, 15, .56))`
-and local `--glass-tint: rgba(20, 24, 34, .58)` / `color-scheme: dark` pinned on
+`--ee-pane-surface: color-mix(in srgb, rgba(20, 24, 34, .58) 42%, rgba(4, 7, 15, .56))` `color-scheme: dark` pinned on
 `.ee-root`, so the easter egg stays a dark starfield instrument even when the
-host app is in light mode (previously the app's pale `--glass-tint` washed the
-surfaces out into light grey). Every glass surface consumes
-`blur(var(--glass-blur, 28px)) saturate(var(--glass-saturate, 180%))`
+host app is in light mode (previously a pale tint washed the
+surfaces out into light grey). Every pane surface consumes
+`blur(var(--fluent-blur-flyout, 28px)) saturate(var(--fluent-saturate, 180%))`
 with no border or hairline — the round `.ee-badge`, the `.ee-nav-bar` capsule
 and the 20 px `.ee-targets-list` panel. The controls still follow the active theme accent
 rather than a hardcoded blue: `resolveThemeAccent()` reads the app's root
@@ -317,7 +316,7 @@ at the end of the persistent bottom legend (`${copy.hudHint} · R ${hud.resetVie
 localized in all 11 locales). Bottom-inline-start holds ship
 telemetry in a compact two-column `.ee-tele` grid (THR / ZOOM, VEL / GRAV, then
 a full-width POS row). Bottom-inline-end holds `.ee-nav`, aligned with the
-telemetry row: the borderless, glass `.ee-nav-bar` capsule holds two hit
+telemetry row: the borderless `.ee-nav-bar` capsule holds two hit
 targets side by side. On the start side is the 38 px circular transparent
 `#ee-nav-go` button containing the bearing arrow (a 30 px course-arrow SVG with
 a filled head and translucent trail, no rings or ticks; its accessible
@@ -329,7 +328,7 @@ target's localized name over its live distance with a small chevron and opens
 the target picker. There is no `AUTO` text, status dot or separate toggle
 button anywhere in the bar. Keyboard focus never draws
 an outline box around HUD controls; it instead brightens the label or arrow glow. The target picker (`#ee-targets`, `.ee-targets`) opens above
-`.ee-nav-bar` as a transparency wrapper around the glass `.ee-targets-list`
+`.ee-nav-bar` as a transparency wrapper around the `.ee-targets-list`
 (the old `.ee-targets::before` gradient wash is hidden, so there is no frame
 inside a frame). The list is two columns of 17 rows at 25 px above 620 px width
 and a single scrolling column at ≤ 620 px (no index readout); each row shows a
@@ -338,7 +337,7 @@ two-decimal/three-decimal `fmtDistanceAU` formatting as the bottom readout,
 refreshed every frame by `updateTargetRowDistances`), and hover / active
 states only indent the row slightly, brighten the text/dot and tint the name
 with `--ee-accent-2` — no background wash, box or rule that would read as a
-card inside the glass. The list stays scrollable at
+card inside the pane. The list stays scrollable at
 `max-height: min(58vh, 452px)` and keeps the active target in view on open or
 arrow navigation. One persistent monospace legend (`#ee-hint`, `.ee-hint`) sits
 centred at `bottom: 20px` between those clusters; it lifts to `bottom: 84px`

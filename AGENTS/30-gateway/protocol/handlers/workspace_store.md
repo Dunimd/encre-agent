@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 705 lines |
+| Size | 701 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [workspace_store.py](../../../../core/encre_agent/protocol/handlers/workspace_store.py) |
@@ -49,3 +49,10 @@ Do not import these across components: `_workspace_config_path`, `_load_workspac
 | `_generate_default_workspace_icon` | `def _generate_default_workspace_icon(name: str) -> bytes` | Render the fallback icon for a workspace name as SVG bytes. | INTERNAL |
 | `_normalize_workspace_icon` | `def _normalize_workspace_icon(raw: bytes) -> bytes \| None` | Decode uploaded image bytes into square 128px PNG bytes. | INTERNAL |
 | `_workspaces_with_session_counts` | `def _workspaces_with_session_counts(workspaces: list[dict[str, Any]]) -> list[dict[str, Any]]` | Return workspace records enriched with live counts and icons; `session_count` comes from `encre_agent.session_inventory.count_sessions` (real conversations only). | INTERNAL |
+
+## Notes
+
+- `_apply_workspace_config` reads the pool through the shared
+  `target_models_from_config_dict`. `models_enabled=true` with no models maps
+  to `workspace_pool_state="empty"` (runs refused); false or legacy
+  unconfigured records map to `"off"`.

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Static built-in skill definitions.
+__doc__ = """Static built-in skill definitions.
 
 This package holds the ``SKILL.md`` files that ship with the project.
 Unlike the programmatically-registered skills in :mod:`encre.skills.bundled`,

@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Canonical, versioned event envelope.
+from __future__ import annotations
+
+__doc__ = """Canonical, versioned event envelope.
 
 The runtime's append-only backbone is :class:`encre.events.ledger.EventSourcedBus`
 and its record type is :class:`~encre.events.ledger.LedgerEvent`.  This module
@@ -46,7 +48,6 @@ raises on unknown extra keys: forward-compatible fields are preserved under
 older reader.
 """
 
-from __future__ import annotations
 
 import json
 import secrets

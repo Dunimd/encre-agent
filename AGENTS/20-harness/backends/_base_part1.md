@@ -5,17 +5,14 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.backends` |
-| Size | 561 lines |
+| Size | 583 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_base_part1.py](../../../harness/encre/backends/_base_part1.py) |
 
 ## Exposed / public API
 
-| Symbol | Kind | Signature | Purpose | Visibility |
-|---|---|---|---|---|
-| `format_backend_error` | function | `def format_backend_error(exc: BaseException, prefix: str='') -> str` | Render a backend/HTTP exception into a human-readable message. | PUBLIC |
-| `normalize_usage` | function | `def normalize_usage(raw: dict[str, Any] \| None) -> dict[str, Any]` | Normalize provider-specific usage fields to the standard key set. | PUBLIC |
+_None._
 
 ## Internal-only symbols
 
@@ -34,6 +31,8 @@ Visibility: **INTERNAL**
 | `supports_prompt_caching` | `def supports_prompt_caching() -> bool` | Return True if the backend can request prompt caching. | PUBLIC |
 | `count_tokens` | `def count_tokens(_text: str) -> int` | Estimate the token count for a given text string. | PUBLIC |
 | `list_models` | `async def list_models() -> list[str]` | Return the list of available model IDs from this provider. | PUBLIC |
+| `probe_context_window` | `async def probe_context_window() -> int` | Resolve the model's real context window from provider metadata; default delegates to `context_window_size()`. | PUBLIC |
+| `_extract_context_window` | `@staticmethod def _extract_context_window(meta: Any) -> int` | Shared parser for context-window fields across provider model metadata. | INTERNAL |
 | `aclose` | `async def aclose() -> None` | Release any resources held by this backend. | PUBLIC |
 | `supports_image_generation` | `def supports_image_generation() -> bool` | Return True if the backend can generate or edit images. | PUBLIC |
 | `supports_image_edit` | `def supports_image_edit() -> bool` | Return True if the backend can edit (inpaint) images. | PUBLIC |
@@ -63,3 +62,17 @@ Visibility: **INTERNAL**
 |---|---|---|---|
 | `format_backend_error` | `def format_backend_error(exc: BaseException, prefix: str='') -> str` | Render a backend/HTTP exception into a human-readable message. | PUBLIC |
 | `normalize_usage` | `def normalize_usage(raw: dict[str, Any] \| None) -> dict[str, Any]` | Normalize provider-specific usage fields to the standard key set. | PUBLIC |
+
+## Extended capability flags and default methods
+
+`BaseBackend` declares the optional-capability flags and safe default methods used by the
+media, video, rerank, and decisions tools:
+
+- Flags (default `False`): `supports_audio_transcription`, `supports_audio_translation`,
+  `supports_text_to_speech`, `supports_video_generation`, `supports_rerank`,
+  `supports_decisions`.
+- Default methods: `transcribe_audio`, `create_speech`, `generate_video`, `retrieve_video`,
+  `rerank`, `create_decision`.
+- Extended result types come from `encre.utils.types` (`AudioResult`,
+  `VideoGenerationResponse`, `VideoResult`, `RerankResponse`, `RerankResult`,
+  `DecisionResponse`, `DecisionAnswer`).

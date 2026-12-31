@@ -32,7 +32,7 @@
 // `XImpl.call(this, ...)` so the instance context is preserved.
 
 import type { Message, ToolCallState, BranchMeta } from "../core/types.js";
-import { getState, showToast, removeBranchMessages, startAssistantMessage, setSessionState, truncateToUserMessage, rememberRollbackEditTarget, restoreInputModeChip, restoreInputCommandChip, openRoutedLink, isNoticeMode, realUserMessages, viewScrollKey } from "../core/state.js";
+import { getState, showToast, removeBranchMessages, startAssistantMessage, setSessionState, truncateToUserMessage, rememberRollbackEditTarget, restoreInputModeChip, restoreInputCommandChip, openRoutedLink, realUserMessages, viewScrollKey } from "../core/state.js";
 import { restoreComposerWithChips } from "../features/files.js";
 import { send, sendRollback, sendMessageFeedback } from "../core/ws.js";
 import { t } from "../features/i18n.js";
@@ -45,6 +45,7 @@ import { pinBodyTails } from "./chat_render_engine.js";
 import { handleCodeCopyClick } from "./chat_markdown.js";
 import { TransitionHelper } from "../ui/transition-helper.js";
 import { hideAnimated, showAnimated } from "../ui/animate.js";
+import { contentBottomInScroll } from "../ui/content-layout.js";
 
 /** Max preview chars shown for a user message in the rollback/delete confirm. */
 const MESSAGE_PREVIEW_MAX_CHARS = 60;
@@ -79,16 +80,14 @@ function userMessagePreview(content: string, fileRefs?: { name: string }[]): str
 }
 
 /**
- * A real, user-visible conversation bubble. Notice records (compact_marker /
- * compact_notice / model_switch), task dividers and system lines are structural
- * and are NOT counted as "messages"; neither is the empty assistant placeholder
- * that `startAssistantMessage()` pushes while a reply is still streaming. These
- * would otherwise inflate the delete/rollback count far past what the user
- * actually sees on screen (the "it says 5 but I only see 1" bug).
+ * A real, user-visible conversation bubble. Compact notices use their own
+ * ``notice`` role, task dividers and system lines stay structural, and the
+ * empty assistant placeholder that ``startAssistantMessage()`` pushes while a
+ * reply is still streaming is not a reply yet. None of them count as visible
+ * messages for the delete/rollback count.
  */
 function isVisibleTurn(msg: Message): boolean {
   if (msg.role !== "user" && msg.role !== "assistant") return false;
-  if (isNoticeMode(msg.mode)) return false;
   if (msg.mode === "task_divider") return false;
   // The streaming placeholder is not a reply yet: empty content, no segments.
   if (msg.role === "assistant" && msg.isStreaming && !msg.content && msg.segments.length === 0) return false;
@@ -106,7 +105,7 @@ function countVisibleTurnsFromUserOrdinal(messages: readonly Message[], userIdx:
   let ui = 0;
   for (let i = 0; i < messages.length; i++) {
     const msg = messages[i];
-    if (msg.role !== "user" || isNoticeMode(msg.mode)) continue;
+    if (msg.role !== "user") continue;
     if (ui === userIdx) {
       let count = 0;
       for (let j = i; j < messages.length; j++) {
@@ -188,9 +187,25 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
       return;
     }
 
+    // File-read summary strip: the whole strip is a link to the file preview
+    // in the sidebar file explorer. Anchor clicks inside it land here too so
+    // the row always behaves as one link target.
+    const fileLinkRow = target.closest(".tool-item[data-file-path]") as HTMLElement | null;
+    if (fileLinkRow) {
+      const rawPath = fileLinkRow.getAttribute("data-file-path") || "";
+      const localPath = resolveLocalFileTarget(rawPath, rawPath);
+      if (localPath) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.onOpenFile) this.onOpenFile(localPath);
+        return;
+      }
+    }
+
     // Expandable strip / terminal card / execution segment toggle (delegated).
+    // Compaction rows reuse the strip visuals but are non-expandable.
     const strip = target.closest(".strip, .terminal-card-header, .tool-timeline-head") as HTMLElement | null;
-    if (strip) {
+    if (strip && !strip.closest(".compact-strip-item")) {
       const item = strip.closest("[data-id]") as HTMLElement | null;
       if (item) {
         const id = item.getAttribute("data-id");
@@ -326,12 +341,8 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
       const userItem = editBtn.closest(".user-item") as HTMLElement | null;
       const idx = userItem ? parseInt(userItem.getAttribute("data-user-idx") ?? "") : NaN;
       const st = getState();
-      // data-user-idx is assigned by buildTimeline AFTER skipping the notice
-      // modes (compact_marker / compact_notice / model_switch), so the lookup
-      // must skip them too. A bare role === "user" filter counted the notices
-      // and resolved one turn EARLIER than the one clicked -- which rolled
-      // back the second-to-last turn and pre-filled the composer with the
-      // wrong text.
+      // data-user-idx is assigned by buildTimeline only to real user bubbles;
+      // compaction notices use the notice role and never consume an ordinal.
       const userMsgs = realUserMessages(st.messages);
       if (isNaN(idx) || !userMsgs[idx]) return;
       const targetMsg = userMsgs[idx];
@@ -340,7 +351,13 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
       // ``<command>name</command>`` — strip it from the restored text and
       // re-render it as a chip instead of raw markup.
       const cmdTagMatch = origContent.match(/^<command>(\w[\w-]*)<\/command>$/s);
-      if (origContent.includes("<terminal>") || origContent.includes("<attach ") || origContent.includes("<mode>") || cmdTagMatch) origContent = "";
+      const trimmedOrig = origContent.trim();
+      if (
+        /^<terminal>[\s\S]*<\/terminal>$/.test(trimmedOrig)
+        || /^<attach\b[^>]*\/>$/.test(trimmedOrig)
+        || /^<mode>[\s\S]*<\/mode>$/.test(trimmedOrig)
+        || cmdTagMatch
+      ) origContent = "";
       // Name the target message in the confirm so the user can verify this is
       // the turn they meant to roll back, and how much the truncation removes.
       const preview = userMessagePreview(targetMsg.content, targetMsg.fileRefs) || t("chat.messageNoText");
@@ -406,6 +423,42 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
       return;
     }
 
+    const errorDeleteBtn = target.closest(".msg-delete-error-btn");
+    if (errorDeleteBtn) {
+      e.stopPropagation();
+      const msgId = (errorDeleteBtn as HTMLElement).dataset.messageId || "";
+      const st = getState();
+      const errMsg = st.messages.find((m) => m.serverId === msgId);
+      if (!msgId || !errMsg) return;
+      const preview = (errMsg.errorMessage || errMsg.content || "").trim().slice(0, 80)
+        || t("chat.messageNoText");
+      Dialog.confirm(
+        t("chat.deleteMessage"),
+        t("chat.deleteMessageDesc", { preview, count: 1 }),
+        { scope: "session" },
+      ).then((confirmed) => {
+        if (!confirmed) return;
+        const cur = getState();
+        if (cur.sessionId !== st.sessionId) return;
+        const targetMsg = cur.messages.find((m) => m.serverId === msgId);
+        send({
+          type: "delete_message",
+          message_index: 0,
+          message_id: msgId,
+          session_id: cur.sessionId,
+        });
+        // Optimistic removal: the server deletes only this error assistant
+        // message; drop it immediately so the UI never looks stuck even if
+        // the authoritative messages_updated frame is coalesced.
+        if (targetMsg) removeBranchMessages(new Set([targetMsg.id]));
+        this.requestPinToBottom();
+        this.renderForce();
+      }).catch((err) => {
+        console.warn("[chat] error-message delete confirmation failed", err);
+      });
+      return;
+    }
+
     const deleteBtn = target.closest(".msg-delete-btn");
     if (deleteBtn) {
       e.stopPropagation();
@@ -428,6 +481,16 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
         const cur = getState();
         if (cur.sessionId !== st.sessionId) return;
         send({ type: "delete_message", message_index: idx, message_id: targetMsg.serverId || "", session_id: cur.sessionId });
+        // Optimistic truncation mirrors the edit/rollback path: remove the
+        // clicked user bubble, its error reply and every later turn at once.
+        // A server refusal (busy/delete_error) triggers an authoritative
+        // resync in stream.ts and restores the real transcript.
+        if (truncateToUserMessage(idx)) {
+          this.requestPinToBottom();
+          this.renderForce();
+        }
+      }).catch((err) => {
+        console.warn("[chat] delete confirmation failed", err);
       });
       return;
     }
@@ -473,7 +536,7 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
       let prompt = "";
       for (let i = idx - 1; i >= 0; i--) {
         const prev = st.messages[i];
-        if (prev.role === "user" && !isNoticeMode(prev.mode)) {
+        if (prev.role === "user") {
           prompt = prev.content;
           break;
         }
@@ -606,14 +669,12 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     const st = getState();
     const assistantIdx = st.messages.findIndex(m => m.id === msgId);
     if (assistantIdx < 0) return;
-    // Re-generate from the last REAL user turn before this card: the notice
-    // modes (compact_marker / compact_notice / model_switch) ride along as
-    // user-role messages but consume no data-user-idx, so they must not be
-    // counted here either.
+    // Re-generate from the last REAL user turn before this card; compact
+    // notices use the notice role and never enter the user sequence.
     let userContent = "";
     for (let i = assistantIdx - 1; i >= 0; i--) {
       const m = st.messages[i];
-      if (m.role === "user" && !isNoticeMode(m.mode)) {
+      if (m.role === "user") {
         userContent = m.content;
         break;
       }
@@ -842,127 +903,12 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     this.startStatusBarFollow();
   }
 
-  /** Outermost ancestor inside `root` that hides `lineRect`, or null when the
-   *  line is actually painted.
-   *
-   *  Folded cards keep their full body in the DOM (`.strip-body`,
-   *  `.terminal-body`, `.tool-timeline-body` are `height: 0; overflow: hidden`
-   *  while collapsed), so a Range over their text still reports a real line
-   *  rect — at the position the body WOULD occupy when opened. Trusting that
-   *  rect pinned the status bar under an unopened card's expanded footprint,
-   *  leaving a tall blank band under the last visible row. The same holds for
-   *  content scrolled out of an expanded body's capped viewport. A line counts
-   *  only when it intersects every clipping ancestor; returning the outermost
-   *  clipped ancestor lets the caller skip that whole subtree in one jump. */
-  function clippedOutAncestor(node: Node, root: HTMLElement, lineRect: DOMRect): HTMLElement | null {
-    let clipped: HTMLElement | null = null;
-    let el = node.parentElement;
-    while (el) {
-      const cs = getComputedStyle(el);
-      if (cs.display === "none" || cs.visibility === "hidden") return el;
-      if (cs.overflowY !== "visible" || cs.overflowX !== "visible") {
-        const box = el.getBoundingClientRect();
-        const intersects = box.width > 0 && box.height > 0
-          && lineRect.bottom > box.top && lineRect.top < box.bottom
-          && lineRect.right > box.left && lineRect.left < box.right;
-        if (!intersects) clipped = el;
-      }
-      if (el === root) break;
-      el = el.parentElement;
-    }
-    return clipped;
-  }
-
-  /** Viewport-relative bottom of the last non-empty VISIBLE text line inside
-   *  `root`, or null when the block paints no text at all (images, cards, a
-   *  turn that only holds folded strips whose bodies are clipped away). */
-  function lastTextLineBottom(root: HTMLElement): number | null {
-    // Walk backwards from the end of the block: the status bar only needs the
-    // last painted line, and a streaming block can hold thousands of text
-    // nodes. A forward TreeWalker over all of them ran on every follow tick;
-    // this is O(depth) in the common case and still bounded to 64 candidates.
-    let node: Node | null = root;
-    let checked = 0;
-    let skipSubtree = false;
-    while (node) {
-      if (!skipSubtree && node.nodeType === Node.TEXT_NODE) {
-        if (node.nodeValue && node.nodeValue.trim()) {
-          const range = document.createRange();
-          range.selectNodeContents(node);
-          const rect = range.getBoundingClientRect();
-          if (rect.height || rect.width) {
-            const clipped = clippedOutAncestor(node, root, rect);
-            if (!clipped) return rect.bottom;
-            // Folded body: jump past the whole hidden subtree instead of
-            // walking every text node laid out inside it.
-            node = clipped;
-            skipSubtree = true;
-            if (++checked >= 64) return null;
-            continue;
-          }
-        }
-        if (++checked >= 64) return null;
-      }
-      if (!skipSubtree && node.lastChild) {
-        node = node.lastChild;
-        continue;
-      }
-      skipSubtree = false;
-      while (node && node !== root && !node.previousSibling) node = node.parentNode;
-      if (!node || node === root) break;
-      node = node.previousSibling;
-    }
-    return null;
-  }
-
-  /** Y, in the scroll container's CONTENT coordinates, of the transcript's
-   *  last painted line.
-   *
-   *  Deliberately not `#message-list.scrollHeight`: the list is `flex: 1`
-   *  inside the scroll container, so while a transcript is shorter than the
-   *  pane the list is stretched to the full pane height and its scrollHeight
-   *  marks the empty tail below the content.  The bar then floated a fixed
-   *  distance above the input instead of sitting under the model's last line,
-   *  and only snapped into place once the transcript outgrew the pane.
-   *
-   *  Nor the last block's BOX bottom: `.assistant-text` carries 12px of bottom
-   *  padding plus the trailing paragraph's 6px margin, which pushed the line a
-   *  plainly visible ~20px below the model's final sentence.  A range over the
-   *  last text node measures the LINE, so the status reads as the next line of
-   *  the reply.  Falls back to the block box, then to the list content bottom,
-   *  for tails that paint no text. */
-  function transcriptBottom(ml: HTMLElement, container: HTMLElement): number {
-    let last = ml.lastElementChild as HTMLElement | null;
-    // Trailing zero-height nodes (hidden action rows) never mark the bottom.
-    while (last && last.offsetHeight === 0) {
-      last = last.previousElementSibling as HTMLElement | null;
-    }
-    if (!last) {
-      const padBottom = parseFloat(getComputedStyle(ml).paddingBottom) || 0;
-      return Math.max(0, ml.scrollHeight - padBottom);
-    }
-    const lineBottom = lastTextLineBottom(last);
-    if (lineBottom !== null) {
-      return Math.max(0, lineBottom - container.getBoundingClientRect().top + container.scrollTop);
-    }
-    // Was `last.offsetTop + last.offsetHeight`. offsetTop resolves against the
-    // nearest POSITIONED ancestor, and whenever that chain does not end at the
-    // scroll container the fallback lands far below the real content — the bar
-    // drifted ~150px under a short transcript and the gap read as "a blank
-    // band in the middle of the chat". Viewport rects have no offsetParent
-    // chain to get wrong, and this is the same coordinate frame the
-    // `lineBottom` path above already uses.
-    return Math.max(
-      0,
-      last.getBoundingClientRect().bottom
-        - container.getBoundingClientRect().top + container.scrollTop,
-    );
-  }
-
-  /** Pins the bar right below the transcript's last rendered line. The
-   *  position rides on `transform`, which never restarts CSS animations and
+  /** Pins the bar right below the transcript's last rendered content line.
+   *  The position rides on `transform`, which never restarts CSS animations and
    *  scrolls naturally with the container's content. Styles are only written
-   *  when the value actually changed, so the per-frame caller stays cheap. */
+   *  when the value actually changed, so the per-frame caller stays cheap.
+   *  Content-line measurement lives in the shared `ui/content-layout.ts`
+   *  contract so every content-anchored overlay ignores hover-only chrome. */
   export function syncStatusBarPositionImpl(this: Chat): void {
     const bar = this.statusBar;
     if (!bar || bar.classList.contains("hidden")) return;
@@ -971,7 +917,12 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
     // One list-gap keeps the bar's rhythm identical to the transcript's own
     // spacing (falls back to 10px if the gap is ever 0 or unparsable).
     const gap = parseFloat(cs.rowGap) || 10;
-    const top = transcriptBottom(ml, this.container) + gap;
+    // Quantise to 2 decimals before writing. CSSOM re-serialises an inline
+    // transform to 6 significant digits ("236.594px"), so comparing the raw
+    // JS float string against bar.style.transform failed on sub-pixel values
+    // and rewrote the transform on every follow tick (~8 fps), jittering the
+    // composited line. The rounded string round-trips unchanged.
+    const top = Math.round((contentBottomInScroll(ml, this.container) + gap) * 100) / 100;
     const ty = `translateY(${top}px)`;
     if (bar.style.transform !== ty) bar.style.transform = ty;
     // The transcript's text column is the list's CONTENT box (the list carries

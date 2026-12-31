@@ -19,7 +19,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Offline behaviour evals for the Encre Agent Harness.
+from __future__ import annotations
+
+__doc__ = """Offline behaviour evals for the Encre Agent Harness.
 
 Every task runs the real loop against a *scripted* backend, so the suite is
 deterministic, network-free, and fast enough for every pull request.  It is the
@@ -34,7 +36,6 @@ Usage::
     python harness/evals/run_evals.py --json
 """
 
-from __future__ import annotations
 
 import argparse
 import asyncio
@@ -76,14 +77,9 @@ TASKS_PATH = EVALS_DIR / "tasks.jsonl"
 BASELINE_PATH = EVALS_DIR / "baseline.json"
 
 
-def setup_logging(level: str = "CRITICAL") -> None:
+def _silence_logging() -> None:
     """Silence all logging/warning sinks so stderr stays byte-for-byte empty."""
-    _encre_setup_logging(level="CRITICAL", intercept_stdlib=False)
-    with contextlib.suppress(Exception):
-        from loguru import logger as _loguru
-
-        _loguru.remove()
-        _loguru.add(lambda _msg: None, level="CRITICAL")
+    _encre_setup_logging(level="CRITICAL", intercept_stdlib=True, console=False)
     root = logging.getLogger()
     root.handlers = [logging.NullHandler()]
     root.setLevel(logging.CRITICAL + 100)
@@ -427,84 +423,93 @@ async def run_task(task: dict[str, Any], *, timeout_s: float = 90.0) -> Result:
     )
     started = time.perf_counter()
     sdk: EncreSDK | None = None
-    try:
-        cfg = EncreConfig(
-            model="eval-model",
-            backend_type="openai",
-            permission_mode=task.get("permission_mode", "bypass"),
-        )
-        sdk = EncreSDK.from_config(
-            cfg,
-            tools=ALL_TOOLS,
-            register_builtins=False,
-        )
-        backend = ScriptedBackend(
-            task.get("script", []),
-            window=int(task.get("window", 200000)),
-            default_text=task.get("default_text", "done"),
-            supports_tools=bool(task.get("supports_tools", True)),
-        )
-        sdk.loop.backend = backend
+    from encre.kernel import services as _kernel_services
+    from encre.storage.file_store import FileStore
 
-        run_kwargs = dict(task.get("run_kwargs") or {})
-        prompt = _build_prompt(task)
-        scenario_name = task.get("scenario")
-        hook_failures: list[str] = []
-        extra_calls = 0
+    previous_store = _kernel_services._STORE
+    with tempfile.TemporaryDirectory(
+        prefix="encre-eval-task-", ignore_cleanup_errors=True
+    ) as task_data:
+        _kernel_services.set_store(FileStore(root=task_data))
+        try:
+            cfg = EncreConfig(
+                model="eval-model",
+                backend_type="openai",
+                permission_mode=task.get("permission_mode", "bypass"),
+            )
+            sdk = EncreSDK.from_config(
+                cfg,
+                tools=ALL_TOOLS,
+                register_builtins=False,
+            )
+            backend = ScriptedBackend(
+                task.get("script", []),
+                window=int(task.get("window", 200000)),
+                default_text=task.get("default_text", "done"),
+                supports_tools=bool(task.get("supports_tools", True)),
+            )
+            sdk.loop.backend = backend
 
-        if scenario_name:
-            if str(EVALS_DIR) not in sys.path:
-                sys.path.insert(0, str(EVALS_DIR))
-            import scenario_hooks  # noqa: PLC0415
+            run_kwargs = dict(task.get("run_kwargs") or {})
+            prompt = _build_prompt(task)
+            scenario_name = task.get("scenario")
+            hook_failures: list[str] = []
+            extra_calls = 0
 
-            old_data_dir = os.environ.get("ENCRE_DATA_DIR")
-            with tempfile.TemporaryDirectory(
-                prefix="encre-eval-scen-", ignore_cleanup_errors=True
-            ) as tmp_data:
-                os.environ["ENCRE_DATA_DIR"] = tmp_data
-                try:
-                    sc = await asyncio.wait_for(
-                        scenario_hooks.run_scenario(
-                            str(scenario_name),
-                            task=task,
-                            sdk=sdk,
-                            backend=backend,
-                            timeout_s=timeout_s,
-                            run_kwargs=run_kwargs,
-                            consume=_consume,
-                            prompt=prompt,
-                        ),
-                        timeout=timeout_s,
-                    )
-                finally:
-                    if old_data_dir is None:
-                        os.environ.pop("ENCRE_DATA_DIR", None)
-                    else:
-                        os.environ["ENCRE_DATA_DIR"] = old_data_dir
+            if scenario_name:
+                if str(EVALS_DIR) not in sys.path:
+                    sys.path.insert(0, str(EVALS_DIR))
+                import scenario_hooks  # noqa: PLC0415
 
-            hook_failures = list(sc.get("failures", []))
-            extra_calls = int(sc.get("extra_backend_calls", 0))
-            observed = sc.get("observed")
-            if observed is None:
+                old_data_dir = os.environ.get("ENCRE_DATA_DIR")
+                with tempfile.TemporaryDirectory(
+                    prefix="encre-eval-scen-", ignore_cleanup_errors=True
+                ) as tmp_data:
+                    os.environ["ENCRE_DATA_DIR"] = tmp_data
+                    try:
+                        sc = await asyncio.wait_for(
+                            scenario_hooks.run_scenario(
+                                str(scenario_name),
+                                task=task,
+                                sdk=sdk,
+                                backend=backend,
+                                timeout_s=timeout_s,
+                                run_kwargs=run_kwargs,
+                                consume=_consume,
+                                prompt=prompt,
+                            ),
+                            timeout=timeout_s,
+                        )
+                    finally:
+                        if old_data_dir is None:
+                            os.environ.pop("ENCRE_DATA_DIR", None)
+                        else:
+                            os.environ["ENCRE_DATA_DIR"] = old_data_dir
+
+                hook_failures = list(sc.get("failures", []))
+                extra_calls = int(sc.get("extra_backend_calls", 0))
+                observed = sc.get("observed")
+                if observed is None:
+                    observed = await _consume(sdk.loop, prompt, timeout_s, run_kwargs)
+            else:
                 observed = await _consume(sdk.loop, prompt, timeout_s, run_kwargs)
-        else:
-            observed = await _consume(sdk.loop, prompt, timeout_s, run_kwargs)
 
-        result.backend_calls = backend.calls + extra_calls
-        result.text_len = len(observed["text"])
-        result.events = observed["events"]
-        _check(task, result, observed)
-        result.failures.extend(hook_failures)
-        result.passed = not result.failures
-    except Exception as exc:
-        result.error = f"{type(exc).__name__}: {exc}"
-        result.failures.append(result.error)
-    finally:
-        if sdk is not None:
-            sdk.loop.cancel()
-            with contextlib.suppress(Exception):
-                await sdk.aclose()
-        result.elapsed_ms = int((time.perf_counter() - started) * 1000)
+            result.backend_calls = backend.calls + extra_calls
+            result.text_len = len(observed["text"])
+            result.events = observed["events"]
+            _check(task, result, observed)
+            result.failures.extend(hook_failures)
+            result.passed = not result.failures
+        except Exception as exc:
+            result.error = f"{type(exc).__name__}: {exc}"
+            result.failures.append(result.error)
+        finally:
+            if sdk is not None:
+                sdk.loop.cancel()
+                with contextlib.suppress(Exception):
+                    await sdk.aclose()
+            _kernel_services.set_store(previous_store)
+            result.elapsed_ms = int((time.perf_counter() - started) * 1000)
     return result
 
 
@@ -602,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     # Keep offline eval stderr byte-for-byte empty even under --verbose (stdout only).
-    setup_logging(level="CRITICAL")
+    _silence_logging()
 
     try:
         tasks = load_tasks(Path(args.tasks_file)) if args.tasks_file else load_all_tasks()

@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Gateway connection, lifecycle, liveness probing, and teardown for the Discord adapter.
 """
 
-from __future__ import annotations
 
 import asyncio
 import discord
@@ -278,7 +279,7 @@ class DiscordGatewayMixin:
         else:
             message = f"Discord gateway task exited: {exc}"
 
-        logger.error("[%s] %s", self.name, message, exc_info=exc if exc else False)
+        logger.error('%s %s', self.name, message, exc_info=exc if exc else False)
         # ``_set_fatal_error`` records the error and spawns the tracked
         # notification task itself, so the supervisor is notified exactly once.
         self._set_fatal_error("discord_gateway_task_exited", message, retryable=True)
@@ -333,7 +334,7 @@ class DiscordGatewayMixin:
                 logger.warning("Opus codec not found — voice channel playback disabled")
 
         if not self.config.token:
-            logger.error("[%s] No bot token configured", self.name)
+            logger.error("No bot token configured", self.name)
             return False
 
         try:
@@ -379,7 +380,7 @@ class DiscordGatewayMixin:
 
             proxy_url = resolve_proxy_url(platform_env_var="DISCORD_PROXY")
             if proxy_url:
-                logger.info("[%s] Using proxy for Discord: %s", self.name, proxy_url)
+                logger.info('%s Using proxy for Discord: %s', self.name, proxy_url)
 
             # Create bot — proxy= for HTTP, connector= for SOCKS.
             # allowed_mentions is set with safe defaults (no @everyone/roles)
@@ -396,7 +397,7 @@ class DiscordGatewayMixin:
                     if not self._client.is_closed():
                         await self._client.close()
                 except Exception:
-                    logger.debug("[%s] Failed to close previous Discord client", self.name)
+                    logger.debug("Failed to close previous Discord client", self.name)
                 finally:
                     self._client = None
                     self._ready_event.clear()
@@ -424,7 +425,7 @@ class DiscordGatewayMixin:
                 Returns:
                     None.
                 """
-                logger.info("[%s] Connected as %s", adapter_self.name, adapter_self._client.user)
+                logger.info('%s Connected as %s', adapter_self.name, adapter_self._client.user)
 
                 # Resolve any usernames in the allowlist to numeric IDs
                 await adapter_self._resolve_allowed_usernames()
@@ -503,7 +504,7 @@ class DiscordGatewayMixin:
             self._disconnecting = False
             self._bot_task = self._spawn_task(self._client.start(self.config.token), name="discord-bot")
             if self._bot_task is None:
-                logger.error("[%s] No running event loop to start Discord client", self.name)
+                logger.error("No running event loop to start Discord client", self.name)
                 return False
             self._bot_task.add_done_callback(self._handle_bot_task_done)
 
@@ -521,7 +522,7 @@ class DiscordGatewayMixin:
             return True
 
         except asyncio.TimeoutError:
-            logger.error("[%s] Timeout waiting for connection to Discord", self.name, exc_info=True)
+            logger.error("Timeout waiting for connection to Discord", self.name, exc_info=True)
             # Cancel the background bot task so it cannot fire on_message after
             # this adapter is discarded.  Without this, the task keeps running and
             # a later successful reconnect leaves two active Discord clients that
@@ -529,7 +530,7 @@ class DiscordGatewayMixin:
             await self._cancel_bot_task()
             return False
         except Exception as e:  # pragma: no cover - defensive logging
-            logger.error("[%s] Failed to connect to Discord: %s", self.name, e, exc_info=True)
+            logger.error('%s Failed to connect to Discord: %s', self.name, e, exc_info=True)
             # Same zombie-client hazard as the timeout branch: the background
             # client.start() task may already be running when a later setup
             # step raises. Cancel it so the discarded adapter cannot connect.
@@ -667,7 +668,7 @@ class DiscordGatewayMixin:
 
             failures += 1
             logger.warning(
-                "[%s] Discord Gateway WebSocket unhealthy (%s, %d/%d)",
+                '%s Discord Gateway WebSocket unhealthy (%s, %d/%d)',
                 self.name,
                 reason,
                 failures,
@@ -680,7 +681,7 @@ class DiscordGatewayMixin:
             # done callback must not overwrite this more specific fatal reason.
             self._disconnecting = True
             logger.error(
-                "[%s] Discord Gateway WebSocket remained unhealthy (%s); forcing reconnect",
+                '%s Discord Gateway WebSocket remained unhealthy (%s); forcing reconnect',
                 self.name,
                 reason,
             )
@@ -716,7 +717,7 @@ class DiscordGatewayMixin:
                         raise asyncio.TimeoutError
                     await close_task
                 except asyncio.TimeoutError:
-                    logger.warning("[%s] Timed out closing unhealthy Discord client", self.name)
+                    logger.warning("Timed out closing unhealthy Discord client", self.name)
                     close_task.cancel()
                     closing_task = getattr(client, "_closing_task", None)
                     if isinstance(closing_task, asyncio.Task) and closing_task is not close_task:
@@ -730,19 +731,19 @@ class DiscordGatewayMixin:
                     try:
                         if _abort_discord_websocket_transport(failed_websocket):
                             logger.warning(
-                                "[%s] Aborted unresponsive Discord WebSocket transport",
+                                "Aborted unresponsive Discord WebSocket transport",
                                 self.name,
                             )
                     except Exception:
                         logger.debug(
-                            "[%s] Error aborting unhealthy Discord WebSocket transport",
+                            "Error aborting unhealthy Discord WebSocket transport",
                             self.name,
                             exc_info=True,
                         )
                 except Exception:
-                    logger.debug("[%s] Error closing unhealthy Discord client", self.name, exc_info=True)
+                    logger.debug("Error closing unhealthy Discord client", self.name, exc_info=True)
         except Exception:
-            logger.debug("[%s] Fatal-error handler raised", self.name, exc_info=True)
+            logger.debug("Fatal-error handler raised", self.name, exc_info=True)
         self._set_fatal_error(
             "discord_websocket_health_stale",
             f"Discord Gateway WebSocket health check failed: {reason}",
@@ -773,7 +774,7 @@ class DiscordGatewayMixin:
         try:
             if pending:
                 logger.info(
-                    "[%s] Flushing %d pending text-batch task(s) before shutdown",
+                    '%s Flushing %d pending text-batch task(s) before shutdown',
                     self.name,
                     len(pending),
                 )
@@ -784,7 +785,7 @@ class DiscordGatewayMixin:
                     )
                 except asyncio.TimeoutError:
                     logger.warning(
-                        "[%s] Text-batch flush timed out; cancelling remaining tasks",
+                        "Text-batch flush timed out; cancelling remaining tasks",
                         self.name,
                     )
                     for task in pending:
@@ -848,13 +849,13 @@ class DiscordGatewayMixin:
             try:
                 await self.leave_voice_channel(guild_id)
             except Exception as e:  # pragma: no cover - defensive logging
-                logger.debug("[%s] Error leaving voice channel %s: %s", self.name, guild_id, e)
+                logger.debug('%s Error leaving voice channel %s: %s', self.name, guild_id, e)
 
         if self._client:
             try:
                 await self._client.close()
             except Exception as e:  # pragma: no cover - defensive logging
-                logger.warning("[%s] Error during disconnect: %s", self.name, e, exc_info=True)
+                logger.warning('%s Error during disconnect: %s', self.name, e, exc_info=True)
 
         self._running = False
         self._client = None
@@ -864,7 +865,7 @@ class DiscordGatewayMixin:
         self._liveness_task = None
         self._missed_message_backfill_task = None
 
-        logger.info("[%s] Disconnected", self.name)
+        logger.info("Disconnected", self.name)
 
     async def _run_post_connect_initialization(self) -> None:
         """Finish non-critical startup work after Discord is connected.
@@ -882,19 +883,19 @@ class DiscordGatewayMixin:
         try:
             sync_policy = self._get_discord_command_sync_policy()
             if sync_policy == "off":
-                logger.info("[%s] Skipping Discord slash command sync (policy=off)", self.name)
+                logger.info("Skipping Discord slash command sync (policy=off)", self.name)
                 return
 
             if sync_policy == "bulk":
                 synced = await asyncio.wait_for(self._client.tree.sync(), timeout=30)
-                logger.info("[%s] Synced %d slash command(s) via bulk tree sync", self.name, len(synced))
+                logger.info('%s Synced %d slash command(s) via bulk tree sync', self.name, len(synced))
                 return
 
             app_id = getattr(self._client, "application_id", None) or getattr(getattr(self._client, "user", None), "id", None)
             fingerprint = self._desired_command_sync_fingerprint()
             skip_reason = self._command_sync_skip_reason(app_id, fingerprint)
             if skip_reason:
-                logger.info("[%s] Skipping Discord slash command sync: %s", self.name, skip_reason)
+                logger.info('%s Skipping Discord slash command sync: %s', self.name, skip_reason)
                 return
             self._record_command_sync_attempt(app_id, fingerprint)
 
@@ -920,7 +921,7 @@ class DiscordGatewayMixin:
                     retry_after = _DISCORD_COMMAND_SYNC_MAX_RATE_LIMIT_SLEEP_SECONDS
                 self._record_command_sync_rate_limit(app_id, fingerprint, retry_after)
                 logger.warning(
-                    "[%s] Discord rate-limited slash command sync; retrying after %.0fs",
+                    '%s Discord rate-limited slash command sync; retrying after %.0fs',
                     self.name,
                     retry_after,
                 )
@@ -931,7 +932,7 @@ class DiscordGatewayMixin:
 
             self._record_command_sync_success(app_id, fingerprint, summary)
             logger.info(
-                "[%s] Safely reconciled %d slash command(s): unchanged=%d updated=%d recreated=%d created=%d deleted=%d",
+                '%s Safely reconciled %d slash command(s): unchanged=%d updated=%d recreated=%d created=%d deleted=%d',
                 self.name,
                 summary["total"],
                 summary["unchanged"],
@@ -942,13 +943,13 @@ class DiscordGatewayMixin:
             )
         except asyncio.TimeoutError:
             logger.warning(
-                "[%s] Slash command sync timed out — Discord rate-limit bucket may be saturated; will retry on next reconnect",
+                "Slash command sync timed out — Discord rate-limit bucket may be saturated; will retry on next reconnect",
                 self.name,
             )
         except asyncio.CancelledError:
             raise
         except Exception as e:  # pragma: no cover - defensive logging
-            logger.warning("[%s] Slash command sync failed: %s", self.name, e, exc_info=True)
+            logger.warning('%s Slash command sync failed: %s', self.name, e, exc_info=True)
 
     async def _resolve_allowed_usernames(self) -> None:
         """

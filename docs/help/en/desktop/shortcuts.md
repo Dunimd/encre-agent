@@ -24,7 +24,6 @@ Almost every action can be bound to a keyboard shortcut, and **all of them are c
 | Command | Default |
 | --- | --- |
 | New session | `Ctrl+L` |
-| New temporary chat | — |
 | Previous / next session | — |
 | Delete session | — |
 | Rename session | — |

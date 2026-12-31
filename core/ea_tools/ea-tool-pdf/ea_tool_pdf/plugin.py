@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin manifest and factory for the ``ea-tool-pdf`` tool.
+from __future__ import annotations
+
+__doc__ = """Plugin manifest and factory for the ``ea-tool-pdf`` tool.
 
 The plugin loader imports this module and calls ``create_plugin()`` once
 per session to obtain a fresh ``EncrePlugin``. The manifest attached to
@@ -37,7 +39,6 @@ reason; the two flags are complementary and both are honored by
 different parts of the agent stack.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 from ea_tool_pdf.tool import pdf_tool

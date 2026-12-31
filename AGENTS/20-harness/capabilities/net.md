@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.capabilities` |
-| Size | 713 lines |
+| Size | 714 lines |
 | Tag | — |
 | `__all__` | EgressDenied, Response, check_url, egress_allowed, fetch_bytes, fetch_bytes_sync, fetch_json, fetch_json_sync, fetch_text, fetch_text_sync, listener_allowed, listen, post_bytes_sync, proxy_url, request, request_sync, set_egress_policy, system_proxies, use_egress_policy, use_listen_hosts |
 | Source | [net.py](../../../harness/encre/capabilities/net.py) |

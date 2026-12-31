@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Loop control tools that belong to the harness itself.
+from __future__ import annotations
+
+__doc__ = """Loop control tools that belong to the harness itself.
 
 Capability tools (file read/write/edit, terminal, web search, plugin
 management, memory) are built-in plugins under
@@ -37,7 +39,6 @@ Keeping them out of the plugin pipeline is deliberate: the loop must be able
 to finish a turn even when every plugin is disabled.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

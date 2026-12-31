@@ -23,12 +23,12 @@
 
 from __future__ import annotations
 
-"""Capability Gateway V1: one admission and execution surface for tools.
+__doc__ = """Capability Gateway V1: one admission and execution surface for tools.
 
 Every executable capability -- builtin tools, plugin tools, MCP tools, skill
 scripts and sub-agent entry points -- is described by a
 :class:`CapabilityDescriptor` and admitted through :class:`CapabilityGateway`
-before it runs.  The gateway owns three invariants from the flagship plan:
+before it runs.  The gateway owns three invariants from the core plan:
 
 * no capability execution without a :class:`~encre.contracts.decisions.PolicyDecision`;
 * schema validation and the per-call timeout happen at the same boundary;
@@ -463,6 +463,7 @@ class CapabilityGateway:
         turn_key: str = "",
         timeout_seconds: float = 0.0,
         on_retry: Callable[[Any, int], None] | None = None,
+        on_intent: Callable[[EffectIntent], None] | None = None,
         on_effect: Callable[[EffectIntent, EffectObservation], None] | None = None,
         call_id: str = "",
     ) -> CapabilityExecution:
@@ -540,6 +541,11 @@ class CapabilityGateway:
                 return await asyncio.wait_for(call, timeout=timeout)
             return await call
 
+        if intent is not None and on_intent is not None:
+            try:
+                on_intent(intent)
+            except Exception as exc:
+                logger.debug("effect intent observer callback failed: %s", exc)
         executor = RetryableExecutor(self.recovery)
         state = await executor.execute(
             tool_name=descriptor.id,
@@ -562,6 +568,9 @@ class CapabilityGateway:
                     on_effect(intent, observation)
                 except Exception as exc:
                     logger.debug("effect observer callback failed: %s", exc)
+            from encre.execution.kernel import fault_point
+
+            fault_point("after_effect_observation", descriptor.id)
         return CapabilityExecution(
             state=state,
             descriptor=descriptor,

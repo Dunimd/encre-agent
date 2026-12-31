@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Built-in web-search plugin."""
-
 from __future__ import annotations
+
+__doc__ = """Built-in web-search plugin."""
+
 
 from encre.builtin_plugins.web_search.tool import web_search_tool
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
@@ -51,6 +52,10 @@ class _WebSearchPlugin(EncrePlugin):
         tags=["builtin", "web"],
         provides_tools=["web_search"],
         activation_events=[],
+        # The tool talks to Exa's hosted MCP endpoint (configurable through
+        # ENCRE_EXA_BASE_URL); without a declared network grant the builtin
+        # plugin guard scope denies egress to mcp.exa.ai.
+        resources={"network": ["*"]},
         permissions=["tools:register"],
     )
 

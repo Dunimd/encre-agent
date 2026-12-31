@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Primary tool-call preparation and gating for the tools phase.
+from __future__ import annotations
+
+__doc__ = """Primary tool-call preparation and gating for the tools phase.
 
 Split out of :mod:`encre.loop.phases.tools` (which composes this mixin into ``PhaseToolsMixin``): spec approval gate, tool-call preparation, stage inference, sequential permission/hook gating and pre-executed (streaming) result delivery."""
 
-from __future__ import annotations
 
 from encre.logging_config import get_logger
 import asyncio
@@ -37,7 +38,7 @@ from encre.loop.state import LoopState as LoopRunState
 from encre.loop.tool_execution import gate_tool_call
 from encre.loop.turn_ctx import TurnContext
 from encre.tools.validation import _is_untrusted_source, _wrap_untrusted_result, validate_tool_args
-from encre.utils.loop_helpers import _WRITE_TOOL_NAMES, _apply_result_budget, _args_summary, _ensure_plan_items, _extract_diff_text, _extract_file_path, _extract_ref_summary, _infer_tool_semantics, _is_reference_tool
+from encre.utils.loop_helpers import _WRITE_TOOL_NAMES, _apply_result_budget, _args_summary, _ensure_plan_items, _extract_diff_text, _extract_file_path, _extract_ref_summary, _infer_tool_semantics, _is_reference_tool, tool_call_name
 from encre.utils.types import Artifact, PlanUpdate, Reference, create_question_request, create_system_message, create_tool_call_end, create_tool_call_start, create_tool_progress, create_tool_result
 
 logger = get_logger(__name__)
@@ -164,7 +165,7 @@ class PrepareToolsMixin:
                 )
                 continue
 
-            if not self.discovery.is_tool_visible(tc["name"]):
+            if not self.discovery.is_tool_callable(tc["name"]):
                 err_msg = (
                     f"Error: Tool '{tc['name']}' is not available. "
                     "Enable its plugin or use manage(action='discover', query=...) to find an active capability."
@@ -442,7 +443,7 @@ class PrepareToolsMixin:
                         "their real paths."
                     )
                     logger.warning(
-                        "[review] submit_review rejected: no tool work in session (mode=%s)",
+                        "submit_review rejected: no tool work in session (mode=%s)",
                         mode_now,
                     )
                     yield create_tool_result(id=p["client_id"], content=result, is_error=True)
@@ -469,7 +470,7 @@ class PrepareToolsMixin:
                 review = self._build_review_from_args(p["args"], mode_now, p["client_id"])
                 if review is None:
                     logger.warning(
-                        "[review] submit_review produced no card: mode=%s args=%r",
+                        "submit_review produced no card: mode=%s args=%r",
                         mode_now,
                         p["args"],
                     )
@@ -498,7 +499,7 @@ class PrepareToolsMixin:
                 # Projected to the `review` WS frame by events.wire --
                 # the desktop renders the review card from it.
                 logger.info(
-                    "[review] card shown: review=%s call=%s mode=%s files=%d",
+                    "card shown: review=%s call=%s mode=%s files=%d",
                     review.review_id,
                     p["client_id"],
                     mode_now,
@@ -509,11 +510,12 @@ class PrepareToolsMixin:
                     kind="review",
                 )
                 yield create_tool_progress(id=p["client_id"], tool_name=p["name"], status="running")
-                self._review_event = asyncio.Event()
+                review_event = asyncio.Event()
+                self._review_event = review_event
                 self._review_decision = None
                 self._transition_loop(LoopRunState.WAITING_REVIEW, {"tool": "submit_review"})
                 try:
-                    await asyncio.wait_for(self._review_event.wait(), timeout=1800.0)
+                    await asyncio.wait_for(review_event.wait(), timeout=1800.0)
                 except TimeoutError:
                     self._review_decision = (
                         False,
@@ -532,7 +534,7 @@ class PrepareToolsMixin:
                 self._review_event = None
                 approved, feedback = self._review_decision or (False, "")
                 logger.info(
-                    "[review] resolved: review=%s approved=%s feedback=%r",
+                    "resolved: review=%s approved=%s feedback=%r",
                     review.review_id,
                     approved,
                     feedback[:80],
@@ -721,8 +723,7 @@ def _session_has_tool_work(messages: list[dict[str, Any]]) -> bool:
         if msg.get("role") != "assistant":
             continue
         for tc in msg.get("tool_calls") or []:
-            fn = tc.get("function") or {}
-            name = str(fn.get("name", "") or "")
+            name = tool_call_name(tc)
             if name and name != "submit_review":
                 return True
     return False

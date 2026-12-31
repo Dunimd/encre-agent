@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin manifest and factory for the ``ea-tool-question`` tool.
+from __future__ import annotations
+
+__doc__ = """Plugin manifest and factory for the ``ea-tool-question`` tool.
 
 The plugin loader imports this module and calls ``create_plugin()``
 once per session. The manifest is the source of truth for what the
@@ -37,7 +39,6 @@ discovers through the same path as every other Encre Agent
 system-default tool.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 from ea_tool_question.tool import question_tool

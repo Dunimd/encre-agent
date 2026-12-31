@@ -2,12 +2,11 @@
 
 | File | Purpose |
 |---|---|
-| [discovery_catalog.md](discovery_catalog.md) | Search hints and the default visible tool set for tool discovery. |
+| [discovery_catalog.md](discovery_catalog.md) | Search hints and the default model-facing tool set (`BASE_TOOLS`, `CONTROL_TOOLS`). |
 | [__init__.md](__init__.md) | Encre Agent tool system package. |
-| [_encoding.md](_encoding.md) | Compatibility re-export of :mod:`encre.capabilities._encoding`. |
 | [_mcp_transport.md](_mcp_transport.md) | Transport layer for the Encre Agent Harness MCP client. |
 | [base.md](base.md) | Tool definitions for encre. |
-| [discovery.md](discovery.md) | Tool discovery, visibility and activation for the model-facing tool surface. |
+| [discovery.md](discovery.md) | Default bare tool payload (host built-ins) and BM25 discovery over the live registry. |
 | [fault.md](fault.md) | Plugin fault reporting for the model-facing side of a failed tool call. |
 | [mcp.md](mcp.md) | MCP (Model Context Protocol) client implementation. |
 | [mcp_manager.md](mcp_manager.md) | 5 classes, 2 functions |

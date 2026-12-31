@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""The pluggable phase contract of the agent loop (P1.1).
+__doc__ = """The pluggable phase contract of the agent loop (P1.1).
 
 The former hard-coded call sequence in
 :meth:`~encre.loop.runner.EncreLoop._run_impl` is driven by a

@@ -21,15 +21,16 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Built-in memory-graph plugin."""
-
 from __future__ import annotations
+
+__doc__ = """Built-in memory-graph plugin."""
+
 
 from encre.builtin_plugins.memory.tool import (
     memory_create_tool,
+    memory_fade_tool,
     memory_link_tool,
     memory_merge_tool,
-    memory_fade_tool,
     memory_profile_tool,
     memory_read_tool,
     memory_search_tool,
@@ -52,7 +53,7 @@ class _MemoryPlugin(EncrePlugin):
         # the plugin itself must not appear on any user-facing plugin surface.
         hidden=True,
         version="0.5.1",
-        description="Built-in memory graph tools (create, read, update, search, link).",
+        description=("Built-in memory graph tools (create, read, update, search, link, fade, merge, status, profile)."),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",

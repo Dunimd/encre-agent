@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 Layered retry engine for LLM API calls.
 
 Provides a configurable retry decorator that handles transient HTTP errors
@@ -71,7 +71,6 @@ Typical usage::
 
 import asyncio
 import inspect
-import logging
 import random
 import re
 from collections.abc import Callable
@@ -83,8 +82,9 @@ from typing import Any, TypeVar
 import httpx
 
 from encre.errors import ErrorCode, classify_exception
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.backends.retry")
+logger = get_logger("encre.backends.retry")
 
 F = TypeVar("F", bound=Callable[..., Any])
 

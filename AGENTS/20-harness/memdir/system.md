@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.memdir` |
-| Size | 508 lines |
+| Size | 509 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [system.py](../../../harness/encre/memdir/system.py) |

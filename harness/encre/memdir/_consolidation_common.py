@@ -36,9 +36,9 @@ GRAY_ZONE_LO = 0.45
 GRAY_ZONE_HI = 0.60
 
 
-#: Defaults for the shared evolution config.  Autonomy, dream consolidation
+#: Defaults for the shared evolution config.  Autonomy, consolidation consolidation
 #: and proactive reports share one switch, one quiet window and one budget;
-#: ``autonomy_quiet_start`` is also the nightly dream floor.
+#: ``autonomy_quiet_start`` is also the periodic consolidation floor.
 _EVOLUTION_DEFAULTS: dict[str, Any] = {
     "env_app_scan": False,
     "env_file_scan": False,
@@ -50,16 +50,16 @@ _EVOLUTION_DEFAULTS: dict[str, Any] = {
     "autonomy_idle_after": 1800.0,
     "autonomy_max_turns": 8,
     "autonomy_tick": 600.0,
-    # Explicit model override shared by memory arbitration, dream verdicts
+    # Explicit model override shared by memory arbitration, consolidation verdicts
     # and long-haul autonomous runs.
     "evolution_model": "",
-    # Dream/autonomy tool gate: "off" | "readonly" | "write"; destructive
+    # Consolidation/autonomy tool gate: "off" | "readonly" | "write"; destructive
     # tools are always refused regardless of this mode.
     "autonomy_tool_mode": "off",
     "autonomy_tool_budget": 24,
     # Consolidation runs whenever the machine is idle and the interval has
-    # elapsed, with the nightly floor at ``autonomy_quiet_start``.
-    "dream_min_interval_hours": 6,
+    # elapsed, with the periodic floor at ``autonomy_quiet_start``.
+    "consolidation_interval_hours": 6,
 }
 
 

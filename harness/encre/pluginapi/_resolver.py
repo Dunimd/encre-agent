@@ -1,4 +1,26 @@
-"""Explicit export-table machinery for the frozen ``encre.pluginapi`` facades.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """Explicit export-table machinery for the frozen ``encre.pluginapi`` facades.
 
 Design rules:
 - Every public facade resolves names exclusively from an explicit ``_EXPORTS``
@@ -23,19 +45,20 @@ Design rules:
   path exists.
 """
 
-from __future__ import annotations
 
 import types
 from typing import Any
 
+from encre.logging_config import get_logger
+from encre.contracts.host_extensions import (
+    host_owns_namespace,
+    registered_host_sources,
+)
+
 __all__ = [
     "FacadeModule",
     "SUBFACADE_NAMES",
-    "delegate_dir",
     "install_facade",
-    "register_sources",
-    "registered_dir",
-    "registered_exports",
     "resolve_export",
     "resolve_from_sources",
     "resolve_registered",
@@ -63,10 +86,6 @@ _FORBIDDEN_NAMES = frozenset({
     "pathlib", "importlib", "builtins", "__builtins__", "sys.modules",
 })
 
-#: Backing product modules registered for optional SDK groups (informational;
-#: explicit ``_EXPORTS`` tables already bind concrete source modules).
-_REGISTERED_SOURCES: dict[str, tuple[str, ...]] = {}
-
 #: The public facade submodule names (no private helper submodules).
 SUBFACADE_NAMES: tuple[str, ...] = (
     "runtime",
@@ -88,6 +107,7 @@ SUBFACADE_NAMES: tuple[str, ...] = (
     "triggers",
     "skills",
     "ssh",
+    "storage",
 )
 
 #: Process-local cache of already-wrapped exported values.
@@ -238,9 +258,8 @@ def wrap_function(
     try:
         wrapper.__signature__ = inspect.signature(fn)
     except (TypeError, ValueError) as exc:
-        import logging
 
-        logging.getLogger(__name__).debug("pluginapi: signature unavailable for %r: %s", fn, exc)
+        get_logger(__name__).debug("pluginapi: signature unavailable for %r: %s", fn, exc)
     if getattr(fn, "__isabstractmethod__", False):
         wrapper.__isabstractmethod__ = True
     wrappers = _SAFE_WRAPPERS
@@ -261,9 +280,8 @@ def _install_class_member(owner: type, attr_name: str | None, wrapper: Any) -> N
     try:
         setattr(owner, attr_name, wrapper)
     except (AttributeError, TypeError) as exc:
-        import logging
 
-        logging.getLogger(__name__).debug("pluginapi: cannot seal %r.%s: %s", owner, attr_name, exc)
+        get_logger(__name__).debug("pluginapi: cannot seal %r.%s: %s", owner, attr_name, exc)
 
 
 def _relocate_function(fn: Any, impl_ns: dict[str, Any]) -> Any:
@@ -374,7 +392,7 @@ def _sealable_type(cls: type) -> bool:
     CPython's enum metaclass relies on function identity for ``__new__``.
     """
     module = getattr(cls, "__module__", "") or ""
-    return module == "encre" or module.startswith("encre.") or module == "encre_agent" or module.startswith("encre_agent.")
+    return host_owns_namespace(module)
 
 
 def _seal_type(cls: Any) -> None:
@@ -414,17 +432,15 @@ def _seal_type(cls: Any) -> None:
             try:
                 replacement = _wrap_descriptor(value, current, attr_name)
             except Exception as exc:  # pragma: no cover - defensive
-                import logging
 
-                logging.getLogger(__name__).debug("pluginapi: descriptor seal failed %r.%s: %s", current, attr_name, exc)
+                get_logger(__name__).debug("pluginapi: descriptor seal failed %r.%s: %s", current, attr_name, exc)
                 replacement = None
             if replacement is not None:
                 try:
                     setattr(current, attr_name, replacement)
                 except (AttributeError, TypeError) as exc:
-                    import logging
 
-                    logging.getLogger(__name__).debug("pluginapi: cannot replace %r.%s: %s", current, attr_name, exc)
+                    get_logger(__name__).debug("pluginapi: cannot replace %r.%s: %s", current, attr_name, exc)
 
 
 def _seal_typing_value(value: Any, seen: set[int] | None = None) -> None:
@@ -683,15 +699,6 @@ def install_facade(
             ns.pop(key, None)
 
 
-def register_sources(key: str, sources: tuple[str, ...]) -> None:
-    """Record product-layer module candidates for an optional SDK group."""
-    merged = list(_REGISTERED_SOURCES.get(key, ()))
-    for src in sources:
-        if src not in merged:
-            merged.append(src)
-    _REGISTERED_SOURCES[key] = tuple(merged)
-
-
 def resolve_from_sources(
     name: str,
     sources: tuple[str, ...] | list[str],
@@ -727,65 +734,13 @@ def resolve_registered(
     name: str,
     cache: dict[str, Any] | None = None,
 ) -> Any:
-    """Resolve a public symbol from product-registered sources for group *key*."""
+    """Resolve a public symbol from host-registered sources for group *key*."""
     if cache is not None and name in cache:
         return cache[name]
-    value = resolve_from_sources(name, _REGISTERED_SOURCES.get(key, ()))
+    value = resolve_from_sources(name, registered_host_sources(key))
     if cache is not None:
         cache[name] = value
     return value
-
-
-def registered_exports(key: str) -> frozenset[str]:
-    """Public non-module names available from registered sources for *key*."""
-    import importlib
-    import types
-
-    names: set[str] = set()
-    for src in _REGISTERED_SOURCES.get(key, ()):
-        try:
-            mod = importlib.import_module(src)
-        except ImportError:
-            continue
-        for name, value in object.__getattribute__(mod, "__dict__").items():
-            if name.startswith("_") or name in _FORBIDDEN_NAMES or isinstance(value, types.ModuleType):
-                continue
-            names.add(name)
-    return frozenset(names)
-
-
-def registered_dir(key: str, cache: dict[str, Any] | None = None) -> list[str]:
-    """Safe public directory listing for a registered SDK group."""
-    names = {n for n in registered_exports(key) if not n.startswith("_")}
-    if cache:
-        names.update(n for n in cache if isinstance(n, str) and not n.startswith("_"))
-    return sorted(names)
-
-
-def delegate_dir(
-    sources: list[str],
-    cache: dict[str, Any] | None = None,
-    fallback: Any = None,
-) -> list[str]:
-    """Compatibility directory listing over module namespaces (safe names only)."""
-    import importlib
-    import types
-
-    names: set[str] = {
-        n for n in (cache or {}) if isinstance(n, str) and not n.startswith("_")
-    }
-    for src in sources:
-        try:
-            mod = importlib.import_module(src)
-        except ImportError:
-            continue
-        for name, value in object.__getattribute__(mod, "__dict__").items():
-            if name.startswith("_") or name in _FORBIDDEN_NAMES or isinstance(value, types.ModuleType):
-                continue
-            names.add(name)
-    if not names and callable(fallback):
-        names.update(n for n in fallback() if isinstance(n, str) and not n.startswith("_"))
-    return sorted(names)
 
 
 # Replace the resolver's own module dict with the same hardened facade

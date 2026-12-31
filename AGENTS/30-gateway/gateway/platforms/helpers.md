@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.gateway.platforms` |
-| Size | 580 lines |
+| Size | 582 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [helpers.py](../../../../core/encre_agent/gateway/platforms/helpers.py) |

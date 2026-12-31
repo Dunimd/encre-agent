@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_cron.
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_cron.
 
 Lazy re-export of the ``ea-tool-cron`` plugin package. The package init
 re-exports the ``cron_tool`` object and the ``create_plugin`` factory so the
@@ -30,7 +32,6 @@ names are exposed through :data:`__all__`; importing the package does not
 eagerly construct any runtime state.
 """
 
-from __future__ import annotations
 
 from ea_tool_cron.tool import cron_tool
 from ea_tool_cron.plugin import create_plugin

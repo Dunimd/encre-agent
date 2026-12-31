@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.loop.phases` |
-| Size | 1005 lines |
+| Size | 1014 lines |
 | Tag | LOOP PHASE |
 | `__all__` | — |
 | Source | [recovery.py](../../../../harness/encre/loop/phases/recovery.py) |
@@ -50,3 +50,8 @@ Visibility: **PUBLIC** · Turn-scoped phase: post-stream recovery + assistant ma
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `run` | `async def run(ctx: PhaseContext) -> PhaseResult` |  | PUBLIC |
+
+## Notes
+
+- `PostStreamPhase` no longer emits `session_end` or kills persistent terminal sessions inside the text-only branch (previously fired before stub/deliberation/auto-continue gates); the runner's teardown owns both once per run.
+- A `STOP` post-stream decision handles empty-response and truncated-tool-call exhaustion explicitly: empty stops with a clear assistant notice, while a truncated tool call is cleared/tombstoned and never executed or materialised after retries/budget are exhausted.

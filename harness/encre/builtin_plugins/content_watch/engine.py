@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Content-watch subscriptions: let Firmiana (or any embedder) watch an
+from __future__ import annotations
+
+__doc__ = """Content-watch subscriptions: let the agent (or any embedder) watch an
 external source and fire when it changes.
 
 Kinds:
@@ -36,22 +38,19 @@ are published as ``content_changed`` with the watcher's notify policy, so
 special case.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
 import hashlib
-import json
 import re
 import time
 import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-from encre.pluginapi.fs import atomic_write, read_text
-from encre.pluginapi.system import get_data_dir, get_logger
+from encre.pluginapi.system import get_logger
+from encre.pluginapi.storage import key_exists, read_json, storage_key, write_json
 from encre.pluginapi.triggers import (
     Action,
     NotifyPolicy,
@@ -122,36 +121,35 @@ class _Watcher:
 class ContentWatchEngine:
     """Registry-backed poller for external content subscriptions."""
 
-    def __init__(self, store_path: str | Path | None = None) -> None:
+    def __init__(self, store_path: str | None = None) -> None:
         self._watchers: dict[str, _Watcher] = {}
-        self._store_path = Path(store_path) if store_path else None
+        self._store_path = str(store_path) if store_path else None
         self._task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
-        if self._store_path is not None and self._store_path.exists():
+        if self._store_path is not None and key_exists(self._store_path):
             self._load()
 
     # ---- persistence -----------------------------------------------------
 
     def _load(self) -> None:
         try:
-            data = json.loads(read_text(self._store_path, encoding="utf-8"))  # type: ignore[arg-type]
+            data = read_json(self._store_path, default=None)
+            if not isinstance(data, dict):
+                return
             for item in data.get("watchers", []):
                 w = _Watcher.from_dict(item)
                 self._watchers[w.id] = w
         except Exception:
-            logger.warning("[content_watch] failed to load store", exc_info=True)
+            logger.warning("failed to load store", exc_info=True)
 
     def _save(self) -> None:
         if self._store_path is None:
             return
         try:
             payload = {"watchers": [w.to_dict() for w in self._watchers.values()]}
-            atomic_write(
-                self._store_path,
-                json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
-            )
+            write_json(self._store_path, payload)
         except Exception:
-            logger.warning("[content_watch] failed to save store", exc_info=True)
+            logger.warning("failed to save store", exc_info=True)
 
     # ---- CRUD ------------------------------------------------------------
 
@@ -246,7 +244,7 @@ class ContentWatchEngine:
             if resp.status >= 400:
                 raise RuntimeError(f"HTTP {resp.status}")
         except Exception as exc:
-            logger.debug("[content_watch] fetch failed for {}: {}", w.url, exc)
+            logger.debug("fetch failed for {}: {}", w.url, exc)
             w.last_poll = time.monotonic()
             return
         w.last_poll = time.monotonic()
@@ -291,7 +289,7 @@ class ContentWatchEngine:
 
     def _emit_changed(self, w: _Watcher, summary: str) -> None:
         snippet = summary[:_MAX_SNIPPET]
-        logger.info("[content_watch] {} changed: {}", w.name or w.url, snippet)
+        logger.info("{} changed: {}", w.name or w.url, snippet)
         get_shared_registry().publish(
             "content_changed",
             {
@@ -316,9 +314,9 @@ _ENGINE: ContentWatchEngine | None = None
 
 
 def get_engine() -> ContentWatchEngine:
-    """Process-wide engine; store lives under the harness data dir."""
+    """Process-wide engine; store lives under the logical ``content_watch`` namespace."""
     global _ENGINE
     if _ENGINE is None:
-        store = Path(get_data_dir()) / "content_watch" / "watchers.json"
+        store = storage_key("content_watch", "watchers.json")
         _ENGINE = ContentWatchEngine(store_path=store)
     return _ENGINE

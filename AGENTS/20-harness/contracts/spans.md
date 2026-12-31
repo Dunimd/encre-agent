@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.contracts` |
-| Size | 110 lines |
+| Size | 111 lines |
 | Tag | — |
 | `__all__` | DomainSpan |
 | Source | [spans.py](../../../harness/encre/contracts/spans.py) |

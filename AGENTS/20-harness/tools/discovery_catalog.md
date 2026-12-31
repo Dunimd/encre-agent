@@ -1,18 +1,23 @@
 # `harness/encre/tools/discovery_catalog.py`
 
-**Purpose** — Search hints and the default visible tool set for tool discovery.
+**Purpose** — No module docstring.
 
 | Field | Value |
 |---|---|
 | Package | `harness.encre.tools` |
-| Size | 523 lines |
+| Size | 531 lines |
+| Tag | — |
 | `__all__` | — |
 | Source | [discovery_catalog.py](../../../harness/encre/tools/discovery_catalog.py) |
 
 ## Exposed / public API
 
-Split out of the host module to keep files under the size budget; the host
-module re-exports every name below, so import from there.
+_None._
 
-| Symbol | Kind | Signature | Purpose |
-|---|---|---|---|
+## Module constants
+
+| Name | Value |
+|---|---|
+| `__doc__` | `'Search hints and the default model-facing tool set for tool discovery.\n\nSpli…` |
+| `_TOOL_HINTS` | `{'file_read': {'category': 'filesystem', 'triggers': ['read', 'open file', 'cat…` |
+| `BASE_TOOLS` | `frozenset({'file_read', 'file_write', 'file_edit', 'bash', 'bash_output', 'bash…` |

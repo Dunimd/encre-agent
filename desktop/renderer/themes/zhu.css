@@ -19,100 +19,96 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
-/* Theme skin "zhu" (晚霞 / Afterglow) — cloud edges lit by the setting sun:
- * warm dusk-grey chassis, dusk-brown ink controls and text, and a muted clay
- * red blended only between neighbouring sunset reds. The content paper itself
- * is a global white / #0e0e0e invariant owned by tokens.css and never set
- * here; the skin styles the chassis, controls, text, status tones and glass.
- * One file per skin; the mode ("light" / "dark") stays on [data-theme], the
- * skin on [data-skin]. */
+/* Theme skin "zhu" (晚霞 / Afterglow) — sunset rose-magenta glow accent with twilight violet secondary and dusk rose-lavender chassis.
+ * Placement of colour: the environment atmosphere lives on the chassis (--surface-chassis),
+ * primary actions and selection/focus accents; input wells (--surface-input) and inner
+ * secondary plates stay clean neutral in dark mode, and --paper-primary is never set here
+ * (pure #ffffff in light, #0c0c0c in dark, owned by tokens.css). */
 
-/* ═══ 晚霞 · 浅（暮色纸白 / 暖霞红）═══ */
+/* ═══ 晚霞 · 浅（暮霞玫瑰雾 / 霞光玫红 + 暮光紫辅色） ═══ */
 html[data-skin="zhu"]:not([data-theme="dark"]) {
-  --surface-chassis: #f5f1ef;
-  --surface-secondary: #faf6f4;
+  --surface-chassis: #f3e6ee;
+  --glass-tint: rgba(243, 230, 238, 0.88);
+  --glass-tint-menu: rgba(243, 230, 238, 0.88);
+  --surface-secondary: #fdf9fc;
   --surface-input: #ffffff;
-  --surface-tertiary: #f0e8e4;
-  --text-primary: #2a1d1a;
-  --text-secondary: #63504a;
-  --text-tertiary: #715d56;
-  --text-muted: #907c75;
-  --tool-text: #63504a;
-  --accent: #89564d;
-  --accent-from: #8a5950;
-  --accent-to: #855249;
-  --accent-hover: #7e4c44;
-  --accent-light: rgba(137, 86, 77, 0.12);
-  --accent-contrast: #fff9f5;
-  --success: #4e7059;
-  --error: #a34a43;
-  --warning: #8b6331;
-  --info-accent: #46677d;
-  --focus-ring-accent: rgba(137, 86, 77, 0.55);
-  --focus-ring-halo-accent: rgba(137, 86, 77, 0.22);
+  --surface-tertiary: #f5ecf2;
+  --text-primary: #2f1e28;
+  --text-secondary: #614b57;
+  --text-tertiary: #735e6b;
+  --text-muted: #967f8b;
+  --tool-text: #614b57;
+  --accent: #bf3468;
+  --accent-from: #bf3468;
+  --accent-to: #cf4f79;
+  --accent-hover: #a02954;
+  --accent-light: rgba(191, 52, 104, 0.11);
+  --accent-contrast: #fff6fa;
+  --success: #3b7858;
+  --error: #b42c32;
+  --warning: #a56d1c;
+  --info-accent: #6d5bb5;
+  --focus-ring-accent: rgba(191, 52, 104, 0.58);
+  --focus-ring-halo-accent: rgba(191, 52, 104, 0.17);
   --page: var(--surface-chassis);
-  --border: #e6dcd7;
-  --border-light: #efe6e1;
-  --card-border: #ebe1dc;
-  --card-fill: rgba(255, 255, 255, 0.66);
-  --border-control: #d4c7c0;
-  --checkbox-border: #bfb1aa;
-  --selection-bg: rgba(137, 86, 77, 0.15);
-  --seg-track: #f0e8e4;
+  --border: #ead8e3;
+  --border-light: #f3e7ef;
+  --card-border: #eedce7;
+  --card-fill: rgba(255, 255, 255, 0.72);
+  --border-control: #d8c0cf;
+  --checkbox-border: #c2aab8;
+  --selection-bg: rgba(191, 52, 104, 0.19);
+  --seg-track: #f1e3ec;
   --seg-pill: #ffffff;
-  --seg-inactive-text: #63504a;
-  --seg-hover-text: #2a1d1a;
-  --seg-active-text-color: #2a1d1a;
-  --elev-sm: 0 1px 2px hsl(220 15% 8% / 0.06), 0 1px 1px hsl(220 15% 8% / 0.04);
-  --elev-md: 0 2px 4px hsl(220 15% 8% / 0.05), 0 8px 24px -8px hsl(220 15% 8% / 0.12);
-  --elev-lg: 0 4px 8px hsl(220 15% 8% / 0.04), 0 20px 48px -16px hsl(220 15% 8% / 0.18);
-  --elev-xl: 0 8px 16px hsl(220 15% 8% / 0.05), 0 32px 80px -24px hsl(220 15% 8% / 0.24);
-  /* ONE tint for every pane: warm dusk light lightened towards paper, so
-     glass keeps a faint clay cast instead of collapsing into neutral grey. */
-  --glass-tint: rgba(251, 249, 249, 0.56);
+  --seg-inactive-text: #614b57;
+  --seg-hover-text: #2f1e28;
+  --seg-active-text-color: #2f1e28;
+  --elev-sm: 0 1px 2px hsl(30 12% 12% / 0.06), 0 1px 1px hsl(30 12% 12% / 0.04);
+  --elev-md: 0 2px 4px hsl(30 12% 12% / 0.05), 0 8px 24px -8px hsl(30 12% 12% / 0.11);
+  --elev-lg: 0 4px 8px hsl(30 12% 12% / 0.04), 0 20px 48px -16px hsl(30 12% 12% / 0.16);
+  --elev-xl: 0 8px 16px hsl(30 12% 12% / 0.05), 0 32px 80px -24px hsl(30 12% 12% / 0.22);
 }
 
-/* ═══ 晚霞 · 深（暮色炭黑 / 柔霞红）═══ */
+/* ═══ 晚霞 · 深（暮紫夜幕 / 发光玫瑰霞 + 暮紫辅色） ═══ */
 html[data-skin="zhu"][data-theme="dark"] {
-  --surface-chassis: #171514;
-  --surface-secondary: #2b2827;
-  --surface-input: #2b2827;
-  --surface-tertiary: #35312f;
-  --text-primary: #f1ece8;
-  --text-secondary: #bfb5af;
-  --text-tertiary: #998f89;
-  --text-muted: #80766f;
-  --tool-text: #f1ece8;
-  --accent: #cfa295;
-  --accent-from: #d2a99d;
-  --accent-to: #cc9b8c;
-  --accent-hover: #d6b0a5;
-  --accent-light: rgba(207, 162, 149, 0.16);
-  --accent-contrast: #2c1310;
-  --success: #9cab9e;
-  --error: #c69488;
-  --warning: #c4a374;
-  --info-accent: #96a8b8;
-  --focus-ring-accent: rgba(207, 162, 149, 0.55);
-  --focus-ring-halo-accent: rgba(207, 162, 149, 0.24);
+  --surface-chassis: #231624;
+  --glass-tint: rgba(35, 22, 36, 0.92);
+  --glass-tint-menu: rgba(35, 22, 36, 0.92);
+  --surface-secondary: #252527;
+  --surface-input: #101010;
+  --surface-tertiary: #303034;
+  --text-primary: #e5e5e5;
+  --text-secondary: #b8b8b8;
+  --text-tertiary: #949494;
+  --text-muted: #7c7c7c;
+  --tool-text: #e5e5e5;
+  --accent: #f07ca3;
+  --accent-from: #f07ca3;
+  --accent-to: #f295b4;
+  --accent-hover: #f69ab9;
+  --accent-light: rgba(240, 124, 163, 0.15);
+  --accent-contrast: #2e0a1a;
+  --success: #7fc2a2;
+  --error: #e8666c;
+  --warning: #e3b46c;
+  --info-accent: #b39ee8;
+  --focus-ring-accent: rgba(240, 124, 163, 0.58);
+  --focus-ring-halo-accent: rgba(240, 124, 163, 0.22);
   --page: var(--surface-chassis);
-  --border: #3d3734;
-  --border-light: #322c29;
-  --card-border: #3d3734;
-  --card-fill: rgba(255, 255, 255, 0.03);
-  --border-control: #4d4541;
-  --checkbox-border: #635a55;
-  --selection-bg: rgba(207, 162, 149, 0.18);
-  --seg-track: #2b2827;
-  --seg-pill: #38322f;
-  --seg-inactive-text: #bfb5af;
-  --seg-hover-text: #f1ece8;
-  --seg-active-text-color: #f1ece8;
-  --elev-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --elev-md: 0 2px 6px rgba(0, 0, 0, 0.35), 0 10px 28px -10px rgba(0, 0, 0, 0.55);
-  --elev-lg: 0 4px 10px rgba(0, 0, 0, 0.35), 0 22px 52px -16px rgba(0, 0, 0, 0.65);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-light: rgba(255, 255, 255, 0.07);
+  --card-border: rgba(255, 255, 255, 0.10);
+  --card-fill: rgba(255, 255, 255, 0.035);
+  --border-control: rgba(255, 255, 255, 0.18);
+  --checkbox-border: rgba(255, 255, 255, 0.28);
+  --selection-bg: rgba(240, 124, 163, 0.25);
+  --seg-track: #222222;
+  --seg-pill: #333333;
+  --seg-inactive-text: #ccb4c4;
+  --seg-hover-text: #f7eef4;
+  --seg-active-text-color: #f7eef4;
+  --elev-sm: 0 1px 2px rgba(0, 0, 0, 0.38);
+  --elev-md: 0 2px 6px rgba(0, 0, 0, 0.36), 0 10px 28px -10px rgba(0, 0, 0, 0.55);
+  --elev-lg: 0 4px 10px rgba(0, 0, 0, 0.36), 0 22px 52px -16px rgba(0, 0, 0, 0.65);
   --elev-xl: 0 10px 24px rgba(0, 0, 0, 0.40), 0 36px 88px -24px rgba(0, 0, 0, 0.75);
-  /* Dark glass carries the warm accent as a faint tint, like light bleeding
-     through frosted glass, so it never settles into a dead grey slab. */
-  --glass-tint: rgba(71, 59, 55, 0.56);
 }

@@ -43,14 +43,13 @@
   text-align: start;
 }
 
-/* Tiles and module rows are ONE surface: the glass material. `ui/glass.ts`
-   lists both classes as glass targets, so the fill and the diffusion are
-   sampled there and never restated here — `--glass-tint` is only the
-   pre-sample fallback that keeps the first frame from flashing the sidebar
-   card's opaque `--bg-primary`. */
+/* Tiles and module rows are border-only content rows: transparent fill over
+   the page paper, like the connector settings cards. They are content, not
+   floating chrome, so they are NOT glass targets (ui/glass.ts) and carry no
+   sampled tint slab. */
 .dc-cat.si-home-card,
 .dc-mod-row.si-home-card {
-  background: var(--glass-tint);
+  background: transparent;
 }
 
 .dc-cat:focus-visible {
@@ -58,11 +57,8 @@
   border-color: var(--text-secondary);
 }
 
-/* Hover is a rim, not a wash: `[data-glass]` owns `background-color` with
-   `!important`, so a hover fill would be swallowed by the material. The rim
-   plus the revealed arrow is the state language every glass surface uses, and
-   the tile must show it when the *chart* is hovered too — `home.ts` toggles
-   `is-hover` from the slice callbacks. */
+/* Hover is a clean accent rim plus the revealed arrow (also shown when the
+   chart inside is hovered — `home.ts` toggles `is-hover` from slice callbacks). */
 .dc-cat:hover,
 .dc-cat.is-hover,
 .dc-mod-row:hover {
@@ -259,10 +255,10 @@
   gap: 9px;
 }
 
-/* Module rows are the same glass surface as the four category tiles above them
-   (see the `.dc-cat.si-home-card, .dc-mod-row.si-home-card` rule): shared card
-   frame, sampled material, icon + name only. Only the row layout and the
-   trailing arrow visibility are data-center-specific. */
+/* Module rows are the same content-paper card as the four category tiles above
+   them (see the `.dc-cat.si-home-card, .dc-mod-row.si-home-card` rule): shared
+   card frame, icon + name only. Only the row layout and the trailing arrow
+   visibility are data-center-specific. */
 .dc-mod-row.si-home-card {
   flex-direction: row;
   align-items: center;
@@ -497,49 +493,72 @@
 }
 
 /* --- sessions trace page (read-only conversation inspector) ------------
-   The module table's fourth level, laid out exactly like a network
-   debugger (Chrome Network): a two-row duration strip with gutter labels
-   (Assistant / Tool, one segment per event, positioned by absolute time, red on
-   failure) that doubles as a RANGE SELECTOR -- dragging shades a time
-   window and filters the stream to it. Below: the flat event stream on
-   the left (dot + `Turn N` label + role pill + text / `# name args ->
-   result`), the five-tab detail panel on the right. Every payload comes
-   verbatim from core's `datacenter_session` wire message; the page only
-   formats, filters and folds. */
+   The module table's fourth level: a DeepSeek-Harness-style sequence strip
+   (Input / Model / Tool lanes, one fixed-width block per event, horizontal
+   scroll) that doubles as a range selector -- dragging shades a slot window
+   and filters the stream to it. Below: the flat event stream on the left
+   (dot + `Turn N` label + role pill + text / `# name args -> result`), the
+   four-tab detail panel on the right. Every payload comes verbatim from
+   core's `datacenter_session` wire message; the page only formats, filters
+   and folds. */
 
-/* Duration strip, DeepSeek-style, doubling as a range selector: a gutter
-   label per row (Assistant purple / Tool amber) plus rows of discrete blocks
-   packed in stream order -- one content ends, the next follows, so the blocks
-   tile the full strip; each block's width is its own duration's share and a
-   measured gap keeps neighbours apart. Drag across to filter; click
-   empty strip to clear the range; click a block to select that event. */
+/* Event strip: gutter labels + a horizontally scrolling track. One block per
+   event in stream order keeps every block readable at any session length. */
 .dc-trace-strip {
   flex-shrink: 0;
   padding: 10px 16px 8px;
 }
 
-/* One bordered container around all four role rows: the whole box is a
-   single drag surface for range selection. */
 .dc-strip-box {
-  border: none;
-  border-radius: var(--radius-md);
-  background: none;
-  padding: 2px 0;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
 }
 
-/* One stacked track per role. The role is carried purely by the segment
-   hue: system slate, assistant teal, user blue, tool violet -- four hues
-   chosen to stay distinct from each other and from the error red. The
-   track itself is invisible: no boxed background, no per-role tint slab,
-   just the segments floating in line. */
-.dc-strip-row {
-  position: relative;
+/* Lane gutter: 输入 / 模型 / 工具, one label per track row. */
+.dc-strip-gutter {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  padding-right: 8px;
+  margin-right: 8px;
+  border-right: 1px solid var(--border);
+}
+
+.dc-strip-label {
+  height: 10px;
+  line-height: 10px;
+  margin-bottom: 6px;
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  text-align: right;
+}
+
+.dc-strip-label:last-child {
+  margin-bottom: 0;
+}
+
+.dc-strip-viewport {
   flex: 1;
   min-width: 0;
-  height: 14px;
-  border-radius: var(--radius-xs);
-  margin-bottom: 12px;
-  background: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* Bottom rail for the app's floating horizontal scrollbar thumb (painted
+     over the container's bottom edge by ui/scrollbar-reveal.ts): the padding
+     keeps the thumb below the Tool lane instead of floating across its
+     blocks. */
+  padding-bottom: 10px;
+}
+
+.dc-strip-tracks {
+  position: relative;
+}
+
+.dc-strip-row {
+  position: relative;
+  height: 10px;
+  margin-bottom: 6px;
   cursor: crosshair;
 }
 
@@ -547,13 +566,14 @@
   margin-bottom: 0;
 }
 
-/* The shaded range window: one overlay per row at the same stream-order
-   coordinates, drawn during the drag and kept until cleared. Neutral gray
-   so it reads on the bare tracks. */
+/* The shaded range window: one overlay per lane in slot coordinates, drawn
+   during the drag and kept until cleared. Neutral gray so it reads on the
+   bare tracks. */
 .dc-strip-range {
   position: absolute;
-  top: -3px;
-  height: 20px;
+  top: -2px;
+  bottom: -2px;
+  z-index: 2;
   background: rgba(127, 127, 127, 0.20);
   border-left: 1px solid rgba(127, 127, 127, 0.55);
   border-right: 1px solid rgba(127, 127, 127, 0.55);
@@ -563,32 +583,42 @@
 .dc-strip-seg {
   position: absolute;
   top: 0;
-  height: 14px;
-  /* Floor for an instant event: a 0-duration block still reads as a dot. */
-  min-width: 3px;
+  height: 10px;
   padding: 0;
   border: none;
-  border-radius: var(--radius-2xs);
-  background: var(--bg-hover);
+  border-radius: 2px;
+  background: var(--seg-bg, var(--bg-hover));
   cursor: pointer;
   /* Hover affordance = a micro transition on the shared duration + easing. */
   transition: filter var(--motion-micro);
 }
 
-.dc-strip-row--system .dc-strip-seg {
-  background: rgba(148, 158, 172, 0.85);
+/* Semantic lane hues, shared with the stream's role pills below:
+   input blue, model purple, tool orange. Errors stay red everywhere. */
+.dc-strip-row--input .dc-strip-seg {
+  --seg-bg: rgba(90, 136, 233, 0.92);
 }
 
-.dc-strip-row--assistant .dc-strip-seg {
-  background: rgba(16, 150, 118, 0.85);
-}
-
-.dc-strip-row--user .dc-strip-seg {
-  background: rgba(55, 138, 221, 0.85);
+.dc-strip-row--model .dc-strip-seg {
+  --seg-bg: rgba(136, 107, 174, 0.92);
 }
 
 .dc-strip-row--tool .dc-strip-seg {
-  background: rgba(139, 92, 246, 0.85);
+  --seg-bg: rgba(221, 134, 41, 0.92);
+}
+
+.dc-strip-seg.dc-strip-seg--err {
+  --seg-bg: var(--error, #c0392b);
+}
+
+/* Folded run (identical crash placeholders collapsed into one slot): diagonal
+   hatching marks the block as a repeated group, like the list's `× N`. */
+.dc-strip-seg--fold {
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.32) 0 2px,
+    transparent 2px 4px
+  );
 }
 
 .dc-strip-seg:hover {
@@ -598,10 +628,6 @@
 .dc-strip-seg.selected {
   outline: 1.5px solid var(--text-primary);
   outline-offset: 1px;
-}
-
-.dc-strip-seg.dc-strip-seg--err {
-  background: var(--error, #c0392b) !important;
 }
 
 /* Two-column inspector body: the stream on the left, the detail panel on
@@ -618,7 +644,14 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
+}
+
+.dc-trace-listwrap > .si-empty-center {
+  flex: 1;
+  min-height: 0;
 }
 
 .dc-trace-turnlabel,
@@ -661,36 +694,6 @@
 .dc-trace-row.is-error .dc-trace-row-text,
 .dc-trace-row.is-error .dc-trace-row-result {
   color: var(--error, #c0392b);
-}
-
-.dc-trace-pill {
-  flex-shrink: 0;
-  align-self: center;
-  /* Natural width with a floor: short role words align on one column, but a
-     wider locale word overflows the box instead of overlapping the text. */
-  min-width: 30px;
-  font-size: 10px;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
-/* Role colors match the strip's track hues: System prompt slate, Assistant teal,
-   User blue, Tool violet -- one hue per role across the whole trace page.
-   Plain colored text, no pill background. */
-.dc-trace-pill--system {
-  color: var(--text-secondary);
-}
-
-.dc-trace-pill--user {
-  color: var(--info);
-}
-
-.dc-trace-pill--assistant {
-  color: var(--success);
-}
-
-.dc-trace-pill--tool {
-  color: #7a52d6;
 }
 
 .dc-trace-row-text {
@@ -749,15 +752,6 @@
   color: var(--text-muted);
 }
 
-/* Run-length badge on a folded crash-placeholder row ("× 23"). */
-.dc-trace-dup {
-  flex-shrink: 0;
-  align-self: center;
-  font-size: 10px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
 /* Tool-call chips under an assistant message's detail: plain mono labels
    with a chevron, clickable to jump to the matching call row. */
 .dc-trace-toolchips {
@@ -775,7 +769,7 @@
   margin: 0;
   font-family: var(--font-mono);
   font-size: 11.5px;
-  color: #7a52d6;
+  color: #c97a22;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -789,14 +783,6 @@
 .dc-trace-toolchip .lucide-sm {
   width: 12px;
   height: 12px;
-}
-
-/* Filter/no-match note where the stream would be. */
-.dc-trace-side-note {
-  padding: 18px 10px;
-  font-size: 12.5px;
-  color: var(--text-muted);
-  text-align: center;
 }
 
 /* Detail panel (right column): role pill + Turn N · Step M + close, then
@@ -990,15 +976,6 @@ button.dc-trace-kv:hover .lucide-sm {
   transform: translateX(2px);
 }
 
-.dc-trace-status {
-  font-size: 12.5px;
-  color: var(--text-primary);
-}
-
-.dc-trace-status--err {
-  color: var(--error, #c0392b);
-}
-
 .dc-trace-fold {
   margin-bottom: 8px;
 }
@@ -1116,6 +1093,16 @@ button.dc-trace-kv:hover .lucide-sm {
   margin-left: auto;
 }
 
+/* Run-log toolbar lives on the page header row, right-aligned like the other
+   modules' filter; the dropdown/date controls are the shared components. */
+.dc-log-toolbar-slot {
+  flex-shrink: 0;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
 /* The content column fills the page body so the shared empty state
    (`.si-empty-center`) centres in the whole data-center area, not just in the
    height its own text happens to take. */
@@ -1133,6 +1120,17 @@ button.dc-trace-kv:hover .lucide-sm {
 
 .dc-mod-content > .si-empty-center {
   flex: 1;
+}
+
+/* The embedded shared log view sits in the data-center page gutter with a
+   generous centred cap: wide enough for the four log columns without touching
+   the window edges, narrow enough to keep comfortable side margins. No second
+   padding layer -- the page body already carries the gutter. */
+.dc-mod-content > .log-view {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0;
 }
 
 /* Truncation note under the table when the backend or the client
@@ -1249,56 +1247,6 @@ button.dc-trace-kv:hover .lucide-sm {
 /* ── Embedded trace (Work Log dialog) ─────────────────────────────────── */
 .dc-trace-page--embedded .dc-trace-strip {
   padding: 0 0 8px;
-}
-
-.dc-trace-page--embedded .dc-strip-legend {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-bottom: 6px;
-  font-size: 10.5px;
-  color: var(--text-muted);
-}
-
-.dc-trace-page--embedded .dc-strip-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-
-.dc-trace-page--embedded .dc-strip-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
-}
-
-.dc-trace-page--embedded .dc-strip-dot--system { background: rgba(148, 158, 172, 0.85); }
-.dc-trace-page--embedded .dc-strip-dot--assistant { background: rgba(16, 150, 118, 0.85); }
-.dc-trace-page--embedded .dc-strip-dot--user { background: rgba(55, 138, 221, 0.85); }
-.dc-trace-page--embedded .dc-strip-dot--tool { background: rgba(139, 92, 246, 0.85); }
-
-.dc-trace-page--embedded .dc-strip-row {
-  height: 8px;
-  margin-bottom: 6px;
-  border-radius: 3px;
-  background: var(--bg-secondary);
-}
-
-.dc-trace-page--embedded .dc-strip-row:last-child {
-  margin-bottom: 0;
-}
-
-.dc-trace-page--embedded .dc-strip-seg {
-  height: 8px;
-  min-width: 3px;
-  border-radius: 2px;
-}
-
-.dc-trace-page--embedded .dc-strip-range {
-  top: -2px;
-  height: 12px;
 }
 
 .dc-trace-page--embedded .dc-trace-body {

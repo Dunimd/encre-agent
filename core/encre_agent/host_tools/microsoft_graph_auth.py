@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Microsoft Graph token provider (client-credentials flow).
+__doc__ = """Microsoft Graph token provider (client-credentials flow).
 
 Fetches and caches an application access token from Azure AD using the
 ``TEAMS_CLIENT_ID`` / ``TEAMS_CLIENT_SECRET`` / ``TEAMS_TENANT_ID``
@@ -36,13 +36,13 @@ skew from the server-reported ``expires_in``, so an in-flight request never
 races a token boundary.
 """
 
-import logging
 import os
 import time
 
 import httpx
+from encre.logging_config import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # Azure AD v2.0 token endpoint (the v1 endpoints were retired by Microsoft in
 # 2025 and no longer return refreshable tokens).

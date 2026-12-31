@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Unified, mode-scoped hook store.
+from __future__ import annotations
+
+__doc__ = """Unified, mode-scoped hook store.
 
 Hooks used to load from exactly one place -- a workspace's
 ``.encre/hooks.yaml`` -- so general / automation agents had no user hooks
@@ -61,7 +63,6 @@ A workspace bucket is ``{"enabled": bool, "hooks": [entry, ...]}`` keyed by
 the normalized workspace path.
 """
 
-from __future__ import annotations
 
 import os
 import re
@@ -69,7 +70,11 @@ import uuid
 from typing import Any
 
 from encre.config_store import load_group, save_group
-from encre.hooks.file_loader import _KNOWN_EVENTS
+from encre.hooks.file_loader import (
+    _CLAUDE_TO_ENCRE_EVENT,
+    _KNOWN_EVENTS,
+    _PROJECT_HOOK_CANDIDATE_FILES,
+)
 from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -531,27 +536,10 @@ def apply_hooks_for_mode(hook_system: Any, mode: str, workspace: str | None = No
 PROJECT_HOOK_RELPATH = ".encre/hooks.yaml"
 
 #: Every file the loader scans under a workspace, in precedence order.  Kept
-#: in step with ``file_loader._PROJECT_HOOK_CANDIDATE_FILES``; a test pins both.
-PROJECT_HOOK_FILES: tuple[str, ...] = (
-    ".encre/hooks.yaml",
-    ".encre/hooks.yml",
-    ".claude/settings.json",
+#: Derived from the loader's candidate list so the two can never drift.
+PROJECT_HOOK_FILES: tuple[str, ...] = tuple(
+    rel for rel, _fmt in _PROJECT_HOOK_CANDIDATE_FILES
 )
-
-#: Claude Code event name (as written in a project file) -> Encre event name.
-_CLAUDE_TO_ENCRE_EVENT: dict[str, str] = {
-    "PreToolUse": "pre_tool_exec",
-    "PostToolUse": "post_tool_exec",
-    "SessionStart": "on_session_start",
-    "SessionEnd": "on_session_end",
-    "UserPromptSubmit": "on_turn_start",
-    "Stop": "on_turn_end",
-    "PreCompact": "pre_compact",
-    "PostCompact": "post_compact",
-    "PermissionRequest": "on_permission_request",
-    "SubagentStart": "pre_sub_agent",
-    "SubagentStop": "post_sub_agent",
-}
 
 
 def project_hook_file(workspace_path: str) -> str | None:

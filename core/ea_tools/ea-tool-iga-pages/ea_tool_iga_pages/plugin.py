@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA iga-pages tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA iga-pages tool plugin.
 
 This plugin registers the ``iga-pages`` tool with the Encre Agent plugin system.
 The skill provisions and manages static pages (hosting configuration, routing
@@ -29,7 +31,6 @@ and publishing), so the agent can ship a set of pages to a hosting target and
 keep them in sync from a prompt.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

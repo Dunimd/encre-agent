@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 306 lines |
+| Size | 396 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [terminal.py](../../../../core/encre_agent/protocol/handlers/terminal.py) |
@@ -24,8 +24,9 @@ Visibility: **PUBLIC** · Embedded terminal lifecycle handlers.
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `_h_terminal_list_shells` | `async def _h_terminal_list_shells(ws: Any, msg: ClientTerminalListShells) -> None` | Advertise the shells this machine can launch. | INTERNAL |
-| `_h_terminal_spawn` | `async def _h_terminal_spawn(ws: Any, msg: ClientTerminalSpawn) -> None` | Start a shell subprocess and begin streaming its output. | INTERNAL |
+| `_h_terminal_list_shells` | `async def _h_terminal_list_shells(ws: Any, msg: ClientTerminalListShells) -> None` | Return the host-probed shells from the harness process capability (`discover_shells()`), no hardcoded list. |
+| `_h_background_shells_list` | `async def _h_background_shells_list(ws: Any, msg: ClientBackgroundShellsList) -> None` | Return running harness-managed background shells for the requested session (`list_background_shells(session_id=..., running_only=True)`) as a `background_shells` event; never includes sidebar PTYs. | INTERNAL |
+| `_h_terminal_spawn` | `async def _h_terminal_spawn(ws: Any, msg: ClientTerminalSpawn) -> None` | Choose the host-probed default shell (`default_shell_path()`) when omitted/`auto`, resolve explicit shells via `shell_executable()`, then start streaming. Cwd is resolved per mode: workspace mode uses the connection's workspace folder (failing if missing); general mode uses the current session's `sessions/<id>/files/` directory (creating/using the session as needed). It never defaults to the host data root. | INTERNAL |
 | `_h_terminal_write` | `async def _h_terminal_write(ws: Any, msg: ClientTerminalWrite) -> None` | Forward keystrokes to a running terminal. | INTERNAL |
 | `_h_terminal_resize` | `async def _h_terminal_resize(ws: Any, msg: ClientTerminalResize) -> None` | Recorded as accepted but deliberately a no-op. | INTERNAL |
 | `_h_terminal_kill` | `async def _h_terminal_kill(ws: Any, msg: ClientTerminalKill) -> None` | Terminate a terminal, escalating to a hard kill if it hangs. | INTERNAL |

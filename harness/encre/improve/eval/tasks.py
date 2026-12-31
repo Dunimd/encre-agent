@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Built-in evaluation tasks for measuring agent quality.
+__doc__ = """Built-in evaluation tasks for measuring agent quality.
 
 Each task tests a specific capability: tool calling, file operations,
 web search, code editing, multi-turn reasoning, etc.

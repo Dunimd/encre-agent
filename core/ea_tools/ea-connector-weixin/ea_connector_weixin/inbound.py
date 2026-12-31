@@ -29,7 +29,6 @@ from __future__ import annotations
 import base64
 
 
-import logging
 
 
 from datetime import datetime
@@ -57,13 +56,14 @@ from .common import (
     _extract_text,
     _message_type_from_media,
 )
+from encre.pluginapi.system import get_logger
 from .api import (
     _media_reference,
     _download_and_decrypt_media,
     _mime_from_filename,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _WeixinInboundMixin:
@@ -82,7 +82,7 @@ class _WeixinInboundMixin:
         try:
             await self._process_message(message)
         except Exception as exc:
-            logger.error("[%s] unhandled inbound error from=%s: %s", self.name, _safe_id(message.get("from_user_id")), exc, exc_info=True)
+            logger.error('%s unhandled inbound error from=%s: %s', self.name, _safe_id(message.get("from_user_id")), exc, exc_info=True)
 
     async def _process_message(self, message: Dict[str, Any]) -> None:
         """Authenticate, map and dispatch one inbound iLink message.
@@ -124,7 +124,7 @@ class _WeixinInboundMixin:
             stamp = message.get("seq") or message.get("create_time_ms") or message.get("timestamp") or message.get("create_time") or ""
             fingerprint = f"{stamp}:{text}" if stamp else text
             if self._content_dedup.is_duplicate(sender_id, None, fingerprint):
-                logger.debug("[%s] Content-dedup: skipping duplicate message from %s", self.name, sender_id)
+                logger.debug('%s Content-dedup: skipping duplicate message from %s', self.name, sender_id)
                 return
 
         chat_type, effective_chat_id = _guess_chat_type(message, self._account_id)
@@ -174,7 +174,7 @@ class _WeixinInboundMixin:
             media_types=media_types,
             timestamp=datetime.now(),
         )
-        logger.info("[%s] inbound from=%s type=%s media=%d", self.name, _safe_id(sender_id), source.chat_type, len(media_paths))
+        logger.info('%s inbound from=%s type=%s media=%d', self.name, _safe_id(sender_id), source.chat_type, len(media_paths))
         if event.message_type == MessageType.TEXT:
             self._enqueue_text_event(event)
         else:
@@ -242,7 +242,7 @@ class _WeixinInboundMixin:
             )
             return cache_image_from_bytes(data, ".jpg")
         except Exception as exc:
-            logger.warning("[%s] image download failed: %s", self.name, exc)
+            logger.warning('%s image download failed: %s', self.name, exc)
             return None
 
     async def _download_video(self, item: Dict[str, Any]) -> Optional[str]:
@@ -269,7 +269,7 @@ class _WeixinInboundMixin:
             )
             return cache_document_from_bytes(data, "video.mp4")
         except Exception as exc:
-            logger.warning("[%s] video download failed: %s", self.name, exc)
+            logger.warning('%s video download failed: %s', self.name, exc)
             return None
 
     async def _download_file(self, item: Dict[str, Any]) -> Tuple[Optional[str], str]:
@@ -303,7 +303,7 @@ class _WeixinInboundMixin:
             )
             return cache_document_from_bytes(data, filename), mime
         except Exception as exc:
-            logger.warning("[%s] file download failed: %s", self.name, exc)
+            logger.warning('%s file download failed: %s', self.name, exc)
             return None, mime
 
     async def _download_voice(self, item: Dict[str, Any]) -> Optional[str]:
@@ -335,5 +335,5 @@ class _WeixinInboundMixin:
             )
             return cache_audio_from_bytes(data, ".silk")
         except Exception as exc:
-            logger.warning("[%s] voice download failed: %s", self.name, exc)
+            logger.warning('%s voice download failed: %s', self.name, exc)
             return None

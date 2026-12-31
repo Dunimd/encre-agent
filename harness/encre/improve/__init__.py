@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Self-improvement subsystem.
+__doc__ = """Self-improvement subsystem.
 
 Consolidated from the former top-level ``eval`` / ``learning`` /
 ``evolution`` / ``feedback`` packages (Task 7.4 of the architecture

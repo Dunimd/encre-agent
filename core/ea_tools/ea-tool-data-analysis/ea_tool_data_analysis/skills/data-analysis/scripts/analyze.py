@@ -21,27 +21,28 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Data Analysis Script using DuckDB.
 
 Analyzes Excel (.xlsx/.xls) and CSV files using DuckDB's in-process SQL engine.
 Supports schema inspection, SQL queries, statistical summaries, and result export.
 """
 
-from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import logging
 import os
 import re
 import subprocess
 import sys
 import tempfile
 
-logging.basicConfig(level=logging.INFO, format="%(message)s")
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 try:
     import duckdb
@@ -123,7 +124,7 @@ def load_files(con: duckdb.DuckDBPyConnection, files: list[str]) -> dict[str, st
 
     for file_path in files:
         if not os.path.exists(file_path):
-            logger.error(f"File not found: {file_path}")
+            logger.error('File not found: %s', file_path)
             continue
 
         ext = os.path.splitext(file_path)[1].lower()
@@ -133,7 +134,7 @@ def load_files(con: duckdb.DuckDBPyConnection, files: list[str]) -> dict[str, st
         elif ext == ".csv":
             _load_csv(con, file_path, table_map)
         else:
-            logger.warning(f"Unsupported file format: {ext} ({file_path})")
+            logger.warning('Unsupported file format: %s (%s)', ext, file_path)
 
     return table_map
 
@@ -173,11 +174,9 @@ def _load_excel(
             row_count = con.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()[
                 0
             ]
-            logger.info(
-                f"  Loaded sheet '{sheet_name}' -> table '{table_name}' ({row_count} rows)"
-            )
+            logger.info("  Loaded sheet '%s' -> table '%s' (%s rows)", sheet_name, table_name, row_count)
         except Exception as e:
-            logger.warning(f"  Failed to load sheet '{sheet_name}': {e}")
+            logger.warning("  Failed to load sheet '%s': %s", sheet_name, e)
 
 
 def _load_csv(
@@ -203,11 +202,9 @@ def _load_csv(
         )
         table_map[base_name] = table_name
         row_count = con.execute(f'SELECT COUNT(*) FROM "{table_name}"').fetchone()[0]
-        logger.info(
-            f"  Loaded CSV '{base_name}' -> table '{table_name}' ({row_count} rows)"
-        )
+        logger.info("  Loaded CSV '%s' -> table '%s' (%s rows)", base_name, table_name, row_count)
     except Exception as e:
-        logger.warning(f"  Failed to load CSV '{base_name}': {e}")
+        logger.warning("  Failed to load CSV '%s': %s", base_name, e)
 
 
 def action_inspect(con: duckdb.DuckDBPyConnection, table_map: dict[str, str]) -> str:
@@ -549,12 +546,10 @@ def main():
 
     if cached_table_map and os.path.exists(db_path):
         # Cache hit: connect to existing DB
-        logger.info(f"Cache hit! Using cached database: {db_path}")
+        logger.info('Cache hit! Using cached database: %s', db_path)
         con = duckdb.connect(db_path, read_only=True)
         table_map = cached_table_map
-        logger.info(
-            f"Loaded {len(table_map)} table(s) from cache: {', '.join(table_map.keys())}"
-        )
+        logger.info('Loaded %s table(s) from cache: %s', len(table_map), ', '.join(table_map.keys()))
     else:
         # Cache miss: load files and persist to DB
         logger.info("Loading files (first time, will cache for future use)...")
@@ -571,10 +566,8 @@ def main():
 
         # Save table map for future cache lookups
         save_table_map(files_hash, table_map)
-        logger.info(
-            f"\nLoaded {len(table_map)} table(s): {', '.join(table_map.keys())}"
-        )
-        logger.info(f"Cached database saved to: {db_path}")
+        logger.info('\nLoaded %s table(s): %s', len(table_map), ', '.join(table_map.keys()))
+        logger.info('Cached database saved to: %s', db_path)
 
     # Perform action
     if args.action == "inspect":

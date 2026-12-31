@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.a2a` |
-| Size | 488 lines |
+| Size | 489 lines |
 | Tag | — |
 | `__all__` | A2AClient, A2AError, A2ARPCError |
 | Source | [client.py](../../../harness/encre/a2a/client.py) |

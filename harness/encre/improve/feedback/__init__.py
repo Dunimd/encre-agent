@@ -23,16 +23,21 @@
 
 from __future__ import annotations
 
-"""User-correction feedback learning for Encre.
+__doc__ = """User-correction feedback learning for Encre.
 
 Exposes :class:`EncreFeedbackLearner`, which remembers corrections a user
 has applied to tool errors (keyed by tool + error type + context) and
 surfaces the most relevant ones before the agent retries a failing tool.
 """
 
-from encre.improve.feedback.learner import CorrectionRecord, EncreFeedbackLearner
+from encre.improve.feedback.learner import (
+    CorrectionRecord,
+    EncreFeedbackLearner,
+    get_shared_feedback_learner,
+)
 
 __all__ = [
     "CorrectionRecord",
     "EncreFeedbackLearner",
+    "get_shared_feedback_learner",
 ]

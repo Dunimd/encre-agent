@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA imap-email tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA imap-email tool plugin.
 
 This plugin registers the ``imap-email`` tool with the Encre Agent plugin
 system. The skill reads and manages mailboxes over IMAP — listing messages,
@@ -29,7 +31,6 @@ fetching bodies and attachments, and applying labels — so the agent can work
 with an inbox without a local mail client.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

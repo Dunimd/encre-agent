@@ -26,7 +26,6 @@ from __future__ import annotations
 
 """Approval prompts, slash commands and Block Kit interaction mixin for ``SlackAdapter``."""
 
-import logging
 import os
 import re
 import time
@@ -43,8 +42,9 @@ from encre_agent.gateway.platforms.connector_common import (
 )
 
 from .common import _slash_user_id
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _SlackInteractionsMixin:
@@ -194,7 +194,7 @@ class _SlackInteractionsMixin:
             result = await self._get_client(chat_id, team_id=self._metadata_team_id(metadata)).chat_postMessage(**kwargs)
             return SendResult(success=True, message_id=result.get("ts", ""), raw=result)
         except Exception as e:
-            logger.error("[Slack] send_slash_confirm failed: %s", e, exc_info=True)
+            logger.error("send_slash_confirm failed: %s", e, exc_info=True)
             return SendResult(success=False, error=str(e))
 
     def _is_interactive_user_authorized(
@@ -227,7 +227,7 @@ class _SlackInteractionsMixin:
                 return bool(auth_fn(source))
             except Exception:
                 logger.debug(
-                    "[Slack] Falling back to env-only interactive auth for user %s",
+                    "Falling back to env-only interactive auth for user %s",
                     normalized_user_id,
                     exc_info=True,
                 )
@@ -286,7 +286,7 @@ class _SlackInteractionsMixin:
             team_id=team_id,
         ):
             logger.warning(
-                "[Slack] Unauthorized slash-confirm click by %s (%s) - ignoring",
+                "Unauthorized slash-confirm click by %s (%s) - ignoring",
                 user_name,
                 user_id,
             )
@@ -294,7 +294,7 @@ class _SlackInteractionsMixin:
 
         # Recover session_key and confirm_id from the button value
         if "|" not in value:
-            logger.warning("[Slack] Malformed slash-confirm value: %s", value)
+            logger.warning("Malformed slash-confirm value: %s", value)
             return
         session_key, confirm_id = value.split("|", 1)
 
@@ -317,7 +317,7 @@ class _SlackInteractionsMixin:
                 blocks=updated_blocks,
             )
         except Exception as e:
-            logger.warning("[Slack] Failed to update slash-confirm message: %s", e)
+            logger.warning("Failed to update slash-confirm message: %s", e)
 
         # Resolve the confirmation through the module-level primitive, then
         # post whatever follow-up it produced.
@@ -355,7 +355,7 @@ class _SlackInteractionsMixin:
         channel_id = (body.get("channel") or {}).get("id", "")
         user_id = (body.get("user") or {}).get("id", "")
         logger.info(
-            "[Slack] Feedback button clicked: value=%s user=%s channel=%s ts=%s",
+            "Feedback button clicked: value=%s user=%s channel=%s ts=%s",
             value,
             user_id,
             channel_id,
@@ -388,7 +388,7 @@ class _SlackInteractionsMixin:
             team_id=team_id,
         ):
             logger.warning(
-                "[Slack] Unauthorized approval click by %s (%s) - ignoring",
+                "Unauthorized approval click by %s (%s) - ignoring",
                 user_name,
                 user_id,
             )
@@ -421,7 +421,7 @@ class _SlackInteractionsMixin:
                 blocks=updated_blocks,
             )
         except Exception as e:
-            logger.warning("[Slack] Failed to update approval message: %s", e)
+            logger.warning("Failed to update approval message: %s", e)
 
         # Resolve the approval, which unblocks the waiting agent thread
         try:

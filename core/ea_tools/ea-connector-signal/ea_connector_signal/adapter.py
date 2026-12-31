@@ -76,7 +76,6 @@ Public API:
 import asyncio
 import base64
 import json
-import logging
 import os
 import random
 import shutil
@@ -107,6 +106,7 @@ from encre.pluginapi.gateway import (
 )
 from encre.pluginapi.gateway import redact_phone
 from .signal_format import markdown_to_signal
+from encre.pluginapi.system import get_logger
 from .signal_rate_limit import (
     SIGNAL_BATCH_PACING_NOTICE_THRESHOLD,
     SIGNAL_MAX_ATTACHMENTS_PER_MSG,
@@ -119,7 +119,22 @@ from .signal_rate_limit import (
     get_scheduler,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
+
+
+def _track_background_task(task: asyncio.Task[Any], bucket: set[asyncio.Task[Any]]) -> None:
+    """Keep a strong ref to a fire-and-forget task and log unhandled failures."""
+    bucket.add(task)
+
+    def _done(done: asyncio.Task[Any]) -> None:
+        bucket.discard(done)
+        if done.cancelled():
+            return
+        exc = done.exception()
+        if exc is not None:
+            logger.error("background task failed: %s", exc, exc_info=(type(exc), exc, exc.__traceback__))
+
+    task.add_done_callback(_done)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -1010,8 +1025,7 @@ class SignalAdapter(BasePlatformAdapter):
             return
         try:
             task = asyncio.create_task(response.aclose())
-            self._background_tasks.add(task)
-            task.add_done_callback(self._background_tasks.discard)
+            _track_background_task(task, self._background_tasks)
         except Exception:
             logger.debug("Signal: failed to schedule SSE close", exc_info=True)
 
@@ -1849,7 +1863,7 @@ class SignalAdapter(BasePlatformAdapter):
             if quote_params:
                 extra_params.update(quote_params)
 
-        logger.info("[Signal] Sending response (%d chars) to %s", len(plain_text), chat_id)
+        logger.info("Sending response (%d chars) to %s", len(plain_text), chat_id)
         result, error, _retry_after = await self._dispatch_text_send(chat_id, plain_text, text_styles, extra_params)
         if result is None:
             return SendResult(success=False, error=error or "RPC send failed")

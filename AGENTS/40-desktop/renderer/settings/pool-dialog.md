@@ -10,3 +10,7 @@
 | Symbol | Kind | Declaration | Visibility |
 |---|---|---|---|
 | `renderModelPoolSettingsDialogImpl` | function | `export function renderModelPoolSettingsDialogImpl(this: any, _idx: number): void {` | PUBLIC |
+
+Provider-qualified pool keys use the shared `isCustomProviderBackend()` helper, so custom
+Anthropic-compatible and Gemini-compatible providers are keyed by their user-defined
+name just like OpenAI-compatible providers.

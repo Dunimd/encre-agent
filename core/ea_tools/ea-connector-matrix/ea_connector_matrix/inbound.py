@@ -29,7 +29,6 @@ Matrix inbound event handling: room messages, media, invites and joins.
 """
 
 import asyncio
-import logging
 import os
 import time
 from pathlib import Path
@@ -47,7 +46,9 @@ from encre.pluginapi.gateway import (
 )
 
 
-logger = logging.getLogger(__name__)
+from encre.pluginapi.system import get_logger
+
+logger = get_logger(__name__)
 
 from .common import (
     _STARTUP_GRACE_SECONDS,
@@ -377,7 +378,7 @@ class _MatrixInboundMixin:
 
         if url and not str(url).startswith("mxc://"):
             logger.warning(
-                "[Matrix] Rejecting inbound media %s with non-MXC URL",
+                "Rejecting inbound media %s with non-MXC URL",
                 event_id,
             )
 
@@ -409,7 +410,7 @@ class _MatrixInboundMixin:
 
         if event_size_int and event_size_int > self._max_media_bytes:
             logger.warning(
-                "[Matrix] Rejecting oversized inbound media %s (%d > %d bytes)",
+                "Rejecting oversized inbound media %s (%d > %d bytes)",
                 event_id,
                 event_size_int,
                 self._max_media_bytes,
@@ -426,7 +427,7 @@ class _MatrixInboundMixin:
 
             if url and not str(url).startswith("mxc://"):
                 logger.warning(
-                    "[Matrix] Rejecting inbound encrypted media %s with non-MXC URL",
+                    "Rejecting inbound encrypted media %s with non-MXC URL",
                     event_id,
                 )
 
@@ -485,7 +486,7 @@ class _MatrixInboundMixin:
 
         if should_cache_locally and url:
             if not self._client:
-                logger.warning("[Matrix] Cannot download media %s: client is not connected", event_id)
+                logger.warning("Cannot download media %s: client is not connected", event_id)
 
             else:
                 try:
@@ -496,7 +497,7 @@ class _MatrixInboundMixin:
 
                     if file_bytes is not None and len(file_bytes) > self._max_media_bytes:
                         logger.warning(
-                            "[Matrix] Rejecting oversized inbound media %s (> %d bytes)",
+                            "Rejecting oversized inbound media %s (> %d bytes)",
                             event_id,
                             self._max_media_bytes,
                         )
@@ -526,7 +527,7 @@ class _MatrixInboundMixin:
 
                             if len(file_bytes) > self._max_media_bytes:
                                 logger.warning(
-                                    "[Matrix] Rejecting oversized decrypted media %s (> %d bytes)",
+                                    "Rejecting oversized decrypted media %s (> %d bytes)",
                                     event_id,
                                     self._max_media_bytes,
                                 )
@@ -535,7 +536,7 @@ class _MatrixInboundMixin:
 
                         else:
                             logger.warning(
-                                "[Matrix] Encrypted media event missing decryption metadata for %s",
+                                "Encrypted media event missing decryption metadata for %s",
                                 event_id,
                             )
 
@@ -560,7 +561,7 @@ class _MatrixInboundMixin:
 
                             cached_path = await asyncio.to_thread(cache_image_from_bytes, file_bytes, ext=ext)
 
-                            logger.info("[Matrix] Cached user image at %s", cached_path)
+                            logger.info("Cached user image at %s", cached_path)
 
                         elif msg_type in {MessageType.AUDIO, MessageType.VOICE}:
                             ext = Path(body or ("voice.ogg" if is_voice_message else "audio.ogg")).suffix or ".ogg"
@@ -573,7 +574,7 @@ class _MatrixInboundMixin:
                             cached_path = await asyncio.to_thread(cache_document_from_bytes, file_bytes, filename)
 
                 except Exception as e:
-                    logger.warning("[Matrix] Failed to cache media: %s", e)
+                    logger.warning("Failed to cache media: %s", e)
 
         ctx = await self._resolve_message_context(
             room_id,

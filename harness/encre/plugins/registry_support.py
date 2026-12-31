@@ -21,12 +21,13 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Registry support types: version resolution, builtin check, hybrid plugin.
+from __future__ import annotations
+
+__doc__ = """Registry support types: version resolution, builtin check, hybrid plugin.
 
 Split out of :mod:`encre.plugins.registry` (which re-exports every name here).
 """
 
-from __future__ import annotations
 
 import importlib.metadata
 from pathlib import Path

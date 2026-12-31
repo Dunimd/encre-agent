@@ -1,82 +1,145 @@
-# Kullanıcı Sözleşmesi —— Türkiye
+# Kullanıcı Sözleşmesi (Türkiye)
 
-**Son Güncelleme：22 Ağustos 2026**
+**Son Güncelleme:** 29 Aralık 2026
+**Sürüm:** 0.5.1
+**Kapsam:** Dunimd hizmetlerinin Türkiye'deki kullanıcılar için sunulması
+**Dil:** Türkiye'deki kullanıcılar bakımından bu Türkçe metin esastır. Çevirilerle çelişki hâlinde Türkçe metin geçerlidir. Türkiye Cumhuriyeti mevzuatının emredici hükümleri saklıdır.
 
-**Uygulama Kapsamı:** Bu sözleşme, Türkiye'de Dunimd hizmetlerini kullanan kişiler için geçerlidir. Türkiye'deki kullanıcılar için bu belge tek bağlayıcı sürümdür.
+> **Türkiye belgeleri:**
+> [Gizlilik Politikası](PRIVACY.md) · [Hizmet Şartları](TERMS.md) · [Kullanıcı Sözleşmesi](USER_AGREEMENT.md) · [Çocukların Gizliliği](MINORS_PRIVACY.md) · [İçerik Kuralları](CONTENT_GUIDELINES.md) · [Veri İşleme](DATA_PROCESSING.md)
 
-> İlgili belgeler: [Gizlilik Politikası](PRIVACY.md) · [Hizmet Şartları](TERMS.md) · [Çocukların Gizliliği](MINORS_PRIVACY.md) · [İçerik Kuralları](CONTENT_GUIDELINES.md) · [Veri İşleme Özeti](DATA_PROCESSING.md)
+---
 
 ## İçindekiler
 
-1. [Kabul ve kapsam](#1-kabul-ve-kapsam)
-2. [Uygunluk](#2-uygunluk)
-3. [İzin verilen kullanım](#3-izin-verilen-kullanım)
-4. [Yasak kullanım](#4-yasak-kullanım)
-5. [İçerikleriniz](#5-içerikleriniz)
-6. [Yapay zekâ çıktıları](#6-yapay-zekâ-çıktıları)
-7. [Askıya alma, fesih ve değişiklikler](#7-askıya-alma-fesih-ve-değişiklikler)
-8. [İletişim](#8-iletişim)
+1. [İlişki ve öncelik sırası](#1-ilişki-ve-öncelik-sırası)
+2. [Ehliyet, yaş ve çocuklar](#2-ehliyet-yaş-ve-çocuklar)
+3. [Hesap ve güvenlik](#3-hesap-ve-güvenlik)
+4. [Lisans ve fikri mülkiyet](#4-lisans-ve-fikri-mülkiyet)
+5. [Kullanıcı içerikleri ve yapay zekâ etkileşimleri](#5-kullanıcı-içerikleri-ve-yapay-zekâ-etkileşimleri)
+6. [Kabul edilebilir kullanım ve içerik standartları](#6-kabul-edilebilir-kullanım-ve-içerik-standartları)
+7. [Gizlilik ve veri koruma](#7-gizlilik-ve-veri-koruma)
+8. [Üçüncü taraf hizmetler ve entegrasyonlar](#8-üçüncü-taraf-hizmetler-ve-entegrasyonlar)
+9. [Ödemeler ve abonelikler](#9-ödemeler-ve-abonelikler)
+10. [Sorumluluk sınırlamaları ve tazminat](#10-sorumluluk-sınırlamaları-ve-tazminat)
+11. [Süre, askıya alma ve sona erme](#11-süre-askıya-alma-ve-sona-erme)
+12. [Değişiklikler, uygulanacak hukuk, uyuşmazlıklar ve iletişim](#12-değişiklikler-uygulanacak-hukuk-uyuşmazlıklar-ve-iletişim)
 
 ---
 
-## 1. Kabul ve kapsam
+## 1. İlişki ve öncelik sırası
 
-1.1 Herhangi bir Dunimd hizmetini kullanarak bu sözleşmeyi ve atıf yapılan belgeleri kabul etmiş olursunuz.
+1.1 Bu Kullanıcı Sözleşmesi („Sözleşme"), **Encre Agent** ve Dunimd hizmetlerini kullanımınızı [Hizmet Şartları](TERMS.md) ile birlikte düzenler.
 
-1.2 Türkiye'deki kullanıcılar için bu belge tek bağlayıcı sürümdür.
+1.2 **Öncelik sırası.** Çelişki hâlinde aşağıdaki sıra uygulanır:
 
-## 2. Uygunluk
+1. **Emredici Türk mevzuatı**;
+2. [Çocukların Gizliliği](MINORS_PRIVACY.md);
+3. [İçerik Kuralları](CONTENT_GUIDELINES.md);
+4. bu Sözleşme;
+5. [Hizmet Şartları](TERMS.md);
+6. [Gizlilik Politikası](PRIVACY.md) ve [Veri İşleme](DATA_PROCESSING.md) (bilgilendirme metinleri; bağımsız hak doğurmaz).
 
-2.1 Tam ehliyetli kişiler sözleşme kurabilir. Reşit olmayanlar, kanuni temsilcilerinin onayı ile sınırlı olarak ve fiil ehliyetleri ölçüsünde kayıt olabilir (Türk Medeni Kanunu).
+1.3 Bu Sözleşme **hukuki danışmanlık değildir**.
 
-2.2 Ayrıntılar için [Çocukların Gizliliği](MINORS_PRIVACY.md) belgesine bakın.
+## 2. Ehliyet, yaş ve çocuklar
 
-## 3. İzin verilen kullanım
+2.1 Türk hukukuna göre **18 yaşını doldurmuş** ve ayırt etme gücüne sahip olmalısınız veya yasal temsilcinizin geçerli rızasına sahip olmalısınız.
 
-Şunları yapabilirsiniz:
+2.2 Hizmetler **çocuklara yönelik değildir**. Yerel hukukun gerektirdiği hâllerde **ebeveyn veya vasi rızası** gerekir. Ayrıntılar [Çocukların Gizliliği](MINORS_PRIVACY.md) belgesindedir.
 
-- Yazılımı cihazınızda yerel olarak çalıştırmak;
-- Kendi ajanlarınızı, komut istemlerinizi ve akışlarınızı oluşturmak;
-- Açık kaynak bileşenleri lisanslarının izin verdiği biçimde kullanmak;
-- İsteğe bağlı bulut hizmetlerine bağlanmak.
+2.3 Çocuklara yönelik **davranışsal reklam** ve profilleme yapmayız.
 
-## 4. Yasak kullanım
+## 3. Hesap ve güvenlik
 
-Şunlar yasaktır:
+3.1 Hesap tabanlı hizmetlerde doğru bilgi vermeli ve hesabınızı güncel tutmalısınız.
 
-- Türk hukukuna ve geçerli diğer mevzuata aykırı kullanım;
-- Bilişim sistemine girme (TCK md. 243), sistemi bloke etme/bozma (md. 244), banka kartı/kredi kartı suistimali (md. 245), verileri yok etme (md. 244) ve benzeri bilişim suçları;
-- Erişim kontrollerini aşma veya hizmeti aşırı yüklemeye yönelik girişimler;
-- Kötücül yazılım veya istenmeyen ileti (spam) dağıtımı;
-- Başkalarının veya Dunimd'in kimliğine bürünme;
-- Dolandırıcılık (TCK md. 157–158), şantaj (md. 107), tehdit (md. 106) amaçlı kullanım.
+3.2 Erişim bilgilerinizin **gizliliğinden** siz sorumlusunuz. API anahtarları **AES-256-GCM** ile şifrelenerek saklanır; aktarım **TLS 1.2+** ile yapılır.
 
-## 5. İçerikleriniz
+3.3 Yetkisiz erişim şüphesini derhâl **dunimd@outlook.com** adresine bildirin.
 
-5.1 İçeriklerinizin tüm hakları size aittir. Yalnızca hizmeti sunmak için gerekli ölçüde sınırlı bir işleme izni verirsiniz.
+## 4. Lisans ve fikri mülkiyet
 
-5.2 İçeriğiniz, açık rızanız olmadan model eğitiminde kullanılmaz ([Gizlilik Politikası](PRIVACY.md) md. 5 ile uyumlu).
+4.1 **Encre Agent**, **Apache License 2.0** kapsamında açık kaynak olarak sunulur (depo: https://github.com/Dunimd/encre-agent ve https://gitee.com/dunimd/encre-agent; `LICENSE`).
 
-## 6. Yapay zekâ çıktıları
+4.2 Diğer Dunimd bileşenleri ve barındırılan hizmetler bu Şartlar ve varsa sipariş kapsamındadır; üçüncü taraf bileşenler kendi lisanslarına tabidir.
 
-6.1 Yapay zekâ çıktıları hatalı veya eksik olabilir; önemli kararlar öncesi sonuçları doğrulayın.
+4.3 **İçerikleriniz sizindir.** Girdiler ve çıktılar üzerindeki haklarınız saklıdır.
 
-6.2 Çıktılar hukuki, tıbbi veya mali tavsiye niteliği taşımaz.
+4.4 **Telif ve lisans bildirimlerini** kaldıramaz veya gizleyemezsiniz.
 
-6.3 Otomatik sistemle etkileştiğinizde bunu açıkça belirtiriz.
+4.5 Kanunen izin verilen ölçüde tersine mühendislik yasaktır; **5846 sayılı Kanun** kapsamındaki emredici haklar saklıdır.
 
-## 7. Askıya alma, fesih ve değişiklikler
+## 5. Kullanıcı içerikleri ve yapay zekâ etkileşimleri
 
-7.1 Ağır veya tekrarlayan ihlallerde hizmeti kısıtlayabilir veya durdurabiliriz; acil haller dışında önce bildirimde bulunur ve savunma alırız.
+5.1 İçeriklerinizden ve bunların hukuka uygunluğundan siz sorumlusunuz.
 
-7.2 Hesabınızı silerek her zaman feshedebilirsiniz; yerel kurulum çalışmaya devam eder.
+5.2 **Rıza olmadan eğitim yok.** Açık rızanız olmadan içeriklerinizle model eğitmeyiz.
 
-7.3 Bu sözleşmenin değişiklikleri en az **30 gün önce** duyurulur. Değişiklikleri kabul etmemeniz halinde fesih hakkınız saklıdır.
+5.3 **Olasılıksal çıktılar.** Yapay zekâ çıktıları hatalı olabilir; profesyonel, hukuki, tıbbi, mali veya güvenlik açısından kritik kullanımlardan önce doğrulamalısınız.
 
-## 8. İletişim
+5.4 **Sentetik medya** etiketlenmelidir; kimlik taklidi yasaktır.
 
-Sorular, hak talepleri ve şikâyetler: dunimd@outlook.com · dunimd.com
+## 6. Kabul edilebilir kullanım ve içerik standartları
+
+6.1 [İçerik Kuralları](CONTENT_GUIDELINES.md) belgesine uymalısınız.
+
+6.2 Özellikle hukuka aykırı içerik, tehdit, taciz, nefret söylemi, kişilik haklarına saldırı, güvenlik ve hız sınırlarının aşılması, kötü amaçlı yazılım ve erişim bilgilerinin yetkisiz paylaşımı yasaktır.
+
+6.3 İhlâl hâlinde [İçerik Kuralları](CONTENT_GUIDELINES.md) uyarınca tedbir uygulayabiliriz.
+
+## 7. Gizlilik ve veri koruma
+
+7.1 Kişisel verilerin işlenmesi [Gizlilik Politikası](PRIVACY.md) ve [Veri İşleme](DATA_PROCESSING.md) belgelerinde açıklanmıştır.
+
+7.2 Encre Agent **yerel önceliklidir**: ajan tanımları, istemler, yanıtlar, sohbet geçmişi, bellek, ayarlar, API anahtarları ve entegrasyonlar, bir bulut özelliği açılmadıkça veya üçüncü taraf yapılandırılmadıkça cihazda kalır.
+
+7.3 **Telemetri** varsayılan olarak kapalıdır ve yalnızca rızayla etkindir. Klavye girişleri, ekran görüntüsü, pano içeriği veya tam sohbet geçmişi toplanmaz.
+
+7.4 KVKK kapsamındaki haklarınızı **dunimd@outlook.com** (Konu: „Privacy") üzerinden kullanabilirsiniz.
+
+## 8. Üçüncü taraf hizmetler ve entegrasyonlar
+
+8.1 Kendi yapay zekâ sağlayıcılarınızı ve entegrasyonlarınızı yapılandırabilirsiniz. İçerikler **doğrudan cihazdan** sağlayıcıya aktarılır; Dunimd aracı değildir.
+
+8.2 Sağlayıcının şartları ve gizlilik bildirimi geçerlidir. Dunimd, kanunen izin verilen ölçüde üçüncü taraflardan sorumlu değildir.
+
+## 9. Ödemeler ve abonelikler
+
+9.1 Ücretli hizmetler için [Hizmet Şartları](TERMS.md) hükümleri (fiyat, vergi, otomatik yenileme, iptal) uygulanır.
+
+9.2 **6502 sayılı Kanun** kapsamındaki emredici tüketici hakları, 14 günlük cayma hakkı ve dijital içerik istisnası saklıdır.
+
+## 10. Sorumluluk sınırlamaları ve tazminat
+
+10.1 Hizmetler, kanunen izin verilen ölçüde **„olduğu gibi"** sunulur.
+
+10.2 Sorumluluk, **son 12 ayda ödenen ücretler** veya kanuni asgari tutarla sınırlıdır.
+
+10.3 Sınırlamalar **ağır ihmal**, **kast**, **dolandırıcılık** ve **kişiye verilen zarar** hâllerinde uygulanmaz.
+
+10.4 Hukuka aykırı kullanımınızdan veya içeriklerinizden doğan üçüncü taraf taleplerine karşı Dunimd'i tazmin edersiniz; bu yükümlülük Dunimd'in kusuru ölçüsünde uygulanmaz.
+
+## 11. Süre, askıya alma ve sona erme
+
+11.1 Bu Sözleşme kullanım süresince yürürlüktedir.
+
+11.2 İhlâl veya güvenlik riski hâlinde hizmeti askıya alabilir veya sona erdirebiliriz.
+
+11.3 Sona ermeden sonra niteliği gereği devam eden hükümler (sorumluluk, tazminat, fikri mülkiyet) yürürlükte kalır.
+
+11.4 Yerel veriler cihazınızda kalır; hesapla ilgili veriler [Gizlilik Politikası](PRIVACY.md) uyarınca silinir.
+
+## 12. Değişiklikler, uygulanacak hukuk, uyuşmazlıklar ve iletişim
+
+12.1 Önemli değişiklikleri **en az 30 gün** önceden bildiririz; emredici haklar saklıdır.
+
+12.2 **Türk hukuku** uygulanır; emredici tüketici hükümleri saklıdır.
+
+12.3 Uyuşmazlıkları öncelikle **iyi niyetle** çözmeye çalışırız; sonrasında yetkili **mahkemeler ve tüketici hakem heyetleri** görevlidir.
+
+12.4 **İletişim:** dunimd@outlook.com · https://dunimd.com · Güvenlik: [docs/SECURITY.md](../../../SECURITY.md).
 
 ---
 
-*Bu metin bilgilendirme amaçlıdır ve hukuki tavsiye teşkil etmez.*
+*Bu belge, Türkiye'ye ilişkin Dunimd belgelerinin bir parçasıdır ve [Hizmet Şartları](TERMS.md) ile [Gizlilik Politikası](PRIVACY.md) ile birlikte okunur. Hukuki danışmanlık teşkil etmez. Emredici Türk mevzuatı önceliklidir.*

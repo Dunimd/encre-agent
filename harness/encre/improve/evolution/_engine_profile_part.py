@@ -1,3 +1,23 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
 import contextlib
 import time
@@ -5,6 +25,20 @@ from typing import Any
 from encre.logging_config import get_logger
 
 logger = get_logger('encre.improve.evolution.engine')
+
+
+def _notify_control_request(engine: Any, entry: dict[str, Any]) -> None:
+    """Announce one queued control request on the host control surface.
+
+    The base does not name a surface session: the host layer registers an
+    ``evolution.control_surface_session`` provider on
+    ``encre.contracts.host_hooks``; with no provider the notice is skipped.
+    """
+    from encre.contracts.host_hooks import call_host_hook
+
+    surface = str(call_host_hook("evolution.control_surface_session", default="") or "")
+    if surface:
+        engine.notify_surface("evo_request", surface, dict(entry))
 
 
 _STABLE_TYPES = frozenset({"preference", "decision", "fact", "lesson"})
@@ -19,13 +53,13 @@ _STABLE_MIN_CONFIDENCE = 0.75
 _STABLE_MIN_CONFIRMATIONS = 2
 
 
-_STABLE_MAX_ENTRIES = 6
+_STABLE_MAX_ENTRIES = 3
 
 
-_STABLE_MAX_CHARS = 900
+_STABLE_MAX_CHARS = 420
 
 
-_STABLE_ENTRY_CHARS = 200
+_STABLE_ENTRY_CHARS = 110
 
 
 def _shingles(text: str, size: int = 3) -> set[str]:
@@ -205,15 +239,15 @@ class _SelfEvolutionProfileMixin:
         )
 
     def request_reflect(self, reason: str = "", scope: str = "") -> dict[str, Any]:
-        """Queue one reflect (dream consolidation) duty for the governor.
+        """Queue one reflect (consolidation consolidation) duty for the governor.
 
-        This is the Firmiana-side *control* channel: unlike the event mirror
-        (which only lets Firmiana listen), a reflect request changes what the
+        This is the host-side *control* channel: unlike the event mirror
+        (which only lets the host listen), a reflect request changes what the
         governor runs next.  Bounded and deduplicated -- an identical open
         request is not queued twice.
 
         Args:
-            reason: Human-readable justification (audit + Firmiana report).
+            reason: Human-readable justification (audit + the autonomy report).
             scope: Optional scope hint (``"buffer"`` / ``"all"``).
 
         Returns:
@@ -222,9 +256,7 @@ class _SelfEvolutionProfileMixin:
         entry = {"kind": "reflect", "reason": str(reason or "")[:300], "scope": str(scope or "")}
         queued = self._push_control_request(entry)
         if queued:
-            from encre.improve.autonomy.bus import FIRMIANA_SESSION_ID
-
-            self.notify_surface("evo_request", FIRMIANA_SESSION_ID, dict(entry))
+            _notify_control_request(self, entry)
         return {"ok": True, "queued": queued, "reason": entry["reason"]}
 
     def request_memory_review(self, reason: str = "") -> dict[str, Any]:
@@ -235,7 +267,7 @@ class _SelfEvolutionProfileMixin:
         ``memory_*`` tools.
 
         Args:
-            reason: Human-readable justification (audit + Firmiana report).
+            reason: Human-readable justification (audit + the autonomy report).
 
         Returns:
             ``{"ok": bool, "queued": bool, "reason": str}``.
@@ -243,9 +275,7 @@ class _SelfEvolutionProfileMixin:
         entry = {"kind": "memory_review", "reason": str(reason or "")[:300]}
         queued = self._push_control_request(entry)
         if queued:
-            from encre.improve.autonomy.bus import FIRMIANA_SESSION_ID
-
-            self.notify_surface("evo_request", FIRMIANA_SESSION_ID, dict(entry))
+            _notify_control_request(self, entry)
         return {"ok": True, "queued": queued, "reason": entry["reason"]}
 
     def request_verify(self, skill_id: str, reason: str = "") -> dict[str, Any]:
@@ -253,7 +283,7 @@ class _SelfEvolutionProfileMixin:
 
         Args:
             skill_id: Id of the candidate skill to re-verify.
-            reason: Human-readable justification (audit + Firmiana report).
+            reason: Human-readable justification (audit + the autonomy report).
 
         Returns:
             ``{"ok": bool, "queued": bool, "reason": str}``.
@@ -264,9 +294,7 @@ class _SelfEvolutionProfileMixin:
         entry = {"kind": "verify", "skill_id": sid, "reason": str(reason or "")[:300]}
         queued = self._push_control_request(entry)
         if queued:
-            from encre.improve.autonomy.bus import FIRMIANA_SESSION_ID
-
-            self.notify_surface("evo_request", FIRMIANA_SESSION_ID, dict(entry))
+            _notify_control_request(self, entry)
         return {"ok": True, "queued": queued, "reason": entry["reason"]}
 
     def _push_control_request(self, entry: dict[str, Any]) -> bool:
@@ -313,7 +341,7 @@ class _SelfEvolutionProfileMixin:
           itself.
 
         Every outcome is announced on the surface mirror as
-        ``arbitration_veto`` so the Firmiana bus and the renderer timeline see
+        ``arbitration_veto`` so the host bus and the renderer timeline see
         the user's hand, and bridged to the ``memory:veto`` gateway hook.
 
         Args:
@@ -458,7 +486,7 @@ class _SelfEvolutionProfileMixin:
                     )
                 except Exception:
                     logger.debug(
-                        "[evolution.engine] veto prior restore failed", exc_info=True,
+                        "veto prior restore failed", exc_info=True,
                     )
 
         result.update(
@@ -518,14 +546,14 @@ class _SelfEvolutionProfileMixin:
         if self.evolution_port is None:
             from encre.contracts.evolution import EvolutionReport
 
-            # Degraded path: the port failed to build, but the nightly
+            # Degraded path: the port failed to build, but the periodic
             # guarantee must survive, so the same pass runs raw.
             if self.consolidator is not None:
                 try:
                     self.consolidator.run_once()
                     return EvolutionReport(notes=["port unavailable; raw pass ran"])
                 except Exception:
-                    logger.warning("[evolution.engine] raw wake failed", exc_info=True)
+                    logger.warning("raw wake failed", exc_info=True)
             return EvolutionReport(notes=["evolution port unavailable"])
         return self.evolution_port.reflect(budget)
 
@@ -553,8 +581,6 @@ class _SelfEvolutionProfileMixin:
                 else 0
             ),
             "consolidator": self.consolidator is not None,
-            "distiller": self.distiller is not None,
-            "tool_host": self.tool_host is not None,
             "proactive": (
                 self.proactive.snapshot() if self.proactive is not None else None
             ),

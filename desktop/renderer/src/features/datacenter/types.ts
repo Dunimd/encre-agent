@@ -193,20 +193,6 @@ export interface TraceMessage {
   blocks?: Array<Record<string, unknown>>;
 }
 
-/** One turn summary of the overview payload. */
-export interface TraceTurnSummary {
-  index: number;
-  file: string;
-  count: number;
-  tools: string[];
-  tool_count: number;
-  preview: string;
-  ts: number;
-  error: boolean;
-  /** True when the turn carries the assembled system prompt. */
-  has_system: boolean;
-}
-
 /** One row of the overview's flat event stream. `kind: "call"` carries the
  *  paired tool result (matched server-side by `tool_call_id`); `call` is the
  *  call's index within its assistant message (detail lookup), -1 for msgs. */
@@ -227,25 +213,16 @@ export interface TraceEvent {
 
 /**
  * Whatever the `datacenter_session` wire message returned. Overview mode
- * fills `turns`; detail mode fills `turn` + `entries`; the `error` field
+ * fills `events`; detail mode fills `turn` + `entries`; the `error` field
  * carries core's verdict (`not_found` / `bad_turn` / `no_turns` / `""`).
  */
 export interface SessionTracePayload {
   id: string;
   error: string;
   name?: string;
-  channel?: string;
-  created?: number;
-  updated?: number;
-  messages?: number;
-  turn_count?: number;
-  truncated?: boolean;
-  turns?: TraceTurnSummary[];
   events?: TraceEvent[];
-  events_truncated?: boolean;
+  /** Present on detail payloads so a waiter only accepts its own turn. */
   turn?: number;
-  /** Detail mode only: the turn file the entries came from. */
-  file?: string;
   entries?: TraceMessage[];
 }
 

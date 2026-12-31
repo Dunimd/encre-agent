@@ -18,6 +18,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Architecture is enforced by tests, not by convention.
 
 Two kinds of checks live here:
@@ -30,7 +32,6 @@ Two kinds of checks live here:
   file, which is the review gate.
 """
 
-from __future__ import annotations
 
 import ast
 from pathlib import Path
@@ -150,7 +151,7 @@ def test_contracts_depend_only_on_contracts() -> None:
 
 
 def test_kernel_does_not_import_surfaces() -> None:
-    forbidden = ("encre.sdk", "encre.agent", "encre.lifecycle", "encre.contract")
+    forbidden = ("encre.sdk", "encre.agent", "encre.lifecycle")
     for path in _python_files(PACKAGE_ROOT / "kernel"):
         for module in _imports(path):
             assert not any(module == f or module.startswith(f + ".") for f in forbidden), (

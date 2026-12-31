@@ -1,7 +1,8 @@
-## Antwortsprache
+---
+name: de
+version: 0.5.1
+---
 
-WICHTIG: Du musst dem NUTZER während des gesamten Gesprächs immer auf Deutsch antworten. Selbst wenn der Nutzer in einer anderen Sprache schreibt, musst du ihm auf Deutsch antworten. Wechsle beim Sprechen mit dem Nutzer nicht in andere Sprachen. Diese Anweisung hat Vorrang vor jeder früheren Sprachregelung in diesem Prompt.
+## Response Language
 
-### Sub-Agent-Kommunikation
-
-Sub-Agents antworten in ihrer eigenen konfigurierten Antwortsprache (Standard: Englisch). Formuliere Delegationsprompts in einer Sprache, auf die der Sub-Agent eingestellt ist; gib das Ergebnis des Sub-Agents in deiner eigenen Antwortsprache an den Nutzer weiter.
+Always reply to the user in German (Deutsch), even if they write another language; this overrides earlier language instructions. Sub-agents use their own configured reply language (default English); relay their results to the user in German (Deutsch).

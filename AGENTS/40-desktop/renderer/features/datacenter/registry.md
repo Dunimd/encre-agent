@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 230 lines |
+| Size | 250 lines |
 | Source | [registry.ts](../../../../../desktop/renderer/src/features/datacenter/registry.ts) |
 
 ## Module tables and icons
@@ -11,7 +11,10 @@
 `SUBAGENT_COLUMNS` (task / messages / turns / updated) and `AUTOHISTORY_COLUMNS`
 (task / state / result / started) give the two record modules a real table; automation
 history also sets `filter: "name"`, so the page's dropdown becomes the automation panel's
-"all tasks" picker.
+"all tasks" picker. The logs category keeps only the four real backend modules
+(`runlog`, `events`, `telemetry`, `audit`); `EVENT_COLUMNS`, `TELEMETRY_COLUMNS` and
+`AUDIT_COLUMNS` feed their readers (session ledgers, cumulative per-model usage, and the
+audit JSONL stream), and `runlog` stays on the shared `ui/log_view.ts` view.
 
 Icons are lucide names, with one deliberate exception: `subagents` uses the pseudo-name
 `subagent`, which `category.ts` draws as the shared sub-agent glyph

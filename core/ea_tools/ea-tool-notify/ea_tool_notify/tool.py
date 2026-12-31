@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""The ``notify`` tool contract.
+from __future__ import annotations
+
+__doc__ = """The ``notify`` tool contract.
 
 This module defines the tool name, description, input schema and registration.
 Backend delivery lives in :mod:`ea_tool_notify.backends`; async dispatch lives
 in :mod:`ea_tool_notify.handlers`.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi.tools import build_tool
 

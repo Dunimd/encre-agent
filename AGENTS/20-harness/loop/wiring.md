@@ -12,7 +12,7 @@
 
 | Package | `harness.encre.loop` |
 
-| Size | 1320 lines |
+| Size | 1537 lines |
 
 | Tag | — |
 
@@ -67,7 +67,7 @@ Visibility: **INTERNAL** · Builds and wires every collaborator of the agent loo
 
 | `_wire_memory_layers` | `def _wire_memory_layers() -> None` | Bind the loop to the process-wide self-evolution engine (sets `evolution_port`; degraded mode builds the same port from the seed config). | INTERNAL |
 
-| Autonomy wiring (inline in `__init__`) | registers `get_shared_autonomy_governor(engine).ensure_started()` + `get_shared_proactive_report_bus(engine)` | Start the process-wide Firmiana governor (the ONE heartbeat of the self-evolution system) and register the Firmiana trigger bus on the shared evolution engine (both idempotent across loops). | INTERNAL |
+| Autonomy wiring (inline in `__init__`) | sets `session.proactive_governor = engine.proactive` | Bind the loop to the engine-owned proactive math; the periodic heartbeat itself is the harness-owned `improve.autonomy.governor.AutonomyGovernor`, started by `SelfEvolutionEngine.start()`. | INTERNAL |
 
 | `delegation` | attribute | Single delegation engine (`DelegationEngine`) driving `SubAgentRunner` and `SubAgentBundle`; exposed to callers as `EncreLoop.delegate`. | PUBLIC |
 | `execution_kernel` | attribute | Process-wide `ExecutionKernel` bound to the active `StorePort`; owns durable cross-process run claims. | PUBLIC |
@@ -78,7 +78,7 @@ Visibility: **INTERNAL** · Builds and wires every collaborator of the agent loo
 
 | `_note_turn_outcome` | `def _note_turn_outcome(prompt: str) -> None` | Turn-outcome binder, called once at the start of a turn. Confirms (or, when `looks_like_correction` matches, contradicts the seed memories) what the previous turn used, and emits the `EvolutionSignalKind.CORRECTION` signal — the only producer of it. | INTERNAL |
 
-| `attach_skill_verifier` | `def attach_skill_verifier(verifier: Any) -> None` | Bind a skill verification gate to procedural memory (Task 7.4); the same verifier also reaches the Firmiana governor as a verify-duty executor via `learning.engine._get_verifier`. | PUBLIC |
+| `attach_skill_verifier` | `def attach_skill_verifier(verifier: Any) -> None` | Bind a skill verification gate to procedural memory (Task 7.4); the same verifier also reaches the harness autonomy governor as a verify-duty executor via `learning.engine._get_verifier`. | PUBLIC |
 
 | `_on_skill_promoted` | `def _on_skill_promoted(artifact: Any) -> None` | Write a promoted skill into the lesson nodes of the memory graph. | INTERNAL |
 
@@ -87,6 +87,13 @@ Visibility: **INTERNAL** · Builds and wires every collaborator of the agent loo
 | `_event_ledger_path` | `@staticmethod def _event_ledger_path(session_id: str) -> Path` | Return the backbone ledger path for ``session_id``. | INTERNAL |
 
 | `_emit_pre_model_request_hook` | `async def _emit_pre_model_request_hook(messages: list[dict[str, Any]], tools: list[dict[str, Any]] \| None) -> Any` | Bridge the phase bus ``pre_model_request`` to the hook system. | INTERNAL |
+| `_mount_orchestrator_peer_drain` | `def _mount_orchestrator_peer_drain() -> None` | Register the root loop's `orchestrator_peer_drain` hook on `pre_model_request`: merges Team-Leader upward messages, system notices, and unread cross-session inbox messages (`<data>/sessions/<id>/messages.json`) into the next root model call, marking delivered cross-session messages read. Root loops only (`sub_agent_depth == 0`); a missing roster entry degrades to session-message-only draining. | INTERNAL |
 
 | `reload` | `def reload(new_config: EncreConfig \| None=None) -> ReloadReport` | Re-apply a configuration to this live loop, without rebuilding it. | PUBLIC |
+
+## Trajectory recorder and posture replay (2026-12-31)
+
+- `_ensure_trajectory_recorder()` is the single lazy attach point for the session's append-only `TrajectoryRecorder` (recorded as `session.attached`); `phases/prompt_build.py` and `set_sandbox_posture` both call it instead of re-attaching.
+- `_replay_sandbox_posture()` runs in `EncreLoop.__init__` when the session already has a `store_key`: it folds `events.jsonl` via `read_store_events` + `derive_sandbox_posture` and re-applies the latest `sandbox.posture` value to `config.sandbox_posture` (restart replay). Fresh sessions without a store key are untouched.
+
 

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway` |
-| Size | 428 lines |
+| Size | 429 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [hooks.py](../../../core/encre_agent/gateway/hooks.py) |
@@ -15,6 +15,7 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `HookRegistry` | class | `class HookRegistry` | Registry of lifecycle hooks, populated from disk or by registration. | PUBLIC |
+| `get_hooks_dir` | function | `def get_hooks_dir() -> Path` | Resolve the user hooks directory against the current data root. | PUBLIC |
 | `get_hook_registry` | function | `def get_hook_registry() -> HookRegistry` | Return the shared :class:`HookRegistry` singleton. | PUBLIC |
 | `reset_hook_registry` | function | `def reset_hook_registry(hooks_dir: str \| Path \| None=None) -> HookRegistry` | Reset the singleton (for tests / reconfiguration). | PUBLIC |
 
@@ -26,7 +27,6 @@ Do not import these across components: `_command_event`
 
 | Name | Value |
 |---|---|
-| `HOOKS_DIR` | `Path(get_data_dir()) / 'hooks'` |
 | `GATEWAY_STARTUP` | `'gateway:startup'` |
 | `SESSION_START` | `'session:start'` |
 | `SESSION_END` | `'session:end'` |
@@ -64,5 +64,6 @@ Visibility: **PUBLIC** · Registry of lifecycle hooks, populated from disk or by
 
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
+| `get_hooks_dir` | `def get_hooks_dir() -> Path` | Resolve the user hooks directory against the current data root. | PUBLIC |
 | `get_hook_registry` | `def get_hook_registry() -> HookRegistry` | Return the shared :class:`HookRegistry` singleton. | PUBLIC |
 | `reset_hook_registry` | `def reset_hook_registry(hooks_dir: str \| Path \| None=None) -> HookRegistry` | Reset the singleton (for tests / reconfiguration). | PUBLIC |

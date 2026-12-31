@@ -574,8 +574,8 @@ class TestToolsetReplacement:
         one = self._discovery(file_read_tool)
         three = self._discovery(file_read_tool, file_write_tool, file_edit_tool)
 
-        payload_one = one.get_active_tools_payload()
-        payload_three = three.get_active_tools_payload()
+        payload_one = one.get_default_tools_payload()
+        payload_three = three.get_default_tools_payload()
 
         names_one = {item["function"]["name"] for item in payload_one}
         names_three = {item["function"]["name"] for item in payload_three}
@@ -592,7 +592,7 @@ class TestToolsetReplacement:
     def test_degradation_semantics_unaffected_by_toolset(self):
         """Replacing the tool set does not affect degradation semantics: when degraded, apply_to_tools still returns None."""
         three = self._discovery(file_read_tool, file_write_tool, file_edit_tool)
-        payload = three.get_active_tools_payload()
+        payload = three.get_default_tools_payload()
 
         degraded = compute_plan(resolve_model_info("hf-model", provider="local"))
         assert apply_to_tools(payload, degraded) is None
@@ -616,7 +616,7 @@ class TestCombinedReplacement:
         for tool in (file_read_tool, file_write_tool, file_edit_tool):
             registry.register(tool)
         discovery = ToolDiscovery(registry)
-        payload = discovery.get_active_tools_payload()
+        payload = discovery.get_default_tools_payload()
         assert {item["function"]["name"] for item in payload} == {
             "file_read", "file_write", "file_edit",
         }

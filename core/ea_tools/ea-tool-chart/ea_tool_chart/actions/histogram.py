@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_chart.actions.histogram
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_chart.actions.histogram
 
 ``histogram`` chart: overlaid per-series distributions.
 
@@ -31,7 +33,6 @@ histograms use a step outline plus translucent fill so overlapping
 regions stay readable.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

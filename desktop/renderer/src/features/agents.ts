@@ -23,57 +23,204 @@
 /**
  * Agents view module.
  *
- * Renders the read-only "active agents" panel of the Encre Agent Desktop client.
- * The view is currently a static placeholder that explains how to spawn and
- * manage agents; it is mounted once and re-rendered by the {@link Agents}
- * class whenever the view is (re)opened.
+ * Renders the live "active agents" task center of the Encre Agent Desktop
+ * client from server-projected sub-agent sessions and Team tasks.
  */
 
-import { t } from "./i18n.js";
-import { emptyCenter, emptyTitle, emptySubSpan, lucideIcon } from "../ui/primitives.js";
+import { t, onLocaleChange } from "./i18n.js";
+import { send } from "../core/ws.js";
+import { subscribe } from "../core/state.js";
+import { escapeHtml } from "../core/text.js";
+import type { AgentTaskAgent, AgentTaskItem, AgentTasksEvent } from "../core/types.js";
+import {
+  emptyCenter,
+  emptyTitle,
+  emptySubSpan,
+  lucideIcon,
+  subagentGlyph,
+} from "../ui/primitives.js";
+
+const ACTIVE_STATUSES = new Set(["running", "active", "awaiting_approval", "permission", "in_progress"]);
+const STATUS_KEYS: Record<string, string> = {
+  running: "agents.statusRunning",
+  active: "agents.statusRunning",
+  idle: "agents.statusIdle",
+  awaiting_approval: "agents.statusAwaiting",
+  permission: "agents.statusAwaiting",
+  done: "agents.statusCompleted",
+  completed: "agents.statusCompleted",
+  pending: "agents.statusPending",
+  in_progress: "agents.statusInProgress",
+  blocked: "agents.statusBlocked",
+  failed: "agents.statusFailed",
+  cancelled: "agents.statusCancelled",
+};
+const KIND_KEYS: Record<AgentTaskAgent["kind"], string> = {
+  leader: "agents.kindLeader",
+  member: "agents.kindMember",
+  subagent: "agents.kindSubagent",
+};
+
+function statusLabel(status: string): string {
+  const key = STATUS_KEYS[status];
+  return key ? t(key) : status.replace(/_/g, " ");
+}
 
 /**
- * Renders and manages the "Active Agents" view inside the renderer.
+ * Cross-session Agent task center.
  *
- * The component owns the `#agents-view` container and paints a localized
- * placeholder describing how agents work. It renders static content only and
- * does not bind to a live agent registry.
+ * Renders live data pushed by the `get_agent_tasks` plane, which projects the
+ * existing session manager and Team records. The view owns no data store of
+ * its own: it re-requests a snapshot when opened and whenever Team or session
+ * state changes while visible.
  */
 export class Agents {
   private el: HTMLElement;
+  private active = false;
+  private agents: AgentTaskAgent[] = [];
+  private tasks: AgentTaskItem[] = [];
+  private refreshQueued = false;
 
-  /**
-   * Creates the Agents view and performs the initial render.
-   *
-   * Looks up the `#agents-view` container from the DOM and immediately draws
-   * the placeholder content.
-   */
   constructor() {
     this.el = document.getElementById("agents-view")!;
+    this.el.addEventListener("click", (e) => {
+      if ((e.target as HTMLElement).closest(".agents-close")) this.close();
+    });
+    window.addEventListener("encre:agent-tasks", (e) => {
+      const detail = (e as CustomEvent).detail as AgentTasksEvent | undefined;
+      if (!detail || !Array.isArray(detail.agents) || !Array.isArray(detail.tasks)) return;
+      this.agents = detail.agents;
+      this.tasks = detail.tasks;
+      if (this.active) this.render();
+    });
+    window.addEventListener("encre:team-state", () => {
+      if (this.active) this.scheduleRefresh();
+    });
+    subscribe(() => {
+      if (this.active) this.scheduleRefresh();
+    }, ["allSessions", "sessionsList"]);
+    onLocaleChange(() => {
+      if (this.active) this.render();
+    });
     this.render();
   }
 
-  /**
-   * Renders the localized "active agents" placeholder into the container.
-   *
-   * Injects the static markup (header, count badge and empty-state hint) and
-   * refreshes any lucide icons that were injected as inline SVG.
-   */
-  render(): void {
+  /** True while the task center covers the content area. */
+  isOpen(): boolean {
+    return this.active;
+  }
+
+  /** Toggle the task center from the sidebar entry. */
+  toggle(): void {
+    if (this.active) this.close();
+    else this.open();
+  }
+
+  /** Show the task center and request a fresh snapshot. */
+  open(): void {
+    if (this.active) return;
+    this.active = true;
+    this.el.classList.remove("hidden");
+    document.getElementById("main-content")?.classList.add("agents-mode");
+    document.getElementById("btn-sidebar-agents")?.classList.add("active");
+    this.render();
+    this.refresh();
+  }
+
+  /** Hide the task center and restore the chat surface. */
+  close(): void {
+    if (!this.active) return;
+    this.active = false;
+    this.el.classList.add("hidden");
+    document.getElementById("main-content")?.classList.remove("agents-mode");
+    document.getElementById("btn-sidebar-agents")?.classList.remove("active");
+  }
+
+  /** Ask the backend for the latest cross-session projection. */
+  refresh(): void {
+    send({ type: "get_agent_tasks" });
+  }
+
+  private scheduleRefresh(): void {
+    if (this.refreshQueued) return;
+    this.refreshQueued = true;
+    window.setTimeout(() => {
+      this.refreshQueued = false;
+      if (this.active) this.refresh();
+    }, 120);
+  }
+
+  private render(): void {
+    const activeCount = this.agents.filter((a) => ACTIVE_STATUSES.has(a.status)).length;
+    const agentsHtml = this.agents.length
+      ? this.agents.map((a) => this.renderAgent(a)).join("")
+      : emptyCenter(
+          subagentGlyph() +
+            emptyTitle(t("agents.noActiveAgents")) +
+            emptySubSpan(t("agents.agentsHint")),
+        );
+    const tasksHtml = this.tasks.length
+      ? this.tasks.map((task) => this.renderTask(task)).join("")
+      : emptyCenter(emptyTitle(t("agents.noTasks")));
     this.el.innerHTML = `
       <div class="agents-container">
         <div class="agents-header">
-          <h2>${t("agents.activeAgents")}</h2>
-          <span class="agents-count">${t("agents.activeCount", { count: 0 })}</span>
+          <h2>${escapeHtml(t("agents.title"))}</h2>
+          <div class="agents-header-actions">
+            <span class="agents-count">${escapeHtml(t("agents.activeCount", { count: activeCount }))}</span>
+            <button type="button" class="btn-icon btn-icon--sm btn-icon--ghost agents-close" title="${escapeHtml(t("agents.close"))}" aria-label="${escapeHtml(t("agents.close"))}">${lucideIcon("x")}</button>
+          </div>
         </div>
-        <div class="agents-list">
-          ${emptyCenter(lucideIcon("bot") + emptyTitle(t("agents.noActiveAgents")) + emptySubSpan(t("agents.agentsHint")))}
+        <div class="agents-body">
+          <section class="agents-section">
+            <h3 class="agents-section-title">${escapeHtml(t("agents.allAgents", { count: this.agents.length }))}</h3>
+            <div class="agents-list">${agentsHtml}</div>
+          </section>
+          <section class="agents-section">
+            <h3 class="agents-section-title">${escapeHtml(t("agents.tasksCount", { count: this.tasks.length }))}</h3>
+            <div class="agents-list">${tasksHtml}</div>
+          </section>
         </div>
       </div>
     `;
-
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({ root: this.el });
     }
+  }
+
+  private renderAgent(a: AgentTaskAgent): string {
+    const active = ACTIVE_STATUSES.has(a.status);
+    const kind = KIND_KEYS[a.kind] ? t(KIND_KEYS[a.kind]) : "";
+    const meta = [a.role && a.role !== a.name ? a.role : "", a.workspace].filter(Boolean).join(" · ");
+    return `
+      <div class="agents-row${active ? " is-active" : ""}">
+        <span class="agents-row-glyph">${subagentGlyph()}</span>
+        <div class="agents-row-main">
+          <div class="agents-row-title">
+            <span class="agents-row-name">${escapeHtml(a.name || a.session_id)}</span>
+            ${kind ? `<span class="agents-kind">${escapeHtml(kind)}</span>` : ""}
+          </div>
+          ${meta ? `<div class="agents-row-meta">${escapeHtml(meta)}</div>` : ""}
+        </div>
+        <span class="agents-status" data-status="${escapeHtml(a.status)}">${escapeHtml(statusLabel(a.status))}</span>
+      </div>
+    `;
+  }
+
+  private renderTask(task: AgentTaskItem): string {
+    const active = ACTIVE_STATUSES.has(task.status);
+    const assignee = task.assignee || t("agents.unassigned");
+    const meta = [assignee, task.description].filter(Boolean).join(" · ");
+    return `
+      <div class="agents-row agents-task-row${active ? " is-active" : ""}">
+        <div class="agents-row-main">
+          <div class="agents-row-title">
+            <span class="agents-row-name">${escapeHtml(task.subject)}</span>
+          </div>
+          ${meta ? `<div class="agents-row-meta">${escapeHtml(meta)}</div>` : ""}
+        </div>
+        <span class="agents-status" data-status="${escapeHtml(task.status)}">${escapeHtml(statusLabel(task.status))}</span>
+      </div>
+    `;
   }
 }

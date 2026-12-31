@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the ``ea-tool-rest-client`` plugin.
+from __future__ import annotations
+
+__doc__ = """Package entry point for the ``ea-tool-rest-client`` plugin.
 
 Re-exports the ``EncreTool`` instance used to issue HTTP requests
 against arbitrary REST / GraphQL APIs, plus the ``create_plugin``
@@ -36,7 +38,6 @@ machine where ``httpx`` is missing and only fails when the tool is
 actually invoked.
 """
 
-from __future__ import annotations
 
 from ea_tool_rest_client.tool import rest_tool
 from ea_tool_rest_client.plugin import create_plugin

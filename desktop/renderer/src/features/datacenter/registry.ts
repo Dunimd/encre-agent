@@ -152,6 +152,28 @@ const AUTOHISTORY_COLUMNS: ColumnDef[] = [
   col("time", "datacenter.col.started", "num", "date"),
 ];
 
+const EVENT_COLUMNS: ColumnDef[] = [
+  col("session", "datacenter.col.session", "mono"),
+  col("events", "datacenter.col.events", "num", "mid"),
+  col("lastEvent", "datacenter.col.lastEvent", "text", "mid"),
+  col("updated", "datacenter.col.updated", "num", "date"),
+];
+
+const TELEMETRY_COLUMNS: ColumnDef[] = [
+  col("model", "datacenter.col.model", "strong"),
+  col("inputTokens", "datacenter.col.inputTokens", "num", "mid"),
+  col("outputTokens", "datacenter.col.outputTokens", "num", "mid"),
+  col("cost", "datacenter.col.cost", "num", "mid"),
+];
+
+const AUDIT_COLUMNS: ColumnDef[] = [
+  col("time", "datacenter.col.started", "num", "date"),
+  col("plugin", "datacenter.col.plugin", "text", "mid"),
+  col("tool", "datacenter.col.tool", "mono"),
+  col("ok", "datacenter.col.ok", "bool", "flag"),
+  col("durationMs", "datacenter.col.durationMs", "num", "mid"),
+];
+
 export const CATEGORIES: CategoryDef[] = [
   {
     id: "runtime",
@@ -169,7 +191,7 @@ export const CATEGORIES: CategoryDef[] = [
     icon: "file-clock",
     color: "#f59e0b",
     fg: "#ffffff",
-    items: ["runlog", "events", "telemetry", "audit", "evolution", "fillaudit"],
+    items: ["runlog", "events", "telemetry", "audit"],
   },
   {
     id: "browser",
@@ -207,12 +229,10 @@ export const MODULES: Record<string, ModuleMeta> = {
   subagents: { id: "subagents", labelKey: "datacenter.module.subagents", icon: "subagent", columns: SUBAGENT_COLUMNS },
   autohistory: { id: "autohistory", labelKey: "datacenter.module.autohistory", icon: "clock", columns: AUTOHISTORY_COLUMNS, filter: "name" },
   // logs
-  runlog: { id: "runlog", labelKey: "datacenter.module.runlog", icon: "scroll-text" },
-  events: { id: "events", labelKey: "datacenter.module.events", icon: "activity" },
-  telemetry: { id: "telemetry", labelKey: "datacenter.module.telemetry", icon: "gauge" },
-  audit: { id: "audit", labelKey: "datacenter.module.audit", icon: "scale" },
-  evolution: { id: "evolution", labelKey: "datacenter.module.evolution", icon: "sparkles" },
-  fillaudit: { id: "fillaudit", labelKey: "datacenter.module.fillaudit", icon: "wand-sparkles" },
+  runlog: { id: "runlog", labelKey: "datacenter.module.runlog", icon: "file-text" },
+  events: { id: "events", labelKey: "datacenter.module.events", icon: "list", columns: EVENT_COLUMNS },
+  telemetry: { id: "telemetry", labelKey: "datacenter.module.telemetry", icon: "chart-column", columns: TELEMETRY_COLUMNS },
+  audit: { id: "audit", labelKey: "datacenter.module.audit", icon: "shield-check", columns: AUDIT_COLUMNS },
   // browser
   logins: { id: "logins", labelKey: "datacenter.module.logins", icon: "key", columns: LOGIN_COLUMNS, filter: "origin" },
   cookies: { id: "cookies", labelKey: "datacenter.module.cookies", icon: "cookie", columns: COOKIE_COLUMNS, filter: "domain" },

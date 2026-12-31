@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin fault reporting for the model-facing side of a failed tool call.
+from __future__ import annotations
+
+__doc__ = """Plugin fault reporting for the model-facing side of a failed tool call.
 
 The user-facing card (``desktop/renderer/src/chat/plugin_error_card.ts``) and
 this module are two views of the same event and must never disagree:
@@ -38,7 +40,6 @@ already carrying a report is left alone), never raises, and returns the tool
 result unchanged for core tools so only plugin faults grow a tail.
 """
 
-from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any

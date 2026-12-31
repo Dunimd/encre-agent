@@ -18,9 +18,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """The public surface is a contract: every advertised name must resolve."""
 
-from __future__ import annotations
 
 import importlib
 from pathlib import Path
@@ -113,11 +114,10 @@ def test_dir_lists_lazy_names() -> None:
 
 
 def test_spec_is_owned_by_the_harness_tree() -> None:
-    """``encre.spec`` used to live only in core; standalone installs broke."""
-    spec = importlib.import_module("encre.spec")
+    """The spec engine lives in the harness tree so standalone installs work."""
+    spec = importlib.import_module("encre.modes.spec")
     spec_path = Path(spec.__file__).resolve()
-    assert spec_path.parent.name == "encre"
-    assert spec_path.parent.parent.name == "harness"
+    assert "harness" in spec_path.parts, spec_path
     for name in ("EncreSpecEngine", "SpecFile", "SpecPackage", "SpecStatus"):
         assert hasattr(spec, name), name
 

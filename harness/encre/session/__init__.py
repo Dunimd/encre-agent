@@ -21,17 +21,22 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Session subsystem for Encre.
+from __future__ import annotations
+
+__doc__ = """Session subsystem for Encre.
 
 Groups the lifecycle manager and the local summary sidecar:
 
 * :mod:`encre.session.runtime` -- the :class:`EncreSession` lifecycle manager
   (checkpoints, branches, message extraction helpers);
-* the SQLite summary sidecar lives in the product layer as
-  :mod:`encre_agent.session_db`; the harness reaches it through
+* the SQLite summary sidecar is supplied by the host product through
   ``encre.kernel.services.create_summary_db`` and stays storage-agnostic.
 """
 
+from encre.session.persistence_helpers import (
+    _extract_file_paths_from_messages,
+    is_turn_filename,
+)
 from encre.session.run_state import (
     RUN_STATE_SCHEMA_VERSION,
     RunState,
@@ -44,9 +49,9 @@ from encre.session.runtime import (
     BranchMeta,
     EncreSession,
     SessionCheckpoint,
-    _extract_file_paths_from_messages,
     _is_synthetic_user_message,
     compact_notice_anchor,
+    compact_notice_position,
 )
 
 # Public spellings for host integrations (phase 6.4); the underscore names stay
@@ -64,8 +69,10 @@ __all__ = [
     "_is_synthetic_user_message",
     "clear_run_state",
     "compact_notice_anchor",
+    "compact_notice_position",
     "extract_file_paths_from_messages",
     "is_synthetic_user_message",
+    "is_turn_filename",
     "list_pending_run_states",
     "load_run_state",
     "save_run_state",

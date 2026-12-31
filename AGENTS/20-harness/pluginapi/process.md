@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 43 lines |
+| Size | 72 lines |
 | Tag | FROZEN PLUGIN API |
-| `__all__` | 29 names (dynamic: `sorted(_EXPORTS)`) |
+| `__all__` | 36 names (dynamic: `sorted(_EXPORTS)`) |
 | Source | [process.py](../../../harness/encre/pluginapi/process.py) |
 
 ## How it works
@@ -27,7 +27,6 @@ module `encre_agent.*`).
 | `DEVNULL` | `encre.capabilities.process` |
 | `OneshotResult` | `encre.capabilities.process` |
 | `PIPE` | `encre.capabilities.process` |
-| `SHELL_LAUNCH` | `encre.capabilities.process` |
 | `STDOUT` | `encre.capabilities.process` |
 | `TerminalSessionManager` | `encre.capabilities.process` |
 | `TimeoutExpired` | `encre.capabilities.process` |
@@ -35,24 +34,33 @@ module `encre_agent.*`).
 | `create_subprocess_exec` | `encre.capabilities.process` |
 | `create_subprocess_run` | `encre.capabilities.process` |
 | `create_subprocess_shell` | `encre.capabilities.process` |
-| `default_shell_argv` | `encre.capabilities.process` |
 | `default_shell_name` | `encre.capabilities.process` |
+| `default_shell_path` | `encre.capabilities.process` |
+| `discover_shells` | `encre.capabilities.process` |
 | `get_sandbox_root` | `encre.capabilities.process` |
 | `get_session_files_dir` | `encre.capabilities.process` |
 | `hidden_subprocess_kwargs` | `encre.capabilities.process` |
 | `kill_process_tree` | `encre.capabilities.process` |
 | `kill_tree` | `encre.capabilities.process` |
+| `list_processes` | `encre.capabilities.process` |
 | `marker_cmd` | `encre.capabilities.process` |
 | `pid_exists` | `encre.capabilities.process` |
 | `remap_path` | `encre.capabilities.process` |
 | `remap_tool_path` | `encre.capabilities.process` |
+| `resolve_shell` | `encre.capabilities.process` |
 | `run_oneshot` | `encre.capabilities.process` |
 | `run_oneshot_text` | `encre.capabilities.process` |
+| `shell_available` | `encre.capabilities.process` |
+| `shell_executable` | `encre.capabilities.process` |
+| `shell_launch_argv` | `encre.capabilities.process` |
+| `shell_one_shot_argv` | `encre.capabilities.process` |
 | `spawn_confined` | `encre.capabilities.process` |
 | `spawn_confined_shell` | `encre.capabilities.process` |
+| `terminate_process_tree` | `encre.capabilities.process` |
 
 ## Notes
 
 Also re-exports `BackgroundShellManager`, `TerminalSessionManager`,
-`default_shell_name`, `get_session_files_dir` and `run_oneshot` from
-`encre.capabilities.process` for the built-in terminal tool.
+`discover_shells`, `default_shell_name`, `default_shell_path`, `resolve_shell`
+and `get_session_files_dir` from `encre.capabilities.process` for the built-in
+terminal tool and product adapters.

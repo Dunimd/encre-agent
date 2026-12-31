@@ -51,6 +51,7 @@ import { showTooltipAt, hideTooltip } from "../ui/tooltip.js";
 import { SEARCH_ENGINES, getDefaultSearchEngine } from "../features/browser.js";
 import { searchSettingsNavItems, SEARCH_FILTER_META, SETTINGS_NAV_ITEMS } from "../features/search.js";
 import { setSearchFilter } from "../core/state.js";
+import { showCompactRoot } from "../core/compact.js";
 import type { PanelId } from "./settings.js";
 
 const DEV_MODE_STORAGE_KEY = "encre-dev-mode";
@@ -164,10 +165,14 @@ export function openImpl(this: any): void {
   // opening settings must never fire a 15-request refill sweep.
   this.renderAll();
   this.updateSidebarNav();
+  // switchPanel owns the nav highlight and marks the active panel (default
+  // "general" on first open) so the selected item always matches what is
+  // actually shown on screen.
   this.switchPanel(this.currentPanel);
-  // Don't highlight any nav item on initial open — only when user clicks one
-  this.nav.querySelectorAll(".settings-nav-item").forEach(item => item.classList.remove("active"));
   document.getElementById("app")?.classList.add("settings-mode");
+  // In compact layout the settings nav is the sidebar root page; land there
+  // instead of leaving a content subpage stacked on top of it.
+  showCompactRoot();
   // A close that was still fading out has to be cancelled first, otherwise
   // its finish() would land after the reopen. `.hidden` stays: settings is
   // shown purely by `#app.settings-mode`.
@@ -242,26 +247,12 @@ export async function closeImpl(this: any): Promise<void> {
   if (typeof this._confirmDiscardEditors === "function" && !(await this._confirmDiscardEditors())) {
     return;
   }
-  // Suppress the #main-content margin transition while settings-mode is
-  // removed: the !important margin override (0) and the sidebar-hidden
-  // negative margin differ, and without this the container visibly slides
-  // its right edge on exit. Freezing the transition for one frame makes the
-  // margin snap instantly, so the content surface stays put.
-  const mc = document.getElementById("main-content");
   // The panel fades out through the shared exit motion. `.view-leaving` keeps
   // it displayed (over the chat) until the opacity transition ends, then the
   // helper applies `.hidden`.
   const settingsView = document.getElementById("settings-view");
   hideViewAnimated(settingsView, { force: true });
-  if (mc) {
-    const prev = mc.style.transition;
-    mc.style.transition = "none";
-    document.getElementById("app")?.classList.remove("settings-mode");
-    void mc.offsetWidth;
-    mc.style.transition = prev;
-  } else {
-    document.getElementById("app")?.classList.remove("settings-mode");
-  }
+  document.getElementById("app")?.classList.remove("settings-mode");
   // Leaving settings: shelf everything that belongs to the panel the user was
   // on (an unanswered unbind confirm, a form draft) so it reappears when
   // settings is reopened on that same panel, rather than floating above the
@@ -445,6 +436,23 @@ export function refreshCurrentPanelImpl(this: any): void {
   this.switchPanel(this.currentPanel);
 }
 
+/**
+ * Single writer for the settings-nav highlight. The highlight marks the panel
+ * currently open in the content area; in compact layout the sidebar root page
+ * has no content panel open, so no item stays highlighted there. Desktop
+ * layout (or a compact subpage, where the sidebar is covered) keeps the active
+ * plate on the current panel.
+ */
+export function syncSidebarNavActive(this: any): void {
+  const app = document.getElementById("app");
+  const compactRoot = document.body.classList.contains("compact-mode")
+    && !app?.classList.contains("compact-subpage-open");
+  const activePanel = compactRoot ? null : this.currentPanel;
+  this.nav.querySelectorAll<HTMLElement>(".settings-nav-item").forEach((item) => {
+    item.classList.toggle("active", !!activePanel && item.getAttribute("data-panel") === activePanel);
+  });
+}
+
 export function switchPanelImpl(this: any, id: PanelId): void {
   // Cancel any active shortcut recording before switching panels — the
   // capture handler is document-level and would otherwise keep recording
@@ -473,9 +481,7 @@ export function switchPanelImpl(this: any, id: PanelId): void {
   delete document.documentElement.dataset.shortcutPanelActive;
   (window as any).electronAPI?.setWinKeyCapture?.(false);
 
-  this.nav.querySelectorAll(".settings-nav-item").forEach((item) => {
-    item.classList.toggle("active", item.getAttribute("data-panel") === id);
-  });
+  syncSidebarNavActive.call(this);
 
   // Crossfade the outgoing panel: keep it painted as an absolute overlay
   // while the incoming panel fades in through @starting-style.

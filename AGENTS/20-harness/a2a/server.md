@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.a2a` |
-| Size | 710 lines |
+| Size | 706 lines |
 | Tag | — |
 | `__all__` | AgentCard, create_agent_card, create_a2a_app |
 | Source | [server.py](../../../harness/encre/a2a/server.py) |

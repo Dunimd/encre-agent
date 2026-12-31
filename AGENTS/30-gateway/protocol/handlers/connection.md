@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 341 lines |
+| Size | 351 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [connection.py](../../../../core/encre_agent/protocol/handlers/connection.py) |
@@ -31,6 +31,7 @@ Visibility: **PUBLIC** · All state owned by exactly one WebSocket connection.
 | `outbox` | `asyncio.Queue[tuple[str, bool] \| None]` | `field(default_factory=lambda: asyncio.Queue(maxsize=2048))` |
 | `writer_task` | `asyncio.Task[Any] \| None` | `None` |
 | `closed` | `bool` | `False` |
+| `closed_event` | `asyncio.Event` | `field(default_factory=asyncio.Event)` |
 | `client_encrypted` | `bool` | `True` |
 | `protocol_version` | `int \| None` | `None` |
 | `info` | `Any` | `None` |
@@ -45,6 +46,7 @@ Visibility: **PUBLIC** · All state owned by exactly one WebSocket connection.
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
+| `mark_closed` | `def mark_closed() -> None` | Mark the connection closed and wake producers waiting on the outbox. | PUBLIC |
 | `reset_binding` | `def reset_binding() -> None` | Clear the session/workspace binding for a fresh connection. | PUBLIC |
 | `describe` | `def describe() -> str` | Return a short human-readable identifier for logs. | PUBLIC |
 

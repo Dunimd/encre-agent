@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 686 lines |
+| Size | 756 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_config_models_part.py](../../harness/encre/_config_models_part.py) |
@@ -93,6 +93,8 @@ Visibility: **PUBLIC** · Configuration for one AI service provider.
 | `name` | `str` | `''` |
 | `api_key` | `str` | `''` |
 | `base_url` | `str` | `''` |
+| `protocol` | `str` | `''` |
+| `capabilities` | `dict[str, str] \| None` | `None` |
 | `headers` | `dict[str, str]` | `field(default_factory=dict)` |
 | `temperature` | `float \| None` | `None` |
 | `top_p` | `float \| None` | `None` |
@@ -104,6 +106,8 @@ Visibility: **PUBLIC** · Configuration for one AI service provider.
 |---|---|---|---|
 | `to_dict` | `def to_dict(encrypt_api_keys: bool=True) -> dict[str, Any]` | Serialize this provider, optionally encrypting the API key. | PUBLIC |
 | `from_dict` | `@classmethod def from_dict(d: dict[str, Any]) -> ProviderConfig` | Deserialize a :class:`ProviderConfig`, decrypting the API key. | PUBLIC |
+
+Capabilities are stored twice with distinct jobs: each `ModelConfig.capabilities` is that model's own verdict map (`supported` / `unsupported`) and gates runtime endpoints; `ProviderConfig.capabilities` is only the provider-level summary (union of supported verdicts across models plus manual Save Only declarations). `to_dict` persists each model's `capabilities`; `from_dict` keeps explicit per-model maps, lets legacy rows without the key inherit the provider summary once, and merges model-supported nodes into the provider summary.
 
 ### `SubAgentConfig`
 
@@ -175,5 +179,5 @@ Visibility: **PUBLIC** · Structured tool permission rules (the ``permissions`` 
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `cfg_get` | `def cfg_get(cfg: Any, *path: str, default: Any=None) -> Any` | Read a nested configuration value without raising on a missing key. | PUBLIC |
-| `provider_pool_key` | `def provider_pool_key(provider: ProviderConfig) -> str` | Return the stable provider half of a qualified pool member key. | PUBLIC |
+| `provider_pool_key` | `def provider_pool_key(provider: ProviderConfig) -> str` | Return the stable provider half of a qualified pool member key: non-empty custom provider `name` wins, otherwise `backend_type` (works for every `*_compatible` provider). | PUBLIC |
 | `model_pool_key` | `def model_pool_key(model: ModelConfig) -> str` | Return the provider-qualified identity of a pool member. | PUBLIC |

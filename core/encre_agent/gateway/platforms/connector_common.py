@@ -1,4 +1,26 @@
-"""Shared connector primitives for ``ea-connector-*`` platform adapters.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """Shared connector primitives for ``ea-connector-*`` platform adapters.
 
 This module hosts the cross-connector logic that used to be copy-pasted into
 each platform adapter: text-batch enqueue/key generation, approval choice and
@@ -11,11 +33,9 @@ and these helpers from here; platform-specific wire protocols, payload types,
 guards and error handling stay in each adapter.
 """
 
-from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import math
 import os
 import re
@@ -29,11 +49,12 @@ from encre_agent.host_tools import slash_confirm as _slash_confirm_mod
 from encre_agent.host_tools.approval import (
     has_blocking_approval as _has_blocking_approval,
 )
+from encre.logging_config import get_logger
 from encre_agent.host_tools.approval import (
     resolve_gateway_approval as _resolve_gateway_approval,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def strip_stream_cursor(content: str) -> str:
@@ -369,7 +390,7 @@ class BasePlatformConnector:
     def _enqueue_text_event(self, event: Any) -> None:
         """Buffer a text event, merge follow-ups and reset the flush timer."""
         if self.text_batch_drop_after_disconnect and self._should_drop_delayed_delivery():
-            logger.debug("[Telegram] Dropping text batch enqueue after disconnect started")
+            logger.debug("Dropping text batch enqueue after disconnect started")
             return
         key = self._text_batch_key(event)
         existing = self._pending_text_batches.get(key)
@@ -529,7 +550,7 @@ class BasePlatformConnector:
     def _exec_approval_failure(self, exc: Exception) -> SendResult:
         """Convert an approval transport exception into a failed SendResult."""
         name = getattr(self, "name", type(self).__name__)
-        logger.error("[%s] send_exec_approval failed: %s", name, exc, exc_info=True)
+        logger.error('%s send_exec_approval failed: %s', name, exc, exc_info=True)
         return SendResult(success=False, error=str(exc))
 
     async def send_exec_approval(

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Tool definitions for encre.
 
 All tools are created via the ``build_tool()`` factory, which produces an
@@ -385,6 +387,29 @@ _SELF_EXPLANATORY_PARAMS: frozenset[str] = frozenset({
     "cell_id", "cell_type", "kernel_name", "node_id", "parent_id",
     "session_id", "task_id", "job_id", "shell_id", "pid",
 })
+
+
+_BARE_SCHEMA_TEXT_KEYS: frozenset[str] = frozenset({"description", "title", "examples"})
+
+
+def strip_schema_text(schema: Any) -> Any:
+    """Return *schema* with every human-readable text key removed.
+
+    Used by the default tool payload: the model receives only the tool names
+    and the bare argument structure (types, ``required``, ``enum``, ``items``,
+    ``anyOf`` ...), never the usage prose carried by ``description`` /
+    ``title`` / ``examples``.  Usage details are explored on demand through
+    ``manage(action="discover")`` or the tool's guide skill.
+    """
+    if isinstance(schema, dict):
+        return {
+            key: strip_schema_text(value)
+            for key, value in schema.items()
+            if key not in _BARE_SCHEMA_TEXT_KEYS
+        }
+    if isinstance(schema, list):
+        return [strip_schema_text(item) for item in schema]
+    return schema
 
 
 def _minify_schema(schema: dict[str, Any]) -> dict[str, Any]:

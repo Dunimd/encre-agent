@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.a2a` |
-| Size | 276 lines |
+| Size | 277 lines |
 | Tag | — |
 | `__all__` | A2ATaskStore, InMemoryA2ATaskStore, FileA2ATaskStore |
 | Source | [store.py](../../../harness/encre/a2a/store.py) |

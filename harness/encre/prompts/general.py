@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""General-purpose prompt template.
+__doc__ = """General-purpose prompt template.
 
 Defines :class:`EncreGeneralPrompt`, a
 :class:`~encre.prompts.base.EncrePromptTemplate` specialized for generic,

@@ -1,4 +1,26 @@
-"""Builtin memory tools -- native surface of the rewritten memory graph.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """Builtin memory tools -- native surface of the rewritten memory graph.
 
 These tools speak the graph store's own primitives, nothing else:
 
@@ -30,40 +52,37 @@ inlined into the harness so the memory system prompt's mandated tools are
 always present regardless of plugin state.
 """
 
+from typing import Any
 
-from __future__ import annotations
-
-
-from pathlib import Path  # noqa: F401
-
-
-from typing import Any  # noqa: F401
-
-
+from encre.builtin_plugins.memory._tool_exec_a_part import (
+    _memory_read_execute,
+    _memory_search_execute,
+    _memory_update_execute,
+)
+from encre.builtin_plugins.memory._tool_exec_b_part import (
+    _memory_fade_execute,
+    _memory_link_execute,
+    _memory_merge_execute,
+    _memory_profile_execute,
+    _memory_status_execute,
+)
+from encre.builtin_plugins.memory._tool_helpers_part import (
+    _default_memory_type,
+    _get_memory_dir,
+    _layer_store,
+    _link_relations,
+    _memory_types,
+    _normalise_keywords,
+    _parse_deadline_ts,
+    _resolve_session,
+)
 from encre.pluginapi.tools import build_tool
-
-
 from encre.pluginapi.ui import ui_dict
 
 
-from ._tool_helpers_part import _get_memory_dir as _get_memory_dir, _resolve_session as _resolve_session, _layer_store as _layer_store, _memory_types as _memory_types, _parse_deadline_ts as _parse_deadline_ts
-from ._tool_helpers_part import _LAYER_STORES as _LAYER_STORES  # noqa: F401
-from ._tool_helpers_part import _RECALL_ENGINES as _RECALL_ENGINES  # noqa: F401
-from ._tool_helpers_part import _recall_engine as _recall_engine  # noqa: F401
-from ._tool_helpers_part import _link_relations as _link_relations  # noqa: F401
-from ._tool_helpers_part import _resolve_entry as _resolve_entry  # noqa: F401
-from ._tool_helpers_part import _apply_entry_update as _apply_entry_update  # noqa: F401
-from ._tool_helpers_part import _entry_label as _entry_label  # noqa: F401
-from ._tool_helpers_part import _evidence_line as _evidence_line  # noqa: F401
-from ._tool_helpers_part import _entry_standing as _entry_standing  # noqa: F401
-
-from ._tool_exec_a_part import _memory_read_execute as _memory_read_execute, _memory_update_execute as _memory_update_execute, _memory_search_execute as _memory_search_execute
-
-from ._tool_exec_b_part import _memory_link_execute as _memory_link_execute, _memory_status_execute as _memory_status_execute, _memory_profile_execute as _memory_profile_execute, _memory_fade_execute as _memory_fade_execute, _memory_merge_execute as _memory_merge_execute
-from ._tool_exec_b_part import _ref_list as _ref_list  # noqa: F401
-
-
 _MEMORY_UI = ui_dict(icon="database", label="Memory", hidden=True).as_dict()
+_MEMORY_TYPES: list[str] = _memory_types()
+_LINK_RELATIONS: list[str] = _link_relations()
 
 
 def _new_candidate(
@@ -79,7 +98,7 @@ def _new_candidate(
 
     session = _resolve_session()
     session_metadata = getattr(session, "metadata", None) or {}
-    # A machine-initiated run (the Firmiana autonomy heartbeat) carries its origin
+    # A machine-initiated run (the autonomy heartbeat) carries its origin
     # on the session face.  Propagate it so the node is classified
     # machine-generated downstream (protection, arbitration provenance,
     # rollback scoping) instead of masquerading as a user turn.
@@ -87,6 +106,8 @@ def _new_candidate(
     metadata: dict[str, Any] = {
         "origin": machine_origin or "agent_tool",
         "full_content": content,
+        # Agent/model-authored writes via the memory tool are authoritative.
+        "model_validated": True,
     }
     if machine_origin:
         metadata["machine_generated"] = True
@@ -119,17 +140,13 @@ def _new_candidate(
 
 
 async def _memory_create_execute(**kwargs: Any) -> str:
-    """Memory create execute -- intake a candidate into the memory graph.
-
-    Args:
-        kwargs: Description of the kwargs parameter.
-    """
+    """Create a memory node through the manual-commit write path."""
     content = str(kwargs.get("content", "") or "").strip()
     if not content:
         return "Error: content is required."
-    node_type = str(kwargs.get("type", "") or "episode").strip().lower()
-    if node_type not in _memory_types():
-        return f"Unknown type '{node_type}'. Valid types: {', '.join(_memory_types())}."
+    node_type = str(kwargs.get("type", "") or "").strip().lower() or _default_memory_type()
+    if node_type not in _MEMORY_TYPES:
+        return f"Unknown type '{node_type}'. Valid types: {', '.join(_MEMORY_TYPES)}."
     try:
         significance = float(kwargs.get("significance", 0.5))
     except (TypeError, ValueError):
@@ -143,23 +160,25 @@ async def _memory_create_execute(**kwargs: Any) -> str:
         deadline_ts = _parse_deadline_ts(deadline_raw)
         if deadline_ts is None:
             return "Error: deadline must be an ISO 8601 timestamp (e.g. 2026-10-08T18:00:00)."
-    if node_type == "commitment" and deadline_ts is None:
+    from encre.pluginapi.memory import (
+        COMMITMENT_DEADLINE_KEY,
+        COMMITMENT_STATUS_ACTIVE,
+        COMMITMENT_STATUS_KEY,
+        COMMITMENT_STAGE_KEY,
+        MemoryType,
+    )
+
+    if node_type == MemoryType.COMMITMENT.value and deadline_ts is None:
         return "Error: type 'commitment' requires a deadline (ISO 8601 timestamp)."
-    # Accept keywords as a list OR a comma-separated string; hard-cap the
-    # count so a runaway model cannot flood the lexicon.
-    raw_keywords = kwargs.get("keywords")
-    keywords: list[str] = []
-    if isinstance(raw_keywords, str):
-        keywords = [k.strip() for k in raw_keywords.split(",") if k.strip()]
-    elif isinstance(raw_keywords, list | tuple):
-        keywords = [str(k).strip() for k in raw_keywords if str(k).strip()]
-    keywords = keywords[:8]
+    # Accept keywords as a list OR a comma-separated string; the shared helper
+    # removes duplicates and enforces the lexicon cap.
+    keywords = _normalise_keywords(kwargs.get("keywords"))
 
     extra_metadata: dict[str, Any] = {}
     if deadline_ts is not None:
-        extra_metadata["deadline_ts"] = deadline_ts
-        extra_metadata["commitment_status"] = "active"
-        extra_metadata["notify_stage"] = 0
+        extra_metadata[COMMITMENT_DEADLINE_KEY] = deadline_ts
+        extra_metadata[COMMITMENT_STATUS_KEY] = COMMITMENT_STATUS_ACTIVE
+        extra_metadata[COMMITMENT_STAGE_KEY] = 0
 
     mem_dir = _get_memory_dir()
     try:
@@ -168,17 +187,10 @@ async def _memory_create_execute(**kwargs: Any) -> str:
         # type.  The intake similarity heuristic deduplicates the automatic
         # conversation stream; an explicit model instruction must never be
         # re-judged by it (no silent re-routing into another node or layer).
-        entry = store.commit(
-            _new_candidate(content, significance, node_type, reason, keywords, extra_metadata)
-        )
-        placement = (
-            "committed to long-term memory as its own node (manual write skips similarity dedup)"
-        )
+        entry = store.commit(_new_candidate(content, significance, node_type, reason, keywords, extra_metadata))
+        placement = "committed to long-term memory as its own node (manual write skips similarity dedup)"
         suffix = f", deadline: {deadline_raw}" if deadline_ts is not None else ""
-        return (
-            f"Memory node '{entry.id}' (type: {entry.type}, "
-            f"importance: {float(entry.importance):.2f}{suffix}) {placement}."
-        )
+        return f"Memory node '{entry.id}' (type: {entry.type}, importance: {float(entry.importance):.2f}{suffix}) {placement}."
     except Exception as e:
         return f"Error creating memory: {e}"
 
@@ -204,8 +216,7 @@ memory_create_tool = build_tool(
         "To consolidate related memories into a unified detailed note, update "
         "the md:<name>.md ref directly (the note file is rewritten and re-indexed). "
         "Tips: search first (memory_search) to avoid duplicates; `type` "
-        "classifies the node for richer recall (fact/preference/decision/"
-        "lesson/entity/episode/commitment); `significance` (0.0-1.0) sets how "
+        "classifies the node for richer recall (" + "/".join(_MEMORY_TYPES) + "); `significance` (0.0-1.0) sets how "
         "much this matters and raises its resistance to decay; `reason` "
         "records why this is worth remembering; `keywords` lists the key "
         "terms (full names, fixed phrases) so the tokenizer keeps them whole. "
@@ -223,15 +234,7 @@ memory_create_tool = build_tool(
             },
             "type": {
                 "type": "string",
-                "enum": [
-                    "fact",
-                    "preference",
-                    "decision",
-                    "lesson",
-                    "entity",
-                    "episode",
-                    "commitment",
-                ],
+                "enum": list(_MEMORY_TYPES),
                 "description": (
                     "Graph node classification; defaults to episode. Use "
                     "commitment for promises/deadlines the user should be "
@@ -352,25 +355,13 @@ memory_update_tool = build_tool(
                 "type": "string",
                 "enum": ["done", "expired"],
                 "description": (
-                    "Close a commitment node (mark finished or expired) by id "
-                    "without superseding it. When set, `content` is not required."
+                    "Close a commitment node (mark finished or expired) by id without superseding it. When set, `content` is not required."
                 ),
             },
             "type": {
                 "type": "string",
-                "enum": [
-                    "fact",
-                    "preference",
-                    "decision",
-                    "lesson",
-                    "entity",
-                    "episode",
-                    "commitment",
-                ],
-                "description": (
-                    "Optional; must match the existing node's type "
-                    "(type changes require memory_create)."
-                ),
+                "enum": list(_MEMORY_TYPES),
+                "description": ("Optional; must match the existing node's type (type changes require memory_create)."),
             },
             "significance": {
                 "type": "number",
@@ -399,7 +390,7 @@ memory_search_tool = build_tool(
         "Search the persistent memory graph and return the most relevant "
         "nodes for the query. Direct lexical hits are returned first, then "
         "associative activation spreads along the graph's typed links "
-        "(causes/contradicts/refines/supersedes/supports/mentions/co_occurs), "
+        "(" + "/".join(_LINK_RELATIONS) + "), "
         "so recalling one memory pulls in the cluster it belongs to. "
         "Use this when you need to recall a memory by meaning rather than by "
         "node id, e.g. 'what does the user prefer for testing?' -- and "
@@ -408,7 +399,7 @@ memory_search_tool = build_tool(
         "or for structured user profile fields (use memory_profile). "
         "Tips: write the query as a natural-language question for best "
         "recall; raise `top_k` to broaden the result set; narrow with `type` "
-        "(fact/preference/decision/lesson/entity/episode) or pass "
+        "(" + "/".join(_MEMORY_TYPES) + ") or pass "
         "`include_faded` to reach faded nodes; hits are annotated with "
         "freshness, node confidence, lifecycle standing (live/buffered/"
         "faded/superseded), the evidence ledger, and the link path when "
@@ -433,23 +424,12 @@ memory_search_tool = build_tool(
             },
             "type": {
                 "type": "string",
-                "enum": [
-                    "fact",
-                    "preference",
-                    "decision",
-                    "lesson",
-                    "entity",
-                    "episode",
-                    "commitment",
-                ],
+                "enum": list(_MEMORY_TYPES),
                 "description": "Restrict results to one graph node type; omitted means all types.",
             },
             "include_faded": {
                 "type": "boolean",
-                "description": (
-                    "Include faded nodes (hidden from recall by default but "
-                    "preserved on disk); defaults to false."
-                ),
+                "description": ("Include faded nodes (hidden from recall by default but preserved on disk); defaults to false."),
             },
             "refresh": {
                 "type": "boolean",
@@ -506,18 +486,8 @@ memory_link_tool = build_tool(
             },
             "relation": {
                 "type": "string",
-                "enum": [
-                    "causes",
-                    "contradicts",
-                    "refines",
-                    "supersedes",
-                    "supports",
-                    "mentions",
-                    "co_occurs",
-                ],
-                "description": (
-                    "Edge relation; 'supersedes' fades the target by lineage (contradiction arbitration, never deleted)."
-                ),
+                "enum": list(_LINK_RELATIONS),
+                "description": ("Edge relation; 'supersedes' fades the target by lineage (contradiction arbitration, never deleted)."),
             },
             "target": {
                 "type": "string",
@@ -581,10 +551,12 @@ memory_profile_tool = build_tool(
         "observation (update).\n"
         "Do NOT use this for free-form memories (use memory_create/update) or for "
         "one-off facts that do not belong in the profile.\n"
-        "Tips: query with no args to dump the whole profile; pass field+value to "
-        "record an observation, optionally with a confidence score.\n"
-        "Pitfalls: profile fields are a fixed enumeration -- see the `field` enum "
-        "description for the supported set."
+        "Tips: query with no args to dump the whole profile and discover its "
+        "supported fields; pass field+value to record an observation, optionally "
+        "with a confidence score.\n"
+        "Pitfalls: only fields advertised by the active profile system are "
+        "accepted; list fields accept comma-separated text or a JSON array, and "
+        "mapping fields accept key=value pairs or a JSON object."
     ),
     input_schema={
         "type": "object",
@@ -592,27 +564,20 @@ memory_profile_tool = build_tool(
             "field": {
                 "type": "string",
                 "description": (
-                    "Profile field to query or update. Valid fields: "
-                    "expertise_level, domain, formality, detail_preference, "
-                    "tone, response_style, testing_preference, learning_style, "
-                    "error_tolerance, os, editor, name, language_preference, "
-                    "timezone, preferred_languages, preferred_frameworks, "
-                    "skill_levels, common_goals"
+                    "Profile field name to query or update. Call memory_profile "
+                    "with no arguments to list the fields supported by the active "
+                    "profile system."
                 ),
             },
             "value": {
                 "type": "string",
                 "description": (
-                    "If set, updates the field with this value. If omitted, "
-                    "queries the field (or all fields if field is also omitted)."
+                    "If set, updates the field with this value. If omitted, queries the field (or all fields if field is also omitted)."
                 ),
             },
             "confidence": {
                 "type": "number",
-                "description": (
-                    "Confidence in the observation, from 0.0 to 1.0; only "
-                    "used when updating. Defaults to 0.7."
-                ),
+                "description": ("Confidence in the observation, from 0.0 to 1.0; only used when updating. Defaults to 0.7."),
             },
         },
     },
@@ -620,8 +585,9 @@ memory_profile_tool = build_tool(
     intents=["general", "coding", "research"],
     category="memory",
     semantic_type="read",
-    is_concurrency_safe=lambda _: True,
+    is_concurrency_safe=lambda args: args.get("value") is None,
     is_readonly=lambda args: args.get("value") is None,
+    is_destructive=lambda args: args.get("value") is not None,
 )
 
 
@@ -646,8 +612,7 @@ memory_fade_tool = build_tool(
             "refs": {
                 "type": "string",
                 "description": (
-                    "One entry id, or several separated by commas. Sources of ingested "
-                    "notes may also be referenced as md:<file>."
+                    "One entry id, or several separated by commas. Sources of ingested notes may also be referenced as md:<file>."
                 ),
             },
             "action": {
@@ -691,9 +656,7 @@ memory_merge_tool = build_tool(
         "properties": {
             "target": {
                 "type": "string",
-                "description": (
-                    "Entry id (or md:<name>.md note) of the node that survives the merge."
-                ),
+                "description": ("Entry id (or md:<name>.md note) of the node that survives the merge."),
             },
             "sources": {
                 "type": "string",

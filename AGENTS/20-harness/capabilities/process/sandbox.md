@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.capabilities.process` |
-| Size | 633 lines |
+| Size | 749 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [sandbox.py](../../../../harness/encre/capabilities/process/sandbox.py) |
@@ -20,7 +20,7 @@
 | `get_sandbox_root` | function | `def get_sandbox_root(session_id: str='') -> Path` | Return the sandbox root directory for *session_id*. | PUBLIC |
 | `loop_files_session_id` | function | `def loop_files_session_id(loop: Any) -> str` | Session id owning *loop*'s general-mode files directory; honors `loop.files_session_id` so delegated sub-agents share the parent session files folder. | PUBLIC |
 | `loop_session_files_dir` | function | `def loop_session_files_dir(loop: Any) -> Path` | Return the session files directory for *loop* (shared by sub-agents). | PUBLIC |
-| `confinement_workspace` | function | `def confinement_workspace(loop: Any) -> str` | Effective shell confinement root: general mode uses the session files directory (ignoring any attached workspace); workspace mode uses the existing configured workspace; otherwise `""`. | PUBLIC |
+| `confinement_workspace` | function | `def confinement_workspace(loop: Any) -> str` | Effective shell confinement root: general mode uses the session files directory (ignoring any attached workspace) and degrades to `""` when the host store has no local filesystem (ephemeral MemoryStore, so plain model turns still run and shell tools fail closed); workspace mode uses the existing configured workspace; otherwise `""`. | PUBLIC |
 | `remap_tool_path` | function | `def remap_tool_path(file_path: str) -> str` | Remap a file path from tool context (resolves loop + session; general mode uses `loop_files_session_id`). | PUBLIC |
 | `remap_path` | function | `def remap_path(file_path: str, session_id: str='', workspace_root: str='') -> str` | Remap *file_path* into the workspace or the session files directory. | PUBLIC |
 | `ConfinedProcess` | class | `class ConfinedProcess` | Uniform async handle over a confined subprocess. | PUBLIC |
@@ -128,7 +128,7 @@ Visibility: **INTERNAL** · Degraded fallback: unconfined asyncio subprocess (na
 | `spawn_confined` | `async def spawn_confined(argv: list[str], cwd: str \| None=None, env: dict[str, str] \| None=None, workspace: str \| None=None, grants: dict[str, Any] \| None=None) -> ConfinedProcess` | Spawn *argv* under the Rust-owned OS confinement. | PUBLIC |
 | `spawn_confined_shell` | `async def spawn_confined_shell(argv: list[str], cwd: str \| None=None, workspace: str \| None=None, grants: dict[str, Any] \| None=None, env: dict[str, str] \| None=None) -> ConfinedProcess` | Tool-shell spawn entry: confined when the host allows it, otherwise unconfined with a `SandboxDegradedEvent`. | PUBLIC |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Sandbox event stream construction is lazy: `encre.events` is imported only inside `get_sandbox_event_stream()` so `encre.capabilities` has no module-level dependency on `encre.events` (breaks non-target package SCC). Degradation warning publication goes through `_publish_sandbox_degraded(SandboxDegradedEvent)` and remains a no-op standalone.
 
@@ -137,3 +137,16 @@ Visibility: **INTERNAL** · Degraded fallback: unconfined asyncio subprocess (na
 
 - `spawn_confined(argv, cwd=None, env=None, workspace=None, grants=None)` — always calls `_native.SandboxSession.spawn_confined`; `grants_json` is the JSON-encoded grants when provided, otherwise `None` (the native builder then selects the workspace-only policy, identical to `SandboxSession.spawn`).  `env` carries manifest-declared CLI defaults (e.g. `GH_PROMPT_DISABLED=1`) merged over the scrubbed parent environment.
 - `spawn_confined_shell(argv, cwd=None, workspace=None, grants=None, env=None)` — forwards `grants` and `env` to `spawn_confined`.
+
+## Secret environment filter
+
+`_SECRET_ENV_RE` is `(?i)(token|key|secret|password|passwd|credential|authorization)`,
+matching the Rust `ENV_SENSITIVE` predicate used by confined spawns.
+
+## Sandbox posture (`P0`, 2026-12-31)
+
+- `parse_sandbox_posture(value)` strictly parses a posture (`ValueError` on unknown values, used by session overrides); `resolve_sandbox_posture(value)` normalises it, falls back to `EncreConfig.sandbox_posture` when `value is None`, and fails closed to `workspace-write` on unknown strings.
+- Session-level override: `loop.set_sandbox_posture(posture)` (`LoopControlMixin`) applies the normalized value to `config.sandbox_posture` and appends a `sandbox.posture` event to the session's append-only `events.jsonl` (`EVENT_SANDBOX_POSTURE`). On restart, `_LoopWiringMixin._replay_sandbox_posture()` reads the session log via `read_store_events` + `derive_sandbox_posture` and re-applies the latest recorded posture during `EncreLoop.__init__`; there is no separate sidecar store for the override.
+- Each posture maps onto an existing Rust `SandboxPolicy` (no second policy builder): `read-only` → plugin policy with `read_paths=[workspace]`, no write roots; `workspace-write` → `SandboxPolicy::workspace`; `danger-full-access` → `SandboxPolicy::none` (rejects `grants`).
+- `spawn_confined` / `spawn_confined_shell` accept `posture=None`; `ConfinedProcess.enforcement` reports `full` when `isolation` is not `none`, else `partial`.
+- `BackgroundShellManager.spawn(..., posture=None)` and `TerminalSessionManager.execute(..., posture=None)` forward it; the terminal session key includes the posture, so a posture change spawns a new shell.

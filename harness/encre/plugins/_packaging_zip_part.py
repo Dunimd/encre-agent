@@ -1,3 +1,23 @@
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
 from __future__ import annotations
 import base64
 import hashlib
@@ -23,6 +43,8 @@ from ._packaging_spec_part import (
     skill_spec,
 )
 from ._packaging_write_part import (
+    InstallResult,
+    _finalize_install,
     plugins_root,
     write_package,
 )
@@ -219,11 +241,7 @@ def remove_conflicting_installs(
         bundled = set(bundled_deployed_names())
     except Exception:
         bundled = set()
-    safe_dir_names = {
-        str(d)
-        for d in dir_names
-        if d and "/" not in str(d) and "\\" not in str(d) and not str(d).startswith(".")
-    }
+    safe_dir_names = {str(d) for d in dir_names if d and "/" not in str(d) and "\\" not in str(d) and not str(d).startswith(".")}
     removed: list[Path] = []
     for child in sorted(base.iterdir()):
         if not child.is_dir() or child.name.startswith("."):
@@ -252,9 +270,7 @@ def remove_conflicting_installs(
                 eps = proj.get("entry-points") if isinstance(proj.get("entry-points"), dict) else {}
                 for section in ("ea.plugins", "encre.plugins"):
                     table = eps.get(section) if isinstance(eps, dict) else None
-                    if isinstance(table, dict) and factory_target in {
-                        str(v).strip() for v in table.values()
-                    }:
+                    if isinstance(table, dict) and factory_target in {str(v).strip() for v in table.values()}:
                         matched = True
                         break
         if matched:
@@ -262,7 +278,7 @@ def remove_conflicting_installs(
             removed.append(child)
     if removed:
         logger.info(
-            "[plugin_install] removed %d stale duplicate plugin dir(s) under %s",
+            "removed %d stale duplicate plugin dir(s) under %s",
             len(removed),
             base,
         )
@@ -273,9 +289,7 @@ def _install_wheel_package(zf: zipfile.ZipFile, filename: str) -> tuple[Path, st
     """Install a standard plugin wheel by unpacking it as an EA package."""
     import configparser
 
-    ep_member = next(
-        (n for n in zf.namelist() if n.endswith("entry_points.txt") and ".dist-info" in n), None
-    )
+    ep_member = next((n for n in zf.namelist() if n.endswith("entry_points.txt") and ".dist-info" in n), None)
     if ep_member is None:
         raise ValueError("wheel carries no entry_points.txt")
     cp = configparser.ConfigParser()
@@ -296,9 +310,7 @@ def _install_wheel_package(zf: zipfile.ZipFile, filename: str) -> tuple[Path, st
 
     dist_name = ""
     dist_version = ""
-    meta_member = next(
-        (n for n in zf.namelist() if n.endswith("METADATA") and ".dist-info" in n), None
-    )
+    meta_member = next((n for n in zf.namelist() if n.endswith("METADATA") and ".dist-info" in n), None)
     if meta_member is not None:
         for line in zf.read(meta_member).decode("utf-8", "replace").splitlines():
             if line.startswith("Name:") and not dist_name:
@@ -348,7 +360,7 @@ def _install_wheel_package(zf: zipfile.ZipFile, filename: str) -> tuple[Path, st
         factory_target=factory_target,
         keep_dir=target,
     )
-    logger.info("[plugin_install] unpacked standard wheel '%s' into %s", canonical_name, target)
+    logger.info("unpacked standard wheel '%s' into %s", canonical_name, target)
     return target, canonical_name, dist_version or "0.0.0"
 
 
@@ -371,9 +383,7 @@ def _install_ea_package_zip(zf: zipfile.ZipFile) -> tuple[Path, str, str]:
         if not raw_name or "/" in raw_name or "\\" in raw_name or ".." in raw_name:
             raise ValueError("package pyproject.toml carries no valid project name")
         if not raw_name.startswith(_EA_PKG_PREFIXES):
-            raise ValueError(
-                f"standard plugin package name must carry an ea- prefix (got '{raw_name}')"
-            )
+            raise ValueError(f"standard plugin package name must carry an ea- prefix (got '{raw_name}')")
         version = str((project_data or {}).get("version") or "0.0.0")
         eps = (project_data or {}).get("entry-points")
         eps = eps.get("ea.plugins") if isinstance(eps, dict) else None
@@ -400,7 +410,7 @@ def _install_ea_package_zip(zf: zipfile.ZipFile) -> tuple[Path, str, str]:
         factory_target=factory,
         keep_dir=target,
     )
-    logger.info("[plugin_install] installed standard package '%s' into %s", raw_name, target)
+    logger.info("installed standard package '%s' into %s", raw_name, target)
     return target, raw_name, version
 
 
@@ -430,7 +440,7 @@ def _install_skill_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, s
         target = write_package(spec)
     finally:
         remove_tree(tmp, ignore_errors=True)
-    logger.info("[plugin_install] converted skill zip into standard package %s", target.name)
+    logger.info("converted skill zip into standard package %s", target.name)
     return target, spec.plugin_name, HARNESS_VERSION
 
 
@@ -449,9 +459,7 @@ def _convert_legacy_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, 
             manifest_path = found[0]
         root = manifest_path.parent
         if (root / "plugin.py").is_file() or (root / "pyproject.toml").is_file():
-            raise ValueError(
-                "package ships executable code; build it as a standard EA Python package"
-            )
+            raise ValueError("package ships executable code; build it as a standard EA Python package")
         data = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict):
             raise ValueError("legacy manifest must be a JSON object")
@@ -472,9 +480,7 @@ def _convert_legacy_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, 
             src = (root / spath).resolve()
             if root_resolved not in src.parents or not src.is_file():
                 continue
-            normalized, md_text = _skill_md(
-                sname or src.parent.name or src.stem, "", src.read_text(encoding="utf-8")
-            )
+            normalized, md_text = _skill_md(sname or src.parent.name or src.stem, "", src.read_text(encoding="utf-8"))
             safe_dir = _safe_pkg_name(normalized)
             skill_entries.append({"name": normalized, "path": f"skills/{safe_dir}/SKILL.md"})
             skill_files[f"skills/{safe_dir}/SKILL.md"] = md_text
@@ -506,9 +512,7 @@ def _convert_legacy_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, 
             agent_entries.append(clean)
 
         if not (skill_entries or connector_entries or agent_entries):
-            raise ValueError(
-                "legacy manifest declares no skills, connectors or sub-agents to convert"
-            )
+            raise ValueError("legacy manifest declares no skills, connectors or sub-agents to convert")
 
         provides: dict[str, Any] = {}
         if skill_entries:
@@ -547,13 +551,13 @@ def _convert_legacy_zip(zf: zipfile.ZipFile, filename: str) -> tuple[Path, str, 
     finally:
         remove_tree(tmp, ignore_errors=True)
     logger.info(
-        "[plugin_install] converted legacy manifest zip into standard package %s",
+        "converted legacy manifest zip into standard package %s",
         target.name,
     )
     return target, spec.plugin_name, HARNESS_VERSION
 
 
-def install_uploaded_package(data_b64: str, filename: str = "") -> tuple[Path, str, str, str]:
+def install_uploaded_package(registry: Any, data_b64: str, filename: str = "") -> InstallResult:
     """Decode, validate and install one uploaded plugin archive.
 
     The single archive-install path for the base and product layers.  Four
@@ -569,7 +573,9 @@ def install_uploaded_package(data_b64: str, filename: str = "") -> tuple[Path, s
       generated standard package carrying its skills / MCP servers /
       sub-agents.
 
-    Returns ``(target_dir, plugin_name, version, sha256)``.
+    After unpacking it enters the same canonical finalize pipeline as
+    generated and local installs: discover that package, write the ledger
+    record, confirm activation, and roll back on failure.
     """
     if not data_b64:
         raise ValueError("empty package payload")
@@ -587,9 +593,7 @@ def install_uploaded_package(data_b64: str, filename: str = "") -> tuple[Path, s
         tops = {n.split("/")[0] for n in names}
         single_top = _single_top_dir(names)
         is_wheel = filename.lower().endswith(".whl") or any(".dist-info/" in n for n in names)
-        has_pyproject = any(n == "pyproject.toml" for n in names) or (
-            single_top is not None and f"{single_top}/pyproject.toml" in names
-        )
+        has_pyproject = any(n == "pyproject.toml" for n in names) or (single_top is not None and f"{single_top}/pyproject.toml" in names)
         has_manifest = any(n == MANIFEST_FILENAME for n in names) or (
             single_top is not None and f"{single_top}/{MANIFEST_FILENAME}" in names
         )
@@ -610,7 +614,15 @@ def install_uploaded_package(data_b64: str, filename: str = "") -> tuple[Path, s
                 "pyproject.toml + ea.plugins entry point, a skill zip with "
                 f"SKILL.md, or a legacy encre-plugin.json zip); top-level entries: {preview}"
             )
-        from encre.plugins.integrity import forget_integrity
-
-        forget_integrity(plugin_name)
-        return target, plugin_name, version, hashlib.sha256(raw).hexdigest()
+        digest = hashlib.sha256(raw).hexdigest()
+        result = _finalize_install(
+            registry,
+            plugin_name=plugin_name,
+            version=version,
+            pkg_dir=target,
+            source="user",
+            sha256=digest,
+        )
+        if not result.ok:
+            remove_tree(target, ignore_errors=True)
+        return result

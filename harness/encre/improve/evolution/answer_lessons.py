@@ -18,7 +18,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Answer-level lessons from rejected-then-accepted replies.
+from __future__ import annotations
+
+__doc__ = """Answer-level lessons from rejected-then-accepted replies.
 
 The cheapest honest evolution signal the harness gets is a rollback: the user
 looked at an answer and threw it away.  If a later answer to the *same* request
@@ -40,7 +42,6 @@ describes *what changed* between the two answers (length, retained/added
 terms, structural shape) so a model-driven layer can interpret it later.
 """
 
-from __future__ import annotations
 
 import hashlib
 import json
@@ -242,9 +243,10 @@ class AnswerLessonStore:
         """Initialise the store.
 
         Args:
-            path: Optional JSON file used for persistence across sessions.
+            path: Optional store key (or filesystem path) used for persistence
+                across sessions; a logical key keeps its ``/`` separators.
         """
-        self._path = Path(path) if path is not None else None
+        self._path: Any = path
         self._pending: list[PendingRejection] = []
         self._lessons: list[AnswerLesson] = []
         if self._path is not None:
@@ -290,7 +292,7 @@ class AnswerLessonStore:
             live[0].losses += 1
         self._save()
         logger.debug(
-            "[evolution] rejection recorded for fingerprint %s",
+            "rejection recorded for fingerprint %s",
             pending.fingerprint,
         )
         return pending
@@ -338,7 +340,7 @@ class AnswerLessonStore:
             self._lessons = self._lessons[-MAX_LESSONS:]
         self._save()
         logger.info(
-            "[evolution] answer lesson learned for fingerprint %s", fingerprint
+            "answer lesson learned for fingerprint %s", fingerprint
         )
         return lesson
 
@@ -423,7 +425,7 @@ class AnswerLessonStore:
 
             raw = json.loads(read_text(self._path, default="") or "{}")
         except (OSError, ValueError):
-            logger.debug("[evolution] answer-lesson load failed", exc_info=True)
+            logger.debug("answer-lesson load failed", exc_info=True)
             return
         if not isinstance(raw, dict):
             return
@@ -460,7 +462,7 @@ class AnswerLessonStore:
                 json.dumps(payload, ensure_ascii=False, indent=2),
             )
         except OSError:
-            logger.debug("[evolution] answer-lesson save failed", exc_info=True)
+            logger.debug("answer-lesson save failed", exc_info=True)
 
 
 #: Process-wide default store, so a rollback handled in one place and a turn
@@ -469,12 +471,24 @@ _SHARED: AnswerLessonStore | None = None
 
 
 def get_shared_lesson_store() -> AnswerLessonStore:
-    """Return the process-wide :class:`AnswerLessonStore`.
+    """Return the process-wide :class:`AnswerLessonStore`, persisted across restarts.
+
+    The store lives at the canonical logical key
+    ``memory/evolution/answer_lessons.json`` so lessons learned in one session
+    survive a restart and stay visible to every consumer (turn end, rollback,
+    prompt guidance, user feedback).
 
     Returns:
         The shared store, created on first use.
     """
     global _SHARED
     if _SHARED is None:
-        _SHARED = AnswerLessonStore()
+        path: str | None = None
+        try:
+            from encre.storage.keys import storage_key
+
+            path = storage_key("memory", "evolution", "answer_lessons.json")
+        except Exception:
+            logger.debug("answer-lesson default key unavailable", exc_info=True)
+        _SHARED = AnswerLessonStore(path)
     return _SHARED

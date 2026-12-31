@@ -464,42 +464,6 @@
   font-style: italic;
 }
 
-/* Resizer sash: a fixed-width transparent hit lane with the 1px rule painted
-   down its centre.  The lane must stay wide enough that scrolling the diff
-   near the boundary never slips into the neighbouring file tree, and hover
-   only repaints the rule (changing width on hover shifted the layout and
-   flickered the boundary under the pointer). */
-.si-editor-divider,
-.si-review-divider {
-  width: 8px;
-  flex: 0 0 8px;
-  cursor: col-resize;
-  position: relative;
-  z-index: var(--z-raised);
-  background: transparent;
-}
-
-.si-editor-divider::after,
-.si-review-divider::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 50%;
-  width: 1px;
-  transform: translateX(-50%);
-  background: var(--editor-sidebar-border);
-  transition: var(--transition-control);
-}
-
-.si-editor-divider:hover::after,
-.si-editor-divider.resizing::after,
-.si-review-divider:hover::after,
-.si-review-divider.resizing::after {
-  width: 2px;
-  background: var(--tab-accent);
-}
-
 /* Empty state */
 /* Editor empty state inherits .si-panel-empty layout (kept for the existing
    querySelector(".si-editor-empty") selector in setupEditorPanel). */
@@ -632,30 +596,201 @@
   color: var(--editor-sidebar-text);
   min-width: 0;
 }
-/* Buttons never shrink - the JS ResizeObserver merges them into the  - 
-   menu when space is tight, so their size stays constant. */
-.si-review-toolbar > .settings-dropdown-wrap,
-.si-review-toolbar > button,
-.si-review-toolbar > .si-review-actions {
+/* Left cluster: "changes" filter dropdown and branch switcher, each sized to
+   its content (never crushed) with the toolbar's normal gap. Branch switcher
+   reuses the composer model selector's borderless `.input-selector` trigger
+   and shows the branch name only (no extra icon). */
+.si-review-toolbar > .settings-dropdown-wrap:not(.si-review-branch-wrap) {
   flex-shrink: 0;
 }
-/* Dropdowns must escape the toolbar's bounds - never clip them. */
+.si-review-toolbar > .si-review-branch-wrap {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.si-review-toolbar .si-review-branch-trigger {
+  height: 28px;
+  min-width: 0;
+  max-width: 150px;
+  padding: 0 6px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 12px;
+}
+.si-review-toolbar .si-review-branch-trigger .input-selector-label,
+.si-review-branch-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.si-review-summary-icon {
+  flex-shrink: 0;
+  display: block;
+  color: var(--editor-sidebar-text);
+}
+.si-review-branch-dropdown .si-review-branch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.si-review-branch-dropdown .si-review-branch-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.si-review-branch-dropdown .si-review-branch-empty {
+  opacity: 0.5;
+  cursor: default;
+}
+.si-empty-center .si-review-summary-icon {
+  width: 28px;
+  height: 28px;
+  opacity: 0.75;
+}
+/* Trailing toolbar cluster: refresh + single "..." menu (never shrinks). */
+.si-review-toolbar-actions {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
 .si-review-toolbar .settings-dropdown-wrap {
   overflow: visible;
 }
+.si-review-toolbar .si-review-icon-btn {
+  min-width: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  background: transparent;
+  color: var(--editor-sidebar-text);
+}
+.si-review-toolbar .si-review-icon-btn:hover {
+  background: var(--editor-sidebar-hover);
+  color: var(--text-primary);
+}
 
-.si-review-stats {
+/* ── Review drill-down sub-pages (clone / branch / remote / stash / tag /
+   commit message / confirmations). Mirrors the settings model-config
+   sub-page: a back-arrow header + body replacing the whole panel, never a
+   floating dialog beside it. Underlying toolbar/list/diff state stays live
+   under `review-subpage-open` and is restored unchanged on back/cancel. */
+.tab-panel[data-type="review"].review-subpage-open > .si-review-toolbar,
+.tab-panel[data-type="review"].review-subpage-open > .si-empty-center,
+.tab-panel[data-type="review"].review-subpage-open > .si-review-wrap {
+  display: none !important;
+}
+.si-review-subpage {
   display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-primary);
+}
+.si-review-subpage[hidden] { display: none !important; }
+.si-review-subpage-head {
+  display: flex;
+  align-items: center;
   gap: 6px;
-  font-family: var(--font-mono);
+  height: 40px;
+  padding: 0 10px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--editor-sidebar-border);
+  box-sizing: border-box;
 }
-
-.si-review-stat-add {
-  color: var(--success);
+.si-review-subpage-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-2xs);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex: 0 0 auto;
 }
-
-.si-review-stat-del {
-  color: var(--error);
+.si-review-subpage-back:hover {
+  background: var(--editor-sidebar-hover);
+  color: var(--text-primary);
+}
+.si-review-subpage-back:disabled { opacity: 0.4; cursor: default; }
+.si-review-subpage-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.si-review-subpage-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 14px 20px;
+  box-sizing: border-box;
+}
+.si-review-subpage-body { max-width: 520px; }
+.si-review-subpage-desc {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+.si-review-form .model-form-row { margin-bottom: 14px; }
+.si-review-form .model-form-label { font-size: 12px; margin-bottom: 5px; }
+.si-review-form .model-form-input {
+  padding: 8px 10px;
+  font-size: 12.5px;
+  box-sizing: border-box;
+}
+.si-review-form textarea.model-form-input {
+  resize: vertical;
+  min-height: 76px;
+  line-height: 1.5;
+}
+.si-review-field-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.si-review-field-row .model-form-input { flex: 1 1 auto; min-width: 0; }
+.si-review-field-row .btn { flex: 0 0 auto; white-space: nowrap; }
+.si-review-form-hint {
+  margin-top: 5px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+  word-break: break-all;
+}
+.si-review-form-error {
+  margin: 4px 0 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--danger, #e5534b) 30%, transparent);
+  background: color-mix(in srgb, var(--danger, #e5534b) 10%, transparent);
+  color: var(--danger, #e5534b);
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+.si-review-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
 }
 
 .si-review-body {
@@ -663,191 +798,149 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg-primary);
 }
 
-/* ── Review diff board (built by session/review_view.ts) ──────────────
-   `.si-review-diff` is the board's single scroll container: it scrolls
-   both axes, and its inner blocks never scroll on their own (split view
-   sides excepted — each side scrolls its own column and stays in sync).
-   It is also a container-query container so the sticky file bar can size
-   itself to exactly one viewport (`100cqw`). */
+/* The review root `.tab-panel` defaults to `overflow-y:auto`. Never let it
+   become a third scroll container: scrolling it drags the diff cards and
+   toolbar out of place whenever the file tree scrolls or chains. */
+.tab-panel[data-type="review"] {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
+/* Pure system arrow during autoscroll (no custom cursor icons). */
+html.review-autoscroll,
+html.review-autoscroll * {
+  cursor: default !important;
+}
+
+/* ── Review two-pane body (rebuilt layout) ──────────────────────────────
+   Left `.si-review-diff` is the ONLY vertical scroll container (uniform 10px
+   outer spacing). Cards `.rv-card` are fixed-width shells (`overflow: clip`
+   creates NO scroll container). Line numbers live in a fixed gutter column
+   outside the code horizontal scroller — zero `position: sticky` — and every
+   number cell and code line is a fixed 20px box built from the same row list. */
 .si-review-diff {
   flex: 1 1 0;
   min-width: 0;
-  overflow: auto;
-  padding: 0 10px 10px 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 10px;
+  box-sizing: border-box;
   font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 20px;
   background: var(--bg-primary);
-  container-type: inline-size;
 }
-/* Empty-state blocks dropped directly into the diff/tree panes must fill the
-   viewport and center, just like the panel-level empty states. */
 .si-review-diff > .si-empty-center,
 .si-review-tree > .si-empty-center {
   min-height: 100%;
   box-sizing: border-box;
 }
 
-/* One file diff block. max-content + min-width: 100% makes every row
-   (min-width: 100%) paint its add/del tint across the full widest line. */
-.rv-file {
-  width: max-content;
-  min-width: 100%;
-  margin: 8px 0 0 10px;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+.rv-card {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  overflow: clip;
 }
+.rv-card + .rv-card { margin-top: 10px; }
 
-/* File bar: pinned horizontally so the file chip never scrolls out of view. */
-.rv-file-head {
-  position: sticky;
-  left: 0;
-  z-index: 2;
+.rv-card-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  box-sizing: border-box;
-  width: 100cqw;
   height: 30px;
   padding: 0 10px;
   background: var(--bg-tertiary);
-  border: 1px solid var(--border-light);
-  border-bottom: none;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  border-bottom: 1px solid var(--border-light);
   font-family: var(--font-sans);
   font-size: 12px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
 }
-.rv-file-icon {
-  flex: 0 0 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-}
-.rv-file-icon-img {
-  width: 14px;
-  height: 14px;
-}
-.rv-file-name {
+.rv-card-icon { flex: 0 0 14px; display: inline-flex; align-items: center; }
+.rv-card-icon-img { width: 14px; height: 14px; }
+.rv-card-name {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-primary);
   font-weight: 500;
   font-family: var(--font-mono);
   font-size: 12px;
 }
-.rv-file-stats {
-  flex: 0 0 auto;
-  display: inline-flex;
-  gap: 6px;
-  font-weight: 600;
-  font-size: 11.5px;
-}
+.rv-card-stats { flex: 0 0 auto; display: inline-flex; gap: 6px; font-weight: 600; font-size: 11.5px; }
 .rv-stat-add { color: var(--diff-add-ln); }
 .rv-stat-del { color: var(--diff-del-ln); }
 
-.rv-file-body {
-  border: 1px solid var(--border-light);
-  border-top: none;
-  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
-  /* Same surface as the old diff-container: context rows sit on the tinted
-     secondary surface, not on the pane's primary background. */
-  background: var(--bg-secondary);
+.rv-rename {
+  padding: 4px 10px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  border-bottom: 1px solid var(--border-light);
 }
 
-/* Row = sticky line-number gutter + code cell. */
-.rv-row {
-  display: flex;
-  align-items: stretch;
+/* Inline two-column body: static gutter + horizontal code scroller. */
+.rv-inline { display: flex; align-items: flex-start; width: 100%; }
+.rv-gutter {
+  flex: 0 0 44px;
+  width: 44px;
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border-light);
+}
+.rv-gnum {
+  height: 20px;
+  line-height: 20px;
+  padding: 0 8px 0 0;
+  box-sizing: border-box;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  background: var(--bg-secondary);
+  user-select: none;
+}
+.rv-gnum.rv-tone-add { color: var(--diff-add-ln); background: var(--diff-add-bg); }
+.rv-gnum.rv-tone-del { color: var(--diff-del-ln); background: var(--diff-del-bg); }
+
+.rv-code-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+.rv-code-inner { width: max-content; min-width: 100%; }
+.rv-cline {
+  height: 20px;
+  line-height: 20px;
+  padding: 0 10px;
+  box-sizing: border-box;
   width: max-content;
   min-width: 100%;
   white-space: pre;
-  min-height: 20px;
-}
-.rv-row-add { background: var(--diff-add-bg); }
-.rv-row-del { background: var(--diff-del-bg); }
-.rv-row-add .rv-code,
-.rv-row-del .rv-code { color: var(--diff-row-ink); }
-.rv-row-ws { opacity: 0.35; }
-
-.rv-ln {
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  flex: 0 0 44px;
-  width: 44px;
-  box-sizing: border-box;
-  padding: 0 8px 0 0;
-  text-align: right;
-  font-size: 11.5px;
-  line-height: 20px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
-  user-select: none;
-  border-right: 1px solid var(--border-light);
-  /* Opaque fill so scrolled code never shows through beneath the gutter. */
-  background: var(--bg-secondary);
-}
-.rv-row-add .rv-ln {
-  color: var(--diff-add-ln);
-  background: var(--diff-add-bg);
-}
-.rv-row-del .rv-ln {
-  color: var(--diff-del-ln);
-  background: var(--diff-del-bg);
-}
-.rv-row-gap .rv-ln,
-.rv-row-truncated .rv-ln {
-  background: var(--bg-tertiary);
-}
-
-.rv-code {
-  flex: 0 0 auto;
-  padding: 0 12px 0 10px;
-  line-height: 20px;
   color: var(--text-primary);
 }
-
-/* Notice rows (skipped hunk gap / truncation / rename). */
-.rv-row-gap .rv-code,
-.rv-row-truncated .rv-code,
-.rv-row-rename .rv-code {
-  flex: 1 1 auto;
+.rv-cline.rv-tone-add { background: var(--diff-add-bg); color: var(--diff-row-ink); }
+.rv-cline.rv-tone-del { background: var(--diff-del-bg); color: var(--diff-row-ink); }
+.rv-cline-note,
+.rv-srow-note {
+  color: var(--text-tertiary);
   font-family: var(--font-sans);
   font-size: 11.5px;
-  color: var(--text-tertiary);
+  font-style: italic;
   background: var(--bg-tertiary);
 }
-.rv-row-gap .rv-code,
-.rv-row-truncated .rv-code {
-  font-style: italic;
-  text-align: center;
-  border-top: 1px dashed var(--border);
-  border-bottom: 1px dashed var(--border);
-}
-.rv-row-gap:first-child .rv-code,
-.rv-row-truncated:first-child .rv-code { border-top: none; }
-.rv-row-rename .rv-code {
-  color: var(--text-secondary);
-  padding: 2px 10px;
-  line-height: 20px;
-}
-/* Rename notice sits above the bordered body; give it its own shell. */
-.rv-file > .rv-row-rename {
-  border: 1px solid var(--border-light);
-  border-top: none;
-  border-bottom: none;
-}
+.rv-ws-dim { opacity: 0.4; }
 
-/* Word diff highlight (same tint contract as the chat diff). */
 .rv-code ins {
   background: color-mix(in srgb, var(--diff-add-ln) 18%, transparent);
   border-radius: 2px;
@@ -861,151 +954,347 @@
   outline: 1px solid color-mix(in srgb, var(--diff-del-ln) 55%, transparent);
 }
 
-/* Auto-wrap: text reflows instead of scrolling; rows stop stretching. */
-.si-review-diff.rv-wrap .rv-file { width: auto; }
-.si-review-diff.rv-wrap .rv-file-head { width: auto; }
-.si-review-diff.rv-wrap .rv-row { width: 100%; }
-.si-review-diff.rv-wrap .rv-code {
+/* Wrap mode: ordinary rows, static numbers, wrapped text. */
+.rv-wrow { display: flex; align-items: stretch; width: 100%; }
+.rv-wrow.rv-tone-add { background: var(--diff-add-bg); }
+.rv-wrow.rv-tone-del { background: var(--diff-del-bg); }
+.rv-wln {
+  flex: 0 0 44px;
+  box-sizing: border-box;
+  padding-right: 8px;
+  text-align: right;
+  line-height: 20px;
+  color: var(--text-tertiary);
+  user-select: none;
+  border-right: 1px solid var(--border-light);
+}
+.rv-wcode {
   flex: 1 1 auto;
   min-width: 0;
+  padding: 0 10px;
+  line-height: 20px;
   white-space: pre-wrap;
   word-break: break-all;
-  overflow-wrap: anywhere;
+  color: var(--text-primary);
 }
-/* Notice rows keep normal word wrapping even in wrap mode. */
-.si-review-diff.rv-wrap .rv-row-gap .rv-code,
-.si-review-diff.rv-wrap .rv-row-truncated .rv-code,
-.si-review-diff.rv-wrap .rv-row-rename .rv-code {
-  white-space: normal;
-  word-break: normal;
-  overflow-wrap: normal;
-}
+.rv-wcode-note { white-space: normal; color: var(--text-tertiary); font-style: italic; }
 
-/* Collapsed: every file body folds away, bars stay as the outline. */
-.si-review-diff.rv-collapsed .rv-file-body,
-.si-review-diff.rv-collapsed .rv-split-wrap,
-.si-review-diff.rv-collapsed .rv-row-rename { display: none; }
-.si-review-diff.rv-collapsed .rv-file-head {
-  border-bottom: 1px solid var(--border-light);
-  border-radius: var(--radius-sm);
-}
+/* Collapsed diff: fold card bodies, keep headers as outline. */
+.si-review-diff.rv-collapsed .rv-card-body,
+.si-review-diff.rv-collapsed .rv-split,
+.si-review-diff.rv-collapsed .rv-rename { display: none; }
+.si-review-diff.rv-collapsed .rv-card-head { border-bottom-color: transparent; }
 
-/* Split view: old | new columns, each side scrolls its own column. */
-.si-review-diff.rv-split .rv-file { width: 100%; }
-.rv-split-wrap {
-  display: flex;
-  width: 100%;
-  border: 1px solid var(--border-light);
-  border-top: none;
-  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
-  overflow: hidden;
-  background: var(--bg-secondary);
-}
+/* Split two-column view: each side scrolls horizontally, outer pane scrolls Y. */
+.rv-split { display: flex; width: 100%; overflow: clip; }
 .rv-split-side {
+  flex: 0 0 50%;
+  box-sizing: border-box;
   width: 50%;
   min-width: 0;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
 }
 .rv-split-side:first-child { border-right: 1px solid var(--border-light); }
-.rv-split-side .rv-row {
-  width: max-content;
-  min-width: 100%;
+.rv-srow { display: flex; width: max-content; min-width: 100%; height: 20px; line-height: 20px; }
+.rv-srow.rv-tone-add { background: var(--diff-add-bg); }
+.rv-srow.rv-tone-del { background: var(--diff-del-bg); }
+.rv-sln {
+  flex: 0 0 38px;
+  padding-right: 8px;
+  box-sizing: border-box;
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  border-right: 1px solid var(--border-light);
 }
+.rv-scode { padding: 0 8px; white-space: pre; }
 
-/* ── Review file tree ─────────────────────────────────────────────── */
+/* Right source-control pane: a flex column = inline commit box (fixed top)
+   + the single vertically scrolling change list (`.si-review-tree-scroll`). */
 .si-review-tree {
-  flex: 1 1 0;
+  flex: 0 0 240px;
+  max-width: 62%;
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: var(--bg-primary);
+  border-inline-start: 1px solid var(--border);
+}
+/* The sash between diff and tree keeps drag-resizing, but never paints the
+   floating accent capsule on hover (the tree's 1px hairline is the divider). */
+.si-review-divider.ea-resize-sash::after { display: none; }
+.si-review-body.tree-collapsed .si-review-tree,
+.si-review-body.tree-collapsed .si-review-divider { display: none; }
+
+/* Inline "Staged Changes" commit box (VS Code source-control style). */
+.si-review-commit-box {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 8px 6px;
+  box-sizing: border-box;
+}
+.si-review-commit-input {
+  width: 100%;
+  min-height: 52px;
+  max-height: 160px;
+  padding: 6px 8px;
+  box-sizing: border-box;
+  resize: none;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input, var(--bg-primary));
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.45;
+  outline: none;
+  overflow-y: auto;
+}
+.si-review-commit-input:focus { border-color: var(--focus-ring, var(--border-strong, var(--border-light))); }
+.si-review-commit-input::placeholder { color: var(--text-tertiary); }
+.si-review-commit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s ease, opacity 0.12s ease;
+}
+.si-review-commit-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--text-primary) 14%, transparent); }
+.si-review-commit-btn:disabled { opacity: 0.45; cursor: default; }
+.si-review-commit-btn i, .si-review-commit-btn svg { width: 13px; height: 13px; flex: 0 0 auto; }
+
+.si-review-tree-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 6px 0;
-  background: var(--bg-primary);
-}
-/* When the panel is narrow, hide the file tree so the diff gets full width. */
-.si-review-body.tree-collapsed .si-review-tree {
-  display: none;
-}
-.si-review-body.tree-collapsed .si-review-divider {
-  display: none;
-}
-.si-review-body.tree-collapsed .si-review-diff {
-  border-right: none;
-}
-/* Auto-collapse editor file tree when the panel is narrow. */
-.si-editor-wrap.tree-collapsed .si-editor-tree,
-.si-editor-wrap.tree-collapsed .si-editor-divider {
-  display: none;
+  overscroll-behavior: contain;
+  padding: 2px 4px 8px;
+  box-sizing: border-box;
+  /* The list adapts to its own width: narrow panes drop the dim parent dir
+     so the file name keeps the full row, wider panes show both. */
+  container-type: inline-size;
+  /* The change list is a long sidebar list, so it keeps a permanent slim
+     scrollbar at its right edge instead of the hover-only overlay thumb. */
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-tertiary) 55%, transparent) transparent;
 }
 
-.rv-tree-group {
-  margin-bottom: 8px;
-}
+.rv-tree-root { width: 100%; }
 
-.rv-tree-folder {
+/* "Staged Changes" / "Changes" sections (VS Code source-control grouping). */
+.rv-sec + .rv-sec { margin-top: 2px; }
+.rv-sec-head {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  font-size: 11px;
+  gap: 5px;
+  height: 26px;
+  margin: 0;
+  padding: 0 4px 0 2px;
+  box-sizing: border-box;
+  background: transparent;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
   font-weight: 600;
-  color: var(--editor-tab-active-text);
-  white-space: nowrap;
-  overflow: hidden;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+  user-select: none;
+  cursor: pointer;
 }
-.rv-tree-folder span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.rv-tree-folder-icon,
-.rv-tree-file-icon {
+.rv-sec-head:hover { color: var(--text-primary); }
+.rv-sec-chevron {
   flex: 0 0 14px;
   width: 14px;
   height: 14px;
+  color: var(--text-tertiary);
+  transition: transform 0.12s ease;
 }
+.rv-sec--collapsed > .rv-sec-head .rv-sec-chevron { transform: rotate(-90deg); }
+.rv-sec-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-sec-count {
+  flex: 0 0 auto;
+  padding: 0 2px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.rv-sec-acts {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+  opacity: 0;
+  transition: opacity 0.1s ease;
+}
+/* Section actions only surface while hovering the header (VS Code behavior). */
+.rv-sec-head:hover .rv-sec-acts,
+.rv-sec-head:focus-within .rv-sec-acts { opacity: 1; }
+.rv-sec--collapsed > .rv-sec-body { display: none; }
 
-.rv-tree-file {
+/* Row / section action buttons (stage, unstage, discard) — monochrome glyphs. */
+.rv-row-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-2xs);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.rv-row-act:hover { background: color-mix(in srgb, var(--text-primary) 12%, transparent); color: var(--text-primary); }
+.rv-row-act i, .rv-row-act svg { width: 13px; height: 13px; }
+
+/* Nested-folder tree view ("View as Tree"). */
+.rv-tree-nodes { width: 100%; }
+.rv-tree-dir { width: 100%; }
+.rv-tree-dir--collapsed > .rv-tree-nodes { display: none; }
+.rv-tree-folder {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 10px 3px 22px;
-  margin: 0 4px;
-  font-size: 11px;
+  gap: 5px;
+  height: 26px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: var(--radius-2xs);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  user-select: none;
+  cursor: pointer;
+}
+.rv-tree-folder:hover { background: var(--editor-sidebar-hover); }
+.rv-tree-folder-chevron {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+  transition: transform 0.12s ease;
+}
+.rv-tree-dir--collapsed > .rv-tree-folder .rv-tree-folder-chevron { transform: rotate(-90deg); }
+.rv-tree-folder-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rv-tree-folder-count {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.rv-tree-folder-icon,
+.rv-tree-file-icon { flex: 0 0 15px; width: 15px; height: 15px; }
+
+/* File row: icon + name (priority) + dim parent dir + status letter.
+   On hover/focus of actionable rows the tail badge swaps in-flow for the
+   row action buttons; the filename ellipsizes and never overlaps them. */
+.rv-tree-file {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-radius: var(--radius-2xs);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1.3;
   color: var(--editor-sidebar-text);
   cursor: pointer;
-  border-radius: var(--radius-2xs);
 }
-.rv-tree-file:hover,
+.rv-tree-file:hover { background: var(--editor-sidebar-hover); }
 .rv-tree-file--active {
   background: var(--editor-sidebar-hover);
   color: var(--editor-tab-active-text);
 }
-
 .rv-tree-name {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
+.rv-tree-path {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+.rv-tree-tail {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 12px;
+  height: 22px;
+}
 .rv-tree-badge {
-  flex-shrink: 0;
-  font-size: 9px;
-  padding: 1px 4px;
-  border-radius: var(--radius-2xs);
+  font-size: 10.5px;
+  line-height: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
-.rv-badge--staged {
-  background: color-mix(in srgb, var(--success) 15%, transparent);
-  color: var(--success);
+.rv-badge--staged { color: var(--success); }
+.rv-badge--unstaged { color: var(--warning, #d69a2d); }
+.rv-badge--untracked { color: var(--text-tertiary); }
+.rv-badge--danger { color: var(--danger, #e5534b); }
+.rv-tree-acts {
+  display: none;
+  align-items: center;
+  gap: 1px;
 }
-.rv-badge--unstaged {
-  background: rgba(239, 160, 45, 0.15);
-  color: #efa02d;
+/* On hover/focus of an actionable row the status letter leaves the layout
+   and the action buttons take its place as a normal flex item: the filename
+   ellipsizes before the buttons and never overlaps them. Rows without actions
+   keep their status badge. */
+.rv-tree-file--acts:hover .rv-tree-badge,
+.rv-tree-file--acts:focus-within .rv-tree-badge { display: none; }
+.rv-tree-file--acts:hover .rv-tree-acts,
+.rv-tree-file--acts:focus-within .rv-tree-acts { display: inline-flex; }
+
+/* Narrow pane: drop the dim parent dir so the file name owns the row. */
+@container (max-width: 200px) {
+  .rv-tree-path { display: none; }
 }
-.rv-badge--untracked {
-  background: rgba(130, 130, 130, 0.15);
-  color: var(--editor-empty);
-}
+/* Tree view rows use inline padding-inline-start for indentation. The tree
+   already shows the folder chain, so file rows in tree mode drop the repeated
+   parent-dir label and give the label to the filename. */
+.rv-tree-dir .rv-tree-file { padding-inline-end: 6px; }
+.rv-tree-dir .rv-tree-path { display: none; }
 
 /* ── Reusable panel empty state (terminal-like) ────────────────── */
 .si-panel-empty {
@@ -1064,6 +1353,11 @@
   font-size: 12px;
   opacity: 0.5;
 }
+/* "Initialize Repository" action in the review no-repo empty state. */
+.si-empty-center .si-review-init-btn {
+  margin-top: 4px;
+  min-width: 148px;
+}
 
 /* ── Unified empty-state placement ────────────────────────────────────
    `.si-empty-center` centres itself with `min-height:100%`, which only
@@ -1095,8 +1389,11 @@
   background: var(--bg-primary);
 }
 
-/* App shell. `--office-app` is the per-app accent (Word blue / Excel green /
-   PowerPoint orange); deep variants are used in dark mode. */
+/* App shell. `--office-app` follows the app's active theme accent (skin
+   `--accent`: song / zhu / ink / indigo, light and dark) instead of Office's
+   per-app brand colours, so container outlines/handles, active tabs, ribbon
+   toggles and primary actions all match the surrounding Encre theme.
+   `--office-canvas` uses the theme chassis behind white document paper. */
 .si-office-app {
   position: relative;
   width: 100%;
@@ -1106,18 +1403,11 @@
   min-height: 0;
   background: var(--bg-primary);
   color: var(--text-primary);
+  --office-app: var(--accent);
+  /* Background matches the session sidebar (`--paper-primary`), not the
+     themed chassis: only controls/accents take the skin colour. */
+  --office-canvas: var(--bg-primary);
 }
-.si-office-app[data-app="word"] { --office-app: #2b579a; --office-app-deep: #1e3e63; }
-.si-office-app[data-app="excel"] { --office-app: #217346; --office-app-deep: #17482c; }
-.si-office-app[data-app="ppt"] { --office-app: #c43e1c; --office-app-deep: #812a12; }
-/* The canvas behind the page / slide: Office paints it grey so the white
-   paper reads as a sheet of paper, not as the window background. */
-.si-office-app[data-app="word"] { --office-canvas: #e6e6e6; }
-.si-office-app[data-app="excel"] { --office-canvas: var(--bg-primary); }
-.si-office-app[data-app="ppt"] { --office-canvas: #e9e9e9; }
-html[data-theme="dark"] .si-office-app[data-app="word"] { --office-app: #4a86d8; --office-canvas: #1b1b1b; }
-html[data-theme="dark"] .si-office-app[data-app="excel"] { --office-app: #2fa36b; --office-canvas: #171717; }
-html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; --office-canvas: #202020; }
 .si-office-app [hidden] { display: none !important; }
 
 /* ── Office 2026 chrome: quick actions (no title bar; the session tab strip
@@ -1154,25 +1444,40 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 .si-office-tbtn:not(:disabled):active { transform: scale(0.96); }
 /* Ribbon tab row (project `.tab-bar` tabs + quick actions + collapse chevron). */
 .si-office-rtabrow {
+  position: relative;
   display: flex;
   align-items: center;
-  height: 36px;
-  padding: 0 4px 0 6px;
+  justify-content: center;
+  min-height: 36px;
+  /* Symmetric reserve for the right-docked quick rail, so the tab strip's
+     midpoint stays the ribbon's true centre and never collides with it. */
+  padding: 0 160px;
 }
 .si-office-rtabrow .si-office-tabs {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
-  height: 100%;
+  height: auto;
   align-items: stretch;
-  justify-content: flex-start;
-  gap: 2px;
-  overflow: visible;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 0 2px;
+  overflow: hidden;
 }
+.si-office-rtrail {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.si-office-rtrail .si-office-quick { margin-left: 0; padding-right: 0; }
 .si-office-rcollapse {
+  position: static;
   width: 26px;
   height: 26px;
-  margin-left: 2px;
-  margin-right: 0;
+  margin: 0;
 }
 .si-office-app.ribbon-collapsed .si-office-rpages { display: none; }
 .si-office-app.ribbon-collapsed .si-office-rtabrow { border-bottom: 1px solid var(--border); }
@@ -1256,9 +1561,13 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 }
 /* The ribbon page scrolls horizontally, which would clip an in-wrap menu.
    Viewport-fixed keeps the shared `.settings-dropdown` (markup, binding,
-   placement, glass) fully visible; placeDropdown then uses the window band. */
+   placement, material) fully visible; placeDropdown then uses the window band. */
 .si-office-rdd .settings-dropdown {
   position: fixed;
+  inset-inline-end: auto;
+  min-width: 0;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
 }
 .si-office-rcolor {
   height: 24px;
@@ -1278,6 +1587,7 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 .si-office-rcolor svg { width: 14px; height: 14px; flex-shrink: 0; }
 .si-office-rcolor .si-office-rcolor-caret svg { width: 12px; height: 12px; }
 .si-office-rcolor:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-rcolor:disabled { opacity: 0.38; cursor: default; background: transparent; pointer-events: none; }
 .si-office-rcolor-bar {
   width: 14px;
   height: 4px;
@@ -1285,10 +1595,41 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   flex-shrink: 0;
   box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
 }
+.si-office-popover-color { padding: 0; }
+.si-office-colorpop { width: 264px; padding: 10px; }
+.si-office-colorpop .settings-color-picker-trigger { display: none; }
+.si-office-colorpop .settings-color-picker-panel {
+  position: static;
+  inset: auto;
+  width: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  display: block;
+  opacity: 1;
+  transform: none;
+  overflow: visible;
+  transition: none;
+}
+.si-office-colorclear {
+  width: 100%;
+  height: 28px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.si-office-colorclear:hover { background: var(--bg-hover); }
 
 /* Anchored floating panels (colour palettes, dropdown menus, table picker).
-   The surface is the shared dynamic glass: `.si-office-popover` is listed in
-   `ui/glass.ts` GLASS_TARGETS and `[data-glass]` supplies colour + blur. */
+   Surface fill and blur come from the shared Fluent Acrylic rules in
+   `styles/000-foundation.css`. */
 .si-office-popover {
   position: fixed;
   z-index: 200;
@@ -1298,38 +1639,6 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.18), 0 1px 3px rgba(0, 0, 0, 0.1);
   padding: 6px;
   animation: ea-motion-in var(--motion-enter, 0.14s ease) both;
-}
-.si-office-swatchgrid {
-  display: grid;
-  grid-template-columns: repeat(5, 24px);
-  gap: 5px;
-}
-.si-office-swatch {
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border-radius: 5px;
-  cursor: pointer;
-  border: 1px solid rgba(128, 128, 128, 0.35);
-}
-.si-office-swatch:hover {
-  transform: scale(1.1);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--office-app) 45%, transparent);
-}
-.si-office-swatch.is-auto {
-  background: var(--bg-input);
-  color: var(--text-primary);
-  font-size: 11px;
-  font-weight: 600;
-  position: relative;
-  overflow: hidden;
-}
-.si-office-swatch.is-auto::after {
-  content: "";
-  position: absolute;
-  inset: 3px;
-  border-top: 2px solid #d03f2f;
-  transform: rotate(-45deg);
 }
 .si-office-menu {
   display: flex;
@@ -1356,6 +1665,11 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 .si-office-menu-item svg { width: 14px; height: 14px; color: var(--office-app); }
 .si-office-menu-item:hover { background: var(--bg-hover); }
 .si-office-menu-item.active { color: var(--office-app); font-weight: 600; }
+.si-office-menu-item:disabled { opacity: 0.38; cursor: default; pointer-events: none; }
+.si-office-section-item { justify-content: flex-start; gap: 8px; min-width: 190px; }
+.si-office-menu-ico { display: inline-flex; width: 14px; height: 14px; flex-shrink: 0; }
+.si-office-menu-label { flex: 1; }
+.si-office-menu-shortcut { font-size: 10px; color: var(--text-tertiary); letter-spacing: 0.04em; }
 .si-office-tablepicker { display: flex; flex-direction: column; gap: 6px; padding: 2px; }
 .si-office-tablepicker-label {
   font-size: 11.5px;
@@ -1444,11 +1758,12 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
    which spread three Office tabs across the whole width. */
 .si-office-ribbon .tab-bar { padding: 0; height: 100%; overflow: visible; }
 .si-office-ribbon .tab {
-  flex: 0 0 auto;
-  height: 100%;
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 36px;
   display: inline-flex;
   align-items: center;
-  padding: 0 10px;
+  padding: 0 8px;
   margin: 0;
   border: none;
   border-bottom: 2px solid transparent;
@@ -1470,35 +1785,142 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 }
 .si-office-ribbon .tab .tab-label {
   pointer-events: none;
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 /* 4px padding + 58px command + 14px group name + 4px padding: the group name
-   sits directly under the commands instead of floating below them. */
-.si-office-rpages { height: 96px; }
+   sits directly under the commands instead of floating below them. Pages grow
+   vertically when the command groups wrap in a narrow sidebar, so every
+   command stays visible with no horizontal scrollbar. */
+.si-office-rpages { min-height: 96px; }
 .si-office-rpage { display: none; }
 .si-office-rpage.active {
+  display: block;
+  height: auto;
+  padding: 0 2px;
+  overflow: visible;
+}
+/* Centred group cluster: always a single row inside the ribbon's real width.
+   When the full groups no longer fit, JS toggles `.is-compact` and every group
+   shows one shared-dropdown face (group caption) whose menu reaches all of the
+   group's controls — no wrapping into extra rows and no horizontal scrollbar. */
+.si-office-rtrack {
   display: flex;
   align-items: stretch;
+  justify-content: center;
+  flex-wrap: nowrap;
   gap: 0;
-  height: 100%;
-  padding: 0 2px;
-  overflow-x: auto;
-  overflow-y: hidden;
+  width: 100%;
+  min-width: 0;
 }
 /* One command group: commands on top, the group name centred underneath and
    a hairline between groups — the structure of every Office ribbon. */
 .si-office-rgroup {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: flex-start;
-  height: 100%;
+  height: 96px;
   padding: 4px 10px 2px;
   border-right: 1px solid var(--border);
   min-width: 0;
   flex-shrink: 0;
+}
+.si-office-rgroup-compact { display: none; width: 100%; }
+.si-office-ribbon.is-compact .si-office-rpages { min-height: 0; }
+.si-office-ribbon.is-compact .si-office-rgroup {
+  flex: 1 1 0;
+  max-width: 150px;
+  height: 84px;
+  justify-content: center;
+  padding: 6px 6px 4px;
+}
+.si-office-ribbon.is-compact .si-office-rgroup-label { display: none; }
+.si-office-ribbon.is-compact .si-office-rgroup-compact {
+  display: inline-flex;
+  width: 100%;
+  max-width: 138px;
+}
+/* Compact group face reuses the shared model-selector (`input-selector`)
+   dropdown variant but takes the vertical Office big-command shape: the
+   representative command's icon above its label (e.g. "当页开始"), with the
+   shared Acrylic menu below. No caret — the model-selector variant is
+   chevron-less. */
+.si-office-ribbon.is-compact .si-office-rgroup-compact .input-selector {
+  width: 100%;
+  height: 72px;
+  padding: 8px 6px 6px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.si-office-ribbon.is-compact .si-office-rgroup-compact .input-selector-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+.si-office-face-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+}
+.si-office-face-label > .settings-dropdown-item-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.si-office-face-icon,
+.settings-dropdown-item-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+.si-office-face-icon svg {
+  width: 24px;
+  height: 24px;
+}
+.settings-dropdown-item-glyph svg {
+  width: 16px;
+  height: 16px;
+}
+.si-office-rgroup-compact .settings-dropdown {
+  min-width: 160px;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 16px));
+}
+.si-office-rgroup-compact .settings-dropdown-item {
+  visibility: visible;
+  opacity: 1;
+  color: var(--text-primary);
+}
+/* Keep the real controls laid out (so actions still anchor their popovers in
+   place) but invisible and out of the group's compact width. */
+.si-office-ribbon.is-compact .si-office-rgroup-row {
+  position: absolute;
+  top: 0;
+  inset-inline-start: 0;
+  width: max-content;
+  visibility: hidden;
+  pointer-events: none;
 }
 .si-office-rgroup:last-child { border-right: none; }
 .si-office-rgroup[hidden] { display: none; }
@@ -1626,8 +2048,8 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   background: var(--office-app);
   animation: si-office-feed-pulse .9s ease-in-out infinite alternate;
 }
-.si-office-feed-done .si-office-feed-dot { background: #2fa36b; }
-.si-office-feed-error .si-office-feed-dot { background: #d03f2f; }
+.si-office-feed-done .si-office-feed-dot { background: var(--success); }
+.si-office-feed-error .si-office-feed-dot { background: var(--error, #e5534b); }
 @keyframes si-office-feed-pulse { from { opacity: .35; } to { opacity: 1; } }
 .si-office-feed-body { min-width: 0; flex: 1; }
 .si-office-feed-tool {
@@ -1646,7 +2068,7 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
-.si-office-feed-error .si-office-feed-msg { color: #d03f2f; }
+.si-office-feed-error .si-office-feed-msg { color: var(--error, #e5534b); }
 .si-office-outline-item {
   border: none;
   background: transparent;
@@ -1732,7 +2154,7 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 .si-office-page.docx blockquote {
   margin: 0.8em 0;
   padding: 0.2em 0 0.2em 1em;
-  border-left: 3px solid var(--office-app, #2b579a);
+  border-left: 3px solid var(--office-app);
   color: #444;
 }
 .si-office-page.docx hr { border: none; border-top: 1px solid #9a9a9a; margin: 1em 0; }
@@ -1745,7 +2167,7 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   min-width: 44px;
   vertical-align: top;
 }
-.si-office-page.docx a { color: var(--office-app, #2b579a); }
+.si-office-page.docx a { color: var(--office-app); }
 
 /* ── Office: Excel (xlsx) grid ────────────────────────────────────── */
 /* Excel lays its content box out as: formula bar → scrollable grid → sheet
@@ -1794,7 +2216,7 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 }
 .si-office-page.xlsx-page td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .si-office-page.xlsx-page td.boolean { text-align: center; }
-.si-office-page.xlsx-page td.err { color: #d03f2f; font-weight: 600; }
+.si-office-page.xlsx-page td.err { color: var(--error, #e5534b); font-weight: 600; }
 .si-office-page.xlsx-page td.sel { background: color-mix(in srgb, var(--office-app) 10%, var(--bg-primary)); }
 .si-office-page.xlsx-page td.sel.active {
   outline: 2px solid var(--office-app);
@@ -1934,7 +2356,7 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   display: flex;
   align-items: stretch;
   overflow-x: auto;
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
   border-top: 1px solid var(--border);
 }
 .si-office-sheet-tab {
@@ -1984,7 +2406,7 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
   border-bottom: 1px solid var(--border);
 }
 .si-office-findbar.hidden { display: none; }
@@ -2025,7 +2447,7 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   justify-content: space-between;
   gap: 12px;
   padding: 0 6px 0 12px;
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
   border-top: 1px solid var(--border);
 }
 .si-office-statusleft {
@@ -2122,8 +2544,31 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   flex-direction: column;
   gap: 8px;
   border-right: 1px solid var(--border);
-  background: var(--bg-secondary);
+  background: var(--bg-primary);
 }
+.si-office-ppt-thumb.is-section-hidden { display: none; }
+.si-office-ppt-section { flex-shrink: 0; }
+.si-office-ppt-section-head {
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--radius-2xs);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.si-office-ppt-section-head:hover { background: var(--bg-hover); color: var(--text-primary); }
+.si-office-ppt-section-chev { display: inline-flex; width: 13px; height: 13px; flex-shrink: 0; }
+.si-office-ppt-section-chev svg { width: 13px; height: 13px; }
+.si-office-ppt-section-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.si-office-ppt-section-count { font-size: 10px; color: var(--text-tertiary); font-weight: 500; }
 .si-office-ppt-thumb {
   position: relative;
   width: 100%;
@@ -2224,7 +2669,14 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
   outline-offset: 0;
 }
 .si-office-ppt-stage-inner .si-ppt-shape.is-selected { outline: none; }
-.si-office-ppt-stage-inner .si-ppt-shape.is-selected .si-ppt-text { cursor: text; }
+/* Move cursor follows the selected container; the I-beam appears as soon as
+ * text editing is active (the leaf may itself be the top-level shape). */
+.si-office-ppt-stage-inner .si-ppt-shape.is-text-editing,
+.si-office-ppt-stage-inner .si-ppt-shape.is-text-editing *,
+.si-office-ppt-stage-inner .si-ppt-shape.si-ppt-text:focus,
+.si-office-ppt-stage-inner .si-ppt-shape .si-ppt-text:focus,
+.si-office-ppt-stage-inner .si-ppt-shape .si-ppt-text:focus *,
+.si-office-ppt-stage-inner .si-ppt-shape:has(.si-ppt-text:focus) { cursor: text; }
 .si-office-ppt-shape-layer {
   position: absolute;
   inset: 0;
@@ -2427,21 +2879,21 @@ html[data-theme="dark"] .si-office-app[data-app="ppt"] { --office-app: #e2653c; 
 .si-office-notes-ta { width: 100%; min-height: 76px; max-height: 120px; resize: vertical; border: none; outline: none; padding: 4px 12px 10px; background: transparent; color: var(--text-primary); font-size: 13px; line-height: 1.5; font-family: inherit; }
 .si-office-aids { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
 .si-office-aid-grid { position: absolute; inset: 0; background-image: linear-gradient(to right, color-mix(in srgb, var(--office-app) 16%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--office-app) 16%, transparent) 1px, transparent 1px); background-size: 40px 40px; }
-.si-office-aid-guide-h { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: #e5484d; }
-.si-office-aid-guide-v { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: #e5484d; }
+.si-office-aid-guide-h { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--error, #e5534b); }
+.si-office-aid-guide-v { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--error, #e5534b); }
 .si-office-ruler { position: absolute; background: color-mix(in srgb, var(--bg-primary) 86%, transparent); border: 1px solid var(--border-subtle); pointer-events: none; z-index: 6; }
 .si-office-ruler-top { top: 0; left: 82px; right: 0; height: 16px; background-image: repeating-linear-gradient(to right, var(--text-secondary) 0 1px, transparent 1px 10px), repeating-linear-gradient(to right, var(--text-secondary) 0 1px, transparent 1px 50px); background-size: 100% 5px, 100% 9px; background-position: bottom left; background-repeat: no-repeat; opacity: 0.6; }
 .si-office-ruler-left { left: 66px; top: 16px; bottom: 0; width: 16px; background-image: repeating-linear-gradient(to bottom, var(--text-secondary) 0 1px, transparent 1px 10px), repeating-linear-gradient(to bottom, var(--text-secondary) 0 1px, transparent 1px 50px); background-size: 5px 100%, 9px 100%; background-position: top right; background-repeat: no-repeat; opacity: 0.6; }
 .si-office-ink { position: absolute; inset: 0; z-index: 7; cursor: crosshair; touch-action: none; }
 .si-office-countdown { position: absolute; top: 14px; right: 16px; z-index: 70; padding: 6px 12px; border-radius: var(--radius-md); background: rgba(0, 0, 0, 0.72); color: #fff; font-size: 18px; font-variant-numeric: tabular-nums; cursor: pointer; }
-.si-office-overlay { position: absolute; inset: 0; z-index: 65; display: flex; flex-direction: column; background: color-mix(in srgb, var(--bg-primary) 92%, transparent); backdrop-filter: blur(6px); }
+.si-office-overlay { position: absolute; inset: 0; z-index: 65; display: flex; flex-direction: column; background: color-mix(in srgb, var(--bg-primary) 92%, transparent); backdrop-filter: none; }
 .si-office-compare { flex: 1; overflow: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
 .si-office-compare-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
 .si-office-compare-slide { font-size: 11.5px; color: var(--text-secondary); margin-top: 6px; }
 .si-office-compare-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
 .si-office-compare-old, .si-office-compare-new { padding: 8px 10px; border-radius: var(--radius-sm); font-size: 12.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
-.si-office-compare-old { background: color-mix(in srgb, #e5484d 12%, transparent); color: var(--text-primary); text-decoration: line-through; opacity: 0.8; }
-.si-office-compare-new { background: color-mix(in srgb, #30a46c 14%, transparent); color: var(--text-primary); }
+.si-office-compare-old { background: color-mix(in srgb, var(--error, #e5534b) 12%, transparent); color: var(--text-primary); text-decoration: line-through; opacity: 0.8; }
+.si-office-compare-new { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--text-primary); }
 .si-office-proof { min-width: 260px; max-height: 300px; overflow: auto; }
 .si-office-proof-loc { font-size: 11px; color: var(--text-secondary); }
 .si-office-animpane { display: flex; flex-direction: column; gap: 2px; padding: 6px; min-width: 220px; }

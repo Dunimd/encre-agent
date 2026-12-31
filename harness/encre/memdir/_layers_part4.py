@@ -336,7 +336,7 @@ class _MemoryLayerStore_Part4:
         """Read-only: long-term entries whose retention score fell below ``threshold``.
 
         This is the measurement half of forgetting -- pure math over
-        :meth:`_decay_score`, never a mutation.  Fading itself is Firmiana's
+        :meth:`_decay_score`, never a mutation.  Fading itself is the host's
         call through ``memory_fade``; durable kinds are reported with
         ``durable=True`` as review hints, never as instructions.
         """
@@ -369,7 +369,7 @@ class _MemoryLayerStore_Part4:
         age anchored at last reinforcement (see :func:`retention_reference`).
         This pass is the math half of forgetting: it refreshes scores and
         returns an explainable ``fade_candidates`` list (id, type, score, age,
-        half-life, protected, durable) so Firmiana can decide what to fade.
+        half-life, protected, durable) so the host can decide what to fade.
 
         ``archive`` defaults to ``False`` -- no memory is hidden automatically.
         Even with ``archive=True`` (explicit system sweep) durable kinds

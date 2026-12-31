@@ -44,14 +44,14 @@ import { getToolSummary, getToolInlineSummary, getToolBodyText, getAgentName, fo
 import { buildTimeline, buildRenderKey, buildSubAgentTimeline, pickRandomQuote, _fmtTokens, fmtSize } from "./timeline.js";
 import { reportUiFault } from "../core/ui_boundary.js";
 import { TOOL_META_UPDATED } from "../core/plugin_events.js";
-import { runRenderPhase } from "../core/render_scheduler.js";
+import { runRenderPhase, cancelScheduledRender } from "../core/render_scheduler.js";
 import type { TimelineItem, StatusQuote } from "./timeline.js";
 import { normalizeToolTimelineMode } from "./timeline.js";
 import { ChatScrollIndicator } from "./chat_scroll_indicator.js";
 import { renderSpecCardImpl, renderReviewCardImpl } from "./chat_review_cards.js";
-import { renderItemHTMLImpl, renderAIHeaderImpl, renderModeCardImpl, firmianaReplyActionImpl, renderUserItemImpl, renderThinkingStripImpl, renderToolCallImpl, renderToolTimelineImpl, renderQuestionCardImpl, renderInfoCardImpl, renderPeerCardImpl, renderFileCardImpl, renderTerminalCardImpl, renderExpandableStripImpl, renderToolItemSimpleImpl, renderAgentImpl, _agentTaskDividersImpl, renderAssistantTextImpl, renderErrorCardImpl, renderWarningCardImpl, renderBranchSwitcherImpl, renderCompactStartingCardImpl, renderCompactCardImpl, renderCompactNoticeImpl, renderModelSwitchNoticeImpl, renderRetryNoticeImpl, renderSystemMessageImpl } from "./chat_item_render.js";
+import { renderItemHTMLImpl, renderAIHeaderImpl, renderModeCardImpl, firmianaReplyActionImpl, renderUserItemImpl, renderThinkingStripImpl, renderToolCallImpl, renderToolTimelineImpl, renderQuestionCardImpl, renderInfoCardImpl, renderPeerCardImpl, renderFileCardImpl, renderTerminalCardImpl, renderExpandableStripImpl, renderToolItemSimpleImpl, renderAgentImpl, _agentTaskDividersImpl, renderAssistantTextImpl, renderErrorCardImpl, renderWarningCardImpl, renderBranchSwitcherImpl, renderCompactItemImpl, renderRetryNoticeImpl, renderSystemMessageImpl } from "./chat_item_render.js";
 import { handleDelegateClickImpl, toggleItemImpl, performRetryImpl, autoScrollImpl, toggleWelcomeImpl, scrollToBottomImpl, scrollToBottomAfterMediaImpl, syncScrollButtonImpl, resetScrollButtonImpl, mountStatusBarImpl, syncStatusBarPositionImpl, startStatusBarFollowImpl, _updateStatusBarImpl, rememberViewScrollImpl, restoreViewScrollImpl } from "./chat_actions.js";
-import { requestRenderImpl, renderForceImpl, renderImpl, renderSubAgentIntoImpl, computeExpandedImpl, activeThinkingIdImpl, applyAutoExpandImpl, buildTimelineHTMLImpl, fullRenderImpl, incrementalTextUpdateImpl, appendTimelineTailImpl, patchToolItemImpl, refreshToolCardsImpl, noteBodyScroll, buildDelegatedPromptBubbleImpl } from "./chat_render_engine.js";
+import { requestRenderImpl, renderForceImpl, renderImpl, renderSubAgentIntoImpl, computeExpandedImpl, activeThinkingIdImpl, applyAutoExpandImpl, buildTimelineHTMLImpl, fullRenderImpl, incrementalTextUpdateImpl, appendTimelineTailImpl, prependTimelineHistoryImpl, patchToolItemImpl, refreshToolCardsImpl, noteBodyScroll, buildDelegatedPromptBubbleImpl } from "./chat_render_engine.js";
 
 export { renderMarkdown } from "./chat_markdown.js";
 export { formatAgentLabel, getAgentName } from "./chat_tool_display.js";
@@ -81,17 +81,6 @@ export class Chat {
   private _lastWheelUpAt = 0;
   private _lastRenderedViewKey = "";
   private renderedKey = "";
-  /** Set on a session switch, cleared by the first render that either paints
-   *  the new session's transcript or confirms it is empty. Distinguishes
-   *  "outgoing transcript still on screen while the new one is inbound" from
-   *  "the new session genuinely has no messages", so the keep-previous-frame
-   *  optimisation in render() cannot leave the outgoing session painted
-   *  forever. */
-  private _pendingSessionSwap = false;
-  /** Set by the "new chat" entry points only. It lets the renderer tell a
-   *  deliberate empty chat (raise the welcome screen, clear the tape) from a
-   *  session switch whose transcript simply has not arrived yet. */
-  public expectNewChat = false;
   private expandedItems = new Set<string>();
   private userCollapsedItems = new Set<string>();
   private userExpandedItems = new Set<string>();
@@ -279,91 +268,17 @@ export class Chat {
       }
     };
     w.__openSubAgentView = (toolCallId: string, taskIndex?: number) => {
-      const st = getState();
-      const MAX_DEPTH = 4;
-      // Enforce max nesting depth using breadcrumb length
-      if (st.subAgentBreadcrumb.length >= MAX_DEPTH) {
-        showToast?.(t("chat.subAgent"), t("chat.maxDepthReached", { n: MAX_DEPTH }));
-        return;
-      }
-      for (const msg of st.messages) {
+      for (const msg of getState().messages) {
         for (const tc of msg.toolCalls) {
-          if (toolCallMatchesId(tc, toolCallId)) {
-            // Workflow / team runs are viewed in the right-hand sidebar, never
-            // as a breadcrumb sub-agent page and never as a main-session swap.
-            if (isOrchestrationToolCall(tc)) {
-              w.__openOrchestrationSidebar?.(tc.id);
-              return;
-            }
-            // Explicit user navigation INTO a sub-agent re-enables auto-open.
-            w.__subAgentAutoOpenDismissed = false;
-            // The parent tool call id is the currently-active sub-agent
-            // view's tc id (when navigating from inside another sub-agent)
-            // or null when navigating from the root main session.
-            const parentToolCallId = st.subAgentView ? st.subAgentView.id : null;
-            // Record current session as parent in the breadcrumb stack. A
-            // multi-task agent call always focuses one task; the shared label
-            // helper keeps the crumb text identical across every open path.
-            const agentName = getAgentName(tc);
-            const taskDividers = this._agentTaskDividers(tc);
-            const resolvedTaskIndex = taskIndex !== undefined
-              ? taskIndex
-              : (taskDividers.length > 1 ? taskDividers[0].index : undefined);
-            const crumbName = subAgentCrumbName(tc, resolvedTaskIndex);
-            const crumb = {
-              sessionId: st.sessionId,
-              name: crumbName,
-              toolCallId,
-              parentToolCallId,
-              taskIndex: resolvedTaskIndex,
-            };
-            // If the user already has a deeper view open and clicks
-            // an ancestor's card, truncate the stack back to that level
-            // so the breadcrumb reflects their actual navigation, not
-            // a stale "deeper view" branch.
-            const existingIdx = st.subAgentBreadcrumb.findIndex(
-              (c) => c.toolCallId === toolCallId,
-            );
-            if (existingIdx >= 0) {
-              resetToSubAgentBreadcrumbIndex(existingIdx);
-            }
-            // Remember where the user was in the view they are leaving so the
-            // breadcrumb / back action can return them to the same spot.
-            rememberViewScrollImpl.call(this);
-            this._pendingScrollRestore = null;
-            // Dedupe-replace (or append) with the fresh task selection so
-            // breadcrumb navigation restores the exact task, not the first.
-            pushSubAgentBreadcrumb(crumb);
-            if (tc.subAgentMessages && tc.subAgentMessages.length > 0) {
-              const viewTc: ToolCallState = { ...tc, taskIndex: resolvedTaskIndex };
-              // Inline sub-agents use the tool-call snapshot, not a resumed
-              // session. Clear any stale session-backed flag so the fallback
-              // path does not accidentally render the parent session messages.
-              w.__activeSubAgentSessionId = undefined;
-              w.__pendingSubAgentBreadcrumb = undefined;
-              setSubAgentView(viewTc);
-              this.render();
-            } else if (tc.subAgentSessionId) {
-              const requestId = crypto.randomUUID();
-              // The sub-agent transcript is loaded by a session_ready reply.
-              // Keep the originating tool-call identity until that reply
-              // arrives so the renderer can re-enter the sub-agent view.
-              w.__pendingSubAgentView = {
-                toolCall: { ...tc, taskIndex: resolvedTaskIndex },
-                sessionId: tc.subAgentSessionId,
-                requestId,
-              };
-              w.__pendingSubAgentBreadcrumb = undefined;
-              setRequestedSessionId(tc.subAgentSessionId, requestId);
-              send({ type: "resume", session_id: tc.subAgentSessionId, request_id: requestId });
-            } else {
-              w.__activeSubAgentSessionId = undefined;
-              w.__pendingSubAgentBreadcrumb = undefined;
-              setSubAgentView({ ...tc, taskIndex: resolvedTaskIndex });
-              this.render();
-            }
+          if (!toolCallMatchesId(tc, toolCallId)) continue;
+          // Workflow / team runs are viewed in the right-hand sidebar, never
+          // as a breadcrumb sub-agent page and never as a main-session swap.
+          if (isOrchestrationToolCall(tc)) {
+            w.__openOrchestrationSidebar?.(tc.id);
             return;
           }
+          this._enterSubAgentView(tc, taskIndex);
+          return;
         }
       }
     };
@@ -393,9 +308,7 @@ export class Chat {
         setRequestedSessionId(crumb.sessionId, requestId);
         send({ type: "resume", session_id: crumb.sessionId, request_id: requestId });
       } else {
-        this.renderedKey = "";
-        this._lastRenderedViewKey = "";
-        this.ml.innerHTML = "";
+        this.clearTranscript();
         // Forced paint through the unified scheduler's immediate mode.
         this.renderForce();
       }
@@ -429,9 +342,7 @@ export class Chat {
         setRequestedSessionId(rootSessionId, requestId);
         send({ type: "resume", session_id: rootSessionId, request_id: requestId });
       }
-      this.renderedKey = "";
-      this._lastRenderedViewKey = "";
-      this.ml.innerHTML = "";
+      this.clearTranscript();
       this.render();
     };
     w.__navigateToBreadcrumb = (index: number) => {
@@ -728,7 +639,6 @@ export class Chat {
         _lastSid = sid;
         _lastMsgLen = msgs.length;
         this.renderedKey = "";
-        this._pendingSessionSwap = true;
         this.expandedItems.clear();
         this.userCollapsedItems.clear();
         this.userExpandedItems.clear();
@@ -744,35 +654,21 @@ export class Chat {
           setSubAgentView(null);
           clearSubAgentBreadcrumb();
         }
-        // Do NOT clear the tape here: the fullRender that follows swaps the
-        // new transcript in with one atomic innerHTML assignment. Clearing
-        // first paints an empty chat for every frame until that render runs
-        // (rAF plus any scheduler batching) — the "blank then content"
-        // flicker on session switch. The stale-key reset below makes the
-        // next render a full one regardless.
-        // rAF, not a synchronous render: several state writes land in the
-        // same boot tick (session id, messages, settings). Rendering each one
-        // eagerly blocked the UI thread for the whole restored transcript.
-        this.requestRender();
+        // Cached session: its messages are already in the snapshot, so paint
+        // immediately instead of waiting for the 32ms render throttle (which
+        // left the content area blank for a frame after cleanupContentArea).
+        if (msgs.length > 0) this.renderForce();
+        else this.requestRender();
         return;
       }
       if (msgs.length === 0 && _lastMsgLen > 0) {
         _lastMsgLen = 0;
-        this.renderedKey = "";
-        this.expandedItems.clear();
-        this.userCollapsedItems.clear();
-        this.userExpandedItems.clear();
-        _openedHtmlCards.clear();
-        if (this.liveLoader) {
-          this.liveLoader.destroy();
-          this.liveLoader = null;
-        }
+        this.clearTranscript();
         if (st.subAgentView || st.subAgentBreadcrumb.length > 0) {
           setSubAgentView(null);
           clearSubAgentBreadcrumb();
         }
-        this.ml.innerHTML = "";
-        this.syncScrollButton();
+        this.requestRender();
         return;
       }
       if (msgs.length > 0 && _lastMsgLen === 0) {
@@ -822,6 +718,86 @@ export class Chat {
     });
   }
 
+  /** Navigate into a sub-agent transcript inside the breadcrumb stack. Shared
+   *  by transcript strips and the Team member list so both land on the exact
+   *  same session-backed sub-agent view. */
+  private _enterSubAgentView(tc: ToolCallState, taskIndex?: number): void {
+    const st = getState();
+    const w = window as any;
+    const MAX_DEPTH = 4;
+    // Enforce max nesting depth using breadcrumb length
+    if (st.subAgentBreadcrumb.length >= MAX_DEPTH) {
+      showToast?.(t("chat.subAgent"), t("chat.maxDepthReached", { n: MAX_DEPTH }));
+      return;
+    }
+    // Explicit user navigation INTO a sub-agent re-enables auto-open.
+    w.__subAgentAutoOpenDismissed = false;
+    // The parent tool call id is the currently-active sub-agent
+    // view's tc id (when navigating from inside another sub-agent)
+    // or null when navigating from the root main session.
+    const parentToolCallId = st.subAgentView ? st.subAgentView.id : null;
+    // Record current session as parent in the breadcrumb stack. A
+    // multi-task agent call always focuses one task; the shared label
+    // helper keeps the crumb text identical across every open path.
+    const taskDividers = this._agentTaskDividers(tc);
+    const resolvedTaskIndex = taskIndex !== undefined
+      ? taskIndex
+      : (taskDividers.length > 1 ? taskDividers[0].index : undefined);
+    const crumbName = subAgentCrumbName(tc, resolvedTaskIndex);
+    const crumb = {
+      sessionId: st.sessionId,
+      name: crumbName,
+      toolCallId: tc.id,
+      parentToolCallId,
+      taskIndex: resolvedTaskIndex,
+    };
+    // If the user already has a deeper view open and clicks
+    // an ancestor's card, truncate the stack back to that level
+    // so the breadcrumb reflects their actual navigation, not
+    // a stale "deeper view" branch.
+    const existingIdx = st.subAgentBreadcrumb.findIndex(
+      (c) => c.toolCallId === tc.id,
+    );
+    if (existingIdx >= 0) {
+      resetToSubAgentBreadcrumbIndex(existingIdx);
+    }
+    // Remember where the user was in the view they are leaving so the
+    // breadcrumb / back action can return them to the same spot.
+    rememberViewScrollImpl.call(this);
+    this._pendingScrollRestore = null;
+    // Dedupe-replace (or append) with the fresh task selection so
+    // breadcrumb navigation restores the exact task, not the first.
+    pushSubAgentBreadcrumb(crumb);
+    if (tc.subAgentMessages && tc.subAgentMessages.length > 0) {
+      const viewTc: ToolCallState = { ...tc, taskIndex: resolvedTaskIndex };
+      // Inline sub-agents use the tool-call snapshot, not a resumed
+      // session. Clear any stale session-backed flag so the fallback
+      // path does not accidentally render the parent session messages.
+      w.__activeSubAgentSessionId = undefined;
+      w.__pendingSubAgentBreadcrumb = undefined;
+      setSubAgentView(viewTc);
+      this.render();
+    } else if (tc.subAgentSessionId) {
+      const requestId = crypto.randomUUID();
+      // The sub-agent transcript is loaded by a session_ready reply.
+      // Keep the originating tool-call identity until that reply
+      // arrives so the renderer can re-enter the sub-agent view.
+      w.__pendingSubAgentView = {
+        toolCall: { ...tc, taskIndex: resolvedTaskIndex },
+        sessionId: tc.subAgentSessionId,
+        requestId,
+      };
+      w.__pendingSubAgentBreadcrumb = undefined;
+      setRequestedSessionId(tc.subAgentSessionId, requestId);
+      send({ type: "resume", session_id: tc.subAgentSessionId, request_id: requestId });
+    } else {
+      w.__activeSubAgentSessionId = undefined;
+      w.__pendingSubAgentBreadcrumb = undefined;
+      setSubAgentView({ ...tc, taskIndex: resolvedTaskIndex });
+      this.render();
+    }
+  }
+
   /** RAF-throttled render — collapses bursts of stream deltas into one
    * frame so streaming never saturates the main thread and freezes
    * transitions/animations. */
@@ -840,6 +816,43 @@ export class Chat {
 
   renderForce(): void {
     renderForceImpl.call(this);
+  }
+
+  /** Drops every rendered transcript artifact so the next render can never
+   *  reuse the outgoing conversation's DOM, timeline cache or expansion state. */
+  public clearTranscript(): void {
+    cancelScheduledRender("chat");
+    this.renderedKey = "";
+    this.renderedItemCount = 0;
+    this._lastRenderedViewKey = "";
+    this._lastRenderedSessionId = "";
+    this._tlRev = -1;
+    this._tlCache = null;
+    this._tlKeyCache = "";
+    this.incrementalSigs.clear();
+    this.itemEls.clear();
+    this.assistantHtmlCache.clear();
+    this.expandedItems.clear();
+    this.userCollapsedItems.clear();
+    this.userExpandedItems.clear();
+    this._streamMarkdownId = "";
+    this._streamMarkdownText = "";
+    this._streamMarkdownHtml = "";
+    this._streamMarkdownAt = 0;
+    this._streamMdItem = "";
+    this._streamMdText = "";
+    this._streamMdPrefixLen = 0;
+    this._streamMdPrefixHtml = "";
+    this._streamMdParseMs = 0;
+    this._forcePinNextRender = false;
+    this._markdownUpgradeGen++;
+    _openedHtmlCards.clear();
+    if (this.liveLoader) {
+      this.liveLoader.destroy();
+      this.liveLoader = null;
+    }
+    this.ml.innerHTML = "";
+    this.syncScrollButton();
   }
 
   /** Escaped-text render for an assistant block awaiting markdown upgrade. */
@@ -1017,6 +1030,10 @@ export class Chat {
 
   /** Re-renders the message list from current state (RAF-throttled). */
   render(): void {
+    // A synchronous paint supersedes any queued scheduler tick; leaving both
+    // would paint the same state twice (and can make history backfill pages
+    // land in an extra trailing refresh tick).
+    cancelScheduledRender("chat");
     renderImpl.call(this);
   }
 
@@ -1173,24 +1190,12 @@ export class Chat {
     return renderBranchSwitcherImpl.call(this, group);
   }
 
-  private renderCompactStartingCard(item: Extract<TimelineItem, { kind: "compact_starting" }>): string {
-    return renderCompactStartingCardImpl.call(this, item);
+  private renderCompact(item: Extract<TimelineItem, { kind: "compact" }>): string {
+    return renderCompactItemImpl.call(this, item);
   }
 
   private renderRetryNotice(item: Extract<TimelineItem, { kind: "retry_notice" }>): string {
     return renderRetryNoticeImpl.call(this, item);
-  }
-
-  private renderCompactCard(item: Extract<TimelineItem, { kind: "compact" }>): string {
-    return renderCompactCardImpl.call(this, item);
-  }
-
-  private renderCompactNotice(item: Extract<TimelineItem, { kind: "compact_notice" }>): string {
-    return renderCompactNoticeImpl.call(this, item);
-  }
-
-  private renderModelSwitchNotice(item: Extract<TimelineItem, { kind: "model_switch" }>): string {
-    return renderModelSwitchNoticeImpl.call(this, item);
   }
 
   private renderSystemMessage(item: Extract<TimelineItem, { kind: "system_message" }>): string {
@@ -1294,5 +1299,10 @@ export class Chat {
    *  change is structural and a fullRender is required. */
   appendTimelineTail(timeline: TimelineItem[], prevCount: number): boolean {
     return appendTimelineTailImpl.call(this, timeline, prevCount);
+  }
+
+  /** Insert newly backfilled older history above the rendered transcript. */
+  prependTimelineHistory(timeline: TimelineItem[], boundary: number, allMsgs?: Message[]): boolean {
+    return prependTimelineHistoryImpl.call(this, timeline, boundary, allMsgs);
   }
 }

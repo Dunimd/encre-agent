@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Selector-based element actions for the Encre Agent browser session.
+from __future__ import annotations
+
+__doc__ = """Selector-based element actions for the Encre Agent browser session.
 
 A collaborator mixin: it imports nothing from :mod:`encre.computer.browser`,
 so the import arrow stays one-way (``browser -> _browser_element``).  Owns
@@ -32,7 +34,6 @@ keyboard motion to :class:`BrowserInputMixin` (resolved via `self`), and drive
 the shared CDP transport / browser state owned by the host session.
 """
 
-from __future__ import annotations
 
 import asyncio
 import json

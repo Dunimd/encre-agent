@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Shared HTTP response helpers for notify backends."""
-
 from __future__ import annotations
+
+__doc__ = """Shared HTTP response helpers for notify backends."""
+
 
 from http import HTTPStatus
 

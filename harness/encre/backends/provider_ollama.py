@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Ollama backend -- locally-hosted models via the Ollama API.
+__doc__ = """Ollama backend -- locally-hosted models via the Ollama API.
 
 Ollama is a local model runner. It exposes an OpenAI-compatible API at
 ``http://localhost:11434/v1`` plus a native API used here to discover the
@@ -42,6 +42,7 @@ of 8192 is used.
 """
 
 from collections.abc import AsyncGenerator
+import re
 from typing import Any
 
 from encre import OpenAISSEBackend
@@ -87,6 +88,10 @@ class OllamaBackend(OpenAISSEBackend):
         """
         if not base_url:
             base_url = self.DEFAULT_BASE_URL
+        base_url = base_url.strip().rstrip("/")
+        base_url = base_url.removesuffix("/chat/completions").rstrip("/")
+        if base_url and not re.search(r"/v\d+$", base_url):
+            base_url = f"{base_url}/v1"
         super().__init__(api_key=api_key, base_url=base_url, model=model, **kwargs)
         self._context_window_cache: int | None = None
 
@@ -136,6 +141,11 @@ class OllamaBackend(OpenAISSEBackend):
             _chat_kwargs["cache_edits_state"] = cache_edits_state
         async for event in super().chat(**_chat_kwargs):
             yield event
+
+    async def probe_context_window(self) -> int:
+        """Query Ollama's /api/show for the real context length, then return it."""
+        await self._fetch_model_context_window()
+        return self.context_window_size()
 
     def context_window_size(self) -> int:
         """Return the context window size for the loaded model.
@@ -217,10 +227,12 @@ class OllamaBackend(OpenAISSEBackend):
         return models
 
     # ── Multimodal/Extended API capability surface ──────────────────────
-    # Ollama is a local inference server. It supports chat and
-    # embeddings (model-dependent). Vision (image input) varies by
-    # model. It does NOT support image generation/editing, moderation,
-    # batch, fine-tuning, responses, or realtime.
+    # Ollama supports local embeddings, stateless Responses, OpenAI-compatible
+    # audio endpoints, and the System One decision endpoint. It does NOT
+    # support image generation/editing, moderation, files, batch, fine-tuning,
+    # video generation, rerank, or realtime.
+
+    decision_dialect = "systemone"
 
     def supports_image_generation(self) -> bool:
         return False
@@ -230,6 +242,9 @@ class OllamaBackend(OpenAISSEBackend):
 
     def supports_image_variation(self) -> bool:
         return False
+
+    def supports_embeddings(self) -> bool:
+        return True
 
     def supports_moderation(self) -> bool:
         return False
@@ -244,10 +259,28 @@ class OllamaBackend(OpenAISSEBackend):
         return False
 
     def supports_responses_api(self) -> bool:
-        return False
+        return True
 
     def supports_realtime(self) -> bool:
         return False
+
+    def supports_audio_transcription(self) -> bool:
+        return True
+
+    def supports_audio_translation(self) -> bool:
+        return True
+
+    def supports_text_to_speech(self) -> bool:
+        return True
+
+    def supports_video_generation(self) -> bool:
+        return False
+
+    def supports_rerank(self) -> bool:
+        return False
+
+    def supports_decisions(self) -> bool:
+        return True
 
 
 __all__ = ["OllamaBackend"]

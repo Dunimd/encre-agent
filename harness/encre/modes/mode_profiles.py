@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Per-mode capability profiles for the Encre agent.
+from __future__ import annotations
+
+__doc__ = """Per-mode capability profiles for the Encre agent.
 
 Encre is one agent engine with deliberately distinct capability profiles:
 
@@ -30,7 +32,7 @@ Encre is one agent engine with deliberately distinct capability profiles:
 * WORKSPACE mode -- a stricter profile layered on top of GENERAL that
   delivers production-grade artifacts, effect-first. The benchmark targets
   are vertical domain agents (OpenCode, Claude Code, Codex). It enables the
-  planner/architect contract loop and hard verification gating.
+  architect contract loop and hard verification gating.
 * AUTOMATION mode -- directly reuses the GENERAL engine but runs headless
   (no user to answer verify nudges or approve plans). It disables the
   interactive gates and lowers parallel fan-out so background jobs are
@@ -42,7 +44,6 @@ evidence) is resolved to a concrete value per profile here, so the engine
 logic reads one source of truth instead of scattered module constants.
 """
 
-from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
@@ -57,7 +58,7 @@ _prompt_loader = PromptLoader()
 class AgentMode(str, Enum):
     """The capability profiles of the single Encre engine.
 
-    ``IDLE`` is the unattended self-run state: the same Firmiana agent awake
+    ``IDLE`` is the unattended self-run state: the same agent awake
     while the user is away, with nothing mandatory.  It is never selected by
     the user -- the proactive governor drives it -- and its runs live in
     isolated sub-agent sessions so user-initiated turns are never affected.
@@ -103,9 +104,9 @@ class ModeProfile:
     # background jobs share CPU politely.
     parallel_fan_out: int = 10
 
-    # ── Architecture contract loop (planner/architect -> implementation)
+    # ── Architecture contract loop (architect -> implementation)
     # GENERAL injects a contract if one exists but never forces planning.
-    # WORKSPACE additionally auto-delegates planner/architect before heavy
+    # WORKSPACE additionally auto-delegates the architect before heavy
     # execution so the coder is anchored to a written design. AUTOMATION
     # skips contract injection entirely (short headless jobs).
     contract_inject: bool = True
@@ -169,7 +170,7 @@ GENERAL_PROFILE = ModeProfile(
 )
 
 # Production-grade profile: effect-first, heavier verification budgets,
-# planner/architect auto-delegation, continued auto-continue.
+# architect auto-delegation, continued auto-continue.
 WORKSPACE_PROFILE = ModeProfile(
     mode=AgentMode.WORKSPACE,
     auto_continue=True,

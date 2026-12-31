@@ -1,4 +1,26 @@
-"""Plugin discovery / loading collaborator for :class:`PluginRegistry`.
+# Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
+#
+# This file is part of Encre Agent.
+# The Encre Agent project belongs to the Dunimd Team.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# DISCLAIMER: Users must comply with applicable AI regulations.
+# Non-compliance may result in service termination or legal liability.
+
+from __future__ import annotations
+
+__doc__ = """Plugin discovery / loading collaborator for :class:`PluginRegistry`.
 
 A pure leaf: it imports nothing from :mod:`encre.plugins.registry`, so the
 dependency arrow stays one-way (``registry -> discovery``).  It owns the
@@ -6,9 +28,6 @@ dependency arrow stays one-way (``registry -> discovery``).  It owns the
 directory scans), loading their code from disk, merging JSON manifests, and
 registering them (eagerly or as pending/lazy) with the registry.
 """
-
-
-from __future__ import annotations
 
 
 import asyncio as asyncio
@@ -33,9 +52,6 @@ import threading as threading
 
 
 import tomllib as tomllib
-
-
-from concurrent.futures import ThreadPoolExecutor  # noqa: F401
 
 
 from pathlib import Path
@@ -69,7 +85,11 @@ from encre.plugins.types import PluginManifest, PluginSource, PluginState
 from encre.plugins.types import EncrePlugin  # noqa: F401
 
 
-from ._discovery_common_part import _ENTRY_POINT_GROUP as _ENTRY_POINT_GROUP, _EA_ENTRY_POINT_GROUP as _EA_ENTRY_POINT_GROUP, _ProcessLazyPlugin as _ProcessLazyPlugin
+from ._discovery_common_part import (
+    _ENTRY_POINT_GROUP as _ENTRY_POINT_GROUP,
+    _EA_ENTRY_POINT_GROUP as _EA_ENTRY_POINT_GROUP,
+    _ProcessLazyPlugin as _ProcessLazyPlugin,
+)
 from ._discovery_common_part import _IMPORT_LOCK as _IMPORT_LOCK  # noqa: F401
 from ._discovery_common_part import _EA_PACKAGE_DIR_PREFIXES as _EA_PACKAGE_DIR_PREFIXES  # noqa: F401
 from ._discovery_common_part import _attach_packaged_contributions as _attach_packaged_contributions  # noqa: F401
@@ -151,11 +171,7 @@ def _entry_point_source_files(ep: Any) -> list[Path]:
             top_dir = base / parts[0]
             try:
                 # Only descend into a genuine package subdirectory, never a site-packages root.
-                if (
-                    (len(parts) > 1 or candidate.name == "__init__.py")
-                    and top_dir.is_dir()
-                    and top_dir.resolve().parent == base.resolve()
-                ):
+                if (len(parts) > 1 or candidate.name == "__init__.py") and top_dir.is_dir() and top_dir.resolve().parent == base.resolve():
                     for py in top_dir.rglob("*.py"):
                         if "__pycache__" not in py.parts:
                             scan_set.add(py.resolve())
@@ -266,12 +282,8 @@ class PluginDiscovery(_PluginDiscoveryEaMixin, _PluginDiscoveryLoaderMixin):
                 version = str(metadata.get("Version", "") or version)
                 description = str(metadata.get("Summary", "") or "")
                 author = str(metadata.get("Author", "") or metadata.get("Author-email", "") or "")
-                license = str(
-                    metadata.get("License", "") or metadata.get("License-Expression", "") or ""
-                )
-                homepage = str(
-                    metadata.get("Project-URL", "") or metadata.get("Home-page", "") or ""
-                )
+                license = str(metadata.get("License", "") or metadata.get("License-Expression", "") or "")
+                homepage = str(metadata.get("Project-URL", "") or metadata.get("Home-page", "") or "")
             except Exception as exc:
                 logger.debug("Plugin metadata homepage lookup failed for %s: %s", name, exc)
         manifest = PluginManifest(
@@ -340,9 +352,7 @@ class PluginDiscovery(_PluginDiscoveryEaMixin, _PluginDiscoveryLoaderMixin):
         canonical_eps = _entry_points_in(_EA_ENTRY_POINT_GROUP)
         legacy_eps = _entry_points_in(_ENTRY_POINT_GROUP)
         canonical_names = {str(getattr(ep, "name", "") or "") for ep in canonical_eps}
-        seen_targets = {
-            str(getattr(ep, "value", "") or "") for ep in canonical_eps if getattr(ep, "value", "")
-        }
+        seen_targets = {str(getattr(ep, "value", "") or "") for ep in canonical_eps if getattr(ep, "value", "")}
         ordered: list[Any] = list(canonical_eps)
         for ep in legacy_eps:
             name = str(getattr(ep, "name", "") or "")
@@ -358,10 +368,7 @@ class PluginDiscovery(_PluginDiscoveryEaMixin, _PluginDiscoveryLoaderMixin):
             except Exception as e:
                 logger.warning(
                     "Failed to register plugin from entry point '%s': %s",
-                    getattr(ep, "name", "?"), e,
+                    getattr(ep, "name", "?"),
+                    e,
                 )
                 self._failed[str(getattr(ep, "name", ""))] = str(e)
-
-    def _discover_ea_entry_points(self) -> None:
-        """Delegate to the unified entry-point discovery pass (idempotent)."""
-        self._discover_entry_points()

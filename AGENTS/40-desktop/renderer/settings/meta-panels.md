@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 678 lines |
+| Size | 702 lines |
 | Source | [meta-panels.ts](../../../../desktop/renderer/src/settings/meta-panels.ts) |
 
 ## Exports

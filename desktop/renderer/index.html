@@ -56,6 +56,13 @@
       }
       if (l) document.documentElement.setAttribute("data-locale", l);
     } catch (e) {}
+    // Window-level Fluent backing (Win11 Mica / macOS vibrancy / none fallback):
+    // published synchronously by the preload handshake so the chassis never
+    // flashes an opaque background over the native material on first paint.
+    try {
+      var wm = (window.encreInitialAppearance && window.encreInitialAppearance.windowMaterial) || "none";
+      document.documentElement.setAttribute("data-window-material", wm);
+    } catch (e) {}
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Encre Agent</title>
@@ -87,6 +94,9 @@
   <!-- Unified header bar (sidebar header + topbar merged) -->
   <header id="header-bar">
     <div class="header-left">
+      <button id="btn-compact-back" class="btn-icon btn-sm hidden" data-i18n-title="sidebar.back" title="Back">
+        <i data-lucide="arrow-left" class="lucide"></i>
+      </button>
       <button id="btn-encre-menu" class="btn-icon btn-sm">
         <span id="btn-encre-menu-icon">
           <img class="theme-mark--dark" src="assets/Encre-dm.svg" alt="Encre" />
@@ -173,7 +183,7 @@
         api.windowIsMaximized().then(setMaxState).catch(function () {});
         if (api.onWindowMaximizeChange) api.onWindowMaximizeChange(setMaxState);
       }
-      // Window-control cutout for full-window glass scrims (styles.css:
+      // Window-control cutout for full-window modal scrims (styles.css:
       // `.encre-dialog-overlay` / `.toast-overlay`). The scrim is clipped
       // around the controls with a hard rectangle whose edges come from the
       // LIVE rect of `.header-window-controls`, so the cut always lines up
@@ -213,9 +223,6 @@
               <i data-lucide="pen-line" class="lucide"></i>
               <span data-i18n="sidebar.newTask">New task</span>
             </button>
-            <button class="nav-item-square" id="btn-temp-chat" data-i18n-title="sidebar.tempChat" title="Temporary chat" data-shortcut="new_temp_chat">
-              <i data-lucide="message-square-dashed" class="lucide"></i>
-            </button>
           </div>
         </div>
 
@@ -223,6 +230,15 @@
           <div class="sidebar-section-header">
             <button type="button" class="sidebar-entry" id="btn-sidebar-automation" data-i18n-title="mode.automation" title="Automation">
               <span class="sidebar-section-title" data-i18n="mode.automation">Automation</span>
+              <i data-lucide="chevron-right" class="lucide"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="sidebar-section">
+          <div class="sidebar-section-header">
+            <button type="button" class="sidebar-entry" id="btn-sidebar-agents" data-i18n-title="sidebar.agentTasks" title="Agents">
+              <span class="sidebar-section-title" data-i18n="sidebar.agentTasks">Agents</span>
               <i data-lucide="chevron-right" class="lucide"></i>
             </button>
           </div>
@@ -263,6 +279,10 @@
             </button>
           </div>
         </div>
+
+        <!-- Divider between the ESD launcher and the task history; hidden with
+             the ESD section when the launcher setting is OFF. -->
+        <div class="si-divider" id="sidebar-esd-divider"></div>
 
         <div class="sidebar-section" id="session-section">
           <div class="sidebar-section-header">
@@ -401,6 +421,10 @@
       <div id="plugin-sidebar-slot" class="sidebar-plugin-slot" hidden></div>
 
     </nav>
+
+    <button id="btn-compact-new-task" class="si-float-btn" type="button" data-i18n-title="sidebar.newTask" title="New task">
+      <i data-lucide="pen-line" class="lucide lucide-sm"></i>
+    </button>
 
     <!-- Main area -->
     <main id="main-area">
@@ -632,20 +656,21 @@
                 </div>
                 <div class="summary-panel-items" id="summary-references-items"></div>
               </div>
+              <div class="summary-panel-section" id="summary-subagents">
+                <button type="button" class="summary-panel-header summary-panel-entry" id="summary-subagents-entry">
+                  <span class="summary-panel-title" data-i18n="sessionInner.tabOrchestration">Sub-agent Team</span>
+                  <i data-lucide="chevron-right" class="lucide"></i>
+                </button>
+              </div>
             </div>
           </div>
+          <!-- Whole content-area loading overlay: shown while a session resume
+               is in flight; covers session bar, chat view, composer and the
+               summary panel with the unified EALoader ring. -->
+          <div id="content-loading" class="hidden" aria-hidden="true"></div>
           </div>
         </div>
         <!-- Search overlay (global, outside main-content) -->
-<div id="review-commit-overlay" class="hidden">
-  <div class="search-palette">
-    <div class="search-overlay-inner">
-      <i data-lucide="git-commit-horizontal" class="lucide search-overlay-icon"></i>
-      <input type="text" id="review-commit-input" class="palette-input" placeholder="Commit message" autocomplete="off" spellcheck="false" />
-      <kbd class="search-esc-hint">ESC</kbd>
-    </div>
-  </div>
-</div>
 <div id="search-overlay" class="hidden">
           <div class="search-palette">
             <div class="search-overlay-inner">
@@ -707,7 +732,7 @@
 
           <!-- Session inner sidebar -->
         <div id="session-inner-sidebar" class="hidden">
-          <div class="si-resize-handle"></div>
+          <div class="ea-resize-sash ea-resize-sash--edge"></div>
           <div class="tab-bar"></div>
           <div class="tab-body"></div>
         </div>

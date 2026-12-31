@@ -23,7 +23,12 @@
 
 from __future__ import annotations
 
-"""Normalise allowlist values into a canonical set of string ids.
+
+from encre.logging_config import get_logger
+
+logger = get_logger("encre_agent.gateway.slash_access")
+
+__doc__ = """Normalise allowlist values into a canonical set of string ids.
 
 Adapters receive the same logical access-control list -- a set of platform user
 ids, chat ids, or role ids -- through config in several shapes.  A
@@ -42,7 +47,6 @@ import re
 from typing import Any, Iterable
 
 __all__ = [
-    "_coerce_id_list",
     "coerce_id_list",
     "is_id_allowed",
 ]
@@ -57,7 +61,7 @@ _MAX_DEPTH = 4
 _MAX_IDS = 100_000
 
 
-def _coerce_id_list(value: Any) -> set[str]:
+def coerce_id_list(value: Any) -> set[str]:
     """Normalise any stored access list to a set of non-empty string ids.
 
     Accepted shapes cover every producer in the codebase:
@@ -125,7 +129,7 @@ def _collect_ids(value: Any, out: set[str], depth: int) -> None:
         try:
             _collect_ids(bytes(value).decode("utf-8"), out, depth + 1)
         except Exception:
-            pass
+            logger.debug("non-UTF8 bytes ignored", exc_info=True)
         return
 
     # ``bool`` subclasses ``int``, so it must be excluded before the int branch.
@@ -159,20 +163,10 @@ def _collect_ids(value: Any, out: set[str], depth: int) -> None:
         out.add(text)
 
 
-def coerce_id_list(value: Any) -> set[str]:
-    """Public alias for :func:`_coerce_id_list` for new call sites.
-
-    The underscored name is retained because existing adapters import it
-    directly; this alias lets new code call the same logic without referencing a
-    private symbol.
-    """
-    return _coerce_id_list(value)
-
-
 def is_id_allowed(candidate: Any, allowed: Any) -> bool:
     """Return whether *candidate* is present in the *allowed* access list.
 
-    ``allowed`` may be any shape :func:`_coerce_id_list` accepts; an already
+    ``allowed`` may be any shape :func:`coerce_id_list` accepts; an already
     built ``set``/``frozenset`` is used directly to avoid re-normalising on
     every message.  The comparison is done on the stripped string form, so the
     integer ``123`` from YAML matches the ``"123"`` that arrives from an API
@@ -192,4 +186,4 @@ def is_id_allowed(candidate: Any, allowed: Any) -> bool:
         return False
     if isinstance(allowed, (set, frozenset)):
         return needle in allowed
-    return needle in _coerce_id_list(allowed)
+    return needle in coerce_id_list(allowed)

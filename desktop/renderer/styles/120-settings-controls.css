@@ -369,11 +369,10 @@
 .toast-overlay {
   position: fixed;
   inset: 0;
-  /* Same glass scrim as `.encre-dialog-overlay`: `ui/glass.ts` marks it and
-     lands the sampled material; this is only the pre-paint fallback. */
+  /* Fluent modal scrim shared with `.encre-dialog-overlay`. */
   background: var(--glass-tint);
-  backdrop-filter: blur(var(--glass-blur-overlay));
-  -webkit-backdrop-filter: blur(var(--glass-blur-overlay));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -437,10 +436,10 @@
   align-items: center;
   justify-content: center;
   padding: 24px;
-  /* Same glass scrim as every other modal layer. */
+  /* Same Fluent modal scrim as every other modal layer. */
   background: var(--glass-tint);
-  backdrop-filter: blur(var(--glass-blur-overlay));
-  -webkit-backdrop-filter: blur(var(--glass-blur-overlay));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   animation: ea-motion-in var(--motion-enter) both;
 }
 /* Editors of inactive panels stay MOUNTED but shelved with `display: none`:
@@ -483,7 +482,7 @@
   overflow: hidden;
   border-radius: var(--radius-lg);
   /* Editor form card: content paper, same as `.dialog-wide`. The scrim
-     behind it carries the glass. */
+     behind it carries the Fluent scrim material. */
   background: var(--paper-primary);
   border: 1px solid var(--border-control);
   padding: 0;
@@ -603,7 +602,7 @@
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
+  background: var(--bg-input);
   color: var(--text-primary);
   font-size: 13px;
   box-sizing: border-box;
@@ -722,7 +721,7 @@
   align-items: center;
   gap: 8px;
   /* Control fill, not the content paper (see .model-form-input). */
-  background: var(--bg-input);
+  background: var(--bg-secondary);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
   color: var(--text-primary);
@@ -787,11 +786,11 @@
   gap: 8px;
   padding: 7px 12px;
   border-radius: var(--radius-sm);
-  /* Form-control surface: the mode-locked near-black / pure white, not
-     the chassis or skin tint · the control reads as the same family as
-     text inputs. */
+  /* Clean form-control surface with a soft hairline (never a bright white ring
+     or glow halo around a near-black fill). */
   background: var(--bg-input);
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border);
+  box-shadow: none;
   color: var(--text-primary);
   font-size: 13px;
   font-family: inherit;
@@ -810,18 +809,14 @@
 }
 
 .settings-dropdown-trigger:hover {
-  border-color: var(--text-muted);
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
   background: var(--bg-hover);
 }
 
-/* Open trigger: the chevron rotates via the :has() rule below and the
-   surface stays put; the border steps up to the neutral tertiary text
-   colour. It deliberately does NOT use --accent: in the warm skin (zhu)
-   a 1px accent border reads as a system focus/warning ring that is
-   always on while the menu is open. Keyboard focus still gets the
-   accent ring from the shared :focus-visible rule. */
+/* Open trigger: soft theme-tinted hairline (accent blended with border, not a
+   solid warning ring); the chevron rotates via the :has() rule below. */
 .settings-dropdown-wrap:has(.settings-dropdown.open) .settings-dropdown-trigger {
-  border-color: var(--text-tertiary);
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
   background: var(--bg-hover);
 }
 
@@ -919,7 +914,6 @@
   min-width: 100%;
   width: max-content;
   max-width: var(--dd-max-w, calc(100vw - 24px));
-  max-width: var(--dd-max-w, calc(100vw - 24px));
   /* Dropdown panel = the same mode-locked control surface as its trigger. */
   background: var(--glass-tint);
   border: 1px solid var(--border-control);
@@ -1009,7 +1003,7 @@ html[dir="rtl"] .settings-dropdown {
 }
 
 .settings-dropdown-item:hover {
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  background: var(--bg-hover);
 }
 
 /* Option row primary label: the left-hand main text.  It always keeps its
@@ -1048,7 +1042,7 @@ html[dir="rtl"] .settings-dropdown {
 }
 
 .settings-dropdown-item.selected {
-  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  background: var(--accent-light);
   color: var(--text-primary);
 }
 
@@ -1067,7 +1061,7 @@ html[dir="rtl"] .settings-dropdown {
   gap: 8px;
   padding: 5px 10px;
   border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
+  background: var(--bg-input);
   border: 1px solid var(--border);
   color: var(--text-primary);
   font-size: 12px;
@@ -1228,7 +1222,7 @@ html[dir="rtl"] .settings-dropdown {
   padding: 2px 2px;
   font-size: 12px;
   text-align: center;
-  background: var(--bg-secondary);
+  background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text-primary);

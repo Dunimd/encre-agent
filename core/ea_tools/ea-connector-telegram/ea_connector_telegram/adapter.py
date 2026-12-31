@@ -423,7 +423,7 @@ def interactive_setup() -> None:
     The CLI setup wizard is not invoked by this entry point; the function
     only logs that it is unavailable and returns.
     """
-    logger.info("[Telegram] interactive_setup stub (encre not available)")
+    logger.info("interactive_setup stub (encre not available)")
 
 
 def _apply_yaml_config(yaml_cfg: dict, telegram_cfg: dict) -> dict | None:

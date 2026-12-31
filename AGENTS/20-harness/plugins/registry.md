@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 868 lines |
+| Size | 1081 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [registry.py](../../../harness/encre/plugins/registry.py) |
@@ -49,9 +49,9 @@ Visibility: **PUBLIC** · Discovers, loads, and manages lifecycle of encre plugi
 | `attach_host` | `def attach_host(host: PluginHost) -> None` | Attach an application-owned PluginHost (e.g. the server's). | PUBLIC |
 | `default_host_dict` | `def default_host_dict() -> dict[str, Any]` | Build the surface→host mapping for the registry's own host. | PUBLIC |
 | `pending_lazy` | `def pending_lazy() -> list[str]` | Return names of plugins waiting for an activation event. | PUBLIC |
-| `register` | `def register(plugin: EncrePlugin) -> None` | Register a plugin instance directly; notifies listeners and, in streaming discovery mode, immediately submits auto-eligible plugins to the parallel activation pool. | PUBLIC |
-| `begin_stream_activation` | `def begin_stream_activation(host: dict[str, Any] \| None = None) -> None` | Enable streaming discovery→activation (bounded pool up to 8, dependents wait until dependencies activate). | PUBLIC |
-| `finish_stream_activation` | `def finish_stream_activation() -> None` | Wait for streamed activations and flush dependency-blocked plugins. | PUBLIC |
+| `register` | `def register(plugin: EncrePlugin) -> None` | Register a plugin instance directly; notifies listeners (coalesced inside change batches) and invalidates caches. | PUBLIC |
+| `_begin_change_batch` | `def _begin_change_batch() -> None` | Suppress per-plugin change notifications until the matching `_end_change_batch` (re-entrant depth counter). | INTERNAL |
+| `_end_change_batch` | `def _end_change_batch() -> bool` | Leave a change batch; returns True when the outermost batch has deferred changes to flush. | INTERNAL |
 | `unregister` | `def unregister(name: str) -> bool` | Remove a plugin from the registry and deactivate it if needed; refuses built-in plugins (returns False). | PUBLIC |
 | `get` | `def get(name: str) -> EncrePlugin \| None` | Return the registered plugin with the given name, or None. | PUBLIC |
 | `get_manifest` | `def get_manifest(name: str) -> PluginManifest \| None` | Return the manifest for a registered plugin, or None. | PUBLIC |
@@ -61,12 +61,13 @@ Visibility: **PUBLIC** · Discovers, loads, and manages lifecycle of encre plugi
 | `list_all` | `def list_all() -> list[PluginManifest]` | Return manifests for every registered plugin. | PUBLIC |
 | `list_activated` | `def list_activated() -> list[str]` | Return the sorted names of currently activated plugins. | PUBLIC |
 | `list_failed` | `def list_failed() -> dict[str, str]` | Return a mapping of plugin name to the error that caused load failure. | PUBLIC |
+| `list_plugin_summaries` | `def list_plugin_summaries() -> list[dict[str, Any]]` | Lightweight plugin list (name/version/state/tier/source/installed/enabled/display_name/description/icon/requires_bins/error/hidden) without bin/auth/options probes; backs `manage(action="plugin_list")`. | PUBLIC |
 | `_present_on_disk` | `def _present_on_disk(manifest: PluginManifest, parent_stamps: dict[str, tuple[int, int, int]] \| None=None) -> bool` | True when *manifest* describes a package on disk; snapshot callers share one stat per parent directory. | INTERNAL |
-| `snapshot_states` | `def snapshot_states() -> list[dict[str, Any]]` | Return a JSON-friendly lifecycle snapshot of every registered plugin (adds `hidden: true` for internal plugins). | PUBLIC |
+| `snapshot_states` | `def snapshot_states() -> list[dict[str, Any]]` | Return a JSON-friendly lifecycle snapshot of every registered plugin (adds `hidden: true` for internal plugins); probes `bin_status_map` and `auth_status` concurrently before rendering rows. | PUBLIC |
 | `tool_owner` | `def tool_owner(tool_name: str) -> str \| None` | Name of the activated plugin that provides ``tool_name``. | PUBLIC |
 | `_build_owner_map` | `def _build_owner_map() -> dict[str, str]` | Build ``tool_name -> owner`` across all activated plugins. | INTERNAL |
 | `contact` | `def contact(name: str) -> dict[str, Any]` | The plugin's declared support channels (`author`, `co_authors`, `email`, `homepage`, `repository`, `docs`), empty values omitted. | PUBLIC |
-| `_installed_ledger_path` | `@staticmethod def _installed_ledger_path() -> Path` | Path of the authoritative installed-plugin ledger. | INTERNAL |
+| `_installed_ledger_path` | `@staticmethod def _installed_ledger_path() -> str` | Path of the authoritative installed-plugin ledger. | INTERNAL |
 | `_load_installed_ledger` | `def _load_installed_ledger() -> dict[str, dict[str, Any]]` | Load ``{name: record}`` from ``installed.json`` (missing -> empty). | INTERNAL |
 | `_save_installed_ledger` | `def _save_installed_ledger(records: dict[str, dict[str, Any]]) -> None` | Persist the installed-plugin ledger atomically enough for crash safety. | INTERNAL |
 | `record_installed` | `def record_installed(name: str, version: str, *, source: str='user', pkg_dir: str='', sha256: str='') -> None` | Add (or refresh) a plugin's entry in the installed ledger. | PUBLIC |
@@ -97,9 +98,16 @@ Visibility: **PUBLIC** · Discovers, loads, and manages lifecycle of encre plugi
 
 - Holds `_rule_cache` (cleared on activation changes); `snapshot_states()` emits `provides.rules` and `provides.connectors` (canonical connector descriptors for both `im` and `mcp` subtypes, instead of separate `gateways`/`mcp` keys).
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Change notification hardening: `_notify_state_lock` + `_notify_cond` serialize listener dispatch; same-thread re-entrant notifications coalesce into the outer dispatch; notifications from other threads wait for the owner and trigger a trailing round (`_notify_generation`, capped by `_MAX_CHANGE_NOTIFY_ROUNDS`), so listeners never run concurrently and no change is lost. Batch activation (`_activation_batch_depth`/`_activation_batch_dirty` guarded by `_batch_state_lock`) defers notifications until `activate_all` releases `_activate_all_lock`; `_activate_all_lock` and `_activation_tls` are created in `__init__`.
+
+## Performance & coalescing (2026-12-31)
+
+- Removed the duplicate streaming activation pool (`begin_stream_activation` / `finish_stream_activation` and its 8-worker executor). `discover_all(wait=False)` activates built-ins synchronously and starts one background daemon thread (`ea-auto-activate`) that reuses the single `_activate_auto_plugins` wave scheduler; `discover_all(wait=True)` runs that scheduler synchronously.
+- `_begin_change_batch` / `_end_change_batch` wrap `activate_all`, `deactivate_all`, `_activate_auto_plugins`, `_discover_all_once`, and `restart_plugins` so one batch emits one change notification.
+- `snapshot_states()` prefetches `bin_status_map` and `auth_status` with a bounded thread pool instead of probing serially inside the row loop; `list_plugin_summaries()` serves fast lists without external probes.
+- `activate_all` / `deactivate_all` still use one coalesced notify; the Core hardening note above about batch activation remains accurate and now shares the same batch helpers.
 
 <!-- sandbox-cli-grants -->
 ## Plugin option snapshot

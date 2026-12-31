@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Runtime prompt loaders for loop-injected messages.
+__doc__ = """Runtime prompt loaders for loop-injected messages.
 
 The copy itself lives in ``prompts/runtime/`` -- never hardcoded in Python.
 Split out of :mod:`encre.loop.stability` so both the stability helpers and
@@ -64,19 +64,5 @@ def _load_runtime_text(name: str, **ctx: Any) -> str:
             return _get_runtime_loader().load_with_context(name, category="runtime", **ctx)
         return _get_runtime_loader().load(name, category="runtime")
     except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("[runtime_prompt] load '%s' failed: %s", name, exc)
+        logger.warning("load '%s' failed: %s", name, exc)
         return ""
-
-
-def _load_runtime_meta(name: str) -> dict[str, Any]:
-    """Load a runtime prompt's frontmatter metadata from ``runtime/``.
-
-    Returns an empty dict when the file is missing or has no frontmatter so
-    the checkpoint gate can degrade to safe defaults.
-    """
-    try:
-        meta, _body = _get_runtime_loader().load_full(name, category="runtime")
-        return meta
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("[runtime_prompt] meta '%s' failed: %s", name, exc)
-        return {}

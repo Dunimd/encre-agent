@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Masked secret entry for platform setup wizards.
+__doc__ = """Masked secret entry for platform setup wizards.
 
 Adapters prompt for API tokens during first-run setup.  Secrets must not echo
 to the terminal, so :func:`masked_secret_prompt` reads them without echo and

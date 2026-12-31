@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""User profile subsystem for Encre.
+__doc__ = """User profile subsystem for Encre.
 
 Builds and maintains a durable :class:`UserProfile` capturing expertise,
 language, tooling, tone and similar traits.  :class:`EncreProfileSystem`

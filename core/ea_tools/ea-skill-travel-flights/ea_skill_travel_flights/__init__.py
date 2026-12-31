@@ -21,13 +21,14 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the travel-flights skill plugin.
+from __future__ import annotations
+
+__doc__ = """Package entry point for the travel-flights skill plugin.
 
 Re-exports the plugin factory so the plugin registry can load this
 bundled system-default skill through a single stable symbol.
 """
 
-from __future__ import annotations
 
 from ea_skill_travel_flights.plugin import create_plugin
 

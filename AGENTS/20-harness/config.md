@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 668 lines |
+| Size | 741 lines |
 | Tag | — |
-| `__all__` | AgentConfig, EncreConfig, ModelConfig, ProviderConfig, SubAgentConfig, cfg_get, get_data_dir, get_env_value, load_env_store, model_pool_key, provider_pool_key, save_env_value |
+| `__all__` | AgentConfig, EncreConfig, ModelConfig, ProviderConfig, SubAgentConfig, cfg_get, get_env_value, load_env_store, model_pool_key, provider_pool_key, save_env_value |
 | Source | [config.py](../../harness/encre/config.py) |
 
 ## Exposed / public API
@@ -206,7 +206,6 @@ Visibility: **EXPOSED**
 | `enable_streaming_tool_execution` | `bool` | `True` |
 | `enable_multi_stage_compact` | `bool` | `True` |
 | `enable_unified_recovery` | `bool` | `True` |
-| `enable_context_collapse` | `bool` | `True` |
 | `enable_project_rules` | `bool` | `True` |
 | `enable_file_watcher` | `bool` | `False` |
 | `fallback_model` | `str` | `''` |
@@ -296,8 +295,8 @@ Visibility: **EXPOSED**
 | `review_wrap` | `bool` | `False` |
 | `review_word_diff` | `bool` | `False` |
 | `review_hide_whitespace` | `bool` | `False` |
-| `review_full_file` | `bool` | `True` |
 | `review_default_filter` | `str` | `'all'` |
+| `review_full_file` | `bool` | `True` |
 | `review_max_lines` | `int` | `4000` |
 | `browser_homepage` | `str` | `'search'` |
 | `browser_record_history` | `bool` | `True` |
@@ -312,6 +311,7 @@ Visibility: **EXPOSED**
 | `browser_force_light_page` | `bool` | `True` |
 | `browser_identity` | `str` | `'desktop'` |
 | `browser_history_limit` | `int` | `5000` |
+| `compact_mode` | `str` | `'auto'` |
 | `theme` | `str` | `'system'` |
 | `theme_skin` | `str` | `'ink'` |
 | `account_display_name` | `str` | `''` |
@@ -386,7 +386,7 @@ Visibility: **EXPOSED**
 | `get_env_value` | `def get_env_value(name: str, default: str \| None=None) -> str \| None` | Return *name* from ``os.environ``, loading the env store first. | EXPOSED |
 | `save_env_value` | `def save_env_value(name: str, value: str) -> None` | Persist *name* = *value* (encrypted) and expose it in ``os.environ``. | EXPOSED |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - `slash_command_mode` is a read-only compatibility projection derived from canonical `RunMode` at runtime; writes to the raw config field are deprecated and do not create a second state.
 - `EncreConfig` exposes nine SSH settings fields (`ssh_enabled`, `ssh_host`, `ssh_port`, `ssh_username`, `ssh_password`, `ssh_key_path`, `ssh_key_passphrase`, `ssh_timeout`, `ssh_known_hosts_path`) used by `encre.capabilities.ssh`; `api_snapshot.json` was refreshed for this public surface.

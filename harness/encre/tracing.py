@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""
+__doc__ = """
 OpenTelemetry integration for Encre.
 
 Provides a single ``Tracer`` wrapper that is a no-op when
@@ -51,31 +51,10 @@ from encre.utils.text import truncate_ellipsis as _truncate  # noqa: E402
 logger = get_logger("encre.tracing")
 
 # ---------------------------------------------------------------------------
-# Lazy OTel imports -- the module works without opentelemetry installed
+# OpenTelemetry imports (declared harness dependency)
 # ---------------------------------------------------------------------------
 
-try:
-    from opentelemetry import trace as otel_trace  # noqa: E402
-    from opentelemetry.trace import SpanKind, set_span_in_context  # noqa: E402
-
-    _OTEL_AVAILABLE = True
-except ImportError:  # pragma: no cover - exercised by the no-extra smoke test
-    # ``opentelemetry-*`` ships in the optional ``tracing`` extra.  The core
-    # install must stay importable, so a missing extra degrades every span to
-    # a no-op instead of raising at import time.
-    otel_trace = None  # type: ignore[assignment]
-
-    class SpanKind:  # type: ignore[no-redef]
-        """Minimal stand-in for ``opentelemetry.trace.SpanKind``."""
-
-        INTERNAL = "INTERNAL"
-        CLIENT = "CLIENT"
-
-    def set_span_in_context(span: Any) -> Any:  # type: ignore[misc]
-        """Stand-in for ``opentelemetry.trace.set_span_in_context``."""
-        return span
-
-    _OTEL_AVAILABLE = False
+from opentelemetry.trace import SpanKind, set_span_in_context  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -142,8 +121,6 @@ class _RealTracer:
         self._provider: Any = None
         self._mem_exporter: Any = None
         try:
-            if not _OTEL_AVAILABLE:
-                return
             from opentelemetry.sdk.resources import Resource
             from opentelemetry.sdk.trace import TracerProvider
             from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -163,32 +140,26 @@ class _RealTracer:
             self._mem_exporter = _mem_exporter
 
             if endpoint:
-                try:
-                    from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
-                        OTLPSpanExporter,
-                    )
-                    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+                from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+                    OTLPSpanExporter,
+                )
+                from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-                    traces_url = endpoint.rstrip("/")
-                    if not traces_url.endswith("/v1/traces"):
-                        traces_url = traces_url + "/v1/traces"
-                    exporter = OTLPSpanExporter(endpoint=traces_url, timeout=10.0)
-                    provider.add_span_processor(BatchSpanProcessor(exporter))
-                except ImportError:
-                    logger.info(
-                        "[tracing] official OTLP exporter extra not installed; "
-                        "spans recorded locally in-memory only"
-                    )
+                traces_url = endpoint.rstrip("/")
+                if not traces_url.endswith("/v1/traces"):
+                    traces_url = traces_url + "/v1/traces"
+                exporter = OTLPSpanExporter(endpoint=traces_url, timeout=10.0)
+                provider.add_span_processor(BatchSpanProcessor(exporter))
 
             # Use this provider's tracer directly (never overrides the global
             # OTel TracerProvider repeatedly across tests/restarts).
             from encre.contracts.version import HARNESS_VERSION
 
             self._tracer = provider.get_tracer("encre", HARNESS_VERSION)
-            logger.info("[tracing] OpenTelemetry tracer initialised (service=%s, endpoint=%s)",
+            logger.info("OpenTelemetry tracer initialised (service=%s, endpoint=%s)",
                         service_name, endpoint or "<local>")
         except Exception as exc:
-            logger.warning("[tracing] Failed to init OTel tracer: %s", exc)
+            logger.warning("Failed to init OTel tracer: %s", exc)
             self._tracer = None
 
     def start_span(self, name: str, **kwargs: Any) -> Any:
@@ -321,7 +292,7 @@ def trace_tool_call(tracer: Any, tool_name: str, tool_args: dict[str, Any]) -> A
     """
     span = tracer.start_span(
         f"tool.{tool_name}",
-        kind=SpanKind.INTERNAL if _OTEL_AVAILABLE else None,
+        kind=SpanKind.INTERNAL,
         attributes={
             "tool.name": tool_name,
             "tool.args_summary": _truncate(str(tool_args), 200),
@@ -344,7 +315,7 @@ def trace_llm_call(tracer: Any, model: str, prompt_preview: str) -> Any:
     """
     span = tracer.start_span(
         f"llm.{model}",
-        kind=SpanKind.CLIENT if _OTEL_AVAILABLE else None,
+        kind=SpanKind.CLIENT,
         attributes={
             "llm.model": model,
             "llm.input_messages": _truncate(prompt_preview, 500),

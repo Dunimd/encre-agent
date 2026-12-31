@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin manifest and factory for the ``ea-tool-web-artifacts-builder`` system-default tool.
+from __future__ import annotations
+
+__doc__ = """Plugin manifest and factory for the ``ea-tool-web-artifacts-builder`` system-default tool.
 
 This module registers the ``web-artifacts-builder`` capability, a bundled
 system-default tool shipped with Encre Agent that teaches the model how to
@@ -35,7 +37,6 @@ marks the plugin as part of the runtime distribution so the offline plugin
 market leaves it untouched while still listing it as active.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

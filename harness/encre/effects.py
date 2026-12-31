@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Effect intent, observation and reconciliation contracts.
+__doc__ = """Effect intent, observation and reconciliation contracts.
 
 An effect intent is written before a capability with external side effects is
 allowed to run.  The intent is journaled through :class:`IdempotencyLedger`
@@ -42,8 +42,11 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from encre.logging_config import get_logger
 from encre.recovery.engine import IdempotencyLedger, IdempotencyRecord
 from encre.recovery.engine import compute_args_hash as _compute_args_hash
+
+logger = get_logger(__name__)
 
 __all__ = [
     "EffectIntent",
@@ -51,6 +54,7 @@ __all__ = [
     "EffectReconciler",
     "EffectStatus",
     "ReconciliationOutcome",
+    "sweep_crash_residue",
 ]
 
 
@@ -344,3 +348,70 @@ def _coerce_status(raw: str) -> EffectStatus:
     if normalized in {"failed", "failure", "error", "not_applied"}:
         return EffectStatus.FAILED
     return EffectStatus.UNKNOWN
+
+def sweep_crash_residue(session_dir: Any = None) -> list[dict[str, Any]]:
+    """Sweep crash-residue effect records after a restart.
+
+    Scans every session's append-only idempotency journal under the data root
+    (or one explicit session directory) and returns the latest ``unknown``
+    records.  A marker file ``effects_sweep.json`` records what still requires
+    external verification; records are never optimistically marked succeeded.
+    """
+    from encre.kernel.services import get_store
+    from encre.storage.io import read_jsonl, write_json
+    from encre.storage.keys import storage_key
+
+    try:
+        store = get_store()
+        if session_dir is not None:
+            keys = [str(session_dir)]
+        else:
+            keys = [
+                entry.key
+                for entry in store.list(storage_key("sessions"))
+                if entry.is_dir
+            ]
+    except Exception:
+        return []
+
+    swept_at = time.time()
+    pending: list[dict[str, Any]] = []
+    for key in keys:
+        journal = storage_key(key, "idempotency.jsonl")
+        if not store.exists(journal):
+            continue
+        latest: dict[str, dict[str, Any]] = {}
+        try:
+            for record in read_jsonl(journal):
+                if not isinstance(record, dict):
+                    continue
+                record_key = str(record.get("key", ""))
+                if record_key:
+                    latest[record_key] = record
+        except Exception:
+            continue
+        unknown = [
+            {
+                "key": item_key,
+                "session_dir": key,
+                "tool_name": str(record.get("tool_name", "")),
+                "capability_id": str(record.get("capability_id", "")),
+                "side_effect": str(record.get("side_effect", "")),
+                "turn_key": str(record.get("turn_key", "")),
+                "status": "unknown",
+                "requires_external_verification": True,
+                "swept_at": swept_at,
+            }
+            for item_key, record in latest.items()
+            if record.get("status") == "unknown"
+        ]
+        if unknown:
+            try:
+                write_json(
+                    storage_key(key, "effects_sweep.json"),
+                    {"swept_at": swept_at, "unknown": unknown},
+                )
+            except Exception as exc:
+                logger.warning("Failed to write effects sweep marker under {}: {}", key, exc)
+            pending.extend(unknown)
+    return pending

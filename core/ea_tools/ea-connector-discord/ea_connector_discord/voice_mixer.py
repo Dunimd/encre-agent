@@ -73,16 +73,16 @@ Public API: :class:`VoiceMixer`, :class:`MixerChild`, :func:`decode_to_pcm`,
 :func:`synth_ambient_pcm`, and the frame-geometry constants.
 """
 
-import logging
 import threading
 from typing import TYPE_CHECKING, List, Optional
 
 from encre.pluginapi.encoding import decode_bytes
+from encre.pluginapi.system import get_logger
 
 if TYPE_CHECKING:  # numpy is optional ("voice" extra); never import it at runtime top level
     import numpy as np
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _require_numpy():

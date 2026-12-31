@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 957 lines |
+| Size | 964 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [host.py](../../../harness/encre/plugins/host.py) |
@@ -66,6 +66,7 @@ Visibility: **PUBLIC** · Concrete host capability provider for :class:`PluginCo
 | `plugin_register_http_route` | `def plugin_register_http_route(method: str, path: str, handler: Callable[..., Any], source: str='') -> _UNDO` | Register an HTTP admin route; returns undo. | PUBLIC |
 | `plugin_register_lifecycle_hook` | `def plugin_register_lifecycle_hook(event: str, handler: Callable[..., Any], source: str='') -> _UNDO` | Register a lifecycle *handler* for *event* (startup/shutdown). | PUBLIC |
 | `fire_lifecycle` | `async def fire_lifecycle(event: str, *args: Any, **kwargs: Any) -> None` | Fire lifecycle *event* hooks (async, best-effort). | PUBLIC |
+| `can_broadcast` | `@property def can_broadcast() -> bool` | True when a transport broadcaster is attached to this host. | PUBLIC |
 | `broadcast` | `async def broadcast(event_type: str, payload: dict[str, Any]) -> None` | Broadcast a WS event to all connected frontend clients. | PUBLIC |
 | `tools` | `@property def tools() -> list[Any]` |  | PUBLIC |
 | `backends` | `@property def backends() -> dict[str, type]` |  | PUBLIC |

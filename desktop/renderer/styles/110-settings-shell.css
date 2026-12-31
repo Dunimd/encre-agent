@@ -155,6 +155,9 @@
   max-width: 720px;
   width: 100%;
   margin: 0 auto;
+  /* Positioned anchor for .settings-panel.leaving: outgoing panels must
+     overlay the centered 720px column, never the full #settings-view. */
+  position: relative;
   /* Flex column so the active panel fills the scroll viewport; this gives
      empty/placeholder states (`.model-empty`, `.si-empty-center`,
      `.usage-empty`) a definite parent height to centre against vertically,
@@ -182,7 +185,9 @@
 .settings-panel.leaving {
   display: block !important;
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: 1;
   overflow: hidden;
   pointer-events: none;
@@ -325,21 +330,10 @@
   display: none !important;
 }
 
-/* Prevent sidebar-hidden margin from affecting settings mode, and keep
-   the surface still while settings opens/closes · the margin transition
-   is a layout operation (not composited) that both slides the chat area
-   sideways and janks on slow CPUs. */
-#app.settings-mode #main-content {
-   margin-inline-end: 0 !important;
-   transition: none !important;
- }
-
-/* The session inner sidebar hides via transform (it stays in the flow and
-   the sidebar-hidden negative margin on #main-content compensates for it).
-   Settings mode zeroes that margin, so the offstage panel would still
-   reserve its full width and squeeze the settings surface. Pull it out of
-   the flow entirely while settings is open; its own .hidden transform
-   state is untouched and restored on exit. */
+/* The session inner sidebar collapses via width, but settings mode takes the
+   whole content surface over · pull the panel out of the flow entirely while
+   settings is open. Its own .hidden width state is untouched and restored on
+   exit. */
 #app.settings-mode #session-inner-sidebar {
   display: none !important;
 }
@@ -412,9 +406,41 @@
   display: flex;
   flex-direction: column;
 }
-.log-table-body > .si-empty-center {
-  flex: 1 0 auto;
+/* Empty / filtered-empty uses the project's unified centered empty state and
+   hides the table frame completely instead of drawing an empty bordered card. */
+.log-table[hidden] {
+  display: none;
+}
+
+.log-empty-slot {
+  flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Empty slot is always in the DOM so a later filter can populate it; when it
+   has no content it must not claim flex height from the table. */
+.log-empty-slot:empty {
+  display: none;
+}
+
+.log-empty-slot > .si-empty-center {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Page switcher under the log table (data-center paged mode). */
+.log-pager {
+  flex: 0 0 auto;
+}
+
+.log-pager:empty {
+  display: none;
+}
+
+.log-pager .dc-pager {
+  padding: 12px 0 2px;
 }
 
 .log-rows {
@@ -430,8 +456,8 @@
   align-items: center;
   gap: 12px;
   padding: 8px 18px;
-  background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--accent) 8%, var(--card-surface));
+  border-bottom: 1px solid var(--border-light);
   font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
@@ -446,11 +472,6 @@
   font-weight: inherit;
   color: inherit;
   line-height: 1.6;
-}
-
-/* Nothing to show: the header would label an empty frame, so it steps out. */
-.log-table.is-empty .log-table-header {
-  display: none;
 }
 
 .log-row {
@@ -501,11 +522,29 @@
   font-family: var(--font-mono);
 }
 
+.log-source-module {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .log-cell-msg {
   flex: 1;
   white-space: normal;
   word-break: break-word;
   font-size: 12.5px;
+}
+
+.log-msg-extra {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .log-msg-text {
@@ -622,16 +661,17 @@
 }
 
 /* The tab layer is the window: full width, square, and never collapsed.
-   The visibility/transform rules are !important because the session
-   sidebar's own hide (`.hidden` + `sidebar-hidden`) is driven by main-window
-   state this window has no business following. */
+   The visibility/width overrides below win against the session sidebar's own
+   hide (`.hidden` + `sidebar-hidden`), which is driven by main-window state
+   this window has no business following. */
 #app.child-mode:not(.settings-mode) #session-inner-sidebar {
   width: 100%;
   max-width: none;
   /* Edge-to-edge: the tab layer IS the window (see the #main-area rule
      above), so it keeps no rounded card corners either. */
   border-radius: 0;
-  transform: none !important;
+  border-width: 1px;
+  pointer-events: auto;
 }
 
 #app.child-mode:not(.settings-mode) #main-body.sidebar-hidden #session-inner-sidebar > * {
@@ -642,7 +682,7 @@
    user routed here, and the drag handle has nothing to resize. The new-tab
    button stays · the subwindow is a browser surface, and `+` there opens
    another page using the same homepage/default-search rules as the sidebar. */
-#app.child-mode .si-resize-handle,
+#app.child-mode .ea-resize-sash,
 #app.child-mode .si-home {
   display: none !important;
 }
@@ -766,6 +806,25 @@ body.child-mode #header-bar {
   top: 10px;
   inset-inline-end: 14px;
   z-index: var(--z-header);
+}
+
+.child-doc-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  text-align: start;
+}
+
+.child-doc-body .markdown-preview-body {
+  min-width: 0;
+  text-align: start;
+  padding-top: 56px;
+}
+
+.child-doc-body .markdown-preview-body :where(h1, h2, h3, h4, h5, h6, p, li, blockquote, th, td, a) {
+  text-align: start;
 }
 
 .child-doc-toolbar .settings-dropdown-trigger {
@@ -1337,8 +1396,8 @@ body.child-mode #header-bar {
   gap: 10px;
   padding: 10px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--bg-secondary);
+  border: 1px solid var(--card-border);
+  background: var(--paper-primary);
   color: var(--text-primary);
   font: inherit;
   text-align: start;

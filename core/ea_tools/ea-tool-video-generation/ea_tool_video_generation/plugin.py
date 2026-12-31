@@ -21,40 +21,38 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin manifest and factory for the ``ea-tool-video-generation`` system-default tool.
-
-This module registers the ``video-generation`` capability, a bundled
-system-default tool shipped with Encre Agent that teaches the model how to
-produce video from a text prompt and optional reference images. Skill plugins
-carry no executable tool code of their own: they bundle a Markdown instruction
-payload (plus optional helper scripts) under ``skills/`` that the runtime
-injects into the model's context when the capability becomes relevant.
-Declaring ``provides_skills=["video-generation"]`` in the manifest is what
-publishes the skill name to the registry, and ``source=PluginSource.BUNDLED``
-marks the plugin as part of the runtime distribution so the offline plugin
-market leaves it untouched while still listing it as active.
-"""
-
 from __future__ import annotations
 
-from encre.pluginapi import SkillPlugin
+"""Plugin manifest for the ``ea-tool-video-generation`` tool bundle."""
+
+from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
+from ea_tool_video_generation.tool import generate_video_tool, retrieve_video_tool
 
 
-def create_plugin() -> SkillPlugin:
-    """Build a fresh :class:`_SkillPlugin` instance for the harness to register.
-
-    The harness calls this factory once per loaded plugin and treats the
-    returned object as an opaque handle. A new instance is constructed on every
-    call rather than caching a module-level singleton so concurrent sessions and
-    plugin reloads never share mutable plugin state.
-    """
-    return _SkillPlugin()
+def create_plugin() -> EncrePlugin:
+    return _VideoGenerationPlugin()
 
 
-class _SkillPlugin(SkillPlugin):
-    """SkillPlugin registration for ea-tool-video-generation."""
+class _VideoGenerationPlugin(EncrePlugin):
+    manifest = PluginManifest(
+        name="ea-tool-video-generation",
+        display_name="Video Generation",
+        icon="square-play",
+        version="0.5.1",
+        description="EA (Encre Agent) system-default tools: generate_video, retrieve_video.",
+        author="Dunimd Team <dunimd@outlook.com>",
+        license="Apache-2.0",
+        homepage="https://github.com/mf2023/Encre",
+        source=PluginSource.BUNDLED,
+        tier="system-default",
+        dependencies=[],
+        engines={"encre": ">=0.5"},
+        tags=["system-default", "media"],
+        provides_tools=["generate_video", "retrieve_video"],
+        provides_skills=["tool-generate_video", "tool-retrieve_video"],
+        activation_events=[],
+        permissions=["tools:register", "skills:register"],
+    )
 
-    name = 'ea-tool-video-generation'
-    display_name = 'Video Generation'
-    icon = 'square-play'
-    category = 'media'
+    def get_tools(self) -> list:
+        return [generate_video_tool, retrieve_video_tool]

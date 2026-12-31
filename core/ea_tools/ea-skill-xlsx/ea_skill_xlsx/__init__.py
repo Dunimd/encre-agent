@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_skill_xlsx
+from __future__ import annotations
+
+__doc__ = """Package: ea_skill_xlsx
 
 Public entry point for the ``ea-skill-xlsx`` plugin. The package init re-exports
 the ``create_plugin`` factory so the harness can discover and instantiate the
@@ -31,7 +33,6 @@ Importing the package is intentionally cheap: it only pulls in the plugin
 manifest definition, never any spreadsheet-processing dependency.
 """
 
-from __future__ import annotations
 
 from ea_skill_xlsx.plugin import create_plugin
 

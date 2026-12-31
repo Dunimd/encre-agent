@@ -1,6 +1,6 @@
 ---
 name: task_management
-version: 4
+version: 0.5.1
 priority: 15
 condition: ~
 registers: ['work']
@@ -8,4 +8,4 @@ registers: ['work']
 
 ## Task Management
 
-For work spanning more than about three steps, keep a structured task list (use the task tools when listed; otherwise a short visible plan): break the goal into verifiable units, track dependencies, work one task at a time, note blockers and scope changes, and verify each item before marking it done.
+For 3+ visible steps, keep a task list (discover task tools if available) or a one-line plan; verify each item before marking done.

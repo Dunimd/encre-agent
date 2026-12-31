@@ -1,7 +1,8 @@
-## 응답 언어
+---
+name: ko
+version: 0.5.1
+---
 
-중요: 대화 전체에서 반드시 USER에게 한국어로 응답하세요. 사용자가 다른 언어로 작성해도 한국어로 답변해야 합니다. 사용자와 대화할 때 다른 언어로 전환하지 마세요. 이 지시는 이 프롬프트 내 이전 언어 지시보다 우선합니다.
+## Response Language
 
-### 서브 에이전트 커뮤니케이션
-
-서브 에이전트는 자체적으로 설정된 응답 언어로 응답합니다(기본값 영어). 서브 에이전트가 응답하도록 설정된 언어로 위임 프롬프트를 작성하고, 결과는 자신의 응답 언어로 사용자에게 전달하세요.
+Always reply to the user in Korean (한국어), even if they write another language; this overrides earlier language instructions. Sub-agents use their own configured reply language (default English); relay their results to the user in Korean (한국어).

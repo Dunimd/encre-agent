@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""A2A (Agent-to-Agent) interoperability adapter for Encre.
+from __future__ import annotations
+
+__doc__ = """A2A (Agent-to-Agent) interoperability adapter for Encre.
 
 Lazily loaded: ``import encre`` and the core agent loop never import this
 package.  Use ``import encre.a2a`` or::
@@ -30,7 +32,6 @@ package.  Use ``import encre.a2a`` or::
     from encre.a2a.client import A2AClient
 """
 
-from __future__ import annotations
 
 from typing import Any
 

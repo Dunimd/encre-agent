@@ -44,6 +44,9 @@ export interface DropdownOption {
   label: string;
   /** Icon URL, shown before the label. */
   icon?: string;
+  /** Inline SVG / lucide placeholder icon (trusted internal callers), used
+   *  when the caller already owns a vector icon instead of an image URL. */
+  iconHtml?: string;
   /** Short explanation shown to the right of the label, dimmed — the same
    *  slot the automation model picker uses for the provider name. */
   hint?: string;
@@ -61,8 +64,11 @@ const iconImg = (src: string): string =>
  * ellipsized when it runs out of room.  (The composer's model switcher does
  * not use this dropdown; it keeps its own mention-dropdown markup.)
  */
-function optionContentHtml(o: Pick<DropdownOption, "label" | "icon" | "hint">): string {
-  return `${o.icon ? iconImg(o.icon) : ""}<span class="settings-dropdown-item-label">${esc(o.label)}</span>${o.hint ? `<span class="settings-dropdown-item-hint">${esc(o.hint)}</span>` : ""}`;
+function optionContentHtml(o: Pick<DropdownOption, "label" | "icon" | "iconHtml" | "hint">): string {
+  const icon = o.iconHtml
+    ? `<span class="settings-dropdown-item-glyph">${o.iconHtml}</span>`
+    : o.icon ? iconImg(o.icon) : "";
+  return `${icon}<span class="settings-dropdown-item-label">${esc(o.label)}</span>${o.hint ? `<span class="settings-dropdown-item-hint">${esc(o.hint)}</span>` : ""}`;
 }
 
 /**
@@ -76,7 +82,7 @@ function optionContentHtml(o: Pick<DropdownOption, "label" | "icon" | "hint">): 
  *   use of the fork renders the exact same classes and structure instead of a
  *   caller patching a rendered trigger or styling its container.
  * - `ribbon` — compact toolbar variant for the Office ribbon (same markup,
- *   binding, placement and glass menu; only the trigger is sized down).
+ *   binding, placement and Fluent Acrylic menu; only the trigger is sized down).
  */
 export type DropdownVariant = "default" | "input-selector" | "ribbon";
 
@@ -95,7 +101,7 @@ export function renderDropdownImpl(this: any, id: string, options: DropdownOptio
   const attrs = data
     ? Object.entries(data).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("")
     : "";
-  const current = options.find(o => o.id === currentId) || options[0];
+  const current = options.find(o => o.id === currentId);
   // The trailing hint is a `span` (never textContent) so a caller repainting
   // the trigger with `textContent = label` cannot wipe it.
   const items = options.map(o =>
@@ -156,7 +162,10 @@ function bindOutsideClickClose(): void {
   outsideClickBound = true;
   document.addEventListener("click", (e) => {
     const target = e.target as HTMLElement | null;
-    if (target?.closest(".settings-dropdown-wrap")) return;
+    // A body-portaled menu (review "..." menu / submenu flyout) no longer has
+    // a `.settings-dropdown-wrap` ancestor; clicks inside the menu surface
+    // itself are handled by its own item listeners, never an outside click.
+    if (target?.closest(".settings-dropdown-wrap, .settings-dropdown, .settings-color-picker-panel")) return;
     closeAllMenus();
   }, true);
 }
@@ -268,10 +277,15 @@ export function placeDropdown(dropdown: HTMLElement, trigger: HTMLElement): void
   s.top = `${Math.round(targetTop - cbTop)}px`;
 }
 
-export function bindDropdownImpl(this: any, id: string, onChange: (val: string) => void): void {
-  const wrap = document.getElementById(`${id}-wrap`);
-  const trigger = document.getElementById(`${id}-trigger`);
-  const dropdown = document.getElementById(`${id}-dropdown`);
+export function bindDropdownImpl(this: any, id: string, onChange: (val: string) => void, root?: ParentNode): void {
+  // `root` lets a caller bind a fresh, not-yet-mounted dropdown (its ids are
+  // not reachable via document.getElementById until it is appended).
+  const scope: ParentNode = root ?? document;
+  const find = (suffix: string) =>
+    scope.querySelector<HTMLElement>(`#${id}-${suffix}`) ?? document.getElementById(`${id}-${suffix}`);
+  const wrap = find("wrap");
+  const trigger = find("trigger");
+  const dropdown = find("dropdown");
   if (!wrap || !trigger || !dropdown) return;
   if (wrap.classList.contains("is-disabled")) return;
   bindOutsideClickClose();

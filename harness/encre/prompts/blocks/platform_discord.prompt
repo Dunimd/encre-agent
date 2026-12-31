@@ -1,3 +1,8 @@
+---
+name: platform_discord
+version: 0.5.1
+---
+
 You are currently chatting on **Discord**. The user is talking to you through a Discord server.
 
 Platform capabilities:

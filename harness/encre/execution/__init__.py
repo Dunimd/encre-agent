@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Durable execution ownership for Encre Agent Harness."""
+__doc__ = """Durable execution ownership for Encre Agent Harness."""
 
 from encre.execution.kernel import (
     ExecutionClaim,
@@ -32,6 +32,7 @@ from encre.execution.kernel import (
     ExecutionOwnershipError,
     ExecutionRecord,
     ExecutionStatus,
+    InjectedFault,
     LostExecutionOwnership,
     StaleFenceError,
     get_execution_kernel,
@@ -45,6 +46,7 @@ from encre.execution.scope import (
     current_fence_context,
     execution_fence_scope,
 )
+from encre.execution.kernel import fault_injection_active, fault_point
 
 __all__ = [
     "ExecutionClaim",
@@ -54,11 +56,14 @@ __all__ = [
     "ExecutionRecord",
     "ExecutionStatus",
     "FenceContext",
+    "InjectedFault",
     "LostExecutionOwnership",
     "StaleFenceError",
     "assert_side_effect_fence",
     "current_fence_context",
     "execution_fence_scope",
+    "fault_injection_active",
+    "fault_point",
     "get_execution_kernel",
     "make_owner_id",
     "reset_execution_kernel",

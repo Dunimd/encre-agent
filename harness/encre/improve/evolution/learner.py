@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Experience-learning component of the evolution subsystem.
+__doc__ = """Experience-learning component of the evolution subsystem.
 
 :class:`EncreEvolutionLearner` accumulates two kinds of records --
 
@@ -148,10 +148,9 @@ class EncreEvolutionLearner:
         self._successes: list[SuccessRecord] = []
         self._errors: list[ErrorRecord] = []
         if storage_path is None:
-            from encre.config import get_data_dir
-            _dir = get_data_dir() / "memory" / "evolution"
-            _dir.mkdir(parents=True, exist_ok=True)
-            storage_path = str(_dir / "state.json")
+            from encre.storage.keys import storage_key
+
+            storage_path = storage_key("memory", "evolution", "state.json")
         self._storage_path = storage_path
         self._tool_success_index: dict[str, list[int]] = {}
         self._tool_error_index: dict[str, list[int]] = {}

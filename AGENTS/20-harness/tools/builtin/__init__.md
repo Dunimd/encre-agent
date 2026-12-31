@@ -9,7 +9,7 @@ loop itself drives stay here: `goal_complete` and `submit_review`.
 | Field | Value |
 |---|---|
 | Package | `encre.tools.builtin` |
-| Size | 66 lines |
+| Size | 67 lines |
 | Tag | — |
 | Source | [__init__.py](../../../../harness/encre/tools/builtin/__init__.py) |
 

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 777 lines |
+| Size | 853 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_transport_part.py](../../../harness/encre/plugins/_transport_part.py) |
@@ -19,7 +19,7 @@
 | `PluginTransport` | class | `class PluginTransport` | Abstract transport for plugin execution. | PUBLIC |
 | `LocalTransport` | class | `class LocalTransport` | In-process transport — the plugin runs in the host process. | PUBLIC |
 | `PluginIsolationError` | class | `class PluginIsolationError` | Raised when a plugin worker cannot start with its required OS isolation. | PUBLIC |
-| `RemoteToolProxy` | class | `class RemoteToolProxy` | Transparent proxy exposing a remote/process tool via ``execute`` and ``to_*_format``. | PUBLIC |
+| `PluginToolCancelled` | class | `class PluginToolCancelled` | Raised inside a transport RPC worker when the user cancelled the call. | PUBLIC |
 | `set_local_plugin_policy` | function | `def set_local_plugin_policy(allow_untrusted_local: bool \| None=None) -> None` | Set host override for untrusted in-process execution (``None`` = env). | PUBLIC |
 | `allow_untrusted_local_plugins` | function | `def allow_untrusted_local_plugins() -> bool` | True when the host policy explicitly allows untrusted local plugins. | PUBLIC |
 | `is_trusted_manifest` | function | `def is_trusted_manifest(manifest: Any) -> bool` | True only for product-bundled or mandatory plugins (never by self-declared tier). | PUBLIC |
@@ -105,7 +105,7 @@ Visibility: **PUBLIC** · In-process transport — the plugin runs in the host p
 | `get_hook_metas` | `def get_hook_metas() -> list[tuple[str, dict[str, Any]]]` |  | PUBLIC |
 | `_find_tool` | `def _find_tool(name: str) -> Any` |  | INTERNAL |
 | `_finish_tool_call` | `def _finish_tool_call(name: str, args: dict[str, Any], t0: float, ok: bool, result_data: Any=None, error_text: str='') -> CallResult` |  | INTERNAL |
-| `aexecute_tool` | `async def aexecute_tool(name: str, args: dict[str, Any]) -> CallResult` | Execute a tool on the current loop and thread inside guard scope. | PUBLIC |
+| `aexecute_tool` | `async def aexecute_tool(name: str, args: dict[str, Any]) -> CallResult` | Execute a tool on the current loop; async tools are awaited directly (cancellable), synchronous local tools run off-loop in guard scope. Process transport overrides this to kill the plugin worker on cancellation. | PUBLIC |
 | `execute_tool` | `def execute_tool(name: str, args: dict[str, Any]) -> Any` | Sync entry: ``CallResult`` without a running loop, else coroutine for ``await``. | PUBLIC |
 | `plugin` | `@property def plugin() -> Any` |  | PUBLIC |
 
@@ -135,18 +135,6 @@ Visibility: **INTERNAL**
 ### `PluginIsolationError` (RuntimeError)
 
 Visibility: **PUBLIC** · Raised when a plugin worker cannot start with its required OS isolation.
-
-### `RemoteToolProxy`
-
-Visibility: **PUBLIC** · Transparent proxy exposing a remote/process tool via ``execute`` and ``to_*_format``.
-
-| Member | Signature | Purpose | Visibility |
-|---|---|---|---|
-| `__init__` | `def __init__(meta: ToolMetadata, transport: PluginTransport) -> None` |  | INTERNAL |
-| `execute` | `def execute(**kwargs: Any) -> Any` |  | PUBLIC |
-| `aexecute` | `async def aexecute(**kwargs: Any) -> Any` |  | PUBLIC |
-| `to_openai_format` | `def to_openai_format() -> dict[str, Any]` |  | PUBLIC |
-| `to_anthropic_format` | `def to_anthropic_format() -> dict[str, Any]` |  | PUBLIC |
 
 ### `_ProcessTransportRpcMixin`
 
@@ -179,10 +167,11 @@ Visibility: **INTERNAL**
 ## Sandbox resource options
 
 - `guard_policy_kwargs_for` applies `filter_resource_grants(plugin_name, manifest.resources)` on every policy build, so `LocalTransport` and worker callbacks honour live `plugin_configure` resource switches without restart.
+- Trusted `tier="mandatory"` built-ins mirror the Rust engine's unrestricted grant: the returned guard policy carries the current host writable roots, wildcard network/listen and command access.
 - `network:` / `net:` entries in `manifest.permissions` are admitted only while the plugin's `resource/network` switch is enabled; disabled network grants are dropped from both resource lists and permission-derived host patterns.
 - List-form wildcards in declared resources are effective guard grants: `network: ["*"]` (or permission `network:*`) compiles to `network_patterns={"*":"allow"}` / `network_default="allow"`; `process_spawn: ["*"]` compiles to `allowed_commands=("*",)` and `guard._check_exec` allows any program for that wildcard. Live option filtering still removes the grant when the switch is off.
 - Hook handlers are wrapped with `encre.sandbox.guard.wrap_scoped_callback` (shared with host-owned delegation callbacks); the local `_wrap_callback_in_scope` duplicate was removed.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
-- `RemoteToolProxy.execute(**kwargs)` returns an awaitable coroutine when called with a running event loop (awaiting `aexecute`), and otherwise runs `asyncio.run(aexecute(**kwargs))`; `aexecute` awaits `transport.aexecute_tool` and raises `RuntimeError(result.error)` when `result.ok` is false. The old un-awaited coroutine result check was removed.
+- `RemoteToolProxy` (now defined in `transport.py`) delegates tool execution to `transport.aexecute_tool` and raises `RuntimeError(result.error)` when `result.ok` is false; it never returns an un-awaited coroutine result.

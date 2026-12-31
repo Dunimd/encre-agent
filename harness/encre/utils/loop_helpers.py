@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Pure helper functions extracted from encre.loop.
+from __future__ import annotations
+
+__doc__ = """Pure helper functions extracted from encre.loop.
 
 All functions here are stateless (no reference to EncreLoop or any class).
 They operate solely on their parameters.  Extracted to reduce the ~5600-line
 loop.py and enable independent testing.
 """
 
-from __future__ import annotations
 
 import hashlib
 import json
@@ -205,21 +206,6 @@ _MAX_VERIFY_ON_STOP_NUDGES = 2
 _VERIFY_TOOL_NAMES = frozenset({"test_run", "lint_format", "lsp", "bash", "powershell"})
 
 
-def build_verify_on_stop_message(files: list[str]) -> str:
-    """Synthetic user message asking the model to verify changed files."""
-    _files = "\n".join(f"- `{f}`" for f in files[:6])
-    _more = f"\n  ... and {len(files) - 6} more" if len(files) > 6 else ""
-    return (
-        "[VERIFY-ON-STOP] You changed code files this session but did not run any "
-        "verification tool on them before stopping. The task is not complete until "
-        "the change is verified. Please verify now by running the appropriate "
-        "lint/typecheck/test tool on the changed files:\n"
-        f"{_files}{_more}\n"
-        "Run `test_run`, `lint_format`, or `lsp` (or an equivalent command) and "
-        "report the result. Fix any errors you find before finishing."
-    )
-
-
 def _summarize_verify_result(tool: str, result: str, passed: bool) -> str:
     """Extract a short human summary from a verification tool's JSON result.
 
@@ -261,7 +247,6 @@ def _summarize_verify_result(tool: str, result: str, passed: bool) -> str:
 
 _MAX_TOOL_CONCURRENCY = max(1, int(os.environ.get("ENCRE_MAX_TOOL_USE_CONCURRENCY", "10") or "10"))
 
-_EVOLUTION_ENABLED = os.environ.get("ENCRE_EVOLUTION", "0") == "1"
 _WORKING_SET_ARTIFACT_LIMIT = 8
 _WORKING_SET_REFERENCE_LIMIT = 8
 _WORKING_SET_TOOL_LIMIT = 12
@@ -757,6 +742,17 @@ def _infer_tool_semantics(tool_name: str, tool: Any) -> dict[str, str]:
         "retryability": retryability,
         "safe_fallback": safe_fallback,
     }
+
+
+def tool_call_name(tc: Any, default: str = "") -> str:
+    """Return the canonical tool name from either OpenAI ``function.name`` or flat ``name`` shape."""
+    if not isinstance(tc, dict):
+        return default
+    fn = tc.get("function")
+    name = fn.get("name") if isinstance(fn, dict) else None
+    if not name:
+        name = tc.get("name")
+    return str(name) if name else default
 
 
 def _tool_retry_allowed(p: dict[str, Any], repeated_signatures: list[tuple[str, ...]]) -> bool:

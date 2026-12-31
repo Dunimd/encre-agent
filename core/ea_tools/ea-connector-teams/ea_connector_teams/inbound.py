@@ -23,7 +23,6 @@
 
 from __future__ import annotations
 
-import logging
 
 """Inbound activity handling for the Microsoft Teams adapter."""
 
@@ -44,6 +43,7 @@ from encre_agent.gateway.platforms.connector_common import (
     map_approval_action,
 )
 
+from encre.pluginapi.system import get_logger
 from encre.pluginapi.gateway import (
     MessageEvent,
     MessageType,
@@ -52,7 +52,7 @@ from encre.pluginapi.gateway import (
 )
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _TeamsInboundMixin:
@@ -187,11 +187,11 @@ class _TeamsInboundMixin:
                         media_kinds.append(cached.kind)
                     else:
                         logger.warning(
-                            "[teams] Unsupported document type for attachment '%s', skipping",
+                            "Unsupported document type for attachment '%s', skipping",
                             filename,
                         )
                 except Exception as e:
-                    logger.warning("[teams] Failed to cache file attachment '%s': %s", filename, e)
+                    logger.warning("Failed to cache file attachment '%s': %s", filename, e)
                 continue
 
             if content_url and content_type.startswith("image/"):
@@ -202,7 +202,7 @@ class _TeamsInboundMixin:
                         media_types.append(content_type)
                         media_kinds.append("image")
                 except Exception as e:
-                    logger.warning("[teams] Failed to cache image attachment: %s", e)
+                    logger.warning("Failed to cache image attachment: %s", e)
                 continue
 
             if content_url:
@@ -216,7 +216,7 @@ class _TeamsInboundMixin:
                         media_kinds.append(cached.kind)
                 except Exception as e:
                     logger.warning(
-                        "[teams] Failed to cache attachment '%s' (%s): %s",
+                        "Failed to cache attachment '%s' (%s): %s",
                         att_name or content_url,
                         content_type,
                         e,
@@ -287,7 +287,7 @@ class _TeamsInboundMixin:
         if not allow_all:
             if not allowed_csv:
                 logger.warning(
-                    "[teams] card action rejected: TEAMS_ALLOWED_USERS not configured and TEAMS_ALLOW_ALL_USERS not set —default deny"
+                    "card action rejected: TEAMS_ALLOWED_USERS not configured and TEAMS_ALLOW_ALL_USERS not set —default deny"
                 )
                 return InvokeResponse(
                     status=200,
@@ -296,7 +296,7 @@ class _TeamsInboundMixin:
             from_account = ctx.activity.from_
             clicker_id = getattr(from_account, "aad_object_id", None) or getattr(from_account, "id", "")
             if not is_csv_entry_allowed(allowed_csv, clicker_id):
-                logger.warning("[teams] Unauthorized card action by %s —ignoring", clicker_id)
+                logger.warning("Unauthorized card action by %s —ignoring", clicker_id)
                 return InvokeResponse(
                     status=200,
                     body=AdaptiveCardActionMessageResponse(value="⚠️ Not authorized."),

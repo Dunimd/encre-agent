@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.loop` |
-| Size | 82 lines |
+| Size | 68 lines |
 | `__all__` | — |
 | Source | [runtime_prompts.py](../../../harness/encre/loop/runtime_prompts.py) |
 

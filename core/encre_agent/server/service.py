@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Daemon-mode process wrapper for the Encre server.
+__doc__ = """Daemon-mode process wrapper for the Encre server.
 
 This module owns only process-level concerns: persistent file logging,
 PID-file bookkeeping, stale-lock detection, and signal-driven shutdown.  It
@@ -34,85 +34,63 @@ constraints that runtime runs.
 The ``--service`` switch in :mod:`encre_agent.server.app` selects this path; the
 desktop main process takes it when the backend must detach from the launching
 console (autostart, restart-on-boot, or a service manager).  The foreground
-path bypasses this module and logs to stderr via :meth:`logging.basicConfig`,
-because there the terminal is the intended sink.
+path bypasses this module and configures the same unified pipeline via
+:func:`encre.logging_config.setup_logging`, with the terminal as its console
+sink.
 
 Public API:
     * :func:`run_service` -- programmatic daemon entry point.
-    * :func:`main` -- the ``python -m encre.server.service`` CLI.
+    * :func:`main` -- the ``python -m encre_agent.server.service`` CLI.
 
-Layout contract: everything this module owns lives in :data:`ENCRE_DATA_DIR`,
-which the Encre Agent Desktop and :func:`encre.paths.get_data_dir` resolve to
-the same location, so a PID file written here is the one other components look
+Layout contract: everything this module owns lives under the product data root
+resolved by :mod:`encre_agent.paths` (``data_root()`` / ``get_data_dir()`` /
+``get_log_file()``), the same single source used by the desktop and other
+product components, so a PID file written here is the one other components look
 for.
 """
 
 import argparse
-import logging
 import os
 import signal
-from pathlib import Path
 
 from encre.capabilities.fs import remove, write_text
+from encre.logging_config import get_logger, setup_logging
+from encre_agent.paths import data_root, get_data_dir, get_log_file
 
-# Resolve the data root from the environment first: an embedding host
-# (containers, per-user sandboxes) can then move all daemon state out of the
-# user profile by setting ENCRE_DATA_DIR before this module is imported.
-ENCRE_DATA_DIR = Path(os.environ.get("ENCRE_DATA_DIR", Path.home() / ".dunimd" / "encre"))
-PID_FILE = ENCRE_DATA_DIR / "encre.pid"
-LOG_FILE = ENCRE_DATA_DIR / "encre.log"
+logger = get_logger("encre_agent.server.service")
 
-logger = logging.getLogger("encre.service")
+
+def _pid_file():
+    """Return the product-owned daemon PID file path."""
+    return data_root() / "encre.pid"
 
 
 def _setup_logging(log_level: str) -> None:
-    """Configure the root logger to write to the daemon's log file.
+    """Configure the unified console + rotating file logging pipeline.
 
-    A detached daemon has no terminal, so the file handler is the only place
-    operator-visible output goes.  The level is applied to the root logger
-    rather than to :data:`logger`, so every sub-logger the runtime uses
-    (``encre.server``, ``encre.gateway.*``, ``encre.agent``) honours the same
-    threshold instead of falling back to WARNING.
+    A detached daemon has no terminal, so the rotating file sink returned by
+    :func:`encre_agent.paths.get_log_file` is the operator-visible surface.
+    ``setup_logging`` is the single logging entry point for the whole project
+    (harness, product, plugins and intercepted third-party stdlib loggers).
 
     Args:
         log_level: Case-insensitive level name such as ``"DEBUG"`` or
-            ``"WARNING"``.  The CLI constrains it to the four known names, so
-            the ``getattr`` below cannot raise for a normal invocation.
+            ``"WARNING"``.
 
     Raises:
         OSError: If the data directory cannot be created or the log file
             cannot be opened.
     """
-    ENCRE_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    file_handler = logging.FileHandler(str(LOG_FILE), mode="a", encoding="utf-8")
-    file_handler.setFormatter(
-        logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    get_data_dir()
+    log_file = get_log_file()
+    setup_logging(
+        level=log_level,
+        log_file=str(log_file),
+        rotation="10 MB",
+        retention="7 days",
+        intercept_stdlib=True,
     )
-    root = logging.getLogger()
-    root.setLevel(getattr(logging, log_level.upper()))
-    root.addHandler(file_handler)
-    # watchfiles emits a DEBUG record on every idle 1s poll timeout
-    # ("rust notify timeout, continuing").  Pin it to INFO so app-level DEBUG
-    # stays available without flooding the log file with watcher noise.
-    logging.getLogger("watchfiles").setLevel(logging.INFO)
-    # Harness modules log through loguru (``get_logger``), which has no file
-    # sink unless the host supplies one.  A detached daemon discards stderr,
-    # so plugin discovery, integrity and hot-reload diagnostics were invisible
-    # in encre.log.  Attach loguru to the same file (no rotation here: the
-    # stdlib FileHandler above already owns this path).
-    try:
-        from encre.logging_config import setup_logging
-
-        setup_logging(
-            level=log_level,
-            log_file=str(LOG_FILE),
-            rotation=None,
-            retention=None,
-            intercept_stdlib=False,
-        )
-    except Exception:
-        logger.debug("Harness loguru file sink not configured", exc_info=True)
-    logger.info("File logging initialized (level=%s, path=%s)", log_level, LOG_FILE)
+    logger.info("File logging initialized (level=%s, path=%s)", log_level, log_file)
 
 
 def _write_pid() -> None:
@@ -127,9 +105,10 @@ def _write_pid() -> None:
         OSError: If the data directory cannot be created or the file cannot
             be written.
     """
-    ENCRE_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    write_text(PID_FILE, str(os.getpid()))
-    logger.info("PID file written: %d -> %s", os.getpid(), PID_FILE)
+    get_data_dir()
+    pid_file = _pid_file()
+    write_text(pid_file, str(os.getpid()))
+    logger.info("PID file written: %d -> %s", os.getpid(), pid_file)
 
 
 def _remove_pid() -> None:
@@ -140,9 +119,10 @@ def _remove_pid() -> None:
     and, on the signal path, would abort the signal handler itself.
     """
     try:
-        if PID_FILE.exists():
-            remove(PID_FILE)
-            logger.info("PID file removed: %s", PID_FILE)
+        pid_file = _pid_file()
+        if pid_file.exists():
+            remove(pid_file)
+            logger.info("PID file removed: %s", pid_file)
     except Exception:
         pass
 
@@ -161,15 +141,28 @@ def _check_stale_pid() -> None:
     * ``PermissionError`` / other ``OSError`` -- the PID is alive but owned by
       another user, so this caller must not touch the record at all.
     """
-    if not PID_FILE.exists():
+    pid_file = _pid_file()
+    if not pid_file.exists():
         return
     try:
-        pid = int(PID_FILE.read_text().strip())
-        os.kill(pid, 0)
-    except (ValueError, ProcessLookupError, OSError):
-        logger.warning("Stale PID file found, cleaning up (PID was dead)")
+        pid = int(pid_file.read_text().strip())
+    except (ValueError, OSError) as exc:
+        logger.warning("Corrupt PID file removed: %s (%s)", pid_file, exc)
         _remove_pid()
-        logger.warning("PID file exists but process is owned by another user")
+        return
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        logger.info("Stale PID file removed (PID %d is dead): %s", pid, pid_file)
+        _remove_pid()
+    except PermissionError:
+        logger.warning(
+            "PID file exists but process %d is owned by another user: %s",
+            pid,
+            pid_file,
+        )
+    except OSError as exc:
+        logger.warning("Could not probe PID %d from %s: %s", pid, pid_file, exc)
 
 
 def _shutdown(signum: int, _frame) -> None:

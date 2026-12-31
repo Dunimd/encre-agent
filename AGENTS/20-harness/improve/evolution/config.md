@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.improve.evolution` |
-| Size | 97 lines |
+| Size | 98 lines |
 | Tag | — |
 | `__all__` | EvolutionConfig |
 | Source | [config.py](../../../../harness/encre/improve/evolution/config.py) |

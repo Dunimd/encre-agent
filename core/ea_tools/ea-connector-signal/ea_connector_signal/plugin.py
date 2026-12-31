@@ -73,7 +73,7 @@ SIGNAL_ADAPTER_SPEC = GatewayAdapterSpec(
     ui={
         "name": "Signal",
         "desc": "Connect to Signal through a signal-cli HTTP daemon (JSON-RPC + SSE) to send and receive encrypted messages",
-        "docs": "",
+        "docs": "https://github.com/AsamK/signal-cli",
         "qr": False,
         "fields": [
             {

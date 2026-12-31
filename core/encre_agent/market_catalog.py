@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Market catalog service — local reader and refresher for the central plugin index.
+from __future__ import annotations
+
+__doc__ = """Market catalog service — local reader and refresher for the central plugin index.
 
 The central plugin index is published as the ``ea-cwh`` data package: a
 validated ``catalog.json`` describing every published plugin (display fields,
@@ -43,14 +45,12 @@ is skipped — the bundled environment is immutable, so the index stays at
 whatever version shipped with the app.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib
 import importlib
 import importlib.metadata
 import json
-import logging
 import re
 import subprocess
 import sys
@@ -60,11 +60,12 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from encre import get_data_dir
+from encre_agent.paths import get_data_dir
 from encre.capabilities.process import create_subprocess_run
 from encre.capabilities.fs import remove_tree, rename, write_bytes, write_text
 from encre.capabilities.net import fetch_bytes_sync, fetch_json_sync
 from encre.plugins.types import PLUGIN_PACKAGE_PREFIXES
+from encre.logging_config import get_logger
 
 INDEX_PACKAGE_DIST = "ea-cwh"
 INDEX_PACKAGE_MODULE = "ea_cwh"
@@ -77,7 +78,7 @@ REFRESH_INTERVAL_SECONDS = 24 * 3600
 #: these; anything else is rejected before any download.
 RESERVED_PREFIXES = PLUGIN_PACKAGE_PREFIXES
 
-logger = logging.getLogger("encre.market_catalog")
+logger = get_logger("encre_agent.market_catalog")
 
 #: Memo of the last catalog payload plus the cache-file stamp it was built
 #: from. Reading and validating the ea-cwh document costs real time (import

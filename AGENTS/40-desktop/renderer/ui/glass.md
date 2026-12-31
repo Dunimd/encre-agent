@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 609 lines |
+| Size | 728 lines |
 | Source | [glass.ts](../../../../desktop/renderer/src/ui/glass.ts) |
 
 Runtime glass material for every floating surface. All panes share ONE canonical
@@ -85,15 +85,12 @@ reduces the blur radius instead of zeroing it.
   controls — the media viewer toolbar and its volume bubble float over painted media,
   which the sampler cannot read, so their tint is the surface behind the media while the
   diffusion blurs the real pixels; `.si-editor-head-actions` and `.media-viewer-toolbar`
-  share the hover-reveal rule in `styles/220-motion.css`). `chrome` also carries the
-  data-center content cards (`.dc-cat`, `.dc-mod-row`): they do not float, but their
-  opaque fill was what made them read as foreign boxes. The data-center cards
-  use a rim hover (`border-color: var(--accent)`) instead of a wash because
-  `[data-glass]` owns `background-color` with `!important`. Connector settings
-  cards (`.connector-card`, IM + MCP) are NOT glass targets — they are border-only
-  rows with `background: transparent`. The Firmiana settings scene's backing sheet
-  (`.firmiana-scene-glass`) is a `panel` target too: it sits under the scene's SVG
-  artwork so the hero band wears the shared material while the leaves stay crisp.
+  share the hover-reveal rule in `styles/220-motion.css`). Data-center content
+  cards (`.dc-cat`, `.dc-mod-row`) and connector settings cards
+  (`.connector-card`, IM + MCP) are NOT glass targets — they are border-only
+  rows with `background: transparent` over the page paper (a sampled glass
+  slab on the white page read as a foreign blue-tinted box). The Firmiana settings scene sits on plain
+  paper with no glass backing sheet.
   Every surface that visually
   floats above the content paper must be
   listed; an omission is what makes a UI read as "some controls have glass, some do

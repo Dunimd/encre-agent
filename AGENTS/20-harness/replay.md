@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 448 lines |
+| Size | 451 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [replay.py](../../harness/encre/replay.py) |

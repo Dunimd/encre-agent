@@ -23,7 +23,6 @@
 
 from __future__ import annotations
 
-import logging
 
 """aiohttp bridge adapter for the Microsoft Teams SDK HTTP server."""
 
@@ -39,6 +38,7 @@ from microsoft_teams.api import ConversationReference as ConversationReference
 
 from microsoft_teams.api.models.invoke_response import AdaptiveCardInvokeResponse as AdaptiveCardInvokeResponse
 
+from encre.pluginapi.system import get_logger
 from microsoft_teams.apps.http.adapter import (
     HttpMethod,
     HttpRequest,
@@ -47,7 +47,7 @@ from microsoft_teams.apps.http.adapter import (
 )
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _AiohttpBridgeAdapter:

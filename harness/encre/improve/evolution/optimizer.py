@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Per-tool strategy optimisation for the evolution subsystem.
+__doc__ = """Per-tool strategy optimisation for the evolution subsystem.
 
 :class:`EncreStrategyOptimizer` records the outcome of each tool invocation
 keyed by a parameter-signature, learning which parameter *patterns* tend to

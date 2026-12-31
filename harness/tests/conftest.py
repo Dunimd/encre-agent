@@ -18,6 +18,8 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
+from __future__ import annotations
+
 """Test bootstrap for the standalone Encre Agent Harness.
 
 The repository also contains ``core/encre`` (the gateway distribution) and an
@@ -33,7 +35,6 @@ Running the suite::
 from the repository root, or ``python -m pytest -q`` from ``harness/``.
 """
 
-from __future__ import annotations
 
 import os
 import sys
@@ -140,9 +141,16 @@ class DiskStore:
             return []
         entries = []
         for child in sorted(base.iterdir(), key=lambda p: p.name):
+            rel_key = str(key).replace("\\", "/").strip("/")
+            is_abs = Path(str(key)).is_absolute()
+            child_key = (
+                str(child).replace("\\", "/")
+                if is_abs
+                else (f"{rel_key}/{child.name}" if rel_key else child.name)
+            )
             entries.append(
                 StoreEntry(
-                    key=str(child).replace("\\", "/"),
+                    key=child_key,
                     name=child.name,
                     is_dir=child.is_dir(),
                     size=child.stat().st_size if child.is_file() else 0,
@@ -191,10 +199,31 @@ class DiskStore:
             mtime=stat.st_mtime,
         )
 
-    # ---- host-only escape hatch ---------------------------------------
+    def rename(self, key: str, new_key: str) -> None:
+        source = self._path(key)
+        target = self._path(new_key)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source.replace(target)
 
-    def local_root(self, key: str) -> str | None:
+    def delete_tree(self, key: str) -> None:
+        import shutil
+
+        path = self._path(key)
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+    def local_path(self, key: str) -> str | None:
         return str(self._path(key))
+
+    def prepare_dir(self, key: str) -> str | None:
+        path = self._path(key)
+        path.mkdir(parents=True, exist_ok=True)
+        return str(path)
 
 
 @pytest.fixture()
@@ -208,6 +237,21 @@ def disk_store(tmp_path: Path):
         yield tmp_path / "store"
     finally:
         set_store(previous)
+
+
+def use_data_root(root: Path | str | None) -> None:
+    """Point the harness store at *root* (``None`` restores the memory store).
+
+    Replaces the removed harness ``set_data_root`` helper: the harness no longer
+    owns a data root, so tests inject the durable store with an explicit root.
+    """
+    from encre.kernel.services import set_store
+    from encre.storage.file_store import install_storage
+
+    if root is None:
+        set_store(None)
+        return
+    install_storage(root=Path(root))
 
 
 @pytest.fixture(autouse=True)

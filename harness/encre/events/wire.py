@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""The single source of truth for projecting :data:`AgentEvent` onto wire frames.
+__doc__ = """The single source of truth for projecting :data:`AgentEvent` onto wire frames.
 
 Every transport that ships agent-loop events to a consumer -- the desktop
 WebSocket bridge (``encre.protocol.handlers.events``) and the headless
@@ -58,7 +58,7 @@ from typing import Any
 #: of silently mis-rendering new frame kinds.  Bump on any change that adds,
 #: removes, or repurposes a frame name — additions are minor, removals and
 #: repurposings are major.
-WIRE_PROTOCOL_VERSION = 1
+WIRE_PROTOCOL_VERSION = 2
 
 from encre.events.retry import RetryObservation
 from encre.logging_config import get_logger
@@ -72,7 +72,6 @@ from encre.utils.types import (
     EngineInstallProgress,
     EngineInstallRequest,
     Finish,
-    ModelSwitch,
     PermissionRequest,
     PlanUpdate,
     QuestionRequest,
@@ -316,7 +315,9 @@ def _project(event: Any, snapshot: SessionSnapshot | None) -> WireFrame | None:
     if isinstance(event, CompactStarting):
         return WireFrame(
             "compact_starting",
-            {"notice_id": event.notice_id, "anchor_id": event.anchor_id},
+            {"notice_id": event.notice_id, "anchor_id": event.anchor_id,
+             "anchor_message_id": event.anchor_message_id,
+             "anchor_segment_index": event.anchor_segment_index},
         )
 
     if isinstance(event, RetryObservation):
@@ -352,22 +353,12 @@ def _project(event: Any, snapshot: SessionSnapshot | None) -> WireFrame | None:
                 "new_tokens": event.new_tokens,
                 "notice_id": event.notice_id,
                 "anchor_id": event.anchor_id,
+                "anchor_message_id": event.anchor_message_id,
+                "anchor_segment_index": event.anchor_segment_index,
                 "messages": snapshot.renderer_messages if snapshot else [],
                 "plan_items": snapshot.plan_items if snapshot else None,
                 "artifacts": snapshot.artifacts if snapshot else None,
                 "references": snapshot.references if snapshot else None,
-            },
-        )
-
-    if isinstance(event, ModelSwitch):
-        return WireFrame(
-            "model_switch",
-            {
-                "from_model": event.from_model,
-                "to_model": event.to_model,
-                "reason": event.reason or "",
-                "source": event.source or "manual",
-                "notice_id": event.notice_id,
             },
         )
 
@@ -502,7 +493,7 @@ def _project_system_message(event: SystemMessage) -> WireFrame | None:
             spec_data = json.loads(content[len(SPEC_DATA_PREFIX):])
         except Exception:
             logger.warning(
-                "[spec] failed to relay spec_update from system message",
+                "failed to relay spec_update from system message",
                 exc_info=True,
             )
             return None
@@ -513,7 +504,7 @@ def _project_system_message(event: SystemMessage) -> WireFrame | None:
             review_data = json.loads(content[len(REVIEW_PREFIX):])
         except Exception:
             logger.warning(
-                "[review] failed to relay review from system message",
+                "failed to relay review from system message",
                 exc_info=True,
             )
             return None

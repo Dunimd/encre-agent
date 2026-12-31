@@ -18,9 +18,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Declarative plugin authentication and credential storage.
+from __future__ import annotations
 
-A plugin that needs the user to log in declares ``manifest.auth``:
+__doc__ = """Declarative plugin authentication and credential storage.
+
+A plugin that needs the user to log in declares ``manifest.auth`` with ordered
+``methods`` (each a ``fields`` credential form or an interactive ``device``
+login such as ``gh auth login --web``), shared ``status``/``logout`` steps and
+``env`` templates:
 
 .. code-block:: python
 
@@ -28,55 +33,101 @@ A plugin that needs the user to log in declares ``manifest.auth``:
         "kind": "cli",
         "title": "GitHub",
         "description": "Sign in so the gh CLI can access your account.",
-        "fields": [
+        "methods": [
             {
-                "key": "token",
-                "label": "Personal Access Token",
-                "type": "password",
-                "required": True,
-                "env": "GH_TOKEN",
+                "id": "browser",
+                "kind": "device",
+                "label": "Sign in with a browser",
+                "command": ["gh", "auth", "login", "--hostname", "{host}", "--web"],
+                "code_pattern": r"one-time code:\\s*([A-Z0-9]{4}-[A-Z0-9]{4})",
+                "url_pattern": r"(https://github\\.com/login/device)",
+                "options": [{"key": "host", "type": "text", "default": "github.com"}],
+            },
+            {
+                "id": "token",
+                "kind": "fields",
+                "fields": [
+                    {
+                        "key": "token",
+                        "label": "Personal Access Token",
+                        "type": "password",
+                        "required": True,
+                        "env": "GH_TOKEN",
+                    },
+                ],
+                "apply": [
+                    {"command": ["gh", "auth", "login", "--hostname", "{host}", "--with-token"], "input": "{token}\\n"},
+                ],
             },
         ],
         "status": {
             "command": ["gh", "auth", "status"],
             "account_pattern": r"Logged in to .* account (\\S+)",
         },
-        "apply": [
-            {"command": ["gh", "auth", "login", "--with-token"], "input": "{token}\\n"},
-        ],
         "logout": [
-            {"command": ["gh", "auth", "logout", "--hostname", "github.com"]},
+            {"command": ["gh", "auth", "logout", "--hostname", "{host}"]},
         ],
     }
 
-The host saves every submitted field in the encrypted ``plugin_config`` group
-(``plugin_config/<plugin>/auth``) so the user can later edit and overwrite the
-same secret, then runs the declared ``apply`` steps to materialise it into the
-CLI's own config file/profile.  ``apply``/``logout`` commands run only for
-trusted plugin tiers; user-tier plugins still get encrypted storage and
-declared environment injection.  A connector-backed plugin instead declares
+``fields`` methods save submitted fields in the encrypted ``plugin_config``
+group (``plugin_config/<plugin>/auth``), then run the declared ``apply`` steps
+to materialise them into the CLI's own profile.  ``device`` methods are driven
+by session APIs: the host spawns the CLI, parses its one-time code/URL, polls
+until completion and persists only non-secret options (the CLI keeps its own
+credential).  Interactive/``apply``/``logout`` commands run only for trusted
+plugin tiers; user-tier plugins still get encrypted storage and declared env
+injection.  A legacy top-level ``fields`` declaration is normalised into one
+``fields`` method.  A connector-backed plugin instead declares
 ``connector = {"kind": "mcp", "name": "..."}`` and leaves authentication to
 that connector's own configuration surface (``authenticated`` stays ``None``).
+
+``status`` may declare ``local_files`` (and optional ``local_account_pattern``)
+besides its command.  Trusted plugins only: a matching local credential file
+is checked first and counts as signed in, so a signed-in CLI never depends on
+a network-gated status command (which may fail or hang while offline).
 """
 
-from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import json
 import os
 import re
 import shutil
-import subprocess
 import threading
 import time
 from typing import Any
 
 from encre import config_store
-from encre.capabilities.process import TimeoutExpired, create_subprocess_run
+from encre.capabilities.process import (
+    DEVNULL,
+    PIPE,
+    STDOUT,
+    TimeoutExpired,
+    create_subprocess_exec,
+    create_subprocess_run,
+    kill_tree,
+)
 from encre.logging_config import get_logger
 from encre.plugins.bootstrap import step_command, step_platform_ok
 
 logger = get_logger("encre.plugins.auth")
+
+
+def _on_login_task_done(session_id: str, done: asyncio.Task[Any]) -> None:
+    """Drop the login task entry and log any unhandled failure."""
+    _LOGIN_TASKS.pop(session_id, None)
+    if done.cancelled():
+        return
+    exc = done.exception()
+    if exc is not None:
+        logger.error(
+            "login task failed for %s: %s",
+            session_id,
+            exc,
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
 
 AUTH_FIELD = "auth"
 AUTH_CONFIG_KEY = "auth"
@@ -85,13 +136,22 @@ _STATUS_CACHE_TTL_S = 60.0
 _STATUS_CACHE_MAX = 64
 _DEFAULT_PROBE_TIMEOUT_S = 5.0
 _DEFAULT_APPLY_TIMEOUT_S = 60.0
+_DEFAULT_LOGIN_TIMEOUT_S = 300.0
+_LOGIN_SESSION_TTL_S = 900.0
+_LOGIN_SESSION_MAX = 32
+_LOGIN_OUTPUT_TAIL = 4096
 _MAX_FIELD_VALUE_LEN = 8192
+_LOCAL_AUTH_MAX_BYTES = 256 * 1024
 _TEMPLATE_RE = re.compile(r"\{([A-Za-z0-9_]+)\}")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_URL_RE = re.compile(r"https?://[^\s\"'<>]+")
 
 _GROUP_CACHE_LOCK = threading.RLock()
 _GROUP_CACHE: dict[str, Any] = {"path": "", "mtime_ns": -1, "data": {}}
 _STATUS_CACHE_LOCK = threading.RLock()
 _STATUS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_LOGIN_SESSIONS: dict[str, dict[str, Any]] = {}
+_LOGIN_TASKS: dict[str, asyncio.Task[Any]] = {}
 
 
 # --------------------------------------------------------------------------
@@ -105,11 +165,9 @@ def auth_declaration(manifest: Any) -> dict[str, Any]:
     return dict(raw) if isinstance(raw, dict) else {}
 
 
-def auth_fields(decl: dict[str, Any]) -> list[dict[str, Any]]:
-    """Normalise the declared credential fields into render-ready descriptors."""
+def _normalize_fields(raw_fields: Any) -> list[dict[str, Any]]:
     fields: list[dict[str, Any]] = []
     seen: set[str] = set()
-    raw_fields = decl.get("fields")
     if not isinstance(raw_fields, list):
         return fields
     for raw in raw_fields:
@@ -129,14 +187,156 @@ def auth_fields(decl: dict[str, Any]) -> list[dict[str, Any]]:
             {
                 "key": key,
                 "label": str(raw.get("label") or key),
+                "label_key": str(raw.get("label_key") or ""),
                 "type": field_type,
                 "required": bool(raw.get("required", False)),
                 "secret": secret,
+                "default": str(raw.get("default") or ""),
                 "placeholder": str(raw.get("placeholder") or ""),
+                "placeholder_key": str(raw.get("placeholder_key") or ""),
                 "description": str(raw.get("description") or ""),
                 "env": env_name,
             }
         )
+    return fields
+
+
+def _normalize_choices(raw_choices: Any) -> list[dict[str, str]]:
+    choices: list[dict[str, str]] = []
+    if not isinstance(raw_choices, list):
+        return choices
+    for raw in raw_choices:
+        if isinstance(raw, str):
+            value, label, label_key = raw, raw, ""
+        elif isinstance(raw, dict):
+            value = str(raw.get("value") or "").strip()
+            label = str(raw.get("label") or value)
+            label_key = str(raw.get("label_key") or "")
+        else:
+            continue
+        if value:
+            choices.append({"value": value, "label": label, "label_key": label_key})
+    return choices
+
+
+def _normalize_options(raw_options: Any) -> list[dict[str, Any]]:
+    options: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if not isinstance(raw_options, list):
+        return options
+    for raw in raw_options:
+        if not isinstance(raw, dict):
+            continue
+        key = str(raw.get("key") or "").strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        option_type = str(raw.get("type") or "text").strip().lower() or "text"
+        if option_type not in {"text", "password", "select"}:
+            option_type = "text"
+        choices = _normalize_choices(raw.get("choices"))
+        default = str(raw.get("default") or "")
+        if option_type == "select" and not default and choices:
+            default = choices[0]["value"]
+        options.append(
+            {
+                "key": key,
+                "label": str(raw.get("label") or key),
+                "label_key": str(raw.get("label_key") or ""),
+                "description": str(raw.get("description") or ""),
+                "description_key": str(raw.get("description_key") or ""),
+                "type": option_type,
+                "required": bool(raw.get("required", False)),
+                "secret": option_type == "password",
+                "default": default,
+                "placeholder": str(raw.get("placeholder") or ""),
+                "placeholder_key": str(raw.get("placeholder_key") or ""),
+                "choices": choices,
+            }
+        )
+    return options
+
+
+def _normalize_method(raw: dict[str, Any], *, legacy: bool = False) -> dict[str, Any] | None:
+    kind = str(raw.get("kind") or "fields").strip().lower()
+    if kind not in {"fields", "device"}:
+        return None
+    method_id = str(raw.get("id") or ("fields" if kind == "fields" else "login")).strip()
+    method: dict[str, Any] = {
+        "id": method_id or kind,
+        "kind": kind,
+        "label": str(raw.get("label") or ""),
+        "label_key": str(raw.get("label_key") or ""),
+        "description": str(raw.get("description") or ""),
+        "description_key": str(raw.get("description_key") or ""),
+        "fields": _normalize_fields(raw.get("fields")),
+        "options": _normalize_options(raw.get("options")),
+        "command": raw.get("command"),
+        "code_pattern": str(raw.get("code_pattern") or ""),
+        "url_pattern": str(raw.get("url_pattern") or ""),
+        "timeout": raw.get("timeout"),
+        "env": raw.get("env") if isinstance(raw.get("env"), dict) else {},
+        "apply": raw.get("apply"),
+        "legacy": legacy,
+    }
+    if kind == "device" and not method["command"]:
+        return None
+    return method
+
+
+def auth_methods(decl: dict[str, Any]) -> list[dict[str, Any]]:
+    """Normalise declared login methods (fields form or interactive device flow).
+
+    ``methods`` is the canonical list; a legacy declaration with only top-level
+    ``fields`` is exposed as one ``fields`` method so the rest of the engine has
+    a single method shape to work with.
+    """
+    raw_methods = decl.get("methods")
+    if isinstance(raw_methods, list) and raw_methods:
+        methods: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw in raw_methods:
+            if not isinstance(raw, dict):
+                continue
+            method = _normalize_method(raw)
+            if method is None or method["id"] in seen:
+                continue
+            seen.add(method["id"])
+            methods.append(method)
+        return methods
+    fields = _normalize_fields(decl.get("fields"))
+    if not fields:
+        return []
+    return [
+        {
+            "id": "fields",
+            "kind": "fields",
+            "label": "",
+            "label_key": "",
+            "description": "",
+            "description_key": "",
+            "fields": fields,
+            "options": [],
+            "command": None,
+            "code_pattern": "",
+            "url_pattern": "",
+            "timeout": None,
+            "env": {},
+            "apply": decl.get("apply"),
+            "legacy": True,
+        }
+    ]
+
+
+def auth_fields(decl: dict[str, Any]) -> list[dict[str, Any]]:
+    """All declarable credential field descriptors across auth methods."""
+    fields: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for method in auth_methods(decl):
+        for field in method["fields"]:
+            if field["key"] not in seen:
+                seen.add(field["key"])
+                fields.append(field)
     return fields
 
 
@@ -146,7 +346,7 @@ def _auth_kind(decl: dict[str, Any]) -> str:
         return kind
     if isinstance(decl.get("connector"), dict):
         return "connector"
-    if decl.get("fields") or decl.get("status") or decl.get("apply") or decl.get("logout"):
+    if decl.get("methods") or decl.get("fields") or decl.get("status") or decl.get("apply") or decl.get("logout"):
         return "cli"
     return ""
 
@@ -158,7 +358,7 @@ def has_auth_declaration(manifest: Any) -> bool:
         return False
     if _auth_kind(decl):
         return True
-    return bool(decl.get("fields") or decl.get("status"))
+    return bool(auth_methods(decl) or decl.get("fields") or decl.get("status"))
 
 
 def _connector_ref(decl: dict[str, Any]) -> dict[str, str] | None:
@@ -188,14 +388,16 @@ def _record_key(plugin: str) -> str:
 
 
 def _plugin_config_group() -> dict[str, Any]:
-    """Read the plugin-config group with an mtime-validated in-process cache."""
+    """Read the plugin-config group with a store-mtime-validated in-process cache."""
+    path = config_store.group_path("plugin_config", ensure=False)
     try:
-        path = config_store.group_path("plugin_config", ensure=False)
-        mtime_ns = path.stat().st_mtime_ns if path.exists() else -1
-    except OSError:
-        path = None  # type: ignore[assignment]
+        from encre.kernel.services import get_store
+
+        info = get_store().object_info(path)
+        mtime_ns = getattr(info, "mtime", -1) if info is not None else -1
+    except Exception:
         mtime_ns = -1
-    path_text = str(path) if path is not None else ""
+    path_text = str(path)
     with _GROUP_CACHE_LOCK:
         if _GROUP_CACHE["path"] == path_text and _GROUP_CACHE["mtime_ns"] == mtime_ns:
             return dict(_GROUP_CACHE["data"])
@@ -381,7 +583,7 @@ def _run_probe_command(command: Any, env: dict[str, str], timeout: float) -> tup
             capture_output=True,
             text=True,
             env=env,
-            stdin=subprocess.DEVNULL,
+            stdin=DEVNULL,
         )
     except TimeoutExpired:
         return (-1, "", f"auth status probe timed out after {timeout:.0f}s")
@@ -389,6 +591,55 @@ def _run_probe_command(command: Any, env: dict[str, str], timeout: float) -> tup
         return (-1, "", f"auth status probe failed to start: {exc}")
     output = "\n".join(part for part in (completed.stdout or "", completed.stderr or "") if part)
     return (int(completed.returncode), output.strip(), "")
+
+
+def _local_auth_fallback(manifest: Any, spec: dict[str, Any]) -> tuple[bool, str]:
+    """Offline evidence from a trusted CLI's declared local credential files.
+
+    Some CLIs (for example ``gh auth status``) validate their token over the
+    network, so an offline/VPN-less host reports a locally logged-in CLI as
+    failed — or hangs until the probe times out.  Trusted declarations may
+    therefore point at the CLI's own local credential file(s).  When
+    ``local_account_pattern`` is declared the file must contain a match (an
+    active ``user:`` line); without a pattern any non-empty file counts.
+    Returns ``(authenticated, account)``.
+    """
+    if not _is_trusted(manifest):
+        return (False, "")
+    raw_files = spec.get("local_files")
+    if isinstance(raw_files, str):
+        raw_files = [raw_files]
+    if not isinstance(raw_files, (list, tuple)):
+        return (False, "")
+    pattern = spec.get("local_account_pattern")
+    has_pattern = isinstance(pattern, str) and bool(pattern.strip())
+    for raw in raw_files:
+        candidate = str(raw or "").strip()
+        if not candidate:
+            continue
+        path = os.path.expandvars(os.path.expanduser(candidate))
+        try:
+            if not os.path.isfile(path):
+                continue
+            with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+                text = fh.read(_LOCAL_AUTH_MAX_BYTES)
+        except OSError:
+            continue
+        if not text.strip():
+            continue
+        account = ""
+        if has_pattern:
+            try:
+                match = re.search(pattern, text, re.MULTILINE)
+            except re.error:
+                match = None
+            if match is None:
+                # Host config without an active ``user:`` line is not a
+                # signed-in credential (for example after logout).
+                continue
+            account = str(match.group(1) if match.groups() else match.group(0)).strip()
+        return (True, account)
+    return (False, "")
 
 
 def _probe_auth_state(
@@ -423,9 +674,14 @@ def _probe_auth_state(
             name = str(key or "").strip()
             if name:
                 env[name] = _render_template(template, values)
+    # Declared local credentials are the primary offline source: reading the
+    # CLI's own config file is instant and never blocks on VPN/proxy or a hung
+    # network probe.  Only when no local evidence exists do we spawn the
+    # (possibly network-gated) status command.
+    local_ok, local_account = _local_auth_fallback(manifest, spec)
+    if local_ok:
+        return (True, local_account, "")
     code, output, start_error = _run_probe_command(command, env, timeout)
-    if start_error:
-        return (False, "", start_error)
     account = ""
     pattern = spec.get("account_pattern")
     if isinstance(pattern, str) and pattern.strip():
@@ -435,8 +691,10 @@ def _probe_auth_state(
             match = None
         if match is not None:
             account = str(match.group(1) if match.groups() else match.group(0)).strip()
-    if code in ok_codes:
+    if not start_error and code in ok_codes:
         return (True, account, "")
+    if start_error:
+        return (False, "", start_error)
     detail = ""
     for line in reversed(output.splitlines()):
         if line.strip():
@@ -445,9 +703,17 @@ def _probe_auth_state(
     return (False, "", detail or f"auth status probe exited {code}")
 
 
-def _public_fields(decl: dict[str, Any], values: dict[str, str]) -> list[dict[str, Any]]:
+def _field_value(field: dict[str, Any], values: dict[str, str]) -> str:
+    value = values.get(field["key"], "")
+    if not value and not field["secret"]:
+        value = field.get("default", "")
+    return value
+
+
+def _public_fields_from(fields: list[dict[str, Any]], values: dict[str, str]) -> list[dict[str, Any]]:
     public: list[dict[str, Any]] = []
-    for field in auth_fields(decl):
+    for field in fields:
+        value = _field_value(field, values)
         item: dict[str, Any] = {
             "key": field["key"],
             "label": field["label"],
@@ -459,10 +725,59 @@ def _public_fields(decl: dict[str, Any], values: dict[str, str]) -> list[dict[st
         }
         if field.get("description"):
             item["description"] = field["description"]
+        for key_name in ("label_key", "placeholder_key"):
+            if field.get(key_name):
+                item[key_name] = field[key_name]
         if field["env"]:
             item["env"] = field["env"]
-        if not field["secret"] and values.get(field["key"], ""):
-            item["value"] = values.get(field["key"], "")
+        if not field["secret"] and value:
+            item["value"] = value
+        public.append(item)
+    return public
+
+
+def _public_fields(decl: dict[str, Any], values: dict[str, str]) -> list[dict[str, Any]]:
+    return _public_fields_from(auth_fields(decl), values)
+
+
+def _public_options(method: dict[str, Any], values: dict[str, str]) -> list[dict[str, Any]]:
+    public: list[dict[str, Any]] = []
+    for option in method["options"]:
+        value = values.get(option["key"], "") or option.get("default", "")
+        item: dict[str, Any] = {
+            "key": option["key"],
+            "label": option["label"],
+            "type": option["type"],
+            "required": option["required"],
+            "default": option.get("default", ""),
+        }
+        if not option["secret"] and value:
+            item["value"] = value
+        for key_name in ("label_key", "description", "description_key", "placeholder", "placeholder_key"):
+            if option.get(key_name):
+                item[key_name] = option[key_name]
+        if option["choices"]:
+            item["choices"] = option["choices"]
+        public.append(item)
+    return public
+
+
+def _public_methods(decl: dict[str, Any], method_list: list[dict[str, Any]], values: dict[str, str]) -> list[dict[str, Any]]:
+    public: list[dict[str, Any]] = []
+    for method in method_list:
+        item: dict[str, Any] = {
+            "id": method["id"],
+            "kind": method["kind"],
+            "label": method["label"],
+        }
+        for key_name in ("label_key", "description", "description_key"):
+            if method.get(key_name):
+                item[key_name] = method[key_name]
+        if method["kind"] == "fields":
+            item["fields"] = _public_fields_from(method["fields"], values)
+        elif method["kind"] == "device":
+            item["options"] = _public_options(method, values)
+            item["timeout"] = method.get("timeout") or _DEFAULT_LOGIN_TIMEOUT_S
         public.append(item)
     return public
 
@@ -516,6 +831,7 @@ def auth_status(manifest: Any, *, refresh: bool = False) -> dict[str, Any]:
         "account": account,
         "error": error,
         "fields": _public_fields(decl, values),
+        "methods": _public_methods(decl, auth_methods(decl), values),
         "updated_at": str(record.get("updated_at") or ""),
     }
     if connector is not None:
@@ -573,10 +889,14 @@ def _run_auth_steps(
     if not steps or not _is_trusted(manifest):
         return []
     errors: list[str] = []
+    # ``apply``/``logout`` materialise or remove the CLI's own credentials, so
+    # they run with the manifest env only.  Injecting the declared auth env
+    # (e.g. GH_TOKEN) here makes CLIs like gh refuse to store from stdin
+    # ("environment variable is being used for authentication").  Status
+    # probes still read the saved values through declared_auth_env below.
     base_env = {
         **os.environ,
         **_manifest_env_for_host(manifest),
-        **declared_auth_env(decl, values),
     }
     for step in steps:
         if not step_platform_ok(step):
@@ -613,7 +933,7 @@ def _run_auth_steps(
         if isinstance(input_text, str):
             kwargs["input"] = _render_template(input_text, values)
         else:
-            kwargs["stdin"] = subprocess.DEVNULL
+            kwargs["stdin"] = DEVNULL
         try:
             completed = create_subprocess_run(
                 command,
@@ -633,6 +953,27 @@ def _run_auth_steps(
     return errors
 
 
+def _apply_steps_for_decl(decl: dict[str, Any], method: dict[str, Any] | None = None) -> Any:
+    if method is not None and method.get("apply"):
+        return method.get("apply")
+    for candidate in auth_methods(decl):
+        if candidate["kind"] == "fields" and candidate.get("apply"):
+            return candidate.get("apply")
+    return decl.get("apply")
+
+
+def _default_values(decl: dict[str, Any]) -> dict[str, str]:
+    defaults: dict[str, str] = {}
+    for method in auth_methods(decl):
+        for option in method["options"]:
+            if option.get("default") and not option["secret"]:
+                defaults.setdefault(option["key"], str(option["default"]))
+        for field in method["fields"]:
+            if field.get("default") and not field["secret"]:
+                defaults.setdefault(field["key"], str(field["default"]))
+    return defaults
+
+
 def materialize_stored_auth(manifest: Any) -> list[str]:
     """Re-apply the saved credential copy to the CLI's config after install."""
     decl = auth_declaration(manifest)
@@ -645,8 +986,8 @@ def materialize_stored_auth(manifest: Any) -> list[str]:
     errors = _run_auth_steps(
         manifest,
         decl,
-        decl.get("apply"),
-        values,
+        _apply_steps_for_decl(decl),
+        {**_default_values(decl), **values},
         timeout_default=_DEFAULT_APPLY_TIMEOUT_S,
     )
     if errors:
@@ -659,19 +1000,24 @@ def materialize_stored_auth(manifest: Any) -> list[str]:
 # --------------------------------------------------------------------------
 
 
-def _merge_auth_values(
-    decl: dict[str, Any],
+def _merge_method_values(
+    fields: list[dict[str, Any]],
     existing: dict[str, str],
     incoming: dict[str, Any],
 ) -> dict[str, str]:
-    fields = auth_fields(decl)
     if not fields:
         raise ValueError("plugin auth declares no credential fields")
     known = {field["key"]: field for field in fields}
     unknown = sorted(key for key in incoming if key not in known)
     if unknown:
         raise ValueError(f"unknown auth field(s): {', '.join(unknown)}")
-    merged: dict[str, str] = {key: existing.get(key, "") for key in known}
+    merged: dict[str, str] = {}
+    for field in fields:
+        key = field["key"]
+        base = existing.get(key, "")
+        if not base and not field["secret"]:
+            base = str(field.get("default") or "")
+        merged[key] = base
     for key, raw in incoming.items():
         if raw is None:
             continue
@@ -690,7 +1036,26 @@ def _merge_auth_values(
     return merged
 
 
-def set_auth_config(manifest: Any, incoming: dict[str, Any]) -> dict[str, Any]:
+def _select_fields_method(
+    methods: list[dict[str, Any]],
+    method_id: str | None,
+) -> dict[str, Any] | None:
+    if method_id:
+        chosen = next((m for m in methods if m["id"] == method_id), None)
+        if chosen is None:
+            raise ValueError(f"unknown auth method: {method_id}")
+        if chosen["kind"] != "fields":
+            raise ValueError(f"auth method '{method_id}' is not a credential form")
+        return chosen
+    return next((m for m in methods if m["kind"] == "fields" and m["fields"]), None)
+
+
+def set_auth_config(
+    manifest: Any,
+    incoming: dict[str, Any],
+    *,
+    method_id: str | None = None,
+) -> dict[str, Any]:
     """Validate, persist and materialise plugin credentials.
 
     The encrypted Encre copy is written only after the declared ``apply``
@@ -700,23 +1065,35 @@ def set_auth_config(manifest: Any, incoming: dict[str, Any]) -> dict[str, Any]:
     if not decl or not has_auth_declaration(manifest):
         raise ValueError("plugin does not declare auth")
     kind = _auth_kind(decl)
-    if kind in {"connector", "mcp"} and not auth_fields(decl):
-        connector = _connector_ref(decl) or {}
-        raise ValueError(
-            "auth for this plugin is managed by connector "
-            f"'{connector.get('name') or connector.get('kind') or 'unknown'}'"
-        )
+    methods = auth_methods(decl)
+    method = _select_fields_method(methods, method_id)
+    if method is None:
+        if kind in {"connector", "mcp"} and not auth_fields(decl):
+            connector = _connector_ref(decl) or {}
+            raise ValueError(
+                "auth for this plugin is managed by connector "
+                f"'{connector.get('name') or connector.get('kind') or 'unknown'}'"
+            )
+        raise ValueError("plugin auth declares no credential fields")
     if incoming is None:
         incoming = {}
     if not isinstance(incoming, dict):
         raise ValueError("auth values must be an object")
     plugin = str(getattr(manifest, "name", "") or "")
     existing = stored_auth_values(plugin)
-    merged = _merge_auth_values(decl, existing, incoming)
+    # Already signed in through the CLI's own credential store (e.g. gh was
+    # logged in before/outside Encre) and the user left every field blank:
+    # saving keeps that live login instead of failing the required check or
+    # re-running apply with an empty secret.
+    if not any(str(v).strip() for v in incoming.values() if v is not None):
+        current = auth_status(manifest, refresh=True)
+        if current.get("authenticated") is True:
+            return current
+    merged = _merge_method_values(method["fields"], existing, incoming)
     errors = _run_auth_steps(
         manifest,
         decl,
-        decl.get("apply"),
+        _apply_steps_for_decl(decl, method),
         merged,
         timeout_default=_DEFAULT_APPLY_TIMEOUT_S,
     )
@@ -733,17 +1110,359 @@ def clear_auth_config(manifest: Any) -> dict[str, Any]:
     if not decl or not has_auth_declaration(manifest):
         raise ValueError("plugin does not declare auth")
     plugin = str(getattr(manifest, "name", "") or "")
-    values = stored_auth_values(plugin)
-    if values:
-        logout_errors = _run_auth_steps(
-            manifest,
-            decl,
-            decl.get("logout"),
-            values,
-            timeout_default=_DEFAULT_APPLY_TIMEOUT_S,
-        )
-        if logout_errors:
-            logger.warning("Auth logout command failed for '%s': %s", plugin, "; ".join(logout_errors))
+    values = {**_default_values(decl), **stored_auth_values(plugin)}
+    logout_errors = _run_auth_steps(
+        manifest,
+        decl,
+        decl.get("logout"),
+        values,
+        timeout_default=_DEFAULT_APPLY_TIMEOUT_S,
+    )
+    if logout_errors:
+        logger.warning("Auth logout command failed for '%s': %s", plugin, "; ".join(logout_errors))
     _delete_record(plugin)
     _clear_status_cache(plugin)
     return auth_status(manifest, refresh=True)
+
+
+# --------------------------------------------------------------------------
+# Interactive login sessions (device-code / browser authorization)
+# --------------------------------------------------------------------------
+
+_TERMINAL_LOGIN_STATES = frozenset({"success", "failed", "cancelled"})
+
+
+def _now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _login_timeout(method: dict[str, Any]) -> float:
+    try:
+        timeout = float(method.get("timeout") or _DEFAULT_LOGIN_TIMEOUT_S)
+    except (TypeError, ValueError):
+        timeout = _DEFAULT_LOGIN_TIMEOUT_S
+    return max(1.0, min(timeout, 3600.0))
+
+
+def _session_snapshot(session: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in session.items() if not key.startswith("_")}
+
+
+def _redact_login_text(text: str, decl: dict[str, Any], method: dict[str, Any], values: dict[str, str]) -> str:
+    result = _redact(text, decl, values)
+    for option in method["options"]:
+        if option["secret"]:
+            secret = values.get(option["key"], "")
+            if len(secret) >= 2:
+                result = result.replace(secret, "***")
+    return result
+
+
+def _render_login_options(method: dict[str, Any], incoming: Any) -> dict[str, str]:
+    raw = dict(incoming) if isinstance(incoming, dict) else {}
+    known = {option["key"]: option for option in method["options"]}
+    unknown = sorted(key for key in raw if key not in known)
+    if unknown:
+        raise ValueError(f"unknown login option(s): {', '.join(unknown)}")
+    resolved: dict[str, str] = {}
+    for option in method["options"]:
+        key = option["key"]
+        value = raw.get(key)
+        text = str(value) if value is not None else ""
+        if text == "":
+            text = str(option.get("default") or "")
+        if len(text) > _MAX_FIELD_VALUE_LEN:
+            raise ValueError(f"login option '{key}' is too long")
+        if option["required"] and not text.strip():
+            raise ValueError(f"missing required login option: {key}")
+        if option["type"] == "select" and option["choices"]:
+            allowed = {choice["value"] for choice in option["choices"]}
+            if text and text not in allowed:
+                raise ValueError(f"invalid login option '{key}': {text}")
+        resolved[key] = text
+    return resolved
+
+
+def _extract_login_match(pattern: str, text: str) -> str:
+    if not pattern:
+        return ""
+    try:
+        match = re.search(pattern, text)
+    except re.error:
+        return ""
+    if match is None:
+        return ""
+    return str(match.group(1) if match.groups() else match.group(0)).strip()
+
+
+def _login_line_text(raw: bytes) -> str:
+    return _ANSI_RE.sub("", raw.decode("utf-8", errors="replace")).replace("\r", "").strip()
+
+
+def _last_nonempty_line(text: str) -> str:
+    for line in reversed(str(text).splitlines()):
+        if line.strip():
+            return line.strip()
+    return ""
+
+
+def _consume_login_line(session: dict[str, Any], method: dict[str, Any], decl: dict[str, Any], values: dict[str, str], raw: bytes) -> None:
+    text = _login_line_text(raw)
+    if not text:
+        return
+    tail = str(session.get("_tail") or "") + "\n" + text
+    session["_tail"] = tail[-_LOGIN_OUTPUT_TAIL:]
+    session["updated_at"] = _now_iso()
+    session["message"] = _redact_login_text(text, decl, method, values)[:240]
+    if not session.get("code"):
+        code = _extract_login_match(method.get("code_pattern", ""), text)
+        if code:
+            session["code"] = code
+    if not session.get("url"):
+        url = _extract_login_match(method.get("url_pattern", ""), text)
+        if not url and ("http://" in text or "https://" in text):
+            match = _URL_RE.search(text)
+            if match is not None:
+                url = match.group(0).rstrip(".,);]")
+        if url:
+            session["url"] = url
+    if session.get("code") or session.get("url"):
+        if session["state"] == "starting":
+            session["state"] = "waiting"
+
+
+async def _consume_login_output(
+    session: dict[str, Any],
+    proc: Any,
+    method: dict[str, Any],
+    decl: dict[str, Any],
+    values: dict[str, str],
+) -> None:
+    stdout = proc.stdout
+    if stdout is None:
+        return
+    while True:
+        raw = await stdout.readline()
+        if not raw:
+            break
+        _consume_login_line(session, method, decl, values, raw)
+
+
+async def _kill_login_process(proc: Any) -> None:
+    if proc is None or proc.returncode is not None:
+        return
+    with contextlib.suppress(Exception):
+        kill_tree(proc.pid, force=True)
+    with contextlib.suppress(Exception):
+        await asyncio.wait_for(proc.wait(), timeout=3)
+
+
+def _finish_login_session(session: dict[str, Any], **updates: Any) -> None:
+    if session.get("state") in _TERMINAL_LOGIN_STATES:
+        return
+    session.update(updates)
+    now = _now_iso()
+    session["updated_at"] = now
+    session["finished_at"] = time.time()
+
+
+async def _drive_login_session(
+    session: dict[str, Any],
+    manifest: Any,
+    decl: dict[str, Any],
+    method: dict[str, Any],
+    resolved: dict[str, str],
+) -> None:
+    proc = session.get("_proc")
+    timeout = _login_timeout(method)
+    try:
+        try:
+            await asyncio.wait_for(
+                _consume_login_output(session, proc, method, decl, resolved),
+                timeout=timeout,
+            )
+            rc = await asyncio.wait_for(proc.wait(), timeout=5)
+        except asyncio.TimeoutError:
+            await _kill_login_process(proc)
+            _finish_login_session(
+                session,
+                state="failed",
+                error=f"login timed out after {int(timeout)}s",
+            )
+            return
+        if session.get("state") == "cancelled":
+            return
+        if rc == 0:
+            plugin = session["plugin"]
+            secret_keys = {option["key"] for option in method["options"] if option["secret"]}
+            persisted = {key: value for key, value in resolved.items() if key not in secret_keys}
+            _save_record(plugin, persisted, _auth_kind(decl))
+            _clear_status_cache(plugin)
+            status = await asyncio.to_thread(auth_status, manifest, refresh=True)
+            _finish_login_session(session, state="success", message="signed in", status=status)
+            return
+        detail = _last_nonempty_line(str(session.get("_tail") or "")) or f"login command exited {rc}"
+        _finish_login_session(
+            session,
+            state="failed",
+            error=_redact_login_text(detail[:400], decl, method, resolved),
+        )
+    except asyncio.CancelledError:
+        await _kill_login_process(proc)
+        _finish_login_session(session, state="cancelled", message="sign-in cancelled")
+        raise
+    except Exception as exc:  # noqa: BLE001 - report session failure to the caller
+        await _kill_login_process(proc)
+        _finish_login_session(session, state="failed", error=str(exc))
+
+
+async def _prune_login_sessions() -> None:
+    now = time.time()
+    terminal = sorted(
+        (
+            (float(session.get("finished_at") or 0.0), session_id)
+            for session_id, session in _LOGIN_SESSIONS.items()
+            if session.get("state") in _TERMINAL_LOGIN_STATES
+        )
+    )
+    for finished_at, session_id in terminal:
+        if now - finished_at > _LOGIN_SESSION_TTL_S:
+            _LOGIN_SESSIONS.pop(session_id, None)
+            _LOGIN_TASKS.pop(session_id, None)
+    if len(_LOGIN_SESSIONS) <= _LOGIN_SESSION_MAX:
+        return
+    terminal = sorted(
+        (
+            (float(session.get("finished_at") or 0.0), session_id)
+            for session_id, session in _LOGIN_SESSIONS.items()
+            if session.get("state") in _TERMINAL_LOGIN_STATES
+        )
+    )
+    for _finished_at, session_id in terminal:
+        if len(_LOGIN_SESSIONS) <= _LOGIN_SESSION_MAX:
+            break
+        _LOGIN_SESSIONS.pop(session_id, None)
+        _LOGIN_TASKS.pop(session_id, None)
+
+
+async def start_login_session(
+    manifest: Any,
+    method_id: str = "",
+    options: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Start one declared interactive login method as a background session.
+
+    The CLI command runs with the manifest environment plus the method's own
+    ``env`` rendered from resolved options; saved auth env is deliberately not
+    injected (the CLI is establishing that credential right now).
+    """
+    decl = auth_declaration(manifest)
+    if not decl or not has_auth_declaration(manifest):
+        raise ValueError("plugin does not declare auth")
+    if not _is_trusted(manifest):
+        raise ValueError("interactive login is only available for trusted plugin tiers")
+    methods = auth_methods(decl)
+    method = next((m for m in methods if m["id"] == method_id), None)
+    if method is None:
+        method = next((m for m in methods if m["kind"] == "device"), None)
+    if method is None:
+        raise ValueError(f"unknown auth method: {method_id}" if method_id else "plugin declares no interactive login method")
+    if method["kind"] != "device":
+        raise ValueError(f"auth method '{method['id']}' is not an interactive login method")
+    resolved = _render_login_options(method, options or {})
+    command = _render_step_command(method.get("command"), resolved)
+    if not isinstance(command, list) or not command:
+        raise ValueError("login command must be a non-empty argument list")
+    parts = [str(part) for part in command if str(part).strip()]
+    if not parts:
+        raise ValueError("login command is empty")
+    executable = _resolve_executable(parts[0])
+    if not executable:
+        raise ValueError(f"login command unavailable: '{parts[0]}' not found on PATH")
+    if os.name == "nt" and executable.lower().endswith((".cmd", ".bat")):
+        parts = ["cmd", "/c", *parts]
+    env = {
+        **os.environ,
+        **_manifest_env_for_host(manifest),
+    }
+    for key, template in (method.get("env") or {}).items():
+        env_key = str(key or "").strip()
+        if env_key:
+            env[env_key] = _render_template(template, resolved)
+    plugin = str(getattr(manifest, "name", "") or "")
+    await _prune_login_sessions()
+    for existing_id, existing in list(_LOGIN_SESSIONS.items()):
+        if existing.get("plugin") == plugin and existing.get("state") not in _TERMINAL_LOGIN_STATES:
+            await cancel_login_session(plugin, existing_id)
+    try:
+        proc = await create_subprocess_exec(
+            *parts,
+            stdin=PIPE,
+            stdout=PIPE,
+            stderr=STDOUT,
+            env=env,
+        )
+    except OSError as exc:
+        raise ValueError(f"login command failed to start: {exc}") from exc
+    session_id = os.urandom(12).hex()
+    now = _now_iso()
+    session: dict[str, Any] = {
+        "session_id": session_id,
+        "plugin": plugin,
+        "method_id": method["id"],
+        "state": "starting",
+        "code": "",
+        "url": "",
+        "message": "",
+        "error": "",
+        "started_at": now,
+        "updated_at": now,
+        "_proc": proc,
+        "_tail": "",
+    }
+    _LOGIN_SESSIONS[session_id] = session
+    task = asyncio.create_task(_drive_login_session(session, manifest, decl, method, resolved))
+    session["_task"] = task
+    _LOGIN_TASKS[session_id] = task
+    task.add_done_callback(lambda done, sid=session_id: _on_login_task_done(sid, done))
+    return _session_snapshot(session)
+
+
+def poll_login_session(plugin: str, session_id: str) -> dict[str, Any] | None:
+    """Return the current snapshot of one login session owned by *plugin*."""
+    session = _LOGIN_SESSIONS.get(str(session_id or ""))
+    if session is None or session.get("plugin") != plugin:
+        return None
+    return _session_snapshot(session)
+
+
+async def cancel_login_session(plugin: str, session_id: str) -> dict[str, Any] | None:
+    """Cancel an active interactive login session and stop its CLI process."""
+    session = _LOGIN_SESSIONS.get(str(session_id or ""))
+    if session is None or session.get("plugin") != plugin:
+        return None
+    if session.get("state") in _TERMINAL_LOGIN_STATES:
+        return _session_snapshot(session)
+    session["state"] = "cancelled"
+    session["message"] = "sign-in cancelled"
+    session["updated_at"] = _now_iso()
+    session["finished_at"] = time.time()
+    task = _LOGIN_TASKS.get(str(session_id)) or session.get("_task")
+    if task is not None and not task.done():
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+    else:
+        await _kill_login_process(session.get("_proc"))
+    return _session_snapshot(session)
+
+
+async def cancel_plugin_login_sessions(plugin: str) -> None:
+    """Cancel every active interactive login session for *plugin*."""
+    ids = [
+        session_id
+        for session_id, session in list(_LOGIN_SESSIONS.items())
+        if session.get("plugin") == plugin and session.get("state") not in _TERMINAL_LOGIN_STATES
+    ]
+    for session_id in ids:
+        await cancel_login_session(plugin, session_id)

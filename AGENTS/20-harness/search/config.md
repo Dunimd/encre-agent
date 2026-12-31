@@ -1,17 +1,17 @@
 # `harness/encre/search/config.py`
 
-**Purpose** — Exa search configuration read from the environment. The base
-never embeds a search API key: `ENCRE_EXA_API_KEY` (fallback `EXA_API_KEY`)
-is injected by the build/ops environment, `ENCRE_EXA_BASE_URL` overrides the
-endpoint, `ENCRE_EXA_TIMEOUT` overrides the timeout. Nothing is written to
-disk (the old encrypted config cache was removed).
+**Purpose** — Exa search configuration read from `ENCRE_EXA_API_KEY` (the
+only supported key variable) or, in packaged builds, the build-time baked
+`encre.search._build_baked.BUILT_EXA_API_KEY` written by `build.py`;
+`ENCRE_EXA_BASE_URL` overrides the endpoint, `ENCRE_EXA_TIMEOUT` overrides the
+timeout. Nothing is written to disk (the old encrypted config cache was removed).
 
 | Field | Value |
 |---|---|
 | Package | `encre.search` |
-| Size | 112 lines |
+| Size | 123 lines |
 | Tag | — |
-| `__all__` | DEFAULT_BASE_URL, DEFAULT_TIMEOUT, ENV_API_KEY, ENV_API_KEY_FALLBACK, ENV_BASE_URL, ENV_TIMEOUT, INTERNAL_MCP_SERVER_NAMES, SearchConfig, is_internal_mcp_server_name, load_search_config |
+| `__all__` | DEFAULT_BASE_URL, DEFAULT_TIMEOUT, ENV_API_KEY, ENV_BASE_URL, ENV_TIMEOUT, INTERNAL_MCP_SERVER_NAMES, SearchConfig, is_internal_mcp_server_name, load_search_config |
 | Source | [config.py](../../../harness/encre/search/config.py) |
 
 ## Exposed / public API
@@ -29,7 +29,6 @@ disk (the old encrypted config cache was removed).
 | `DEFAULT_BASE_URL` | `'https://mcp.exa.ai/mcp'` |
 | `DEFAULT_TIMEOUT` | `60.0` |
 | `ENV_API_KEY` | `'ENCRE_EXA_API_KEY'` |
-| `ENV_API_KEY_FALLBACK` | `'EXA_API_KEY'` |
 | `ENV_BASE_URL` | `'ENCRE_EXA_BASE_URL'` |
 | `ENV_TIMEOUT` | `'ENCRE_EXA_TIMEOUT'` |
 | `INTERNAL_MCP_SERVER_NAMES` | `frozenset({'exa'})` — MCP identities consumed in-process by built-in capabilities; never materialized as plugins |

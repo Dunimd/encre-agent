@@ -134,19 +134,3 @@ export function buildList(input: ListInput): string {
 
   return `${settingsCard()}<div class="model-table dc-list"><div class="model-table-header">${header}</div>${body}</div></div>`;
 }
-
-/**
- * The pager under a record table: previous, `Page x / y`, next. It renders
- * nothing for a single page; `module.ts` owns the current page number and
- * re-renders on click.
- */
-export function buildPager(page: number, pages: number): string {
-  if (pages <= 1) return "";
-  const btn = (target: string, icon: string, labelKey: string, enabled: boolean): string =>
-    `<button class="btn-icon" data-page="${target}"${enabled ? "" : " disabled"} data-tooltip="${escapeAttr(t(labelKey))}">${lucideIcon(icon)}</button>`;
-  return `<div class="dc-pager">
-    ${btn("prev", "chevron-left", "datacenter.prevPage", page > 1)}
-    <span class="dc-pager-label">${escapeHtml(t("datacenter.page", { p: String(page), n: String(pages) }))}</span>
-    ${btn("next", "chevron-right", "datacenter.nextPage", page < pages)}
-  </div>`;
-}

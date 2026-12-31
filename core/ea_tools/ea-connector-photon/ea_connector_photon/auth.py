@@ -57,7 +57,6 @@ Credential storage mirrors the other Encre channels:
 """
 
 import json
-import logging
 import re
 import time
 import webbrowser
@@ -70,8 +69,9 @@ import httpx
 
 from encre.pluginapi.fs import makedirs, write_text
 from encre.pluginapi.system import encrypt, get_data_dir, get_env_value, read_json, save_env_value
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class PhotonDashboardAuthError(RuntimeError):

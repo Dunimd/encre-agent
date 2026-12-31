@@ -2,10 +2,12 @@
 
 **Purpose** — Checkpoint / rollback collaborator for :class:`EncreSession`.
 
+`rollback_to` and `rollback` restore message history and arm the session's explicit-shrink flag so the next save may persist the rewrite (ordinary saves refuse shrink).
+
 | Field | Value |
 |---|---|
 | Package | `harness.encre.session` |
-| Size | 452 lines |
+| Size | 462 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [checkpoints.py](../../../harness/encre/session/checkpoints.py) |
@@ -37,6 +39,6 @@ Visibility: **PUBLIC** · Mixin: checkpoint snapshots and time-travel for a sess
 - Rollback operations are recorded on the same `EventSourcedBus` ledger as loop transitions (`rollback_to`, `checkpoint_rolled_back`), so replay and audit see them.
 - The turn-level `CheckpointCreated` lifecycle event published by the loop remains the creation signal on that ledger.
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Checkpoint payloads round-trip `excluded_message_ids` alongside message ids, keeping excluded messages excluded on restore and rewind.

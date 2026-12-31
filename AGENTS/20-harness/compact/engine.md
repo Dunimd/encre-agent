@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.compact` |
-| Size | 902 lines |
+| Size | 964 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [engine.py](../../../harness/encre/compact/engine.py) |
@@ -71,3 +71,9 @@ Visibility: **PUBLIC** · Model-driven context compaction engine.
 |---|---|---|---|
 | `compact_trigger_tokens` | `def compact_trigger_tokens(context_window: int, max_output_tokens: int=32768) -> int` | Return the single authoritative compaction trigger, in tokens. | PUBLIC |
 | `is_over_compact_threshold` | `def is_over_compact_threshold(messages: list[dict[str, Any]], context_window: int, max_output_tokens: int=32768, extra_tokens: int=0) -> bool` | Return True when the request size exceeds the compaction trigger. | PUBLIC |
+
+## Native-first summary
+
+`_compaction._generate_summary` tries `backend.native_compact` first when the
+sanitised request is at least 50k tokens and no extra retry instruction is in
+play; any `None`/exception falls through to the existing streaming summary.

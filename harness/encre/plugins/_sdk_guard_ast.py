@@ -3,17 +3,18 @@
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 # See the LICENSE file in the project root for license information.
 
-"""Pure rule tables, data types and helpers for :mod:`encre.plugins.sdk_guard`.
+from __future__ import annotations
+
+__doc__ = """Pure rule tables, data types and helpers for :mod:`encre.plugins.sdk_guard`.
 
 Split out from ``sdk_guard.py`` so the AST policy tables and pure predicates
 have no loader/IO dependencies and both modules stay below 800 lines.
 """
 
-from __future__ import annotations
-
 import ast
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Any, Iterable
 
 from encre.logging_config import get_logger
 
@@ -61,8 +62,18 @@ FORBIDDEN_MODULES: frozenset[str] = frozenset({
 #: The public SDK package a plugin may import (only explicit public facades).
 SDK_PACKAGE = "encre.pluginapi"
 
-#: Internal package roots a plugin must not import directly.
-INTERNAL_PACKAGES: tuple[str, ...] = ("encre", "encre_agent")
+#: Internal package roots a plugin must not import directly.  The base package
+#: is implicit; host layers register their own packages through
+#: :func:`register_internal_packages` instead of the base naming product code.
+_INTERNAL_PACKAGE_ROOTS: set[str] = {"encre"}
+
+
+def register_internal_packages(packages: Iterable[str]) -> None:
+    """Register host-owned package roots that plugins must never import."""
+    for package in packages:
+        root = package.strip().split(".", 1)[0]
+        if root and root.isidentifier():
+            _INTERNAL_PACKAGE_ROOTS.add(root)
 
 #: Dynamic-import literal targets that are never allowed even with a literal
 #: string argument (plus ``FORBIDDEN_MODULES`` and internal ``encre.*`` roots).
@@ -318,26 +329,112 @@ def _is_forbidden_sys_attr(resolved: str) -> bool:
 
 
 _SDK_EXPORTS_CACHE: dict[str, frozenset[str]] | None = None
+_SDK_DIR = Path(__file__).resolve().parent.parent / "pluginapi"
+
+
+class _StaticExports(ast.NodeVisitor):
+    """Evaluate literal export-table assignments without importing the SDK."""
+
+    def __init__(self) -> None:
+        self.env: dict[str, Any] = {}
+
+    def collect(self, tree: ast.Module) -> None:
+        for stmt in tree.body:
+            target: ast.Name | None = None
+            value: ast.expr | None = None
+            if isinstance(stmt, ast.Assign):
+                if len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+                    target, value = stmt.targets[0], stmt.value
+            elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                target, value = stmt.target, stmt.value
+            if target is None or value is None:
+                continue
+            try:
+                self.env[target.id] = self._eval(value)
+            except (KeyError, TypeError, ValueError):
+                continue
+
+    def _eval(self, node: ast.expr) -> Any:
+        if isinstance(node, ast.Constant):
+            return node.value
+        if isinstance(node, ast.Name):
+            return self.env[node.id]
+        if isinstance(node, ast.List):
+            return [self._eval(item) for item in node.elts]
+        if isinstance(node, ast.Tuple):
+            return tuple(self._eval(item) for item in node.elts)
+        if isinstance(node, ast.Set):
+            return {self._eval(item) for item in node.elts}
+        if isinstance(node, ast.Dict):
+            result: dict[Any, Any] = {}
+            for key, value in zip(node.keys, node.values):
+                if key is None:
+                    expanded = self._eval(value)
+                    if isinstance(expanded, dict):
+                        result.update(expanded)
+                else:
+                    result[self._eval(key)] = self._eval(value)
+            return result
+        if isinstance(node, ast.DictComp):
+            result = {}
+            generators = node.generators
+            if len(generators) != 1 or not isinstance(generators[0].target, ast.Name):
+                raise ValueError("unsupported dict comprehension")
+            target = generators[0].target
+            for item in self._eval(generators[0].iter):
+                self.env[target.id] = item
+                result[self._eval(node.key)] = self._eval(node.value)
+            return result
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "sorted"
+            and node.args
+        ):
+            value = self._eval(node.args[0])
+            return sorted(value.keys()) if isinstance(value, dict) else sorted(value)
+        raise ValueError(f"unsupported export-table expression: {type(node).__name__}")
+
+
+def _static_exports_for(path: Path) -> frozenset[str]:
+    """Read one SDK module's public export names from source alone."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return frozenset()
+    collector = _StaticExports()
+    collector.collect(tree)
+    names = collector.env.get("__all__")
+    if names is None and isinstance(collector.env.get("_EXPORTS"), dict):
+        names = sorted(collector.env["_EXPORTS"])
+    if not isinstance(names, (list, tuple, set, frozenset)):
+        return frozenset()
+    return frozenset(
+        name for name in names
+        if isinstance(name, str) and name and not name.startswith("_")
+    )
 
 
 def _sdk_exports() -> dict[str, frozenset[str]]:
-    """Explicit public export sets for ``encre.pluginapi`` and its facades."""
+    """Explicit public export sets for ``encre.pluginapi`` and its facades.
+
+    The base guard must not import the plugin SDK: it parses the facade export
+    tables as static AST literals, keeping the dependency direction
+    ``SDK -> base`` and avoiding product runtime imports during plugin scans.
+    """
     global _SDK_EXPORTS_CACHE
     if _SDK_EXPORTS_CACHE is not None:
         return _SDK_EXPORTS_CACHE
-    import importlib
-
-    from encre.pluginapi._resolver import SUBFACADE_NAMES
-
-    table: dict[str, frozenset[str]] = {}
-    root = importlib.import_module(SDK_PACKAGE)
-    root_all = {n for n in getattr(root, "__all__", ()) if isinstance(n, str) and not n.startswith("_")}
-    table[SDK_PACKAGE] = frozenset(root_all | set(SUBFACADE_NAMES))
-    for sub in SUBFACADE_NAMES:
-        mod = importlib.import_module(f"{SDK_PACKAGE}.{sub}")
-        table[f"{SDK_PACKAGE}.{sub}"] = frozenset(
-            n for n in getattr(mod, "__all__", ()) if isinstance(n, str) and not n.startswith("_")
-        )
+    facade_files = sorted(
+        path for path in _SDK_DIR.glob("*.py")
+        if not path.name.startswith("_") and path.stem != "__init__"
+    )
+    facade_names = {path.stem for path in facade_files}
+    table: dict[str, frozenset[str]] = {
+        SDK_PACKAGE: _static_exports_for(_SDK_DIR / "__init__.py") | facade_names,
+    }
+    for path in facade_files:
+        table[f"{SDK_PACKAGE}.{path.stem}"] = _static_exports_for(path)
     _SDK_EXPORTS_CACHE = table
     return table
 
@@ -353,7 +450,7 @@ def _is_internal_module(module: str) -> bool:
         # Only public facades are allowed; ``encre.pluginapi._resolver`` and
         # unknown private submodules are internal.
         return not _is_sdk_facade_module(module)
-    if not any(_module_matches(module, root) for root in INTERNAL_PACKAGES):
+    if not any(_module_matches(module, root) for root in _INTERNAL_PACKAGE_ROOTS):
         return False
     return True
 

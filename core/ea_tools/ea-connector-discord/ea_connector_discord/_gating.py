@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Inbound admission policy, allowlists, mention gates, and slash authorization for Discord.
 """
 
-from __future__ import annotations
 
 import asyncio
 import discord
@@ -364,7 +365,7 @@ class DiscordGatingMixin:
             return
         self._warned_fail_closed_default = True
         logger.warning(
-            "[%s] Discord messages are being denied because no allowlist is configured. "
+            "Discord messages are being denied because no allowlist is configured. "
             "Set DISCORD_ALLOWED_USERS, DISCORD_ALLOWED_ROLES, or "
             "DISCORD_ALLOWED_CHANNELS, or set DISCORD_ALLOW_ALL_USERS=true for open access.",
             self.name,
@@ -529,7 +530,7 @@ class DiscordGatingMixin:
         guild_id = getattr(interaction, "guild_id", None)
 
         logger.warning(
-            "[Discord] Unauthorized slash attempt: user=%s id=%s channel=%s guild=%s cmd=%r reason=%r",
+            "Unauthorized slash attempt: user=%s id=%s channel=%s guild=%s cmd=%r reason=%r",
             user_name,
             user_id,
             chan_id,
@@ -546,7 +547,7 @@ class DiscordGatingMixin:
         except Exception as e:
             # Interaction may already be responded to (e.g. caller deferred
             # before the auth check, or Discord retried). Best-effort only.
-            logger.debug("[Discord] Could not send unauthorized ephemeral: %s", e)
+            logger.debug("Could not send unauthorized ephemeral: %s", e)
 
         # Fire-and-forget: don't block the interaction handler on Telegram I/O.
         try:
@@ -562,7 +563,7 @@ class DiscordGatingMixin:
                 name="discord-unauthorized-slash-notify",
             )
         except Exception as e:
-            logger.debug("[Discord] Could not schedule admin notify task: %s", e)
+            logger.debug("Could not schedule admin notify task: %s", e)
 
         return False
 
@@ -612,14 +613,14 @@ class DiscordGatingMixin:
                 # -> continue to the next platform.
                 if getattr(result, "success", None) is False:
                     logger.debug(
-                        "[Discord] Admin notify via %s returned success=False (error=%r); falling through",
+                        "Admin notify via %s returned success=False (error=%r); falling through",
                         target,
                         getattr(result, "error", None),
                     )
                     continue
                 return
             except Exception as e:
-                logger.debug("[Discord] Admin notify via %s failed: %s", target, e)
+                logger.debug("Admin notify via %s failed: %s", target, e)
 
     def _resolve_channel_skills(self, channel_id: str, parent_id: str | None = None) -> list[str] | None:
         """Look up auto-skill bindings for a Discord channel/forum thread.
@@ -680,7 +681,7 @@ class DiscordGatingMixin:
             value = int(configured)
         except (TypeError, ValueError):
             logger.warning(
-                "[Discord] Invalid max_attachment_bytes value %r, falling back to 32 MiB",
+                "Invalid max_attachment_bytes value %r, falling back to 32 MiB",
                 configured,
             )
             return 32 * 1024 * 1024
@@ -695,7 +696,7 @@ class DiscordGatingMixin:
                 try:
                     return bool(marker())
                 except Exception as exc:
-                    logger.debug("[Discord] is_voice_message() failed for attachment: %s", exc)
+                    logger.debug("is_voice_message() failed for attachment: %s", exc)
                     return False
             return bool(marker)
 

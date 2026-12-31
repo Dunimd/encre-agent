@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""CDP-based browser automation session.
+from __future__ import annotations
+
+__doc__ = """CDP-based browser automation session.
 
 Replaces the previous Playwright-based implementation with direct
 Chrome DevTools Protocol (CDP) communication.  Supports Chrome,

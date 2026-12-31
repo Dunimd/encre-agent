@@ -12,7 +12,9 @@
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
 
-"""Event-driven domain span handle (SPEC I.1).
+from __future__ import annotations
+
+__doc__ = """Event-driven domain span handle (SPEC I.1).
 
 The loop never creates OTel spans or imports ``encre.tracing`` directly.
 Instead it records span attributes on a lightweight :class:`DomainSpan`
@@ -21,7 +23,6 @@ injected loop emitter (the unified event stream), and the telemetry
 subscriber turns that event into a standard OpenTelemetry span.
 """
 
-from __future__ import annotations
 
 import time
 from typing import Any, Callable
@@ -36,6 +37,14 @@ def _scalar(value: Any) -> bool | int | float | str | None:
         return value
     if isinstance(value, str):
         return value[:2000]
+    if isinstance(value, (list, tuple)):
+        # OTel attributes accept homogeneous sequences; keep primitive items
+        # instead of stringifying the container (e.g. finish reasons).
+        return [
+            str(item)[:2000] if isinstance(item, str) else item
+            for item in value[:32]
+            if item is None or isinstance(item, (str, int, float, bool))
+        ]
     return str(value)[:2000]
 
 

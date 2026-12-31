@@ -4,14 +4,15 @@
 # Copyright © 2025-2026 Wenze Wei. All Rights Reserved.
 # See the LICENSE file in the project root for license information.
 
-"""AST analyzer implementing the plugin SDK source rules.
+from __future__ import annotations
+
+__doc__ = """AST analyzer implementing the plugin SDK source rules.
 
 Split out of :mod:`encre.plugins.sdk_guard` so the public source gate and the
 stateful AST visitor each stay cohesive; the rule tables live in
 :mod:`encre.plugins._sdk_guard_ast`.
 """
 
-from __future__ import annotations
 
 import ast
 

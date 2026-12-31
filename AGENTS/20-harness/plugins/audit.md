@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 167 lines |
+| Size | 170 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [audit.py](../../../harness/encre/plugins/audit.py) |
@@ -41,5 +41,5 @@ Do not import these across components: `_AUDIT_LOCK`, `_MAX_ARG_LEN`, `_audit_en
 ## Behaviour notes
 
 - The audit stream lives at `<data_root>/telemetry/audit/plugins/audit.jsonl`, resolved through
-  `encre.paths.get_data_dir`; `ENCRE_AUDIT_DIR` overrides it and `ENCRE_AUDIT_ENABLED=0`
+  the logical key `telemetry/audit/plugins/audit.jsonl` through `StorePort`; `ENCRE_AUDIT_DIR` overrides it and `ENCRE_AUDIT_ENABLED=0`
   disables writing.

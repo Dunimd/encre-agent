@@ -7,7 +7,7 @@
 # The Encre Agent project belongs to the Dunimd Team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
-# You may not use this file except in compliance with the License.
+# you may not use this file except in compliance with the License.
 # You may obtain a copy of the License at
 #
 #     http://www.apache.org/licenses/LICENSE-2.0
@@ -23,498 +23,563 @@
 
 from __future__ import annotations
 
-"""Platform API tools for Files, Batch, and Fine-tuning.
+"""Platform API tools: Files, Batches, Fine-tuning and decision models.
 
-This module wraps the OpenAI-compatible platform APIs that the
-configured Encre Agent backend exposes:
-
-* ``file_api`` -- upload a local JSONL file, list/retrieve/delete
-  previously uploaded files. Used to stage the input file that
-  ``batch_api`` and ``fine_tune_api`` consume.
-* ``batch_api`` -- create, retrieve, and list asynchronous batch jobs
-  that process thousands of requests off-line within a 24-hour
-  completion window.
-* ``fine_tune_api`` -- start and list fine-tuning jobs built from an
-  uploaded training JSONL file.
-
-Design notes
-------------
-
-All three tool families go through a single ``_get_backend()``
-resolver that walks the current runtime to find a backend object with
-the relevant method. The ``hasattr`` gate is repeated per call
-(``if backend is None or not hasattr(backend, "upload_file")``) rather
-than centralised because it lets each action return a specific error
-string -- the tool registry wants a diagnostic, not an exception, when
-a backend is missing one of the platform APIs it advertises.
-
-Response serialisation is uniform: every branch returns
-``json.dumps({...}, indent=2, default=str)`` with a small curated
-subset of the response object's fields (``id``, ``status``, ``filename``,
-``bytes``, ``purpose``, ``deleted``). Curating the fields keeps the
-tool result small enough for the model to read and stable across
-backend version drift -- newer backends that add fields do not leak
-them into the transcript unless we deliberately widen the projection.
-The ``default=str`` fallback handles the case where a backend returns
-an object that does not expose an ``id`` attribute.
-
-The top-level ``execute=lambda`` dispatchers are written as one-line
-ternary chains rather than if/elif blocks to match the existing style
-of the tool; the branching cost is negligible and keeping them inline
-means the schema and dispatch co-locate in the ``build_tool`` call.
+Each action checks the active backend's declared capability and calls the
+matching backend method with the backend's real contract (local files are
+resolved to base64 before upload; batch requests are serialised by the
+backend's ``create_batch(requests=...)``).
 """
 
+import base64
 import json
+import mimetypes
+from dataclasses import asdict, is_dataclass
+from pathlib import Path
 from typing import Any
 
+from encre.pluginapi.media import BatchRequest, FineTuneHyperparameters
 from encre.pluginapi.tools import build_tool
+from encre.pluginapi.web import request as http_request
 
 
-def _get_backend():
-    """Resolve the currently-active backend instance from the runtime loop.
-
-    Called at tool-execution time rather than at import time so the
-    backend can be swapped out (e.g. by tests or by session reloads)
-    without reimporting this module. The resolution is deferred to
-    ``_resolve_loop`` from ``encre.tools.runtime``; if no loop is
-    active or the loop's backend does not expose an
-    ``upload_file`` method, we return ``None`` and each action
-    handler produces a specific diagnostic string.
-
-    Returns:
-        The active backend object, or ``None`` when no backend is
-        currently attached to the runtime loop.
-    """
+def _get_backend() -> Any:
     from encre.pluginapi.runtime import resolve_loop
 
     loop = resolve_loop()
-    if loop and loop.backend and hasattr(loop.backend, "upload_file"):
-        return loop.backend
-    return None
+    return getattr(loop, "backend", None) if loop is not None else None
+
+
+_SUPPORT_CHECKERS = {
+    "files": lambda b: getattr(b, "supports_files", None),
+    "batch": lambda b: getattr(b, "supports_batch", None),
+    "fine_tuning": lambda b: getattr(b, "supports_fine_tuning", None),
+    "decisions": lambda b: getattr(b, "supports_decisions", None),
+}
+
+
+def _supports(backend: Any, flag: str) -> bool:
+    resolve = _SUPPORT_CHECKERS.get(flag)
+    checker = resolve(backend) if resolve is not None else None
+    if callable(checker):
+        try:
+            return bool(checker())
+        except Exception:
+            return False
+    return False
+
+
+def _serialize(result: Any) -> str:
+    if is_dataclass(result):
+        return json.dumps(asdict(result), indent=2, ensure_ascii=False, default=str)
+    if hasattr(result, "to_dict"):
+        return json.dumps(result.to_dict(), indent=2, ensure_ascii=False, default=str)
+    if isinstance(result, str):
+        return result
+    return json.dumps(result, indent=2, ensure_ascii=False, default=str)
+
+
+async def _download_bytes(url: str) -> tuple[bytes, str]:
+    response = await http_request("GET", url, timeout=60)
+    fallback = mimetypes.guess_type(url.rsplit("/", 1)[-1])[0] or "application/octet-stream"
+    mime = fallback
+    for key, value in response.headers.items():
+        if key.lower() == "content-type" and value:
+            mime = value.split(";", 1)[0].strip() or fallback
+            break
+    return response.body, mime
+
+
+async def _resolve_upload(value: str, purpose: str) -> tuple[str, str, str]:
+    raw = (value or "").strip()
+    if not raw:
+        raise ValueError("file is required")
+    if raw.startswith("data:"):
+        header, _, payload = raw.partition(",")
+        mime = header[5:].split(";", 1)[0] or "application/octet-stream"
+        return payload.strip(), "upload.bin", mime
+    if raw.startswith(("http://", "https://")):
+        data, mime = await _download_bytes(raw)
+        return base64.b64encode(data).decode("ascii"), raw.rsplit("/", 1)[-1] or "upload.bin", mime
+    path = Path(raw)
+    if path.is_file():
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        return base64.b64encode(path.read_bytes()).decode("ascii"), path.name, mime
+    mime = "application/jsonl" if purpose in {"batch", "fine-tune"} else "application/octet-stream"
+    return raw, "upload.jsonl" if purpose in {"batch", "fine-tune"} else "upload.bin", mime
 
 
 async def _file_upload_execute(**kwargs: Any) -> str:
-    """Upload a local file to the platform Files API.
-
-    The backend's ``upload_file`` call is awaited directly: the
-    backend already handles multipart encoding and network I/O so
-    this wrapper stays thin. The response is projected to a small
-    dict of scalar fields to keep the tool result stable across
-    backend version drift.
-
-    Args:
-        kwargs: Tool input. Requires ``action == "upload"``, plus
-            ``file`` (absolute path or base64 payload) and an
-            optional ``purpose`` field.
-
-    Returns:
-        JSON-encoded upload receipt, or a diagnostic string when the
-        backend does not implement the Files API.
-    """
     backend = _get_backend()
-    if backend is None or not hasattr(backend, "upload_file"):
-        return "Error: Backend does not support Files API"
+    if backend is None or not _supports(backend, "files"):
+        return "Error: The active backend does not support the Files API."
     try:
-        file = kwargs.get("file", "")
-        purpose = kwargs.get("purpose", "assistants")
-        result = await backend.upload_file(file=file, purpose=purpose)
-        return json.dumps(
-            {"id": result.id, "filename": result.filename, "bytes": result.bytes, "purpose": result.purpose}
-            if hasattr(result, "id")
-            else result,
-            indent=2,
-            default=str,
+        purpose = str(kwargs.get("purpose", "assistants"))
+        content_b64, filename, mime = await _resolve_upload(str(kwargs.get("file", "")), purpose)
+        result = await backend.upload_file(
+            filename=filename,
+            content_b64=content_b64,
+            purpose=purpose,
+            mime_type=str(kwargs.get("mime_type", mime)),
         )
-    except Exception as e:
-        return f"Error uploading file: {e}"
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error uploading file: {exc}"
 
 
 async def _file_list_execute(**kwargs: Any) -> str:
-    """List all previously uploaded files on the platform Files API.
-
-    Returns a compact projection (``id``, ``filename``, ``bytes``) of
-    every entry in the returned list; extra fields the backend may
-    attach are intentionally dropped to keep the tool result terse.
-
-    Args:
-        kwargs: Tool input. Requires ``action == "list"``; no other
-            fields are read.
-
-    Returns:
-        JSON-encoded list of uploaded files, or a diagnostic string
-        when the backend does not implement the Files API.
-    """
     backend = _get_backend()
-    if backend is None or not hasattr(backend, "list_files"):
-        return "Error: Backend does not support Files API"
+    if backend is None or not _supports(backend, "files"):
+        return "Error: The active backend does not support the Files API."
     try:
-        result = await backend.list_files()
-        files = [{"id": f.id, "filename": f.filename, "bytes": f.bytes} for f in result.data]
-        return json.dumps(files, indent=2, default=str)
-    except Exception as e:
-        return f"Error listing files: {e}"
+        result = await backend.list_files(limit=int(kwargs.get("limit", 100)))
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error listing files: {exc}"
 
 
 async def _file_retrieve_execute(**kwargs: Any) -> str:
-    """Retrieve metadata for a single uploaded file by id.
-
-    Used primarily for confirming that a staged file is still present
-    before starting a batch or fine-tuning job that references it.
-    The projection is limited to ``id`` and ``filename`` -- other
-    fields (``bytes``, ``purpose``, ``created_at``) are available
-    from the ``list`` action.
-
-    Args:
-        kwargs: Tool input. Requires ``action == "retrieve"`` and
-            ``file_id``.
-
-    Returns:
-        JSON-encoded file metadata, or a diagnostic string when the
-        backend does not implement the Files API.
-    """
     backend = _get_backend()
-    if backend is None or not hasattr(backend, "retrieve_file"):
-        return "Error: Backend does not support Files API"
+    if backend is None or not _supports(backend, "files"):
+        return "Error: The active backend does not support the Files API."
     try:
-        file_id = kwargs.get("file_id", "")
-        result = await backend.retrieve_file(file_id=file_id)
-        return json.dumps({"id": result.id, "filename": result.filename} if hasattr(result, "id") else result, indent=2, default=str)
-    except Exception as e:
-        return f"Error retrieving file: {e}"
+        result = await backend.retrieve_file(file_id=str(kwargs.get("file_id", "")))
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error retrieving file: {exc}"
 
 
 async def _file_delete_execute(**kwargs: Any) -> str:
-    """Delete an uploaded file by id.
-
-    Files referenced by an in-flight batch or fine-tuning job cannot
-    be deleted safely; the backend is expected to return an error
-    payload that this wrapper surfaces as a normal ``Error deleting
-    file: ...`` string.
-
-    Args:
-        kwargs: Tool input. Requires ``action == "delete"`` and
-            ``file_id``.
-
-    Returns:
-        JSON-encoded deletion receipt (``{"deleted": true}``), or a
-        diagnostic string when the backend does not implement the
-        Files API.
-    """
     backend = _get_backend()
-    if backend is None or not hasattr(backend, "delete_file"):
-        return "Error: Backend does not support Files API"
+    if backend is None or not _supports(backend, "files"):
+        return "Error: The active backend does not support the Files API."
     try:
-        file_id = kwargs.get("file_id", "")
-        result = await backend.delete_file(file_id=file_id)
-        return json.dumps({"deleted": result.deleted} if hasattr(result, "deleted") else result, indent=2, default=str)
-    except Exception as e:
-        return f"Error deleting file: {e}"
+        result = await backend.delete_file(file_id=str(kwargs.get("file_id", "")))
+        deleted = bool(getattr(result, "deleted", result))
+        return json.dumps({"deleted": deleted}, indent=2)
+    except Exception as exc:
+        return f"Error deleting file: {exc}"
+
+
+async def _file_download_execute(**kwargs: Any) -> str:
+    backend = _get_backend()
+    if backend is None or not _supports(backend, "files") or not hasattr(backend, "download_file"):
+        return "Error: The active backend does not support file downloads."
+    try:
+        file_id = str(kwargs.get("file_id", ""))
+        result = await backend.download_file(file_id=file_id)
+        save_path = kwargs.get("save_path")
+        if save_path:
+            path = Path(str(save_path)).expanduser()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(base64.b64decode(result.content_b64))
+            return json.dumps(
+                {
+                    "file_id": result.file_id,
+                    "saved_to": str(path),
+                    "bytes": path.stat().st_size,
+                    "mime_type": result.mime_type,
+                },
+                indent=2,
+            )
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error downloading file: {exc}"
+
+
+async def _file_api_execute(**kwargs: Any) -> str:
+    action = str(kwargs.get("action", ""))
+    if action == "upload":
+        return await _file_upload_execute(**kwargs)
+    if action == "list":
+        return await _file_list_execute(**kwargs)
+    if action == "retrieve":
+        return await _file_retrieve_execute(**kwargs)
+    if action == "delete":
+        return await _file_delete_execute(**kwargs)
+    if action == "download":
+        return await _file_download_execute(**kwargs)
+    return f"Error: Unknown file_api action '{action}'."
+
+
+def _parse_batch_requests(value: Any) -> list[BatchRequest]:
+    items = value
+    if isinstance(value, str):
+        items = json.loads(value)
+    if not isinstance(items, list) or not items:
+        raise ValueError("batch create requires a non-empty requests array")
+    parsed: list[BatchRequest] = []
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise ValueError(f"request #{idx} must be an object")
+        parsed.append(
+            BatchRequest(
+                custom_id=str(item.get("custom_id", f"request-{idx}")),
+                method=str(item.get("method", "POST")),
+                url=str(item.get("url", "")),
+                body=item.get("body", {}),
+            )
+        )
+    return parsed
 
 
 async def _batch_create_execute(**kwargs: Any) -> str:
-    """Submit a new asynchronous batch job from an uploaded JSONL file.
-
-    The backend queues the job and returns an ``id`` immediately;
-    callers should poll ``retrieve`` to observe the ``status`` field.
-    ``endpoint`` and ``completion_window`` are passed through as-is
-    because the schema is defined by the target API rather than by
-    this tool.
-
-    Args:
-        kwargs: Tool input. Requires ``action == "create"`` and
-            ``input_file_id``; ``endpoint`` and
-            ``completion_window`` have sensible defaults
-            (``"/v1/chat/completions"`` and ``"24h"``).
-
-    Returns:
-        JSON-encoded batch receipt (``{"id": ..., "status": ...}``),
-        or a diagnostic string when the backend does not implement
-        the Batch API.
-    """
     backend = _get_backend()
-    if backend is None or not hasattr(backend, "create_batch"):
-        return "Error: Backend does not support Batch API"
+    if backend is None or not _supports(backend, "batch"):
+        return "Error: The active backend does not support the Batch API."
     try:
-        input_file_id = kwargs.get("input_file_id", "")
-        endpoint = kwargs.get("endpoint", "/v1/chat/completions")
-        completion_window = kwargs.get("completion_window", "24h")
-        result = await backend.create_batch(input_file_id=input_file_id, endpoint=endpoint, completion_window=completion_window)
-        return json.dumps({"id": result.id, "status": result.status} if hasattr(result, "id") else result, indent=2, default=str)
-    except Exception as e:
-        return f"Error creating batch: {e}"
+        requests = _parse_batch_requests(kwargs.get("requests", []))
+        result = await backend.create_batch(
+            requests=requests,
+            endpoint=str(kwargs.get("endpoint", "/v1/chat/completions")),
+            completion_window=str(kwargs.get("completion_window", "24h")),
+            metadata=kwargs.get("metadata") or None,
+        )
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error creating batch: {exc}"
 
 
 async def _batch_retrieve_execute(**kwargs: Any) -> str:
-    """Retrieve the current status of a batch job by id.
-
-    Polling is intentionally kept to a small subset of fields (``id``
-    and ``status``) so a caller can loop cheaply without dragging the
-    full batch object (which can be large) into the transcript.
-
-    Args:
-        kwargs: Tool input. Requires ``action == "retrieve"`` and
-            ``batch_id``.
-
-    Returns:
-        JSON-encoded batch status, or a diagnostic string when the
-        backend does not implement the Batch API.
-    """
     backend = _get_backend()
-    if backend is None or not hasattr(backend, "retrieve_batch"):
-        return "Error: Backend does not support Batch API"
+    if backend is None or not _supports(backend, "batch"):
+        return "Error: The active backend does not support the Batch API."
     try:
-        batch_id = kwargs.get("batch_id", "")
-        result = await backend.retrieve_batch(batch_id=batch_id)
-        return json.dumps({"id": result.id, "status": result.status} if hasattr(result, "id") else result, indent=2, default=str)
-    except Exception as e:
-        return f"Error retrieving batch: {e}"
+        result = await backend.retrieve_batch(batch_id=str(kwargs.get("batch_id", "")))
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error retrieving batch: {exc}"
 
 
 async def _batch_list_execute(**kwargs: Any) -> str:
-    """List all batch jobs currently visible on the backend.
-
-    Returns a compact projection (``id``, ``status``) for each job so
-    the model can decide which batch to poll without pulling every
-    full batch object into context.
-
-    Args:
-        kwargs: Tool input. Requires ``action == "list"``; no other
-            fields are read.
-
-    Returns:
-        JSON-encoded list of batch jobs, or a diagnostic string when
-        the backend does not implement the Batch API.
-    """
     backend = _get_backend()
-    if backend is None or not hasattr(backend, "list_batches"):
-        return "Error: Backend does not support Batch API"
+    if backend is None or not _supports(backend, "batch"):
+        return "Error: The active backend does not support the Batch API."
     try:
-        result = await backend.list_batches()
-        batches = [{"id": b.id, "status": b.status} for b in result.data]
-        return json.dumps(batches, indent=2, default=str)
-    except Exception as e:
-        return f"Error listing batches: {e}"
+        result = await backend.list_batches(limit=int(kwargs.get("limit", 20)))
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error listing batches: {exc}"
+
+
+async def _batch_cancel_execute(**kwargs: Any) -> str:
+    backend = _get_backend()
+    if backend is None or not _supports(backend, "batch"):
+        return "Error: The active backend does not support the Batch API."
+    try:
+        result = await backend.cancel_batch(batch_id=str(kwargs.get("batch_id", "")))
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error cancelling batch: {exc}"
+
+
+async def _batch_api_execute(**kwargs: Any) -> str:
+    action = str(kwargs.get("action", ""))
+    if action == "create":
+        return await _batch_create_execute(**kwargs)
+    if action == "retrieve":
+        return await _batch_retrieve_execute(**kwargs)
+    if action == "list":
+        return await _batch_list_execute(**kwargs)
+    if action == "cancel":
+        return await _batch_cancel_execute(**kwargs)
+    return f"Error: Unknown batch_api action '{action}'."
+
+
+def _parse_hyperparameters(value: Any) -> FineTuneHyperparameters | None:
+    if not value:
+        return None
+    data = json.loads(value) if isinstance(value, str) else value
+    if not isinstance(data, dict):
+        raise ValueError("hyperparameters must be an object")
+    return FineTuneHyperparameters(
+        n_epochs=data.get("n_epochs", "auto"),
+        batch_size=data.get("batch_size", "auto"),
+        learning_rate_multiplier=data.get("learning_rate_multiplier", "auto"),
+    )
 
 
 async def _finetune_create_execute(**kwargs: Any) -> str:
-    """Start a new fine-tuning job from an uploaded training JSONL file.
-
-    ``training_file`` must reference a ``file_id`` produced by
-    ``file_api upload`` with ``purpose="fine-tune"``; the backend
-    validates the pairing and returns an error otherwise. ``model``
-    must be a base model the backend permits fine-tuning on -- this
-    tool does not re-validate the model name because the backend is
-    the authoritative source.
-
-    Args:
-        kwargs: Tool input. Requires ``action == "create"`` and both
-            ``training_file`` and ``model``.
-
-    Returns:
-        JSON-encoded fine-tuning job receipt (``{"id": ...,
-        "status": ...}``), or a diagnostic string when the backend
-        does not implement the Fine-tuning API.
-    """
     backend = _get_backend()
-    if backend is None or not hasattr(backend, "create_fine_tuning_job"):
-        return "Error: Backend does not support Fine-tuning API"
+    if backend is None or not _supports(backend, "fine_tuning"):
+        return "Error: The active backend does not support fine-tuning."
     try:
-        training_file = kwargs.get("training_file", "")
-        model = kwargs.get("model", "")
-        result = await backend.create_fine_tuning_job(training_file=training_file, model=model)
-        return json.dumps({"id": result.id, "status": result.status} if hasattr(result, "id") else result, indent=2, default=str)
-    except Exception as e:
-        return f"Error creating fine-tuning job: {e}"
+        result = await backend.create_fine_tuning_job(
+            training_file=str(kwargs.get("training_file", "")),
+            model=str(kwargs.get("model", "")),
+            hyperparameters=_parse_hyperparameters(kwargs.get("hyperparameters")),
+            validation_file=kwargs.get("validation_file") or None,
+            suffix=kwargs.get("suffix") or None,
+        )
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error creating fine-tuning job: {exc}"
+
+
+async def _finetune_retrieve_execute(**kwargs: Any) -> str:
+    backend = _get_backend()
+    if backend is None or not _supports(backend, "fine_tuning"):
+        return "Error: The active backend does not support fine-tuning."
+    try:
+        result = await backend.retrieve_fine_tuning_job(job_id=str(kwargs.get("job_id", "")))
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error retrieving fine-tuning job: {exc}"
 
 
 async def _finetune_list_execute(**kwargs: Any) -> str:
-    """List all fine-tuning jobs visible on the backend.
-
-    Returns only ``id`` and ``status`` so a caller can poll cheaply
-    without pulling full job records (which include training logs and
-    hyperparameter dumps) into the transcript.
-
-    Args:
-        kwargs: Tool input. Requires ``action == "list"``; no other
-            fields are read.
-
-    Returns:
-        JSON-encoded list of fine-tuning jobs, or a diagnostic string
-        when the backend does not implement the Fine-tuning API.
-    """
     backend = _get_backend()
-    if backend is None or not hasattr(backend, "list_fine_tuning_jobs"):
-        return "Error: Backend does not support Fine-tuning API"
+    if backend is None or not _supports(backend, "fine_tuning"):
+        return "Error: The active backend does not support fine-tuning."
     try:
-        result = await backend.list_fine_tuning_jobs()
-        jobs = [{"id": j.id, "status": j.status} for j in result.data]
-        return json.dumps(jobs, indent=2, default=str)
-    except Exception as e:
-        return f"Error listing fine-tuning jobs: {e}"
+        result = await backend.list_fine_tuning_jobs(limit=int(kwargs.get("limit", 20)))
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error listing fine-tuning jobs: {exc}"
+
+
+async def _finetune_cancel_execute(**kwargs: Any) -> str:
+    backend = _get_backend()
+    if backend is None or not _supports(backend, "fine_tuning"):
+        return "Error: The active backend does not support fine-tuning."
+    try:
+        result = await backend.cancel_fine_tuning_job(job_id=str(kwargs.get("job_id", "")))
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error cancelling fine-tuning job: {exc}"
+
+
+async def _finetune_events_execute(**kwargs: Any) -> str:
+    backend = _get_backend()
+    if backend is None or not _supports(backend, "fine_tuning"):
+        return "Error: The active backend does not support fine-tuning."
+    try:
+        result = await backend.list_fine_tuning_events(
+            job_id=str(kwargs.get("job_id", "")),
+            limit=int(kwargs.get("limit", 20)),
+        )
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error listing fine-tuning events: {exc}"
+
+
+async def _finetune_api_execute(**kwargs: Any) -> str:
+    action = str(kwargs.get("action", ""))
+    if action == "create":
+        return await _finetune_create_execute(**kwargs)
+    if action == "retrieve":
+        return await _finetune_retrieve_execute(**kwargs)
+    if action == "list":
+        return await _finetune_list_execute(**kwargs)
+    if action == "cancel":
+        return await _finetune_cancel_execute(**kwargs)
+    if action == "events":
+        return await _finetune_events_execute(**kwargs)
+    return f"Error: Unknown fine_tuning_api action '{action}'."
+
+
+def _resolve_decision_images(images: Any) -> list[str] | None:
+    if not images:
+        return None
+    items = images
+    if isinstance(images, str):
+        stripped = images.strip()
+        if stripped.startswith("["):
+            items = json.loads(stripped)
+        else:
+            items = [stripped]
+    if not isinstance(items, list):
+        raise ValueError("images must be an array of image paths, URLs, data URIs or base64")
+    resolved: list[str] = []
+    for item in items:
+        value = str(item).strip()
+        if value.startswith("data:"):
+            resolved.append(value)
+        elif value.startswith(("http://", "https://")):
+            data, mime = _download_bytes(value)
+            encoded = base64.b64encode(data).decode("ascii")
+            resolved.append(f"data:{mime or 'image/png'};base64,{encoded}")
+        else:
+            path = Path(value)
+            if path.is_file():
+                mime = mimetypes.guess_type(path.name)[0] or "image/png"
+                encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+                resolved.append(f"data:{mime};base64,{encoded}")
+            else:
+                resolved.append(value)
+    return resolved
+
+
+async def _decide_execute(**kwargs: Any) -> str:
+    backend = _get_backend()
+    if backend is None or not _supports(backend, "decisions"):
+        return "Error: The active backend does not support decision models."
+    try:
+        questions = kwargs.get("questions", [])
+        if isinstance(questions, str):
+            questions = json.loads(questions)
+        result = await backend.create_decision(
+            state=str(kwargs.get("state", "")),
+            questions=questions,
+            model=kwargs.get("model") or None,
+            images=_resolve_decision_images(kwargs.get("images")),
+            keep_alive=kwargs.get("keep_alive"),
+        )
+        return _serialize(result)
+    except Exception as exc:
+        return f"Error evaluating decisions: {exc}"
 
 
 file_api_tool = build_tool(
     name="file_api",
     description=(
-        "WHAT: Upload, list, retrieve, or delete files via the OpenAI-compatible "
-        "Files API on the configured backend. Returns file IDs that other endpoints "
-        "(batch, fine-tuning, assistants) accept. "
-        "WHEN: Use to stage a JSONL input file for Batch API jobs, attach training "
-        "data for fine-tuning, or manage previously uploaded files. "
-        "WHEN NOT: Not for reading local files (use file_read) or for general HTTP "
-        "uploads (use rest_client). The backend must implement upload_file / "
-        "list_files / retrieve_file / delete_file or the call returns an error. "
-        "TIPS: For 'upload' pass an absolute local path in 'file'; 'purpose' "
-        "defaults to 'assistants' -- use 'batch' or 'fine-tune' when staging for "
-        "those APIs. "
-        "PITFALLS: Each action requires its own parameters (file for upload, file_id "
-        "for retrieve/delete); mixing them silently no-ops. Large uploads may be "
-        "subject to the backend's per-file size limits."
+        "Upload, list, retrieve, download or delete provider files via the "
+        "active backend's Files API."
     ),
     input_schema={
         "type": "object",
         "properties": {
-            "action": {
-                "type": "string",
-                "enum": ["upload", "list", "retrieve", "delete"],
-                "description": "File operation: 'upload' a local file, 'list' all uploaded files, 'retrieve' metadata for one file_id, or 'delete' a file_id.",
-            },
-            "file": {
-                "type": "string",
-                "description": "Absolute local path (or base64 data) of the file to upload. Required for action='upload'.",
-            },
-            "file_id": {
-                "type": "string",
-                "description": "ID of the file to retrieve or delete (as returned by 'upload' or 'list'). Required for action='retrieve' and action='delete'.",
-            },
-            "purpose": {
-                "type": "string",
-                "description": "Intended use of the uploaded file -- one of 'assistants' (default), 'batch', 'fine-tune', or 'vision'. Must match what the downstream endpoint expects.",
-                "default": "assistants",
-            },
+            "action": {"type": "string", "enum": ["upload", "list", "retrieve", "delete", "download"]},
+            "file": {"type": "string", "description": "Local path, URL, data URI or base64 content for upload."},
+            "file_id": {"type": "string", "description": "File id for retrieve/delete/download."},
+            "purpose": {"type": "string", "default": "assistants", "description": "Upload purpose (assistants, batch, fine-tune, vision)."},
+            "mime_type": {"type": "string", "description": "Optional MIME type override."},
+            "limit": {"type": "integer", "default": 100},
+            "save_path": {"type": "string", "description": "For download: optional local path to save the decoded file."},
         },
         "required": ["action"],
     },
-    # Inline dispatch chain: keeps the schema and routing next to each
-    # other in the build_tool call so a reader can see both together.
-    execute=lambda **kw: _file_upload_execute(**kw)
-    if kw.get("action") == "upload"
-    else (
-        _file_list_execute(**kw)
-        if kw.get("action") == "list"
-        else (_file_retrieve_execute(**kw) if kw.get("action") == "retrieve" else _file_delete_execute(**kw))
-    ),
+    execute=_file_api_execute,
     intents=["general", "data"],
     category="data",
-    # Files API reads/writes are independent across calls; the backend
-    # itself serialises concurrent mutations, so this tool is safe to
-    # interleave.
     is_concurrency_safe=True,
 )
 
 batch_api_tool = build_tool(
     name="batch_api",
     description=(
-        "WHAT: Create, retrieve, or list asynchronous batch processing jobs against "
-        "the OpenAI-compatible Batch API. Batches run large volumes of requests "
-        "off-line at lower cost. "
-        "WHEN: Use when you have a JSONL file of requests (already uploaded via "
-        "file_api) and want to process thousands of completions asynchronously "
-        "within a 24h window. "
-        "WHEN NOT: Not for interactive single requests -- call the model directly. "
-        "The backend must implement create_batch / retrieve_batch / list_batches or "
-        "the call returns an error. "
-        "TIPS: Set 'endpoint' to match the API version of your JSONL requests "
-        "('/v1/chat/completions' by default); 'completion_window' is usually '24h'. "
-        "PITFALLS: Polling retrieve too frequently is wasteful -- batches typically "
-        "take minutes to hours; check status a few times per window."
+        "Create, retrieve, list or cancel asynchronous batch jobs. The backend "
+        "serialises requests into its own batch format (OpenAI JSONL, Anthropic "
+        "Messages Batches, Gemini batchGenerateContent)."
     ),
     input_schema={
         "type": "object",
         "properties": {
-            "action": {
-                "type": "string",
-                "enum": ["create", "retrieve", "list"],
-                "description": "Batch operation: 'create' submits a new batch from an input file, 'retrieve' fetches the status of one batch_id, 'list' enumerates all batches.",
+            "action": {"type": "string", "enum": ["create", "retrieve", "list", "cancel"]},
+            "requests": {
+                "type": "array",
+                "description": "Batch requests; each item is {custom_id, method, url, body}.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "custom_id": {"type": "string"},
+                        "method": {"type": "string", "default": "POST"},
+                        "url": {"type": "string"},
+                        "body": {"type": "object"},
+                    },
+                },
             },
-            "input_file_id": {
-                "type": "string",
-                "description": "file_id of the JSONL input file (uploaded via file_api with purpose='batch'). Required for action='create'.",
-            },
-            "endpoint": {
-                "type": "string",
-                "description": "Target API endpoint for each request in the batch -- typically '/v1/chat/completions' or '/v1/embeddings'. Required for action='create'.",
-                "default": "/v1/chat/completions",
-            },
-            "completion_window": {
-                "type": "string",
-                "description": "Maximum time the backend has to complete the batch, e.g. '24h'. Most backends only support '24h'.",
-                "default": "24h",
-            },
-            "batch_id": {
-                "type": "string",
-                "description": "ID of the batch to retrieve (as returned by 'create' or 'list'). Required for action='retrieve'.",
-            },
+            "endpoint": {"type": "string", "default": "/v1/chat/completions"},
+            "completion_window": {"type": "string", "default": "24h"},
+            "metadata": {"type": "object"},
+            "batch_id": {"type": "string", "description": "Batch id for retrieve/cancel."},
+            "limit": {"type": "integer", "default": 20},
         },
         "required": ["action"],
     },
-    # Inline dispatch chain, same rationale as file_api above.
-    execute=lambda **kw: _batch_create_execute(**kw)
-    if kw.get("action") == "create"
-    else (_batch_retrieve_execute(**kw) if kw.get("action") == "retrieve" else _batch_list_execute(**kw)),
+    execute=_batch_api_execute,
     intents=["general", "data"],
     category="data",
-    # Batch operations are stateless from this tool's perspective; the
-    # backend serialises its own writes, so concurrent dispatches are
-    # safe.
     is_concurrency_safe=True,
 )
 
 fine_tune_api_tool = build_tool(
     name="fine_tuning_api",
     description=(
-        "WHAT: Create a fine-tuning job from an uploaded training file, or list "
-        "existing fine-tuning jobs and their statuses, via the OpenAI-compatible "
-        "Fine-tuning API. "
-        "WHEN: Use after uploading a properly formatted JSONL training file via "
-        "file_api, when you need a model specialised for your domain or task. "
-        "WHEN NOT: Not for quick experimentation -- fine-tuning is slow, expensive, "
-        "and irreversible; prefer prompt engineering or retrieval first. The backend "
-        "must implement create_fine_tuning_job / list_fine_tuning_jobs or the call "
-        "errors. "
-        "TIPS: 'training_file' must be a file_id returned by file_api 'upload' with "
-        "purpose='fine-tune'; 'model' must be a base model the backend allows "
-        "fine-tuning. "
-        "PITFALLS: Jobs can take hours and may fail mid-run -- poll list "
-        "periodically and validate the training file format before submitting to "
-        "avoid wasted quota."
+        "Create, retrieve, list, cancel or inspect events for fine-tuning jobs "
+        "on backends that support fine-tuning (OpenAI native)."
     ),
     input_schema={
         "type": "object",
         "properties": {
-            "action": {
-                "type": "string",
-                "enum": ["create", "list"],
-                "description": "Fine-tuning operation: 'create' starts a new job from a training file, 'list' enumerates all jobs and their statuses.",
-            },
-            "training_file": {
-                "type": "string",
-                "description": "file_id of the JSONL training data (uploaded via file_api with purpose='fine-tune'). Required for action='create'.",
-            },
-            "model": {
-                "type": "string",
-                "description": "Name of the base model to fine-tune (e.g. 'gpt-4o', 'gpt-3.5-turbo'). Must be a model the backend allows fine-tuning. Required for action='create'.",
-            },
+            "action": {"type": "string", "enum": ["create", "retrieve", "list", "cancel", "events"]},
+            "training_file": {"type": "string", "description": "Training file id for create."},
+            "validation_file": {"type": "string", "description": "Optional validation file id."},
+            "model": {"type": "string", "description": "Base model id for create."},
+            "suffix": {"type": "string", "description": "Optional suffix for the fine-tuned model name."},
+            "hyperparameters": {"type": "object", "description": "Optional {n_epochs, batch_size, learning_rate_multiplier}."},
+            "job_id": {"type": "string", "description": "Job id for retrieve/cancel/events."},
+            "limit": {"type": "integer", "default": 20},
         },
         "required": ["action"],
     },
-    # Inline dispatch chain, same rationale as the file and batch tools.
-    execute=lambda **kw: _finetune_create_execute(**kw) if kw.get("action") == "create" else _finetune_list_execute(**kw),
+    execute=_finetune_api_execute,
     intents=["general", "data"],
     category="data",
-    # Same reasoning as the batch tool: stateless from the tool's
-    # perspective, backend owns serialisation.
     is_concurrency_safe=True,
 )
 
-__all__ = ["file_api_tool", "batch_api_tool", "fine_tune_api_tool"]
+decide_tool = build_tool(
+    name="decide",
+    description=(
+        "Evaluate typed questions against a state string using a decision model. "
+        "Question types: predicate (boolean), choice (pick one from choices), score "
+        "(rate on ordered levels). Supported by OpenAI Decisions API, Ollama/"
+        "llama.cpp System One, and LM Studio."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            "state": {"type": "string", "description": "Context text the decisions are evaluated against."},
+            "questions": {
+                "type": "array",
+                "description": "Typed questions to answer.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "type": {"type": "string", "enum": ["predicate", "choice", "score"]},
+                        "instructions": {"type": "string"},
+                        "choices": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "value": {"type": "string"},
+                                    "description": {"type": "string"},
+                                },
+                                "required": ["value"],
+                            },
+                        },
+                        "levels": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {"type": "string"},
+                                    "description": {"type": "string"},
+                                },
+                                "required": ["label"],
+                            },
+                        },
+                    },
+                    "required": ["name", "type"],
+                },
+            },
+            "model": {"type": "string", "description": "Optional decision model id."},
+            "images": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Optional image paths, URLs, data URIs or base64 (System One).",
+            },
+            "keep_alive": {"type": ["string", "integer", "number"], "description": "Optional model keep_alive (Ollama)."},
+        },
+        "required": ["state", "questions"],
+    },
+    execute=_decide_execute,
+    intents=["general", "data"],
+    category="data",
+    is_concurrency_safe=True,
+)
+
+__all__ = ["file_api_tool", "batch_api_tool", "fine_tune_api_tool", "decide_tool"]

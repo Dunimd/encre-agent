@@ -28,7 +28,6 @@ Matrix plugin glue: standalone delivery, interactive setup and config translatio
 
 """
 
-import logging
 import os
 import re
 import time
@@ -37,11 +36,12 @@ from urllib.parse import quote
 import aiohttp
 import markdown
 
+from encre.pluginapi.system import get_logger
 from encre_agent.gateway.platforms.connector_common import (
     apply_yaml_env_fields,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def check_matrix_requirements() -> bool:

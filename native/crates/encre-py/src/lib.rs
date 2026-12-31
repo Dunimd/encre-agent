@@ -3014,6 +3014,41 @@ fn sandbox_guard_create_task(
 
 /// Register every `#[pyfunction]` and the [`PySandboxSession`] type on the
 /// `_native` module, grouped by subsystem.
+/// Install (or clear) the host callback that receives canonical Rust log
+/// records: ``sink(level, target, module, line, message)``.
+#[pyfunction]
+#[pyo3(signature = (sink=None))]
+fn set_log_sink(sink: Option<Py<PyAny>>) -> PyResult<()> {
+    match sink {
+        Some(callable) => {
+            let callback: encre::logging::LogSink = std::sync::Arc::new(move |record| {
+                Python::with_gil(|py| {
+                    let _ = callable.call1(
+                        py,
+                        (
+                            record.level.as_str(),
+                            record.target.clone(),
+                            record.module.clone(),
+                            record.line,
+                            record.message.clone(),
+                        ),
+                    );
+                });
+            });
+            encre::logging::set_log_sink(Some(callback));
+        }
+        None => encre::logging::set_log_sink(None),
+    }
+    Ok(())
+}
+
+/// Override the minimum level for native log records.
+#[pyfunction]
+fn set_log_level(level: &str) -> PyResult<()> {
+    encre::logging::set_log_level(encre::logging::Level::parse(level));
+    Ok(())
+}
+
 #[pymodule]
 fn _native(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Core file / search / diff / sandbox / shell functions
@@ -3128,6 +3163,8 @@ fn _native(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(path_guard_validate, m)?)?;
     m.add_function(wrap_pyfunction!(bash_analyze_command, m)?)?;
     m.add_function(wrap_pyfunction!(ea_build_secret, m)?)?;
+    m.add_function(wrap_pyfunction!(set_log_sink, m)?)?;
+    m.add_function(wrap_pyfunction!(set_log_level, m)?)?;
 
     // Tool execution ledger and tool-result budget policy
     m.add_function(wrap_pyfunction!(tool_ledger_record, m)?)?;

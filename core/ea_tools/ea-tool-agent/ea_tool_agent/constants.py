@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_agent.constants
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_agent.constants
 
 Budgets and caps shared by the ``agent`` tool's delegation and orchestration
-paths. Keeping them in one module lets the single-task, parallel, DAG and
-swarm executors agree on the same limits.
+paths. Keeping them in one module lets the single-task, parallel, workflow and
+team paths agree on the same limits.
 """
 
-from __future__ import annotations
 
 # Max sub-agent tasks that may run concurrently inside a SINGLE ``agent`` tool
 # call -- applies to a ``tasks`` batch and to ``mode="workflow"`` DAG nodes.
@@ -47,5 +48,5 @@ NODE_MAX_TURNS = 30
 DEFAULT_LIGHT_TIMEOUT_SECONDS = 1800.0
 
 # Overall wall-clock budget for team mode when the caller omits one; doubled
-# because role assignment, reviewer gates and consensus add rounds.
+# because team leader coordination and member runs add rounds.
 DEFAULT_TEAM_TIMEOUT_SECONDS = 3600.0

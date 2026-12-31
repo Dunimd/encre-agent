@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Learning engine that crystallises repeated tool patterns into skills.
+__doc__ = """Learning engine that crystallises repeated tool patterns into skills.
 
 This module implements the proactive half of the learning subsystem.
 :class:`LearningEngine` watches the tool calls an agent makes during a run and,
@@ -58,14 +58,14 @@ main agent loop.
 
 import asyncio
 import contextlib
-import logging
 import secrets
 import time
 
 from encre.agent import EncreAgent
 from encre.improve.verification import SkillVerifier
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.learning")
+logger = get_logger("encre.learning")
 
 
 class LearningEngine:
@@ -129,15 +129,15 @@ class LearningEngine:
         """
         if self._verifier is None:
             self._verifier = SkillVerifier(self._agent)
-            # The Firmiana governor's verify duties execute through this gate;
-            # register it once so a control-plane request can re-verify.
+            # The autonomy governor's verify duty re-runs pending skills
+            # through this verifier, so it is registered once created.
             try:
                 from encre.improve.autonomy.governor import get_shared_autonomy_governor
 
                 get_shared_autonomy_governor().register_skill_verifier(self._verifier)
             except Exception:
                 logger.debug(
-                    "[learning] governor verifier registration failed", exc_info=True,
+                    "skill verifier registration failed", exc_info=True,
                 )
         self._bind_procedural_memory(self._verifier)
         return self._verifier
@@ -234,8 +234,22 @@ class LearningEngine:
         # caller's analysis path is never blocked.
         task = asyncio.create_task(self._crystallize(tool_names, prompt, run_id))
         self._tasks.append(task)
-        # When the task finishes, drop it from the list if still present.
-        task.add_done_callback(lambda t: self._tasks.remove(t) if t in self._tasks else None)
+        # When the task finishes, drop it from the list and log failures.
+        task.add_done_callback(self._on_task_done)
+
+    def _on_task_done(self, done: asyncio.Task) -> None:
+        """Drop a finished background task and log any unhandled exception."""
+        if done in self._tasks:
+            self._tasks.remove(done)
+        if done.cancelled():
+            return
+        exc = done.exception()
+        if exc is not None:
+            logger.error(
+                "crystallize task failed: %s",
+                exc,
+                exc_info=(type(exc), exc, exc.__traceback__),
+            )
 
     async def _crystallize(self, tool_names: list[str], prompt: str, run_id: str = "") -> None:
         """Generate, propose and verify a skill from the observed tool pattern.

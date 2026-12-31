@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 460 lines |
+| Size | 461 lines |
 | Tag | FROZEN PLUGIN API |
 | `__all__` | 9 names (dynamic: `sorted(_EXPORTS)`) |
 | Source | [git_policy.py](../../../harness/encre/pluginapi/git_policy.py) |

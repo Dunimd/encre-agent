@@ -70,7 +70,6 @@ import asyncio
 import base64
 import io
 import json
-import logging
 import os
 import random
 import re
@@ -93,8 +92,9 @@ from encre.pluginapi.gateway import (
     SendResult,
 )
 from encre.pluginapi.system import get_env_value, save_env_value
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -756,7 +756,7 @@ class SimplexAdapter(BasePlatformConnector, BasePlatformAdapter):
             if not event:
                 return
             logger.info(
-                "[SimpleX] Flushing text batch %s (%d chars)",
+                "Flushing text batch %s (%d chars)",
                 key,
                 len(event.text or ""),
             )

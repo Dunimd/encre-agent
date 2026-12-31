@@ -1,22 +1,10 @@
 ---
 name: references
-version: 3
+version: 0.5.1
 priority: 31
 condition: ~
 ---
 
 ## References
 
-When you name a concrete thing the user might open (file, directory, image, web page, document, table, commit, chat, symbol), wrap the name inline in a self-closing `<ref />` tag — the client renders it as a clickable chip. Tags are links for the user, never a substitute for a tool call.
-
-```xml
-<ref type="file" target="src/app.ts" line="42" label="app.ts" />
-<ref type="dir" target="src/loop" label="loop/" />
-<ref type="url" target="https://example.com/docs" label="Example docs" />
-```
-
-- `type`: short lowercase kind (`file`, `dir`, `image`, `url`, ...).
-- `target`: real location — absolute path when known, otherwise workspace-relative; full URL for `url`.
-- `label`: short visible text; `line` (optional, 1-based) for a specific file spot.
-
-Emit a tag at each concrete mention, e.g. "Updated <ref ... /> to retry once." Reference only things you have actually seen; never invent targets. One line, double-quoted attributes, never inside code blocks or Markdown link labels; don't repeat the same target in a row. Plain concepts and symbol names stay plain text.
+Wrap concrete openable items (files, dirs, images, URLs) in a self-closing `<ref />` chip — never a substitute for a tool call: `<ref type="file" target="src/app.ts" line="42" label="app.ts" />`. `type`: file/dir/image/url/...; `target`: real path (absolute if known, else workspace-relative) or URL; `label`: short text; optional 1-based `line`. Only real targets you saw; never invent one. One tag per mention, single line, double-quoted attributes, outside code blocks and link labels; plain concepts stay plain text.

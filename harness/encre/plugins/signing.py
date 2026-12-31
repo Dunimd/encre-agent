@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Ed25519 signing for plugin packages.
+from __future__ import annotations
+
+__doc__ = """Ed25519 signing for plugin packages.
 
 A signed package ships an ``encre-plugin.sig`` sidecar next to its sources.
 The sidecar records the canonical package digest, the signing key id and the
@@ -29,11 +31,11 @@ Ed25519 signature over that digest.  The runtime verifies the sidecar against
 a trusted public-key table (``trust/plugin_keys.json`` merged with the
 ``ENCRE_TRUSTED_PLUGIN_KEYS`` file) before accepting the package.
 
-``cryptography`` is imported lazily inside the functions that need it: the
-module itself must stay importable when the optional dependency is absent.
+``cryptography`` is a declared harness dependency; its import stays inside
+the verification function so importing this module does not load the crypto
+stack until a signature is actually checked.
 """
 
-from __future__ import annotations
 
 import base64
 import contextlib
@@ -149,11 +151,8 @@ def verify_package_signature(pkg_dir: Path, trusted_keys: dict[str, str]) -> tup
     if not public_pem:
         return False, f"unknown signing key {key_id!r}"
 
-    try:
-        from cryptography.exceptions import InvalidSignature
-        from cryptography.hazmat.primitives import serialization
-    except ImportError:
-        return False, "cryptography is not installed"
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import serialization
 
     declared = str(payload.get("digest") or "")
     try:

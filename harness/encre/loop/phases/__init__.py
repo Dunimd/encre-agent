@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Per-turn phase mixins of the agent loop.
+__doc__ = """Per-turn phase mixins of the agent loop.
 
 Each mixin extracts one section of the former monolithic ``_run_impl``:
 

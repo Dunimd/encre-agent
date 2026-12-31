@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Agent interaction modes: goal/spec modes, mode profiles, and spec engine.
+__doc__ = """Agent interaction modes: goal/spec modes, mode profiles, and spec engine.
 
 Consolidated from the former top-level ``mode_manager`` /
 ``mode_profiles`` modules and the ``spec`` package (Task 7.2 of the

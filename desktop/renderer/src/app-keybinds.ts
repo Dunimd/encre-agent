@@ -41,8 +41,8 @@ import {
   subscribe,
   resetChat,
   clearAllNotifications,
-  setTempChat,
   removeBranchMessages,
+  markSessionDeleted,
   realUserMessages,
   setActiveToolId,
 } from "./core/state.js";
@@ -82,32 +82,15 @@ export function initKeybindActionsImpl(this: any): void {
 
   // ── Session Management ───────────────────────────────────────────
   a["new_session"] = () => {
-    this.automationPanel.hide();
     if (isFirmianaSession(getState().sessionId)) {
       this.closeFirmianaOverlay();
       return;
     }
-    this.exitTempChat();
-    // Clear all residual content-area widgets (sub-agent view, tool
-    // detail panel, pending panel, model dropdown, …) before requesting
-    // a brand-new session.  resetChat() below wipes the state slice
-    // but does not touch the DOM directly.
+    // Closes the automation page / plugin market and clears every residual
+    // content-area widget (sub-agent view, tool detail panel, transcript, …)
+    // before requesting a brand-new session.
     this.cleanupContentArea({ keepAutomationFlag: false });
     resetChat();
-    const requestId = crypto.randomUUID();
-    setRequestedSessionId("", requestId);
-    send({ type: "new_session", request_id: requestId });
-  };
-  a["new_temp_chat"] = () => {
-    if (getState().tempChat) return;
-    // Temp chat is a normal-mode feature; ignore in workspace mode.
-    if (getState().workspaceMode === "workspace") return;
-    this.automationPanel.hide();
-    this.exitTempChat();
-    this.cleanupContentArea({ keepAutomationFlag: false });
-    resetChat();
-    setTempChat(true);
-    document.getElementById("btn-temp-chat")?.classList.add("active");
     const requestId = crypto.randomUUID();
     setRequestedSessionId("", requestId);
     send({ type: "new_session", request_id: requestId });
@@ -146,8 +129,10 @@ export function initKeybindActionsImpl(this: any): void {
     const name = s?.name || s?.preview || sid.slice(0, 8);
     const ok = await Dialog.confirm(t("session.confirmDeleteTitle"), t("session.confirmDelete", { name }), { scope: "session" });
     if (ok) {
-      send({ type: "delete_session", session_id: sid });
+      markSessionDeleted(sid);
+      (window as any).__appLeaveRemovedSession?.(sid);
       resetChat();
+      send({ type: "delete_session", session_id: sid });
     }
   };
   a["rename_session"] = () => {
@@ -185,9 +170,8 @@ export function initKeybindActionsImpl(this: any): void {
     const msgs = getState().messages;
     const lastAssistantIdx = msgs.length - 1;
     if (lastAssistantIdx < 0 || msgs[lastAssistantIdx].role !== "assistant") return;
-    // 0-based among REAL user turns: the notice modes (compact_marker /
-    // compact_notice / model_switch) are user-role but consume no
-    // data-user-idx, so counting them drifted the retry one turn early.
+    // 0-based among REAL user turns: compaction records use the notice role
+    // and never consume a user ordinal.
     const userMsgIdx = realUserMessages(msgs.slice(0, lastAssistantIdx)).length - 1;
     if (userMsgIdx < 0) return;
     const removed = new Set<string>();
@@ -244,8 +228,7 @@ export function initKeybindActionsImpl(this: any): void {
 
   // ── Navigation / Sidebar ─────────────────────────────────────────
   a["toggle_sidebar"] = () => {
-    this.userToggledSidebar = true;
-    document.getElementById("app")?.classList.toggle("sidebar-collapsed");
+    this.toggleAppSidebar();
   };
   a["view_chat"] = () => this.viewManager.switchTo("chat");
   a["view_automation"] = () => this.toggleAutomationPage();

@@ -178,7 +178,7 @@ class TestEncrePromptTemplate:
         assert "bash" in result
         assert "grep" in result
         assert "glob" in result
-        assert "Use them as needed" in result or "active and callable right now" in result
+        assert "default tool payload" in result or "active and callable too" in result
 
 
 class TestPromptBlock:
@@ -398,7 +398,7 @@ class TestEncrePromptBuilder:
         assert "friendly assistant" in result
 
     def test_verify_prompt_builder_mandatory_constraints_block_present_by_default(self):
-        """The flagship mandatory-constraints block is injected by default."""
+        """The core mandatory-constraints block is injected by default."""
         from encre.prompts.system import EncrePromptBuilder
 
         builder = EncrePromptBuilder()
@@ -532,84 +532,6 @@ class TestPromptFrontmatter:
         meta, body = _parse_frontmatter("---\nname: x\npriority: 1\n---\nCONTENT")
         assert meta["name"] == "x"
         assert body == "CONTENT"
-
-
-class TestCheckpointHardGate:
-    """Tests for the checkpoint hard-gate helpers in loop stability.
-
-    Exercises ``count_consecutive_tool_steps`` over sequential tool-call chains,
-    user interrupts and plain-text messages, ``checkpoint_gate_relaxed`` for
-    autonomy-keyword detection, the checkpoint message builder, and the
-    invariant that ``CHECKPOINT_TOOL_STEP_THRESHOLD`` is an integer >= 3.
-    """
-
-    def test_verify_checkpoint_count_consecutive_tool_steps(self):
-        """A three-step tool chain counts as three consecutive tool steps."""
-        from encre.loop.stability import count_consecutive_tool_steps
-
-        msgs = [
-            {"role": "user", "content": "do it"},
-            {"role": "assistant", "content": "", "tool_calls": ["a"]},
-            {"role": "tool", "tool_call_id": "a", "content": "ok"},
-            {"role": "assistant", "content": "", "tool_calls": ["b"]},
-            {"role": "tool", "tool_call_id": "b", "content": "ok"},
-            {"role": "assistant", "content": "", "tool_calls": ["c"]},
-        ]
-        assert count_consecutive_tool_steps(msgs) == 3
-
-    def test_verify_checkpoint_count_consecutive_tool_steps_breaks_on_user(self):
-        """A user message breaks the consecutive tool-step count."""
-        from encre.loop.stability import count_consecutive_tool_steps
-
-        msgs = [
-            {"role": "user", "content": "do it"},
-            {"role": "assistant", "content": "", "tool_calls": ["a"]},
-            {"role": "tool", "tool_call_id": "a", "content": "ok"},
-            {"role": "user", "content": "interrupt"},
-            {"role": "assistant", "content": "", "tool_calls": ["b"]},
-        ]
-        assert count_consecutive_tool_steps(msgs) == 1
-
-    def test_verify_checkpoint_count_consecutive_tool_steps_ignores_plain_text(self):
-        """Assistant text without tool calls does not extend the tool-step run."""
-        from encre.loop.stability import count_consecutive_tool_steps
-
-        msgs = [
-            {"role": "user", "content": "hi"},
-            {"role": "assistant", "content": "thinking text only"},
-            {"role": "assistant", "content": "", "tool_calls": ["a"]},
-        ]
-        assert count_consecutive_tool_steps(msgs) == 1
-
-    def test_verify_checkpoint_gate_relaxed_on_authorization(self):
-        """Autonomy keywords relax the checkpoint gate."""
-        from encre.loop.stability import checkpoint_gate_relaxed
-
-        assert checkpoint_gate_relaxed("run fully autonomous and don't ask me")
-        assert checkpoint_gate_relaxed("HANDS-OFF please")
-
-    def test_verify_checkpoint_gate_not_relaxed_on_normal_prompt(self):
-        """Ordinary prompts, including the empty one, keep the gate strict."""
-        from encre.loop.stability import checkpoint_gate_relaxed
-
-        assert not checkpoint_gate_relaxed("refactor the auth module")
-        assert not checkpoint_gate_relaxed("")
-
-    def test_verify_checkpoint_build_message(self):
-        """The checkpoint message names the step count and the checkpoint."""
-        from encre.loop.stability import build_checkpoint_message
-
-        msg = build_checkpoint_message(7)
-        assert msg
-        assert "7" in msg
-        assert "Checkpoint" in msg
-
-    def test_verify_checkpoint_threshold_constant(self):
-        """The threshold constant is an integer of at least 3."""
-        from encre.loop.stability import CHECKPOINT_TOOL_STEP_THRESHOLD
-
-        assert isinstance(CHECKPOINT_TOOL_STEP_THRESHOLD, int)
-        assert CHECKPOINT_TOOL_STEP_THRESHOLD >= 3
 
 
 class TestStandingOrdersReminder:
@@ -919,30 +841,6 @@ class TestResponseRegisters:
 
         assert "coding" in classify_intents("把这个函数的异常处理修一下")
         assert "coding" in classify_intents("帮我看看这个项目的代码结构")
-
-    def test_verify_checkpoint_gate_is_register_scoped(self):
-        """Only ``work`` carries a pause budget; chat and answer carry none."""
-        from encre.loop.stability import checkpoint_threshold_for
-
-        assert checkpoint_threshold_for("chat") == 0
-        assert checkpoint_threshold_for("answer") == 0
-        assert checkpoint_threshold_for("work") >= 3
-        assert checkpoint_threshold_for("") == checkpoint_threshold_for("work")
-
-    def test_verify_checkpoint_relaxation_is_bilingual_and_scoped_to_user_turns(self):
-        """Hands-off authorisation is recognised in Chinese and across turns."""
-        from encre.loop.stability import checkpoint_gate_relaxed, recent_user_texts
-
-        assert checkpoint_gate_relaxed("你一口气做完吧", ["帮我把项目梳理一遍"])
-        assert checkpoint_gate_relaxed("now finish it", ["work autonomously on this"])
-        msgs = [
-            {"role": "user", "content": "别问我，自己跑完"},
-            {"role": "assistant", "content": "", "tool_calls": ["a"]},
-            {"role": "user", "content": "[CONTEXT UPDATE]\n\n## Mode\n..."},
-            {"role": "user", "content": "继续"},
-        ]
-        assert recent_user_texts(msgs) == ["别问我，自己跑完", "继续"]
-        assert checkpoint_gate_relaxed("继续", recent_user_texts(msgs))
 
     def test_verify_specialization_build_with_tools_and_custom_instructions(self):
         """Tools and custom instructions merge into the coding specialty prompt."""

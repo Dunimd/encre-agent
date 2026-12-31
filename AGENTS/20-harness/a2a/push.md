@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.a2a` |
-| Size | 78 lines |
+| Size | 79 lines |
 | Tag | — |
 | `__all__` | PushSender, send_push_notification |
 | Source | [push.py](../../../harness/encre/a2a/push.py) |

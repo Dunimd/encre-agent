@@ -19,6 +19,7 @@ Source root: `native/crates/encre-core/src/`; all modules are re-exported from
 | File | Responsibility | Main exported symbols |
 |---|---|---|
 | `lib.rs` | Module declarations + re-exports | `pub use` of every function below |
+| `logging.rs` | Unified native logging facade | `Level`, `LogRecord`, `set_log_sink`, `set_log_level`, `log_*!` macros |
 | `bash_safety.rs` | Shell command risk analysis | `analyze_bash_command`, `LEVEL_SAFE/LOW/MEDIUM/HIGH` |
 | `crypto_kernel.rs` | HKDF helpers for secrets | `hkdf_sha256_extract`, `hkdf_sha256_expand` |
 | `diff.rs` | Unified diff apply/compute | `compute_diff`, `apply_diff` |
@@ -65,6 +66,7 @@ The unused `landlock` feature was removed.
 | LSP | `parse_lsp_message`, `parse_diagnostics`, `build_lsp_request`, `build_content_length_header` |
 | Ledger | `ledger_scan_events` |
 | Secrets | `ea_build_secret` |
+| Logging bridge | `set_log_sink`, `set_log_level` |
 
 Build config: `pyo3 0.24` with `extension-module` + `abi3-py39`; `build.py` sets
 `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1` for Python 3.14.
@@ -73,10 +75,8 @@ Build config: `pyo3 0.24` with `extension-module` + `abi3-py39`; `build.py` sets
 
 - `harness/encre/native_api.py` — the sole native seam: imports `encre._native`; on failure
   returns stubs. `_reexport` maps Rust functions into the `encre.native_api` namespace, and
-  its `__all__` lists the exported names.
-- `harness/encre/native.py` — compatibility facade that re-exports `native_api`
-  (`from encre.native_api import *`); older external callers importing `encre.native` keep
-  working, internal harness code imports `encre.native_api` directly.
+  its `__all__` lists the exported names. The top-level `native_*` aliases in `encre`
+  resolve to this module as well.
 - `harness/encre/_native.pyi` — type stubs for the compiled module.
 - Compiled artifact lives at `harness/encre/_native.pyd` (Windows) or `_native.so`.
   It is owned by the **harness** distribution; never copy it into `core/encre_agent/`.

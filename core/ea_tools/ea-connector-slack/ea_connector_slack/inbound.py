@@ -27,7 +27,6 @@ from __future__ import annotations
 """Inbound Slack event routing mixin for ``SlackAdapter``."""
 
 import asyncio
-import logging
 import os
 import re
 from typing import Any, List, Optional
@@ -42,6 +41,7 @@ from encre.pluginapi.gateway import (
     cache_video_from_bytes,
 )
 
+from encre.pluginapi.system import get_logger
 from .common import (
     _SLACK_EXT_TO_AUDIO_MIME,
     _extract_text_from_slack_blocks,
@@ -50,7 +50,7 @@ from .common import (
     _serialize_slack_blocks_for_agent,
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _SlackInboundMixin:
@@ -77,13 +77,13 @@ class _SlackInboundMixin:
         except Exception as exc:
             response = getattr(exc, "response", None)
             detail = self._describe_slack_api_error(response, file_obj={"id": file_id})
-            logger.warning("[Slack] files.info error for file_shared %s: %s", file_id, detail or exc)
+            logger.warning("files.info error for file_shared %s: %s", file_id, detail or exc)
             return
 
         if not info_resp.get("ok"):
             detail = self._describe_slack_api_error(info_resp, file_obj={"id": file_id})
             logger.warning(
-                "[Slack] files.info failed for file_shared %s: %s",
+                "files.info failed for file_shared %s: %s",
                 file_id,
                 detail or info_resp.get("error"),
             )
@@ -377,7 +377,7 @@ class _SlackInboundMixin:
             # Channel allow-list: when configured, only these channels are served
             allowed_channels = self._slack_allowed_channels()
             if allowed_channels and channel_id not in allowed_channels:
-                logger.debug("[Slack] Ignoring message in non-allowed channel: %s", channel_id)
+                logger.debug("Ignoring message in non-allowed channel: %s", channel_id)
                 return
 
             if channel_id in self._slack_free_response_channels():
@@ -457,10 +457,10 @@ class _SlackInboundMixin:
                         detail = self._describe_slack_api_error(info_resp, file_obj=f)
                         if detail:
                             attachment_notices.append(detail)
-                            logger.warning("[Slack] %s", detail)
+                            logger.warning("%s", detail)
                         else:
                             logger.warning(
-                                "[Slack] files.info failed for %s: %s",
+                                "files.info failed for %s: %s",
                                 file_id,
                                 info_resp.get("error"),
                             )
@@ -470,10 +470,10 @@ class _SlackInboundMixin:
                     detail = self._describe_slack_api_error(response, file_obj=f)
                     if detail:
                         attachment_notices.append(detail)
-                        logger.warning("[Slack] %s", detail)
+                        logger.warning("%s", detail)
                     else:
                         logger.warning(
-                            "[Slack] files.info error for %s: %s",
+                            "files.info error for %s: %s",
                             file_id,
                             e,
                             exc_info=True,
@@ -495,10 +495,10 @@ class _SlackInboundMixin:
                     detail = self._describe_slack_download_failure(e, file_obj=f)
                     if detail:
                         attachment_notices.append(detail)
-                        logger.warning("[Slack] %s", detail)
+                        logger.warning("%s", detail)
                     else:
                         logger.warning(
-                            "[Slack] Failed to cache image from %s: %s",
+                            "Failed to cache image from %s: %s",
                             url,
                             e,
                             exc_info=True,
@@ -513,10 +513,10 @@ class _SlackInboundMixin:
                     detail = self._describe_slack_download_failure(e, file_obj=f)
                     if detail:
                         attachment_notices.append(detail)
-                        logger.warning("[Slack] %s", detail)
+                        logger.warning("%s", detail)
                     else:
                         logger.warning(
-                            "[Slack] Failed to cache audio from %s: %s",
+                            "Failed to cache audio from %s: %s",
                             url,
                             e,
                             exc_info=True,
@@ -536,7 +536,7 @@ class _SlackInboundMixin:
                     # so downstream speech-to-text routing accepts it.
                     media_types.append(_SLACK_EXT_TO_AUDIO_MIME.get(ext, "audio/mp4"))
                     logger.debug(
-                        "[Slack] Cached voice clip (mislabeled %s) as audio: %s",
+                        "Cached voice clip (mislabeled %s) as audio: %s",
                         mimetype,
                         cached,
                     )
@@ -544,10 +544,10 @@ class _SlackInboundMixin:
                     detail = self._describe_slack_download_failure(e, file_obj=f)
                     if detail:
                         attachment_notices.append(detail)
-                        logger.warning("[Slack] %s", detail)
+                        logger.warning("%s", detail)
                     else:
                         logger.warning(
-                            "[Slack] Failed to cache voice clip from %s: %s",
+                            "Failed to cache voice clip from %s: %s",
                             url,
                             e,
                             exc_info=True,
@@ -565,15 +565,15 @@ class _SlackInboundMixin:
                     cached_path = cache_video_from_bytes(raw_bytes, ext=ext)
                     media_urls.append(cached_path)
                     media_types.append(SUPPORTED_VIDEO_TYPES.get(ext, mimetype))
-                    logger.debug("[Slack] Cached user video: %s", cached_path)
+                    logger.debug("Cached user video: %s", cached_path)
                 except Exception as e:  # pragma: no cover - defensive logging
                     detail = self._describe_slack_download_failure(e, file_obj=f)
                     if detail:
                         attachment_notices.append(detail)
-                        logger.warning("[Slack] %s", detail)
+                        logger.warning("%s", detail)
                     else:
                         logger.warning(
-                            "[Slack] Failed to cache video from %s: %s",
+                            "Failed to cache video from %s: %s",
                             url,
                             e,
                             exc_info=True,
@@ -603,7 +603,7 @@ class _SlackInboundMixin:
                     file_size = f.get("size", 0)
                     MAX_DOC_BYTES = 20 * 1024 * 1024
                     if not file_size or file_size > MAX_DOC_BYTES:
-                        logger.warning("[Slack] Document too large or unknown size: %s", file_size)
+                        logger.warning("Document too large or unknown size: %s", file_size)
                         continue
 
                     # Download the document and cache it locally
@@ -615,7 +615,7 @@ class _SlackInboundMixin:
                         doc_mime = mimetype or "application/octet-stream"
                     media_urls.append(cached_path)
                     media_types.append(doc_mime)
-                    logger.debug("[Slack] Cached user document: %s (%s)", cached_path, doc_mime)
+                    logger.debug("Cached user document: %s (%s)", cached_path, doc_mime)
 
                     # Inline small text-ish files into the prompt so snippets such as
                     # JSON/YAML/configs are actually visible to the agent.
@@ -642,10 +642,10 @@ class _SlackInboundMixin:
                     detail = self._describe_slack_download_failure(e, file_obj=f)
                     if detail:
                         attachment_notices.append(detail)
-                        logger.warning("[Slack] %s", detail)
+                        logger.warning("%s", detail)
                     else:
                         logger.warning(
-                            "[Slack] Failed to cache document from %s: %s",
+                            "Failed to cache document from %s: %s",
                             url,
                             e,
                             exc_info=True,

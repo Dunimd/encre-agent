@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 
-"""Product-layer persona wiring.
+__doc__ = """Product-layer persona wiring.
 
 The harness only owns the persona injection seams
 (:func:`encre.kernel.services.set_persona_provider`,
@@ -56,9 +56,7 @@ def _build_persona(memory_dir: str | None = None) -> tuple[Any, Any]:
         the soul has its default identity files created and loaded.
     """
     if memory_dir is None:
-        from encre import get_data_dir
-
-        memory_dir = str(get_data_dir() / "memory")
+        memory_dir = "memory"
     profile = EncreProfileSystem(memory_dir)
     profile.load()
     soul = EncreSoulSystem()

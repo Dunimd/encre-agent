@@ -99,10 +99,10 @@ html[data-theme="light"] .theme-mark--light { display: inline-block; }
   background: var(--item-target-bg);
   color: var(--text-primary);
 }
-/* Close keeps its own red hover; it must win over the generic
-   .window-btn:hover above, which it does by source order (same specificity). */
+/* Close keeps a fixed Windows red hover independent of the skin's `--error`
+   token; it wins over generic .window-btn:hover by source order. */
 .window-btn-close:hover {
-  background: var(--error);
+  background: #e81123;
   color: #fff;
 }
 .window-btn svg {
@@ -422,8 +422,8 @@ html[data-theme="light"] .theme-mark--light { display: inline-block; }
 }
 #rename-dialog-overlay {
   background: rgba(0, 0, 0, 0.4);
-  backdrop-filter: blur(var(--glass-blur-overlay));
-  -webkit-backdrop-filter: blur(var(--glass-blur-overlay));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   z-index: var(--z-dialog);
 }
 
@@ -525,12 +525,12 @@ html[data-theme="light"] .theme-mark--light { display: inline-block; }
 
 .toast-input,
 #rename-dialog-input {
-  background: var(--bg-secondary);
+  background: var(--bg-input);
   font-family: inherit;
 }
 
 .sidebar-settings-search-input {
-  background: var(--bg-primary);
+  background: var(--bg-input);
   font-size: 12.5px;
   font-family: inherit;
   padding: 6px 10px;
@@ -786,7 +786,7 @@ html[data-theme="light"] .theme-mark--light { display: inline-block; }
   color: var(--error);
 }
 .context-menu-item-danger:hover {
-  background: color-mix(in srgb, var(--error) 10%, transparent);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
 }
 
 
@@ -954,7 +954,7 @@ body.splash-mode #session-bar {
 .seg {
   display: inline-flex;
   align-items: center;
-  background: var(--seg-bg);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   border-radius: var(--radius-sm);
   padding: 3px;
   gap: 0;
@@ -983,8 +983,8 @@ body.splash-mode #session-bar {
   transition: var(--transition-control);
 }
 .seg .seg-item:hover:not(.active) {
-  color: var(--seg-text-hover);
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  color: var(--seg-text);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
 }
 .seg .seg-item:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -1001,6 +1001,7 @@ body.splash-mode #session-bar {
 .seg .seg-item.active {
   background: var(--seg-active-bg);
   color: var(--seg-active-text);
+  box-shadow: var(--elev-sm, 0 1px 2px rgba(0, 0, 0, 0.08));
 }
 
 /* Hide the top-bar mode switch in settings mode (the seg lives in

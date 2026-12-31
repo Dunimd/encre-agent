@@ -11,15 +11,12 @@
 | [capability_gateway.md](capability_gateway.md) | 7 classes, 1 functions |
 | [context_compiler.md](context_compiler.md) | Context compiler: the single authority for model-context assembly. |
 | [effects.md](effects.md) | 5 classes, 1 functions |
-| [contract.md](contract.md) | Deprecated compatibility alias. |
 | [errors.md](errors.md) | 5 classes, 13 functions |
 | [goal.md](goal.md) | 7 classes, 0 functions |
 | [lifecycle.md](lifecycle.md) | 3 classes, 14 functions |
 | [logging_config.md](logging_config.md) | Structured logging configuration for Encre. |
 | [model_gateway.md](model_gateway.md) | 9 classes, 9 functions |
-| [native.md](native.md) | Deprecated compatibility forwarder to :mod:`encre.native_api`. |
 | [native_api.md](native_api.md) | Canonical native kernel entry point for the Encre harness. |
-| [paths.md](paths.md) | 0 classes, 3 functions |
 | [policy_version.md](policy_version.md) | Policy version registry: the single home for shipped policy artefacts. |
 | [proxy_env.md](proxy_env.md) | Process-wide network proxy resolution. |
 | [network_policy_proxy.md](network_policy_proxy.md) | 3 classes, 2 functions |
@@ -30,7 +27,6 @@
 | [sdk.md](sdk.md) | The Encre embedding SDK: one object that owns a fully wired agent runtime. |
 | [session_modes.md](session_modes.md) | 1 class, 5 functions |
 | [slash_commands.md](slash_commands.md) | 3 classes, 8 functions |
-| [spec.md](spec.md) | 0 classes, 0 functions |
 | [ssrf.md](ssrf.md) | Server-Side Request Forgery (SSRF) guard for Encre Agent. |
 | [tool_output_store.md](tool_output_store.md) | 0 classes, 2 functions |
 | [tracing.md](tracing.md) | 3 classes, 7 functions |
@@ -40,7 +36,6 @@
 | [_config_models_part.md](_config_models_part.md) | 7 classes, 8 functions |
 | [_scheduler_crud_part.md](_scheduler_crud_part.md) | 1 classes, 0 functions |
 | [_scheduler_exec_part.md](_scheduler_exec_part.md) | 1 classes, 0 functions |
-| [file_store.md](file_store.md) | 0 classes, 0 functions |
 | [a2a](a2a/_modules.md) | Agent-to-Agent protocol: card, client, models, JSON-RPC + SSE server. |
 | [agents](agents/_modules.md) | `agents/` |
 | [backends](backends/_modules.md) | `backends/` |
@@ -75,7 +70,7 @@
 | [skills](skills/_modules.md) | `skills/` |
 | [storage](storage/_modules.md) | `storage/` |
 | [sub_agent](sub_agent/_modules.md) | `sub_agent/` |
-| [swarm](swarm/_modules.md) | `swarm/` |
+| [team](team/_modules.md) | `team/` |
 | [telemetry](telemetry/_modules.md) | `telemetry/` |
 | [thinking](thinking/_modules.md) | `thinking/` |
 | [tools](tools/_modules.md) | `tools/` |

@@ -381,7 +381,7 @@ class ModeManager:
         )
         self._store_goal(goal)
         logger.info(
-            "[goal] activated kind=%s items=%d files=%d",
+            "activated kind=%s items=%d files=%d",
             kind, len(items), len(files),
         )
         return goal
@@ -393,7 +393,7 @@ class ModeManager:
             return
         self._store_goal(None)
         logger.info(
-            "[goal] abandoned (%s) kind=%s items=%d",
+            "abandoned (%s) kind=%s items=%d",
             reason or "-", goal.kind, goal.total,
         )
 
@@ -404,7 +404,7 @@ class ModeManager:
             return
         self._store_goal(None)
         self._goal_completed = True
-        logger.info("[goal] completed kind=%s items=%d", goal.kind, goal.total)
+        logger.info("completed kind=%s items=%d", goal.kind, goal.total)
 
     def complete_goal_mode(self) -> None:
         """Stop the one-sentence goal drive but KEEP the mode active.
@@ -416,7 +416,7 @@ class ModeManager:
         """
         self._state_mgr.mode_run_paused = True
         self._goal_completed = True
-        logger.info("[goal] drive completed -- mode kept, run paused")
+        logger.info("drive completed -- mode kept, run paused")
 
     def sync_goal_plan_items(self, plan_items: Any) -> bool:
         """Merge the live todo list into the goal (statuses follow the tool)."""
@@ -489,7 +489,7 @@ class ModeManager:
     def set_run_state(self, paused: bool) -> bool:
         """Pause/resume the automatic drive; returns the applied state."""
         self._state_mgr.mode_run_paused = bool(paused)
-        logger.info("[drive] run state -> %s", "paused" if paused else "running")
+        logger.info("run state -> %s", "paused" if paused else "running")
         return bool(paused)
 
     @property
@@ -533,7 +533,7 @@ class ModeManager:
             # flow without proposals for as long as the drive runs.
             self._state_mgr.mode_gate_released = True
         logger.info(
-            "[drive] set kind=%s max=%d prompt=%r",
+            "set kind=%s max=%d prompt=%r",
             kind, out["max_rounds"], out["prompt"][:60],
         )
         return dict(out)

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.events` |
-| Size | 109 lines |
+| Size | 174 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [lifecycle.py](../../../harness/encre/events/lifecycle.py) |

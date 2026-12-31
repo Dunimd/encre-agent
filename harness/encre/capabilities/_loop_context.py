@@ -20,14 +20,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Shared active/parent loop binding context (lower layer than ``tools``).
+from __future__ import annotations
+
+__doc__ = """Shared active/parent loop binding context (lower layer than ``tools``).
 
 Owned under ``capabilities`` so process/shell capabilities can resolve the active
 loop without importing ``encre.tools``. ``encre.tools.runtime`` re-exports the
 public helpers for backward compatibility.
 """
 
-from __future__ import annotations
 
 import contextvars
 from typing import Any
@@ -47,6 +48,13 @@ def set_parent_loop(loop: Any) -> None:
     """Set the fallback parent loop reference for tool resolution."""
     global _parent_loop
     _parent_loop = loop
+
+
+def _clear_parent_loop(loop: Any) -> None:
+    """Clear the fallback parent only when it still points at *loop*."""
+    global _parent_loop
+    if _parent_loop is loop:
+        _parent_loop = None
 
 
 def set_active_loop(loop: Any) -> contextvars.Token:

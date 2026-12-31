@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Search capability seam.
+__doc__ = """Search capability seam.
 
 Consolidates every code-intelligence power under one boundary:
 - :mod:`encre.capabilities.search.lsp` — language-server client/manager.

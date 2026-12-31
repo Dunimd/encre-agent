@@ -23,11 +23,11 @@
 
 from __future__ import annotations
 
-"""Programmatically-registered bundled skills.
+__doc__ = """Programmatically-registered bundled skills.
 
 Most built-in skills are now static ``SKILL.md`` files under
-``encre/skills/builtin/`` (loaded by :func:`encre.skills.builtin.builtin_skills_dir`
-via :meth:`EncreSkillRegistry.load_from_dir`).  Only skills that need
+``encre/skills/builtin/`` (walked from disk via
+:meth:`EncreSkillRegistry.load_from_dir`).  Only skills that need
 runtime logic — e.g. argument parsing or conditional prompt rendering —
 stay here as code.
 

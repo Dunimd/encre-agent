@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_skill_vue
+from __future__ import annotations
+
+__doc__ = """Package: ea_skill_vue
 
 Public entry point for the ``ea-skill-vue`` plugin. The package init re-exports
 the ``create_plugin`` factory so the harness can discover and instantiate the
@@ -31,7 +33,6 @@ Importing the package is intentionally cheap: it only pulls in the plugin
 manifest definition, never any front-end tooling dependency.
 """
 
-from __future__ import annotations
 
 from ea_skill_vue.plugin import create_plugin
 

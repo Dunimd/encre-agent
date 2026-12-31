@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""MCP server lifecycle manager.
+__doc__ = """MCP server lifecycle manager.
 
 Loads server specs from a config file (or in-memory dict), spawns each
 MCP server, registers their tools into a ``ToolRegistry`` with a per-server
@@ -49,7 +49,6 @@ the same JSON shape Claude Desktop / Claude Code uses for ``mcpServers``::
 import asyncio
 import contextlib
 import json
-import logging
 import os
 import pathlib
 from dataclasses import dataclass, field
@@ -66,8 +65,9 @@ from encre.tools.mcp import (
     StdioTransport,
 )
 from encre.tools.registry import ToolRegistry
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.tools.mcp_manager")
+logger = get_logger("encre.tools.mcp_manager")
 
 
 # ──────────────────────────────────────────────────────────────────────
@@ -240,10 +240,12 @@ class MCPManager:
             A list of MCPServerSpec instances parsed from the file.
         """
         p = pathlib.Path(path)
-        if not p.is_file():
+        if p.is_absolute() and not p.is_file():
             return []
-        from encre.storage.io import read_json
+        from encre.storage.io import key_exists, read_json
 
+        if not p.is_absolute() and not key_exists(path):
+            return []
         raw = read_json(path, default=None)
         if raw is None:
             raise ValueError(f"MCP config {path} is not valid JSON")
@@ -560,20 +562,19 @@ class _ManagedClientProxy:
 
 
 def default_mcp_config_path() -> str:
-    """Resolve the default mcp.json location.
+    """Resolve the default mcp.json logical key.
 
     Order:
-    1. ``$ENCRE_MCP_CONFIG`` env var if set.
-    2. ``<data_root>/config/mcp.json`` -- the canonical config-plane file
-       (see :data:`encre.config_store.GROUP_FILES`), resolved through
-       :func:`encre.paths.get_data_dir`.
+    1. ``$ENCRE_MCP_CONFIG`` env var if set (explicit host path).
+    2. ``config/mcp.json`` in the active host store; the product owns the
+       concrete location of every logical namespace.
     """
     override = os.environ.get("ENCRE_MCP_CONFIG")
     if override:
         return override
-    from encre.paths import get_data_dir
+    from encre.storage.keys import storage_key
 
-    return str(get_data_dir("config", "mcp.json", ensure=False))
+    return storage_key("config", "mcp.json")
 
 
 async def bootstrap_mcp_servers(
@@ -592,7 +593,12 @@ async def bootstrap_mcp_servers(
     mgr = MCPManager(registry)
     mgr.bind_config_file(path)
 
-    if not pathlib.Path(path).is_file():
+    from encre.storage.io import key_exists
+
+    is_local_file = pathlib.Path(path).is_absolute()
+    if is_local_file and not pathlib.Path(path).is_file():
+        return mgr, {}
+    if not is_local_file and not key_exists(path):
         return mgr, {}
 
     try:

@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA travel-trains skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA travel-trains skill plugin.
 
 Registers the bundled travel-trains skill. This is a system-default
 skill: it ships with the product and is always available, so users can
 search and book train tickets without an extra install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

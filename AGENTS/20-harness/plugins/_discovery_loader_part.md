@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 548 lines |
+| Size | 654 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_discovery_loader_part.py](../../../harness/encre/plugins/_discovery_loader_part.py) |
@@ -48,7 +48,7 @@ Visibility: **INTERNAL**
 | `_load_module_from_file` | `def _load_module_from_file(filepath: str, name: str, source: PluginSource) -> None` | Load an arbitrary module file (process shell for untrusted code). | INTERNAL |
 | `_extract_plugin` | `def _extract_plugin(module: Any, name: str, source: PluginSource) -> None` | Find a plugin inside a loaded module and register it. | INTERNAL |
 
-## Flagship hardening (2026-12-27)
+## Core hardening (2026-12-27)
 
 - Both package and single-file plugin load paths set `spec._initializing = False` after `exec_module` succeeds so manually loaded modules match CPython's post-load provenance marker.
 - `_merge_manifest` fills empty `requires_bins`, `binaries`, `bootstrap`, `bin_probes`, `env` and `auth` from the JSON/static manifest when the code-built manifest left them blank.

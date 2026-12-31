@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package entry point for the ``ea-tool-notify`` plugin.
+from __future__ import annotations
+
+__doc__ = """Package entry point for the ``ea-tool-notify`` plugin.
 
 This package re-exports the two symbols the Encre Agent plugin loader needs
 to discover and register the tool:
@@ -40,7 +42,6 @@ importing the package must be side-effect free so that test harnesses and
 ``python -m compileall`` can touch it cheaply.
 """
 
-from __future__ import annotations
 
 from ea_tool_notify.tool import notify_tool
 from ea_tool_notify.plugin import create_plugin

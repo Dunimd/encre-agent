@@ -579,12 +579,23 @@ export class BrowserView {
   private statusEl: HTMLElement | null;
   private loadingEl: HTMLElement | null;
   private errorEl: HTMLElement | null;
-  private overlayTitle: HTMLElement | null;
-  private overlayDesc: HTMLElement | null;
   private loader: EALoader | null = null;
   private loadTimer: number | null = null;
   private loadingTimer: number | null = null;
+  /** True while the load-failure screen is mounted. Sole source of truth for
+   *  the error state: set only by did-fail-load, cleared only by a new
+   *  main-frame navigation (hideStatus). */
   private _showedError = false;
+  /** URL whose main-frame load just failed — the retry target. */
+  private _failedUrl = "";
+  /** Target URL of the latest main-frame navigation (requested or committed).
+   *  Reload re-navigates this URL instead of calling guest.reload(), which
+   *  after a stopped navigation could reload the stale committed document
+   *  instead of the URL the user actually tried to load. */
+  private _pendingUrl = "";
+  /** Reload/stop button: Edge-style, shows the stop glyph while a main-frame
+   *  navigation is in flight and stops it instead of reloading. */
+  private _navLoading = false;
   private explicitNav = true;
   private _destroyed = false;
   private _cdpPort: number;
@@ -599,6 +610,7 @@ export class BrowserView {
   private _onPermissionRequest?: (permission: string, origin: string, details: any) => void;
   private _onBeforeUnload?: (respond: (allow: boolean) => void) => void;
   private _settingsBtn: HTMLButtonElement;
+  private _reloadBtn: HTMLButtonElement;
   private _bookmarks: BookmarksData | null = null;
   private _starBtn: HTMLButtonElement;
   private _bookmarksBtn: HTMLButtonElement;
@@ -680,8 +692,9 @@ export class BrowserView {
         <button class="browser-nav-btn" data-nav="forward" data-i18n-title="browserNav.forward">
           ${lucideIcon("chevron-right")}
         </button>
-        <button class="browser-nav-btn" data-nav="reload" data-i18n-title="browserNav.reload">
-          ${lucideIcon("rotate-cw")}
+        <button class="browser-nav-btn browser-reload-btn" data-nav="reload" data-i18n-title="browserNav.reload">
+          <span class="browser-reload-glyph">${lucideIcon("rotate-cw")}</span>
+          <span class="browser-stop-glyph">${lucideIcon("x")}</span>
         </button>
         <div class="browser-url-field">
           <input type="text" class="browser-url-input" placeholder="${localePlaceholder}" data-i18n-placeholder="browserNav.searchOrEnter" spellcheck="false" />
@@ -706,9 +719,8 @@ export class BrowserView {
           <div class="browser-status-loading"></div>
           <div class="browser-status-error hidden">
             <div class="si-empty-center browser-error-state">
-              ${lucideIcon("cloud-off")}
-              <div class="si-empty-title" data-i18n="browserNav.failedToLoad">Failed to load</div>
-              <div class="si-empty-sub" data-i18n="browserNav.checkConnection">The page could not be loaded. Please check your connection and try again.</div>
+              ${lucideIcon("triangle-alert")}
+              <span class="si-empty-title" data-i18n="browserNav.failedToLoad">Failed to load</span>
             </div>
           </div>
         </div>
@@ -722,9 +734,8 @@ export class BrowserView {
     this.statusEl = container.querySelector(".browser-webview-status");
     this.loadingEl = container.querySelector(".browser-status-loading");
     this.errorEl = container.querySelector(".browser-status-error");
-    this.overlayTitle = container.querySelector(".si-empty-title");
-    this.overlayDesc = container.querySelector(".si-empty-sub");
     this._settingsBtn = container.querySelector(".browser-settings-btn") as HTMLButtonElement;
+    this._reloadBtn = container.querySelector(".browser-reload-btn") as HTMLButtonElement;
 
     this._starBtn = container.querySelector(".browser-star-btn") as HTMLButtonElement;
     this._bookmarksBtn = container.querySelector(".browser-bookmarks-btn") as HTMLButtonElement;
@@ -870,9 +881,20 @@ export class BrowserView {
   navigate(url: string): void {
     if (!url || this._destroyed) return;
     const target = normalizeNavigationTarget(url);
-    this._showedError = false;
+    this._pendingUrl = target;
     this.hideStatus();
     this.explicitNav = true;
+    // loadURL (not the src attribute) so re-navigating the SAME URL — e.g.
+    // retrying a failed load — actually starts a fresh request; assigning the
+    // attribute its current value leaves the guest stuck on the blank error
+    // document without firing did-fail-load again.
+    if (typeof this.webview.loadURL === "function") {
+      try {
+        const pending = this.webview.loadURL(target);
+        if (pending && typeof pending.catch === "function") pending.catch(() => {});
+        return;
+      } catch {}
+    }
     this.webview.src = target;
   }
 
@@ -892,7 +914,36 @@ export class BrowserView {
 
   reload(): void {
     if (this._destroyed) return;
+    // Always drive reload through navigate(): a failed or stopped navigation
+    // leaves the guest on a blank internal document, where guest.reload() can
+    // restore the stale committed page (or nothing at all) instead of
+    // re-requesting the URL the user sees. navigate() issues a fresh loadURL.
+    const target = (this._showedError
+      ? (this._failedUrl || this._pendingUrl || this.getUrl() || this.urlInput.value.trim())
+      : (this._pendingUrl || this.getUrl() || this.urlInput.value.trim())).trim();
+    if (target && target !== "about:blank" && !target.startsWith("chrome-error://")) {
+      this.navigate(target);
+      return;
+    }
     this.webview.reload();
+  }
+
+  /** Stop the in-flight navigation (Edge-style: the reload button doubles as
+   *  the stop button while loading). */
+  private _stopLoading(): void {
+    this._setLoadingUi(false);
+    try { this.webview.stop(); } catch {}
+  }
+
+  /** Flip the reload button between the reload glyph and the stop glyph (and
+   *  their tooltips) — Edge parity while a main-frame navigation is loading. */
+  private _setLoadingUi(loading: boolean): void {
+    if (this._navLoading === loading) return;
+    this._navLoading = loading;
+    this._reloadBtn.classList.toggle("is-loading", loading);
+    const key = loading ? "browserNav.stop" : "browserNav.reload";
+    this._reloadBtn.setAttribute("data-i18n-title", key);
+    this._reloadBtn.setAttribute("data-tooltip", t(key));
   }
 
   getUrl(): string {
@@ -1299,9 +1350,9 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
 
   /** Star: save/remove the current page (requires a real navigated URL). */
   toggleBookmark(): void {
-    if (this._destroyed) return;
+    if (this._destroyed || this._showedError) return;
     const raw = this.getUrl();
-    if (!raw || raw === "about:blank" || raw.startsWith("chrome-error://")) return;
+    if (!raw || raw === "about:blank") return;
     const url = raw.replace(/\/+$/, "");
     const api = (window as any).electronAPI;
     if (!api) return;
@@ -1931,11 +1982,13 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
   }
 
   private _addHistoryEntry(): void {
+    // Never record a document that is actually the blank load-failure page.
+    if (this._showedError) return;
     // Read per navigation: turning history off in Settings stops the very next
     // entry, without reopening the tab.
     if (!isEnabled(getState().settings.browser_record_history)) return;
     const url = this.getUrl();
-    if (!url || url === "about:blank" || url.startsWith("chrome-error://")) return;
+    if (!url || url === "about:blank") return;
     const api = (window as any).electronAPI;
     if (api?.addHistoryEntry) {
       api.addHistoryEntry({ url, title: this.getTitle() });
@@ -1967,7 +2020,9 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
     // page is already visible — keeping the overlay up only makes it look like
     // "the page opened but I can't get in".
     wv.addEventListener("dom-ready", () => {
-      if (!this._showedError) this.hideStatus();
+      // A failed main-frame load still commits Chromium's blank internal
+      // document and fires dom-ready — never let it wipe the error screen.
+      this._settleStatus();
       // Earliest point where the new document is live: drop any per-site zoom
       // Chromium remembered in this persistent partition from an earlier
       // Ctrl+wheel / Ctrl+± (that is what made one site open magnified while
@@ -1977,16 +2032,10 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
       this._updateNavButtons();
     });
 
-    wv.addEventListener("will-navigate", (e: any) => {
-      this.hideStatus();
+    wv.addEventListener("will-navigate", () => {
       this.explicitNav = false;
     });
 
-    wv.addEventListener("did-finish-load", () => {
-      this.applyZoom();
-      this._updateNavButtons();
-    });
-    wv.addEventListener("did-navigate", () => this.applyZoom());
     this.applyZoom();
     // Initial state: a fresh tab has nothing to go back/forward to.
     this._updateNavButtons();
@@ -2004,7 +2053,7 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
       this.loadTimer = window.setTimeout(() => {
         // Timeout only retracts the indicator — it never raises an error
         // panel, because a slow page may still finish loading normally.
-        if (!this._showedError) this.hideStatus();
+        this._settleStatus();
       }, LOAD_TIMEOUT_MS);
     });
 
@@ -2012,67 +2061,65 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
     // carries `isMainFrame`, so background sub-frame / resource activity can
     // never flash the overlay over an already-rendered page.
     wv.addEventListener("did-start-navigation", (e: any) => {
-      if (e && e.isMainFrame === false) return;
-      if (!this._showedError) this.scheduleLoading();
+      if (e && (e.isMainFrame === false || e.isSameDocument)) return;
+      const navUrl = (e && e.url) || "";
+      if (navUrl && navUrl !== "about:blank" && !navUrl.startsWith("chrome-error://")) {
+        this._pendingUrl = navUrl;
+        this.urlInput.value = this._toDisplayUrl(navUrl);
+      }
+      // A new main-frame navigation supersedes a previous load failure: clear
+      // the error screen and arm the spinner again.
+      this.hideStatus();
+      this._setLoadingUi(true);
+      this.scheduleLoading();
     });
 
     wv.addEventListener("did-stop-loading", () => {
       this.clearLoadTimer();
-      if (!this._showedError) this.hideStatus();
+      this._setLoadingUi(false);
+      this._settleStatus();
     });
 
     wv.addEventListener("did-finish-load", () => {
       this.clearLoadTimer();
-      const url = this.webview.getURL();
-      // Only show error overlay for real chrome-error pages, not for
-      // the initial about:blank state that happens before CDP navigation
-      if (this._showedError) {
-        // An error was already displayed (e.g. did-fail-load fired first);
-        // don't let a subsequent did-finish-load wipe it out.
-      } else if (url && url.startsWith("chrome-error://")) {
-        this.showError(t("browserNav.failedToLoad"), t("browserNav.checkConnection"));
-      } else {
-        this.hideStatus();
-      }
+      this.applyZoom();
+      this._updateNavButtons();
+      // A failed main-frame load still fires did-finish-load on Chromium's
+      // blank internal document — keep the error screen mounted in that case.
+      if (this._showedError) return;
+      this.hideStatus();
       this._addHistoryEntry();
       this._updateStarButton();
     });
 
+    // Single source of truth for load failures. Electron leaves the guest on a
+    // blank internal document whose getURL() is still the requested URL, so
+    // the event — never a URL check — decides whether the page failed.
+    // did-fail-load fires before the blank document's dom-ready /
+    // did-finish-load, whose guards above preserve the error screen.
     wv.addEventListener("did-fail-load", (e: any) => {
       if (e && e.isMainFrame === false) return;
-      // ERR_ABORTED (-3) fires on redirects and cancelled navigations —
-      // the page will retry or the final navigation will fire did-finish-load.
+      // ERR_ABORTED (-3) marks a superseded/redirected navigation, not a failure.
       if (e && e.errorCode === -3) return;
-      const desc = (e && (e.errorDescription || e.message)) || t("browserNav.checkConnection");
-      // A failure can belong to a navigation that a later one already took
-      // over (redirects, the about:blank hand-off, or a CDP-driven
-      // re-navigation). Only surface the panel once the webContents has
-      // actually settled on the internal error page — otherwise we would
-      // report "failed to load" for pages that open just fine.
-      window.setTimeout(() => {
-        if (this._destroyed || this._showedError) return;
-        const current = this.getUrl();
-        if (!current || !current.startsWith("chrome-error://")) return;
-        this.clearLoadTimer();
-        this.showError(t("browserNav.failedToLoad"), String(desc));
-      }, 0);
+      this._setLoadingUi(false);
+      this._failedUrl = (e && e.validatedURL) || this.getUrl() || this.urlInput.value.trim();
+      this.showError();
     });
 
     wv.addEventListener("did-navigate", (e: any) => {
-      try {
-        const url = e.url || wv.getURL() || "";
-        if (url.startsWith("chrome-error://")) {
-          this.showError(t("browserNav.failedToLoad"), t("browserNav.checkConnection"));
-        }
-        this._onUrlChange?.(url);
-        this._addHistoryEntry();
-        this._updateStarButton();
-        this._updateNavButtons();
-      } catch {}
+      const url = e.url || wv.getURL() || "";
+      this.urlInput.value = this._toDisplayUrl(url);
+      this.applyZoom();
+      this._onUrlChange?.(url);
+      this._addHistoryEntry();
+      this._updateStarButton();
+      this._updateNavButtons();
     });
 
     wv.addEventListener("did-navigate-in-page", (e: any) => {
-      this._onUrlChange?.(e.url);
+      const url = e.url || "";
+      this.urlInput.value = this._toDisplayUrl(url);
+      this._onUrlChange?.(url);
       this._updateStarButton();
       this._updateNavButtons();
     });
@@ -2109,10 +2156,12 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
         // A ghosted button must not navigate — only the CSS fade would change
         // if we let the click through (the webview has nothing to go to).
         if ((btn as HTMLButtonElement).disabled) return;
-        this.hideStatus();
-        if (action === "back") { this.explicitNav = true; this.webview.goBack(); this._updateNavButtons(); }
-        else if (action === "forward") { this.explicitNav = true; this.webview.goForward(); this._updateNavButtons(); }
-        else if (action === "reload") { this.webview.reload(); }
+        if (action === "back") { this.goBack(); this._updateNavButtons(); }
+        else if (action === "forward") { this.goForward(); this._updateNavButtons(); }
+        else if (action === "reload") {
+          if (this._navLoading) this._stopLoading();
+          else this.reload();
+        }
       });
     });
   }
@@ -2124,13 +2173,6 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
         if (!url) return;
         this.navigate(url);
       }
-    });
-
-    this.webview.addEventListener("did-navigate", (e: any) => {
-      this.urlInput.value = this._toDisplayUrl(e.url);
-    });
-    this.webview.addEventListener("did-navigate-in-page", (e: any) => {
-      this.urlInput.value = this._toDisplayUrl(e.url);
     });
   }
 
@@ -2158,7 +2200,6 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
     this.loadingTimer = window.setTimeout(() => {
       this.loadingTimer = null;
       if (this._destroyed || this._showedError) return;
-      if (this.errorEl && !this.errorEl.classList.contains("hidden")) return;
       this.showLoading();
     }, LOADING_INDICATOR_DELAY_MS);
   }
@@ -2179,15 +2220,24 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
     }
   }
 
-  private showError(title: string, desc: string): void {
+  /** Mount the load-failure screen — the sole error entry point. Its copy is
+   *  translated through the shared data-i18n pass, so locale switches update
+   *  it without rebuilding the markup. */
+  private showError(): void {
     this._showedError = true;
+    this.clearLoadTimer();
     this.clearLoadingTimer();
     if (this.loader) { this.loader.destroy(); this.loader = null; }
     this.statusEl?.classList.remove("hidden");
     this.loadingEl?.classList.add("hidden");
-    if (this.overlayTitle) this.overlayTitle.textContent = title;
-    if (this.overlayDesc) this.overlayDesc.textContent = desc;
     this.errorEl?.classList.remove("hidden");
+  }
+
+  /** Retract the status overlay unless the load-failure screen is mounted
+   *  (dom-ready / did-finish-load / did-stop-loading all fire on the blank
+   *  document a failed load commits, so they must not clear the error). */
+  private _settleStatus(): void {
+    if (!this._showedError) this.hideStatus();
   }
 
   private hideStatus(): void {
@@ -2244,13 +2294,6 @@ ${browserForceLightPage() ? ":root, :host { color-scheme: light !important; }" :
       clearTimeout(this.loadTimer);
       this.loadTimer = null;
     }
-  }
-
-  private isErrorPage(): boolean {
-    try {
-      const url = this.webview.getURL();
-      return !!(url && (url.startsWith("chrome-error://") || url === "about:blank"));
-    } catch { return false; }
   }
 
   }

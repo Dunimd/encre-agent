@@ -21,10 +21,11 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_agent.workflow.progress
+from __future__ import annotations
 
-Live-transcript tracking shared by the workflow (DAG) and team (swarm)
-executors.
+__doc__ = """Module: ea_tool_agent.workflow.progress
+
+Live-transcript tracking shared by the workflow (DAG) and team mode.
 
 Each orchestrated node gets its own transcript slot keyed by node id; every
 update re-emits the merged snapshot with task dividers so the frontend renders
@@ -32,7 +33,6 @@ one card per node -- the same UX as the parallel ``tasks`` path of the
 ``agent`` tool.
 """
 
-from __future__ import annotations
 
 import contextlib
 from typing import Any
@@ -58,23 +58,6 @@ def divider_status(status: Any) -> str:
     return _DIVIDER_STATUS.get(str(status or "").strip().lower(), "running")
 
 
-def consensus_to_dict(cr: Any) -> dict[str, Any]:
-    """Best-effort serialisation of a ``ConsensusResult`` for the frontend.
-
-    ``ConsensusResult`` may be a dataclass, a dict, or a custom object. Try
-    ``to_dict()`` first, then fall back to the ``outcome`` and ``vote_counts``
-    attributes. A malformed consensus object yields an empty dict so it can
-    never crash frontend rendering.
-    """
-    try:
-        if hasattr(cr, "to_dict"):
-            return cr.to_dict()
-        return {
-            "outcome": getattr(cr, "outcome", ""),
-            "vote_counts": getattr(cr, "vote_counts", {}),
-        }
-    except Exception:
-        return {}
 
 
 class WorkflowProgress:
@@ -120,9 +103,8 @@ class WorkflowProgress:
     def node_callback_factory(self, node: Any) -> Any:
         """Return the per-node live callback consumed by both orchestration modes.
 
-        The callback carries the node's role label on ``node_role`` so the
-        team-mode delegate runner can stamp the same peer identity every other
-        sub-agent gets (it receives only the callback).
+        The callback carries the node's role label on ``node_role`` in the
+        peer identity stamped by the workflow node runner.
         """
         role_label = (str(getattr(node, "assigned_role", "") or node.name or "").strip() or "workflow")[:40]
         self.node_meta[node.id] = {

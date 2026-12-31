@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 365 lines |
+| Size | 385 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_config_encre_part.py](../../harness/encre/_config_encre_part.py) |

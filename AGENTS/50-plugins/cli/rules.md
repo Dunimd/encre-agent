@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `cli.ea_plugin_cli` |
-| Size | 474 lines |
+| Size | 617 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [rules.py](../../../cli/ea_plugin_cli/rules.py) |
@@ -40,7 +40,7 @@ Do not import these across components: `_is_allowed_import`, `_utc_now`
 | `ALLOWED_IMPORT_ROOTS` | `('encre.pluginapi',)` |
 | `PERMISSION_TOKENS` | Frozen set of the 17 real surface tokens (`tools:register`, `skills:register`, `backends:register`, `loop:intercept`, `permissions:register`, `commands:register`, `sub_agents:register`, `templates:register`, `context:register`, `connectors:register`, `rules:register`, `ui:register`, `memory:register`, `ws:register`, `http:register`, `lifecycle:register`, `*`) |
 | `RESOURCE_KEYS` | Frozen set of the 15 real resource keys (`network`, `network_listen`, `file_read`, `file_write`, `process_spawn`, `environment`, `clipboard`, `screen`, `memory_read`, `memory_write`, `session_read`, `llm_call`, `config_read`, `config_write`, `system_info`) |
-| `FORBIDDEN_INTERNAL_PREFIXES` | `('encre.tools.base', 'encre.tools._encoding', 'encre.tools.runtime', 'encre.tools.tool_ui', 'encre.backends', 'encre.dag', 'encre.swarm', 'e…` |
+| `FORBIDDEN_INTERNAL_PREFIXES` | `('encre.backends', 'encre.capabilities', 'encre.computer', 'encre.config', 'encre.dag', 'encre.device', 'encre.logging_config', 'encre.loop', 'encre.native_api', 'encre.notebook', 'encre.scheduler', 'encre.search', 'encre.session', 'encre.ssrf', 'encre.sub_agent', 'encre.team', 'encre.tools.base', 'encre.tools.runtime', 'encre.tools.tool_ui', 'encre.utils')` — host-internal prefix names used only to make import-violation errors self-explanatory |
 | `_IMPORT_LINE_RE` | `re.compile('^(?:from\\s+([\\w.]+)\\s+import\\b\|import\\s+(.+?)\\s*$)')` |
 
 ## Module-level functions

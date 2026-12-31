@@ -1,1 +1,6 @@
-The current session is in **/{{mode}}** mode. Follow the mode instructions above for this turn. This is authoritative -- when asked which mode you are in, answer **{{mode}} mode**.
+---
+name: mode_active
+version: 0.5.1
+---
+
+The session is in **/{{mode}}** mode — follow its instructions for this turn; answer **{{mode}} mode** when asked.

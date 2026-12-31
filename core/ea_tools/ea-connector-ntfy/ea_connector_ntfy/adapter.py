@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""ntfy platform adapter for Encre Agent's gateway layer.
+from __future__ import annotations
+
+__doc__ = """ntfy platform adapter for Encre Agent's gateway layer.
 
 The adapter maps one ntfy topic onto a bidirectional channel using the
 official ntfy HTTP API (https://docs.ntfy.sh/):
@@ -60,12 +62,10 @@ Public API
 ``_build_adapter``         registry factory
 """
 
-from __future__ import annotations
 
 import asyncio
 import base64
 import json
-import logging
 import os
 import time
 import uuid
@@ -83,8 +83,9 @@ from encre.pluginapi.gateway import (
 )
 
 from encre_agent.gateway.platforms.connector_common import BasePlatformConnector
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _FatalStreamError(Exception):
@@ -257,7 +258,7 @@ class NtfyAdapter(BasePlatformConnector, BasePlatformAdapter):
     async def connect(self, *, is_reconnect: bool = False) -> bool:
         """Start the ntfy JSON subscription stream."""
         if not self._topic:
-            logger.warning("[%s] NTFY_TOPIC not configured", self.name)
+            logger.warning("NTFY_TOPIC not configured", self.name)
             return False
 
         if self._stream_task is not None and not self._stream_task.done():
@@ -277,7 +278,7 @@ class NtfyAdapter(BasePlatformConnector, BasePlatformAdapter):
             return False
 
         self._mark_connected()
-        logger.info("[%s] Connected - subscribing to %s/%s", self.name, self._server, self._topic)
+        logger.info('%s Connected - subscribing to %s/%s', self.name, self._server, self._topic)
         return True
 
     async def _run_stream(self) -> None:
@@ -302,11 +303,11 @@ class NtfyAdapter(BasePlatformConnector, BasePlatformAdapter):
                 if not self._running:
                     return
                 retry_after = exc.retry_after
-                logger.warning("[%s] Stream error: %s", self.name, exc)
+                logger.warning('%s Stream error: %s', self.name, exc)
             except Exception as exc:
                 if not self._running:
                     return
-                logger.warning("[%s] Stream error: %s", self.name, exc)
+                logger.warning('%s Stream error: %s', self.name, exc)
 
             if not self._running:
                 return
@@ -317,13 +318,13 @@ class NtfyAdapter(BasePlatformConnector, BasePlatformAdapter):
             delay = RECONNECT_BACKOFF[min(backoff_idx, len(RECONNECT_BACKOFF) - 1)]
             if retry_after is not None:
                 delay = max(delay, retry_after)
-            logger.info("[%s] Reconnecting in %.0fs...", self.name, delay)
+            logger.info('%s Reconnecting in %.0fs...', self.name, delay)
             await asyncio.sleep(delay)
             backoff_idx += 1
 
     def _set_stream_fatal(self, code: str, message: str) -> None:
         """Record a fatal subscription error and stop reconnecting."""
-        logger.error("[%s] %s", self.name, message)
+        logger.error('%s %s', self.name, message)
         self._set_fatal_error(code, message, retryable=False)
         self._mark_disconnected()
 
@@ -381,7 +382,7 @@ class NtfyAdapter(BasePlatformConnector, BasePlatformAdapter):
                 if frame_type == "message":
                     await self._on_message(event)
                 elif frame_type == "open":
-                    logger.debug("[%s] ntfy stream opened", self.name)
+                    logger.debug("ntfy stream opened", self.name)
 
     async def disconnect(self) -> None:
         """Tear down the subscription and release the shared HTTP client."""
@@ -403,7 +404,7 @@ class NtfyAdapter(BasePlatformConnector, BasePlatformAdapter):
             self._http_client = None
 
         self._seen_messages.clear()
-        logger.info("[%s] Disconnected", self.name)
+        logger.info("Disconnected", self.name)
 
     # -- Inbound message processing -----------------------------------------
 
@@ -411,12 +412,12 @@ class NtfyAdapter(BasePlatformConnector, BasePlatformAdapter):
         """Turn one ntfy ``message`` frame into a gateway ``MessageEvent``."""
         tags = event.get("tags") or []
         if isinstance(tags, list) and _ECHO_TAG in tags:
-            logger.debug("[%s] Skipping own message (echo tag)", self.name)
+            logger.debug("Skipping own message (echo tag)", self.name)
             return
 
         msg_id = str(event.get("id") or uuid.uuid4().hex)
         if self._is_duplicate(msg_id):
-            logger.debug("[%s] Duplicate message %s, skipping", self.name, msg_id)
+            logger.debug('%s Duplicate message %s, skipping', self.name, msg_id)
             return
 
         text = str(event.get("message") or "").strip()
@@ -434,7 +435,7 @@ class NtfyAdapter(BasePlatformConnector, BasePlatformAdapter):
                     text = f"[Attachment: {name}]"
 
         if not text and not media_urls:
-            logger.debug("[%s] Empty message body, skipping", self.name)
+            logger.debug("Empty message body, skipping", self.name)
             return
 
         topic = str(event.get("topic") or self._topic)
@@ -466,7 +467,7 @@ class NtfyAdapter(BasePlatformConnector, BasePlatformAdapter):
             media_types=media_types,
         )
 
-        logger.debug("[%s] Message on topic %s: %s", self.name, topic, text[:80])
+        logger.debug('%s Message on topic %s: %s', self.name, topic, text[:80])
         await self.handle_message(message_event)
 
     def _is_duplicate(self, msg_id: str) -> bool:
@@ -515,14 +516,14 @@ class NtfyAdapter(BasePlatformConnector, BasePlatformAdapter):
                 if attempt < MAX_PUBLISH_ATTEMPTS:
                     delay = _retry_after_seconds(resp) or float(attempt)
                     logger.warning(
-                        "[%s] Publish failed (%s), retrying in %.1fs",
+                        '%s Publish failed (%s), retrying in %.1fs',
                         self.name,
                         last_error,
                         delay,
                     )
                     await asyncio.sleep(delay)
                     continue
-            logger.warning("[%s] Send failed %s", self.name, last_error)
+            logger.warning('%s Send failed %s', self.name, last_error)
             return False, "", last_error
         return False, "", last_error
 

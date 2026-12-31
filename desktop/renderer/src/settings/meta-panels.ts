@@ -77,6 +77,11 @@ export function renderDeveloperImpl(this: any): void {
             <button class="btn-icon" id="dev-open-devtools" data-tooltip="${t("settings.devDevToolsBtn")}">${lucideIcon("terminal")}</button>
           </div>`)}
         ${settingsItemDivider()}
+        ${settingsItemRow(settingsItemInfo(`${t("settings.devDiagnosticsTitle")}`, `${t("settings.devDiagnosticsDesc")}`), `
+          ${settingsItemControl()}
+            <button class="btn-icon" id="dev-run-diagnostics" data-tooltip="${t("settings.devDiagnosticsTitle")}">${lucideIcon("stethoscope")}</button>
+          </div>`)}
+        ${settingsItemDivider()}
         ${settingsItemRow(settingsItemInfo(`${t("settings.devCloseTitle")}`, `${t("settings.devCloseDesc")}`), `
           ${settingsItemControl()}
             <button class="btn-icon btn-icon--danger" id="dev-close-mode" data-tooltip="${t("settings.devCloseBtn")}">${lucideIcon("x-circle")}</button>
@@ -138,6 +143,26 @@ export function renderDeveloperImpl(this: any): void {
 
     document.getElementById("dev-open-devtools")?.addEventListener("click", () => {
       window.electronAPI?.toggleDevTools();
+    });
+
+    document.getElementById("dev-run-diagnostics")?.addEventListener("click", async () => {
+      try {
+        const api = window.electronAPI;
+        if (!api?.getDiagnostics) {
+          await Dialog.alert(t("settings.devDiagnosticsTitle"), t("settings.error"));
+          return;
+        }
+        const report = await api.getDiagnostics();
+        const lines = [
+          `Encre Agent Desktop ${report.versions.desktop} / Agent ${report.versions.agent}`,
+          `Data: ${report.dataDir}`,
+          ...report.checks.map((c) => `${c.status.toUpperCase()} ${c.id}: ${c.detail}`),
+          ...(report.crashCount > 0 ? [`Crash reports: ${report.crashCount} (${report.crashFile})`] : []),
+        ];
+        await Dialog.alert(t("settings.devDiagnosticsTitle"), lines.join("\n"));
+      } catch (err) {
+        await Dialog.alert(t("settings.devDiagnosticsTitle"), String(err));
+      }
     });
 
     document.getElementById("dev-reset-state")?.addEventListener("click", async () => {
@@ -299,7 +324,6 @@ export function renderAboutImpl(this: any): void {
 
     this.panels.about.innerHTML = `
       <div class="about-banner">
-        <div class="about-banner-glow"></div>
         <div class="about-banner-title"></div>
       </div>
 

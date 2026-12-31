@@ -33,6 +33,7 @@ from typing import Any
 
 from encre.logging_config import get_logger
 from encre.prompts.loader import PromptLoader
+from encre.utils.loop_helpers import tool_call_name
 from encre.utils.types import (
     Finish,
     Reference,
@@ -74,6 +75,22 @@ def _get_sub_agent_enforcement() -> str:
 
 
 _peer_dialogue_prompt_cache: str | None = None
+
+
+def _peer_domain_session_id(metadata: dict[str, Any] | None, fallback: str) -> str:
+    """Resolve the peer-dialogue domain session for a spawned sub-agent.
+
+    Ordinary sub-agents join their immediate parent's session domain.  A Team
+    Leader's children resolve to the root session that owns the Team so the
+    leader, its members, and the main agent's other sub-agents share one peer
+    roster and Team members can communicate with one another and the leader.
+    """
+    md = metadata or {}
+    if str(md.get("team_id") or "").strip():
+        parent = str(md.get("parent_session_id") or "").strip()
+        if parent:
+            return parent
+    return fallback
 
 
 def _get_peer_dialogue_prompt() -> str:
@@ -135,7 +152,7 @@ def _parse_handoff(final_text: str) -> tuple[dict[str, Any], str]:
                 if isinstance(next_actions, list):
                     handoff["next_actions"] = [str(a) for a in next_actions if str(a).strip()]
         except (json.JSONDecodeError, ValueError):
-            logger.warning("[sub_agent] malformed handoff block ignored")
+            logger.warning("malformed handoff block ignored")
         # Strip the raw block (and the surrounding tag lines) from the text.
         cleaned = _HANDOFF_RE.sub("", final_text).rstrip()
     if not handoff["summary"]:
@@ -205,13 +222,14 @@ def _load_resumed_sub_agent_session(
         raise ValueError("invalid resume_session_id")
     if not parent_session_id:
         raise PermissionError("parent session is unknown")
-    from encre.config import get_data_dir
+    from encre.kernel.services import get_store
     from encre.session import EncreSession
+    from encre.storage.keys import storage_key
 
-    dir_path = get_data_dir() / "sub_agents" / sid
-    if not dir_path.is_dir():
+    dir_key = storage_key("sub_agents", sid)
+    if not get_store().is_dir(dir_key):
         raise LookupError("sub-agent session not found")
-    loaded = EncreSession.load_from_dir(str(dir_path), config)
+    loaded = EncreSession.load_from_dir(dir_key, config)
     owner = str((loaded.metadata or {}).get("parent_session_id") or "")
     if not owner or owner != str(parent_session_id):
         raise PermissionError("sub-agent session is not owned by this parent session")
@@ -272,7 +290,7 @@ class SubAgentRunner:
             try:
                 self._ensure_orchestrator_tools()
             except Exception:
-                logger.warning("[sub_agent] orchestrator tool registration failed", exc_info=True)
+                logger.warning("orchestrator tool registration failed", exc_info=True)
 
     def _ensure_orchestrator_tools(self) -> None:
         """Idempotently register moderation tools on the parent registry.
@@ -286,7 +304,7 @@ class SubAgentRunner:
         try:
             from encre.delegation.orchestration import ensure_orchestrator_tools, get_directory
         except Exception:
-            logger.warning("[sub_agent] dialogue module unavailable", exc_info=True)
+            logger.warning("dialogue module unavailable", exc_info=True)
             return
         _md = getattr(self._session, "metadata", None) or {}
         _ws = str(_md.get("workspace", "") or "") or os.getcwd()
@@ -332,19 +350,32 @@ class SubAgentRunner:
 
                 workspace = str(
                     (getattr(self._session, "metadata", None) or {}).get("workspace")
+                    or getattr(self._config, "workspace", "")
                     or await asyncio.to_thread(os.getcwd)
                 )
+                _git_dir = os.path.join(workspace, ".git")
                 use_git = bool(
                     getattr(self._config, "worktree_isolation", False)
-                ) and os.path.exists(os.path.join(workspace, ".git"))
+                ) and await asyncio.to_thread(os.path.exists, _git_dir)
                 worktree = WorktreeIsolation(
                     workspace_root=workspace,
                     use_git_worktree=use_git,
                 )
                 await worktree.__aenter__()
-            except Exception:
-                logger.warning("[sub_agent] worktree isolation failed to start", exc_info=True)
-                worktree = None
+            except Exception as exc:
+                logger.warning("worktree isolation failed to start", exc_info=True)
+                if worktree is not None:
+                    try:
+                        worktree.cleanup()
+                    except Exception:
+                        logger.warning("worktree cleanup after start failure failed", exc_info=True)
+                _reason = str(exc) or type(exc).__name__
+                return {
+                    "content": f"Error: isolated worktree could not start: {_reason}",
+                    "messages": [],
+                    "session_id": None,
+                    "error": _reason,
+                }
         try:
             return await self._run_impl(
                 prompt=prompt,
@@ -364,23 +395,24 @@ class SubAgentRunner:
                 model_index=model_index,
                 origin_metadata=origin_metadata,
                 mode=mode,
+                workspace_override=worktree.temp_dir if worktree is not None else "",
             )
         finally:
             if worktree is not None:
                 try:
                     changed = worktree.sync_back()
                     if changed:
-                        logger.info("[sub_agent] worktree sync: %d files changed back", len(changed))
+                        logger.info("worktree sync: %d files changed back", len(changed))
                 except Exception:
-                    logger.warning("[sub_agent] worktree sync_back failed", exc_info=True)
+                    logger.warning("worktree sync_back failed", exc_info=True)
                 try:
                     await worktree.__aexit__()
                 except Exception:
-                    logger.warning("[sub_agent] worktree __aexit__ failed", exc_info=True)
+                    logger.warning("worktree __aexit__ failed", exc_info=True)
                 try:
                     worktree.cleanup()
                 except Exception:
-                    logger.warning("[sub_agent] worktree cleanup failed", exc_info=True)
+                    logger.warning("worktree cleanup failed", exc_info=True)
 
     async def _run_impl(
         self,
@@ -401,6 +433,7 @@ class SubAgentRunner:
         model_index: int | None = None,
         origin_metadata: dict[str, Any] | None = None,
         mode: Any = None,
+        workspace_override: str = "",
     ) -> dict[str, Any]:
         """Run a sub-agent as a fully isolated session.
 
@@ -432,7 +465,7 @@ class SubAgentRunner:
             _pre_sub = await self._hook_system.emit_pre_sub_agent(prompt, _tool_names)
             if _pre_sub and _pre_sub.get("block"):
                 _block_reason = _pre_sub.get("block_reason") or "Blocked by hook: pre_sub_agent"
-                logger.info("[sub_agent] spawn vetoed by pre_sub_agent hook: %s", _block_reason)
+                logger.info("spawn vetoed by pre_sub_agent hook: %s", _block_reason)
                 return {"content": _block_reason, "messages": [], "session_id": None}
             _sub_mi = (_pre_sub or {}).get("modified_input") or {}
             if isinstance(_sub_mi.get("prompt"), str) and _sub_mi["prompt"]:
@@ -476,12 +509,12 @@ class SubAgentRunner:
             )
 
         logger.info(
-            "[sub_agent] run | prompt_len=%s | sys_prompt_len=%s | tool_policy=%s",
+            "run | prompt_len=%s | sys_prompt_len=%s | tool_policy=%s",
             len(prompt),
             len(system_prompt),
             tool_policy,
         )
-        logger.info("[sub_agent] prompt_text=%.300s", prompt)
+        logger.info("prompt_text=%.300s", prompt)
 
         # Inherit the parent's permission mode unless the caller pinned an
         # explicit one (built-in roles ship ``"bypass"``; named configs may
@@ -518,7 +551,12 @@ class SubAgentRunner:
         )
         # Workspace-mode sub-agents inherit the parent's bound workspace;
         # without it path_guard/shell would treat the child as unbound.
-        if not _parent_is_general:
+        # An isolated run binds the child to its temporary worktree instead
+        # (tool path guards and shell confinement read config.workspace), so
+        # isolation never relies on process-wide chdir.
+        if workspace_override:
+            sub_config.workspace = workspace_override
+        elif not _parent_is_general:
             _parent_ws = str(getattr(self._config, "workspace", "") or "").strip()
             if _parent_ws:
                 sub_config.workspace = _parent_ws
@@ -547,12 +585,20 @@ class SubAgentRunner:
                 sub_config.apply_active_model()
                 break
         tool_registry = ToolRegistry()
-        from encre.delegation.orchestration import ORCHESTRATOR_TOOL_NAMES
+        from encre.delegation.orchestration import (
+            ORCHESTRATOR_TOOL_NAMES,
+            SHARED_COLLAB_TOOL_NAMES,
+            TEAM_LEADER_TOOL_NAMES,
+        )
+        _stripped_dialogue_tools = (
+            ORCHESTRATOR_TOOL_NAMES | SHARED_COLLAB_TOOL_NAMES | TEAM_LEADER_TOOL_NAMES
+        )
 
         for _tool in self._tool_registry.list_tools().values():
-            # Moderation tools belong to the MAIN agent only; sub-agents
-            # never inherit them (no escalation surface via tool copying).
-            if getattr(_tool, "name", "") in ORCHESTRATOR_TOOL_NAMES:
+            # Orchestrator moderation, leader moderation, and the parent's
+            # shared-dialogue bindings are re-registered below only where the
+            # child's role deserves them (no escalation via tool copying).
+            if getattr(_tool, "name", "") in _stripped_dialogue_tools:
                 continue
             tool_registry.register(_tool)
 
@@ -596,14 +642,17 @@ class SubAgentRunner:
             _child_runner._sub_agent_depth = _child_depth
         # A child loop is constructed with the default depth 0, so its own
         # SubAgentRunner may have registered moderation tools during __init__.
-        # Strip them here: moderation is exclusively the MAIN agent's power.
-        for _name in ORCHESTRATOR_TOOL_NAMES:
+        # Strip them here: orchestrator moderation is exclusively the MAIN
+        # agent's power, and leader moderation is registered per-entry below
+        # (a member must never govern members).
+        for _name in _stripped_dialogue_tools:
             if tool_registry.get(_name) is not None:
                 tool_registry.unregister(_name)
-        if _child_depth >= MAX_SUB_AGENT_DEPTH and tool_registry.get("agent") is not None:
+        _is_team_leader = bool((origin_metadata or {}).get("team_leader"))
+        if _child_depth >= MAX_SUB_AGENT_DEPTH and not _is_team_leader and tool_registry.get("agent") is not None:
             tool_registry.unregister("agent")
             logger.info(
-                "[sub_agent] depth=%s reached MAX=%s, removed 'agent' tool from sub-agent registry",
+                "depth=%s reached MAX=%s, removed 'agent' tool from sub-agent registry",
                 _child_depth,
                 MAX_SUB_AGENT_DEPTH,
             )
@@ -638,11 +687,16 @@ class SubAgentRunner:
             except Exception as exc:
                 _reason = str(exc) or type(exc).__name__
                 logger.info(
-                    "[sub_agent] resume rejected session=%s parent=%s reason=%s",
+                    "resume rejected session=%s parent=%s reason=%s",
                     resume_session_id,
                     self._session.id,
                     _reason,
                 )
+                # The child loop was already constructed above; release its
+                # loop resources before returning the rejection so a refused
+                # resume never leaks a live loop/backend.
+                with contextlib.suppress(Exception):
+                    await sub_agent.loop.aclose()
                 return {
                     "content": f"Error: cannot resume sub-agent session: {_reason}",
                     "messages": [],
@@ -654,7 +708,7 @@ class SubAgentRunner:
             if getattr(sub_agent, "telemetry", None) is not None:
                 sub_agent.telemetry.session_id = _resumed.id
             logger.info(
-                "[sub_agent] resuming session=%s parent=%s history=%d",
+                "resuming session=%s parent=%s history=%d",
                 _resumed.id,
                 self._session.id,
                 len(_resumed.messages),
@@ -665,7 +719,7 @@ class SubAgentRunner:
         if cache_context is not None and hasattr(cache_context, "wrap_prompt"):
             system_prompt = cache_context.wrap_prompt(system_prompt or "")
             logger.info(
-                "[sub_agent] applied cache context from parent session=%s hash=%s",
+                "applied cache context from parent session=%s hash=%s",
                 getattr(cache_context, "parent_session_id", "?"),
                 getattr(cache_context, "prefix_hash", "?"),
             )
@@ -692,6 +746,23 @@ class SubAgentRunner:
         if isinstance(origin_metadata, dict) and origin_metadata:
             for _key, _value in origin_metadata.items():
                 sub_agent.session.metadata[str(_key)] = _value
+        # Team membership is inherited from the delegating parent: a Team
+        # Leader's children are team members, and the parent session id stays
+        # the root session that owns the team.
+        _parent_team_id = str((self._session.metadata or {}).get("team_id") or "")
+        if _parent_team_id and not sub_agent.session.metadata.get("team_leader"):
+            sub_agent.session.metadata["team_id"] = _parent_team_id
+            sub_agent.session.metadata["team_parent_session_id"] = str(
+                (self._session.metadata or {}).get("team_parent_session_id")
+                or (self._session.metadata or {}).get("parent_session_id")
+                or self._session.id
+                or ""
+            )
+            sub_agent.session.metadata["team_member"] = True
+            sub_agent.session.metadata.setdefault(
+                "team_role",
+                str((origin_metadata or {}).get("agent_name") or (origin_metadata or {}).get("role") or "member"),
+            )
 
         # -- Peer dialogue channel (session-scoped collaboration) --------
         # Join this sub-agent into its (workspace, session) domain: the
@@ -705,6 +776,7 @@ class SubAgentRunner:
         try:
             from encre.delegation.orchestration import (
                 build_peer_tools,
+                build_team_leader_tools,
                 get_directory,
                 render_notice_block,
                 render_peer_message,
@@ -714,18 +786,29 @@ class SubAgentRunner:
             _ws = str(_md.get("workspace", "") or "") or await asyncio.to_thread(os.getcwd)
             _peer_domain = get_directory().get_domain(
                 workspace=_ws,
-                session_id=str(self._session.id or ""),
+                session_id=_peer_domain_session_id(_md, str(self._session.id or "")),
                 bus=getattr(self._session, "event_bus", None),
             )
+            # Team closure identity: the spawned child's own metadata carries
+            # team_id / team_leader (stamped from origin_metadata above), so
+            # the roster entry is bound to the right jurisdiction.
+            _sub_md = getattr(sub_agent.session, "metadata", None) or {}
             _peer_entry = _peer_domain.register_agent(
                 agent_id=saved_session_id,
                 display_name=(origin_metadata or {}).get("role", "")
                 or "agent-" + saved_session_id[:8],
                 prompt_snippet=prompt,
                 loop_ref=sub_agent.loop,
+                team_id=str(_sub_md.get("team_id") or ""),
+                is_team_leader=bool(_sub_md.get("team_leader")),
             )
             for _ptool in build_peer_tools(_peer_entry, _peer_domain):
                 tool_registry.register(_ptool)
+            if _peer_entry.team_id and _peer_entry.is_team_leader:
+                # Leader-scoped moderation: governs ONLY this leader's own
+                # team members (the domain enforces the team binding).
+                for _ltool in build_team_leader_tools(_peer_entry, _peer_domain):
+                    tool_registry.register(_ltool)
             _peer_block = _get_peer_dialogue_prompt()
             if _peer_block:
                 system_prompt = (
@@ -788,24 +871,24 @@ class SubAgentRunner:
             _peer_entry = None
             _peer_domain = None
             logger.warning(
-                "[sub_agent] peer dialogue wiring failed (degraded: no channel)", exc_info=True
+                "peer dialogue wiring failed (degraded: no channel)", exc_info=True
             )
 
         def _save():
             try:
-                from encre.config import get_data_dir
+                from encre.storage.keys import storage_key
 
-                # No mkdir here: the injected store creates the directory on
-                # first write, and the in-memory default writes nothing.
-                # Autonomous Firmiana runs are first-class session records, so
+                # The injected store creates the directory on first write,
+                # and the in-memory default writes nothing.
+                # Autonomous runs are first-class session records, so
                 # they persist under ``sessions/`` (same store as user chats);
                 # other sub-agents stay under ``sub_agents/``.
                 is_autonomy = str((origin_metadata or {}).get("origin") or "") == "autonomy"
                 store_name = "sessions" if is_autonomy else "sub_agents"
-                _dir = get_data_dir() / store_name / saved_session_id
-                sub_agent.session.save_to_dir(str(_dir))
+                _dir = storage_key(store_name, saved_session_id)
+                sub_agent.session.save_to_dir(_dir)
             except Exception:
-                logger.warning("[sub_agent] failed to persist session", exc_info=True)
+                logger.warning("failed to persist session", exc_info=True)
 
         def _stamp_error_on_session(
             err_detail: str, err_code: str = "", err_category: str = ""
@@ -850,7 +933,7 @@ class SubAgentRunner:
                         **stamp,
                     )
             except Exception:
-                logger.warning("[sub_agent] failed to stamp error onto session", exc_info=True)
+                logger.warning("failed to stamp error onto session", exc_info=True)
 
         result_parts: list[str] = []
         text_buffer = ""
@@ -958,7 +1041,6 @@ class SubAgentRunner:
             text_buffer = ""
 
         self._child_loops.add(sub_agent.loop)
-        cancelled = False
         try:
             # Prime the UI before the first model call: the delegated prompt
             # is already a session message, so push that snapshot now. Without
@@ -971,7 +1053,7 @@ class SubAgentRunner:
                     try:
                         await event_callback(event)
                     except Exception:
-                        logger.warning("[sub_agent] event_callback raised", exc_info=True)
+                        logger.warning("event_callback raised", exc_info=True)
                 if isinstance(event, TextDelta):
                     text_buffer += event.text
                     draft_content.append(event.text)
@@ -1056,7 +1138,6 @@ class SubAgentRunner:
                         )
                     await _emit_live(force=True)
                     if event.reason == "error":
-                        _save()
                         err_detail = str(
                             getattr(event, "error", "") or getattr(event, "message", "") or ""
                         ).strip()
@@ -1076,8 +1157,12 @@ class SubAgentRunner:
                             },
                         }
         except asyncio.CancelledError:
-            cancelled = True
-            logger.info("[sub_agent] cancelled by parent, session_id={sid}", sid=saved_session_id)
+            logger.info("cancelled by parent, session_id={sid}", sid=saved_session_id)
+            # Task cancellation only tears down the asyncio wrapper; the child
+            # loop must also cascade the cancel to its own detached terminal
+            # subprocess (and any grandchildren) before the run closes.
+            with contextlib.suppress(Exception):
+                sub_agent.loop.cancel()
             try:
                 for m in reversed(sub_agent.session.messages):
                     if m.get("role") == "assistant":
@@ -1085,8 +1170,20 @@ class SubAgentRunner:
                         break
             except Exception:
                 logger.debug("exception suppressed", exc_info=True)
+            # The finally block persists the marked transcript; re-raising is
+            # mandatory so a cancelled task never falls through to the normal
+            # result path (which would report the child as completed and let
+            # the parent continue as if the sub-agent had answered).
+            raise
         finally:
             _save()
+            # Each child owns a fresh loop and backend (HTTP client, model
+            # memory, plugin lifecycle).  Close it when the run ends so a
+            # long-lived parent that delegates repeatedly does not leak one
+            # backend per child; aclose is idempotent and a failure here must
+            # never mask the child's result or cancellation.
+            with contextlib.suppress(Exception):
+                await sub_agent.loop.aclose()
             self._child_loops.discard(sub_agent.loop)
             if _peer_entry is not None and _peer_domain is not None:
                 # Normal completion is silent; a force-terminated agent was
@@ -1110,27 +1207,18 @@ class SubAgentRunner:
                 break
             tcs = msg.get("tool_calls") or []
             if tcs:
-                names = [tc.get("function", {}).get("name", "?") for tc in tcs]
+                names = [tool_call_name(tc, "?") for tc in tcs]
                 final_text = f"[Tool calls executed: {', '.join(names)}]"
                 break
         logger.info(
-            "[sub_agent] done session_id={sid} final_len={flen} "
-            "msgs={mcount} cancelled={cancelled}",
+            "done session_id={sid} final_len={flen} msgs={mcount}",
             sid=saved_session_id,
             flen=len(final_text),
             mcount=len(sub_agent.session.messages),
-            cancelled=cancelled,
         )
-        logger.info("[sub_agent] final_text={t:.200s}", t=final_text)
+        logger.info("final_text={t:.200s}", t=final_text)
         handoff, cleaned_text = _parse_handoff(final_text)
-        if cancelled:
-            handoff["summary"] = "Cancelled by user before completion"
-            handoff["next_actions"] = [
-                "Re-dispatch the sub-agent task; the session was interrupted mid-run"
-            ]
-        content = cleaned_text.strip() or (
-            "[Cancelled by user]" if cancelled else "No output from sub-agent"
-        )
+        content = cleaned_text.strip() or "No output from sub-agent"
         return {
             "content": content,
             "messages": sub_agent.session.messages,

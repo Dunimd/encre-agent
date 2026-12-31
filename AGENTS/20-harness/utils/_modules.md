@@ -7,7 +7,7 @@
 | [idgen.md](idgen.md) | 1 classes, 0 functions |
 | [loop_helpers.md](loop_helpers.md) | Pure helper functions extracted from encre.loop. |
 | [msg_shape.md](msg_shape.md) | Message-shape predicates over the model-visible conversation. |
-| [store.md](store.md) | 1 classes, 1 functions |
+| [task_tracking.md](task_tracking.md) | Shared fire-and-forget asyncio task tracking with failure logging. |
 | [text.md](text.md) | 0 classes, 3 functions |
 | [tokens.md](tokens.md) | Shared token estimation using native Rust tokenizer, tiktoken, or fallback. |
 | [types.md](types.md) | 66 classes, 23 functions |

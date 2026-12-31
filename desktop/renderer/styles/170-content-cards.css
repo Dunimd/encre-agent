@@ -220,18 +220,11 @@ body.firmiana-mode .turn .msg-text {
 .web-title {
   font-size: 11.5px;
   font-weight: 500;
-  color: #2f74ff;
+  color: var(--accent);
   flex-shrink: 0;
 }
-.web-sep {
-  color: var(--text-muted);
-  font-size: 10px;
-  flex-shrink: 0;
-}
-.web-url {
-  font-size: 10.5px;
-  color: var(--success);
-  flex-shrink: 0;
+.web-title:hover {
+  color: var(--accent-hover);
 }
 .web-snip {
   font-size: 10.5px;
@@ -377,10 +370,10 @@ body.firmiana-mode .turn .msg-text {
   background: var(--card-fill);
 }
 .q-option-card.selected {
-  /* Picked = the same fill, with the border melted into it (one solid
-     block).  The fill itself is the selection indicator · no radio dot. */
-  border-color: var(--card-fill);
-  background: var(--card-fill);
+  /* Picked = accent rim + soft theme accent wash (visible on pure paper). */
+  border-color: var(--accent);
+  background: var(--accent-light);
+  color: var(--text-primary);
 }
 .q-option-text {
   display: flex;
@@ -711,7 +704,7 @@ body.firmiana-mode .turn .msg-text {
 /* ── AI Header ───────────────────────────────────────────────── */
 .ai-header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   padding: 10px 0 2px;
   cursor: default;
@@ -729,10 +722,10 @@ body.firmiana-mode .turn .msg-text {
   font-family: var(--font-mono);
   white-space: nowrap;
   cursor: pointer;
-  /* Baseline read as too low, pure center too high — sit a hair below the
-     flex center so the small clock lines up with the agent name. */
-  position: relative;
-  top: 1px;
+  /* Share the agent name's text baseline (`.ai-header` is baseline-aligned).
+     The old flex-center + `top` nudge floated the small mono clock near the
+     cap top of the bold 16px name; baseline alignment seats it on the name's
+     baseline at every zoom/font size. No relative offset needed. */
   /* The time slot stays in flow and only its paint is toggled, so revealing it
      on hover can never reflow the header and shift the agent name. The full
      date swaps in place on click (data-short / data-full), the same contract as
@@ -767,7 +760,7 @@ body.session-view .chat-view #message-list {
 
 .chat-view .ai-header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
   padding: 0;
   margin: 0;
@@ -944,113 +937,6 @@ body.session-view .chat-view #message-list {
   max-height: 340px;
   overflow-y: auto;
   overflow-x: auto;
-}
-
-.chat-view .compact-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px 0 4px 4px;
-  font-size: 11px;
-  font-family: var(--font-mono);
-}
-.chat-view .compact-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.chat-view .compact-label {
-  color: var(--text-tertiary);
-  min-width: 56px;
-  font-weight: 500;
-}
-.chat-view .compact-value {
-  color: var(--text-secondary);
-}
-.chat-view .compact-saved {
-  color: var(--success);
-  font-weight: 600;
-}
-
-/* ── Timeline notice (context compaction / model switch) ──────────
-   One visual language for three states, anchored at the last compacted
-   message so the row flips in place:
-     -  "Compressing context" (live)  · same frame + the unified loading ring
-       ahead of the label;
-     -  "Context compacted" (done)   · plain muted text, before/after token +
-       message counts in the info tooltip;
-     -  "Model changed A -> B"    · manual pick or automatic pool cycling,
-       trigger reason in the info tooltip.
-   The hairlines flex to fill the row and dissolve into the transcript at
-   their outer edges — the same transparent -> border fade as the markdown
-   <hr> — so the label reads as a soft timeline divider, never a hard rule
-   spanning the full width. */
-.chat-view .timeline-notice {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  max-width: 100%;
-  margin: 0;
-  padding: 3px 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--text-tertiary);
-}
-.chat-view .timeline-notice-line {
-  flex: 1 1 0;
-  min-width: 24px;
-  height: 1px;
-  background: var(--border);
-}
-/* Left rule fades toward the transcript edge, right rule fades the other way:
-   together they form one continuous fade with the caption in the middle. */
-.chat-view .timeline-notice-line:first-child {
-  background: linear-gradient(to right, transparent, var(--border));
-}
-.chat-view .timeline-notice-line:last-child {
-  background: linear-gradient(to right, var(--border), transparent);
-}
-/* RTL mirrors the row, so the fade must point the other way to stay on the
-   outer edge of each rule. */
-html[dir="rtl"] .chat-view .timeline-notice-line:first-child {
-  background: linear-gradient(to left, transparent, var(--border));
-}
-html[dir="rtl"] .chat-view .timeline-notice-line:last-child {
-  background: linear-gradient(to left, var(--border), transparent);
-}
-.chat-view .timeline-notice-text {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-.chat-view .timeline-notice-info {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  padding: 2px;
-  margin: -2px;
-  color: var(--text-tertiary);
-  cursor: pointer;
-}
-.chat-view .timeline-notice-info .lucide {
-  width: 12px;
-  height: 12px;
-  display: block;
-}
-.chat-view .timeline-notice-info:hover {
-  color: var(--text-secondary);
-}
-
-/* Live state: the unified loading ring sits inline before the caption. When
-   compaction finishes the row flips in place to the plain notice, so nothing
-   above it shifts. */
-.chat-view .timeline-notice--compacting .timeline-notice-text {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.chat-view .timeline-notice--compacting .ea-spinner {
-  --ea-spinner-size: 12px;
 }
 
 .chat-view .terminal-body {

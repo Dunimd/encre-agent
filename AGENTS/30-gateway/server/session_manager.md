@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.server` |
-| Size | 3065 lines |
+| Size | 3416 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [session_manager.py](../../../core/encre_agent/server/session_manager.py) |
@@ -27,14 +27,29 @@ busy gates all consult `is_execution_live`.
 
 ## Internal-only symbols
 
-Do not import these across components: `_migrate_misplaced_files`, `_is_autonomy_session_meta`, `_create_default_tool_registry`, `_get_shared_default_tool_registry`, `_clone_tool_registry`, `_wait_for_agent_exit`
+Do not import these across components: `_migrate_misplaced_files`, `_create_default_tool_registry`, `_get_shared_default_tool_registry`, `_clone_tool_registry`, `_wait_for_agent_exit`
+
+Autonomy classification uses the shared `encre_agent.session_inventory.is_autonomy_session_meta`; the old local `_is_autonomy_session_meta` duplicate was removed.
 
 ## Module constants
 
 | Name | Value |
 |---|---|
 | `FIRMIANA_SESSION_ID` | `'firmiana-main'` |
+| `SESSION_SUMMARY_VERSION` | `3` |
 | `ZOMBIE_SILENCE_SECONDS` | `60.0` |
+
+## Session summary schema and index migration
+
+Index rows carry `summary_version`. Rows without the current `SESSION_SUMMARY_VERSION`
+are rebuilt by `_bootstrap_index_from_disk` using the base's canonical transcript
+helpers (`EncreSession.summarize_transcript`), which exclude synthetic user turns and
+recover view-only sessions whose turn files are missing but `view.json` still carries
+the transcript. Legacy rows without any recoverable transcript keep zero counts and are
+dropped rather than surfacing as phantom empty conversations.
+
+`query_index` and unified session listings drop rows whose canonical
+`message_count` is `<= 0`.
 
 ## Classes
 
@@ -84,18 +99,19 @@ Visibility: **PUBLIC** · In-memory plus on-disk store for every agent session i
 | `_index_file_stat` | `@staticmethod def _index_file_stat(ip: pathlib.Path) -> tuple[int, int] \| None` | Return the index file's `(mtime_ns, size)` signature, or None when it is missing. | INTERNAL |
 | `_read_index_disk_rows` | `def _read_index_disk_rows(ip: pathlib.Path, key: str) -> dict[str, Any]` | Return the index rows currently on disk, reusing the cached copy while its stat signature is unchanged. | INTERNAL |
 | `_load_index` | `def _load_index() -> None` | Load the active directory's index into the in-memory mirror. | INTERNAL |
-| `_purge_temp_chat_leftovers` | `def _purge_temp_chat_leftovers() -> None` | Remove ephemeral session directories and index rows left by a previous run. | INTERNAL |
 | `_save_index` | `def _save_index() -> None` | Flush the active directory's index if anything changed. | INTERNAL |
 | `_make_index_entry` | `def _make_index_entry(info: SessionInfo, preview: str='') -> dict[str, Any]` | Build one index row from a live session, carrying forward user-managed fields. | INTERNAL |
-| `_index_add` | `def _index_add(info: SessionInfo, preview: str='') -> None` | Insert or replace a session's index row in the active directory; `firmiana-main` is never indexed. | INTERNAL |
+| `_index_add` | `def _index_add(info: SessionInfo, preview: str='') -> None` | Insert or replace a session's index row in the active directory; `firmiana-main` is never indexed. Zero-message sessions are removed from the index instead of being added. | INTERNAL |
 | `_index_remove` | `def _index_remove(session_id: str) -> None` | Drop a session from the active directory's index mirror. | INTERNAL |
 | `_extract_preview_from_messages` | `@staticmethod def _extract_preview_from_messages(messages: list[dict[str, Any]]) -> str` | Derive a sidebar preview from a raw transcript. | INTERNAL |
-| `_bootstrap_index_from_disk` | `def _bootstrap_index_from_disk() -> None` | Reconcile the active directory's index against the real directory listing; remove `firmiana-main` rows without deleting its transcript directory. | INTERNAL |
+| `_bootstrap_index_from_disk` | `def _bootstrap_index_from_disk() -> None` | Thin wrapper delegating to `_reconcile_index_in_dir(self._get_sessions_dir())` (guarded by `_bootstrapped`); shared by every directory-based index query. Tombstoned ids never rebuild a row; any stale index row is dropped and leftover tombstoned folders are collected on bootstrap (retried on later startups if still locked). Sessions with turn files, `view.json`, or recoverable events are summarized through the canonical merged transcript loader. | INTERNAL |
 | `_gc_orphan_shell` | `@staticmethod def _gc_orphan_shell(dir_path: str) -> None` | Delete an orphan session shell that holds no recoverable data. | INTERNAL |
-| `_save_session` | `def _save_session(info: SessionInfo) -> None` | Persist one session and refresh the index row it owns. | INTERNAL |
+| `_is_message_empty_shell` | `@staticmethod def _is_message_empty_shell(dir_path: str) -> bool` | Return True when a directory holds only zero-message shell artifacts (`meta.json`/`session.db`/runtime logs and an empty `files/`). | INTERNAL |
+| `_prune_empty_session_entry` | `def _prune_empty_session_entry(session_id: str, sessions_dir: str) -> None` | Drop a zero-message session row and collect its legacy shell directory. | INTERNAL |
+| `_save_session` | `def _save_session(info: SessionInfo) -> None` | Persist one session and refresh the index row it owns. Zero-message sessions are never written; any legacy shell for the id is pruned instead. | INTERNAL |
 | `create_session` | `def create_session(config: EncreConfig \| None=None, session_id: str \| None=None, mode: Any=None) -> SessionInfo` | Create a brand-new in-memory session with a cloned tool registry. | PUBLIC |
 | `_register_user_message_persist_hook` | `def _register_user_message_persist_hook(info: SessionInfo) -> None` | Attach an ``on_user_message_persisted`` handler that flushes the session. | INTERNAL |
-| `get_session` | `def get_session(session_id: str) -> SessionInfo \| None` | Return the live in-memory record for a session, or ``None``. | PUBLIC |
+| `get_live_session` | `def get_live_session(session_id: str) -> SessionInfo \| None` | Return the resident record from the active pool or any parked per-directory pool; required by cross-workspace cancel/stop/steer control paths. | PUBLIC |
 | `index_entry` | `def index_entry(session_id: str) -> dict[str, Any] \| None` | Persisted index row for *session_id* from the current directory. | PUBLIC |
 | `iter_sessions` | `def iter_sessions() -> list[SessionInfo]` | Return every resident session *record* from the active and parked directory pools, de-duplicated by session id. | PUBLIC |
 | `get_execution_record` | `def get_execution_record(session_id: str) -> ExecutionRecord \| None` | Return the durable execution record guarding one session, or None when it is absent or unreadable. | PUBLIC |
@@ -105,13 +121,18 @@ Visibility: **PUBLIC** · In-memory plus on-disk store for every agent session i
 | `set_session_state` | `def set_session_state(session_id: str, new_state: SessionState) -> None` | Transition a resident session to a new state. | PUBLIC |
 | `mark_session_event` | `def mark_session_event(session_id: str \| None) -> None` | Refresh the per-session event clock used by zombie detection. | PUBLIC |
 | `sweep_zombie_sessions` | `def sweep_zombie_sessions(max_silence: float=ZOMBIE_SILENCE_SECONDS) -> list[str]` | Flag projected RUNNING sessions with a live durable record whose event stream has gone quiet as stale. | PUBLIC |
-| `force_kill_session` | `def force_kill_session(session_id: str, timeout: float=5.0) -> bool` | Kill a resident session's run through the unified cancel chain. | PUBLIC |
-| `schedule_cancel_finalization` | `def schedule_cancel_finalization(info: SessionInfo) -> None` | Delegate a one-shot task that closes the interrupted turn's history. | PUBLIC |
+| `force_kill_session` | `def force_kill_session(session_id: str, timeout: float=5.0, *, finalize: bool=True) -> bool` | Kill a resident session run through the shared sync cancel helper `_cancel_session_runtime_sync(timeout=timeout, finalize=finalize, abort_inflight=True, settle_execution=True)`: thread-safe loop cancel (signals terminal abort events), scheduled `loop.abort_inflight()` to drop in-flight model HTTP request, bounded unwind, cancelled-turn finalize and durable execution settle to IDLE; `finalize` can be disabled when deleting. | PUBLIC |
+| `cancel_execution` | `def cancel_execution(session_id: str, *, reason: str='cancelled') -> bool` | Force the durable execution record to terminal cancelled so orphaned/stuck runs cannot keep a session RUNNING. | PUBLIC |
+| `schedule_cancel_finalization` | `def schedule_cancel_finalization(info: SessionInfo) -> None` | Thread-safe one-shot finalizer: uses the running loop or the cancelled task's loop, marshals task creation onto that loop with `call_soon_threadsafe`, waits the cancelled task, re-runs idempotent `_finalize_cancelled_turn`, and saves; skips cleanly when no running loop exists. | PUBLIC |
 | `is_session_running` | `def is_session_running(session_id: str) -> bool` | Report whether a session has live work in flight, derived solely from `get_session_state` (durable projection). | PUBLIC |
 | `has_session` | `def has_session(session_id: str) -> bool` | Report whether *session_id* is a live or persisted conversation session without creating one. | PUBLIC |
-| `load_or_create_session` | `def load_or_create_session(session_id: str, config: EncreConfig \| None=None, mode: Any=None) -> SessionInfo` | Return the live session for *session_id*, loading it from disk if needed. Every resolution path funnels through `_apply_firmiana_identity`, so the dedicated `firmiana-main` session always carries `origin/channel="firmiana"` and, when its file is missing, is created fresh instead of aliasing another session. | PUBLIC |
-| `remove_session` | `async def remove_session(session_id: str) -> None` | Evict a session from memory after cancelling its run and flushing it. | PUBLIC |
-| `delete_session_from_disk` | `def delete_session_from_disk(session_id: str) -> bool` | Physically delete a session from memory, disk, and every index, and durably record the id in each sessions directory's `.deleted-ids.json` marker so a failed directory purge can never resurrect it via the disk bootstrap. | PUBLIC |
+| `load_or_create_session` | `def load_or_create_session(session_id: str, config: EncreConfig \| None=None, mode: Any=None) -> SessionInfo` | Return the live session for *session_id*, loading it from disk if needed. Every resolution path funnels through `_apply_firmiana_identity`, so the dedicated `firmiana-main` session always carries `origin/channel="firmiana"` and, when its file is missing, is created fresh instead of aliasing another session. Cold loads reuse the bootstrapped in-memory index for the active sessions directory and skip the encrypted index rewrite when the session row is unchanged. | PUBLIC |
+| `remove_session` | `async def remove_session(session_id: str) -> None` | Evict a resident session from its owning pool (active or parked workspace pool): cancel loop tree + run task (bounded wait), finalize/flush, save, then close the loop runtime. | PUBLIC |
+| `_cancel_session_runtime` | `async def _cancel_session_runtime(info: SessionInfo, *, timeout: float=3.0, finalize: bool=True) -> None` | Single async session-stop teardown shared by eviction, user Stop, shutdown, pre-run/pre-retry cleanup and rollback/checkout rewinds: `loop.abort_inflight` (abort in-flight model request), signal loop/task cancel through `_cancel_session_runtime_sync` (no duplicated cancel code), bounded unwind wait, settle a timed-out durable execution to IDLE, optional cancelled-turn finalize (rewinds pass `finalize=False`), telemetry flush. | INTERNAL |
+| `_cancel_session_runtime_sync` | `def _cancel_session_runtime_sync(info: Any, *, timeout: float=0.0, finalize: bool=False, abort_inflight: bool=False, settle_execution: bool=False) -> bool` | Single synchronous cancellation primitive shared by force-kill, disk deletion, desktop Stop, disconnect, rewind and router cancel paths: cancels immediately when already on the task's loop thread, otherwise marshals via `call_soon_threadsafe`; optional in-flight backend abort, bounded unwind wait, cancelled-turn finalization and durable execution settlement. | INTERNAL |
+| `_close_session_runtime` | `async def _close_session_runtime(info: SessionInfo) -> None` | Release a session loop after its final save via idempotent `loop.aclose()`. | INTERNAL |
+| `delete_session` | `async def delete_session(session_id: str) -> bool` | Canonical async delete used by every product delete path: `force_kill_session(finalize=False)` off-loop, close the live loop runtime (`_close_session_runtime`), then run `_delete_session_from_disk` in a worker thread. | PUBLIC |
+| `_delete_session_from_disk` | `def _delete_session_from_disk(session_id: str) -> bool` | Low-level synchronous purge called by `delete_session` after runtime stop/close: cancel pending save, pop from active/parked pools, purge disk and derived stores, scrub every index and record the durable deleted-id marker. Never resurrects and never touches runtime cancellation itself. | INTERNAL |
 | `archive_session` | `def archive_session(session_id: str) -> bool` | Hide a session from the normal sidebar by flagging it as archived. | PUBLIC |
 | `unarchive_session` | `def unarchive_session(session_id: str) -> bool` | Restore a previously archived session to the normal listing paths. | PUBLIC |
 | `_set_archived` | `def _set_archived(session_id: str, archived: bool) -> bool` | Core flag flip shared by :meth:`archive_session` and :meth:`unarchive_session`. | INTERNAL |
@@ -121,14 +142,17 @@ Visibility: **PUBLIC** · In-memory plus on-disk store for every agent session i
 | `try_resume_most_recent` | `def try_resume_most_recent(config: EncreConfig \| None=None) -> SessionInfo \| None` | Resume the most recently active non-Firmiana session, or report that none exists. | PUBLIC |
 | `touch` | `def touch(session_id: str) -> None` | Refresh the in-memory activity clock for a session. | PUBLIC |
 | `active_count` | `@property def active_count() -> int` | Number of sessions resident in the active pool. | PUBLIC |
-| `list_sessions` | `def list_sessions() -> list[dict[str, Any]]` | Return resident sessions as renderer-ready rows, excluding `firmiana-main`. | PUBLIC |
-| `query_index` | `def query_index(include_archived: bool=False) -> list[dict[str, Any]]` | Return all sessions known from the on-disk index, excluding `firmiana-main`. | PUBLIC |
-| `cleanup_idle` | `async def cleanup_idle() -> int` | Evict in-memory sessions that have been idle past the timeout. | PUBLIC |
+| `list_sessions` | `def list_sessions() -> list[dict[str, Any]]` | Return active-pool resident sessions as renderer-ready rows via the shared `_session_summary_row` builder. | PUBLIC |
+| `list_all_resident_sessions` | `def list_all_resident_sessions() -> list[dict[str, Any]]` | Return summary rows for every resident session across active and parked pools using the same row builder. | PUBLIC |
+| `_session_summary_row` | `def _session_summary_row(info: SessionInfo) -> dict[str, Any] \| None` | Canonical resident-session row conversion and listing eligibility filters. | INTERNAL |
+| `query_index` | `def query_index(include_archived: bool=False) -> list[dict[str, Any]]` | Return clean index rows for the active sessions directory via `query_index_for_dir`. | PUBLIC |
+| `query_index_for_dir` | `def query_index_for_dir(sessions_dir: str, *, include_archived: bool=False, default_channel: str="normal") -> list[dict[str, Any]]` | Canonical directory-parameterized index query: runs `_reconcile_index_in_dir(sessions_dir)` (heals legacy `summary_version` rows, drops zero-message shells, collects tombstoned leftover folders, persists healed index) then `_project_index_rows`. Used identically for global, workspace and adapter directories. | PUBLIC |
+| `cleanup_idle` | `async def cleanup_idle() -> int` | Evict IDLE sessions idle past the timeout across both the active pool and parked workspace pools. | PUBLIC |
 | `acquire_slot` | `async def acquire_slot() -> bool` | Acquire a run slot, waiting at most 30 seconds. | PUBLIC |
 | `release_slot` | `def release_slot() -> None` | Release a previously acquired run slot. | PUBLIC |
 | `_save_session_async` | `async def _save_session_async(info: SessionInfo) -> None` | Persist a session off the event loop. | INTERNAL |
 | `_schedule_save` | `def _schedule_save(info: SessionInfo) -> None` | Schedule a debounced save, coalescing rapid mutations of one session. | INTERNAL |
 | `_cancel_pending_save` | `async def _cancel_pending_save(session_id: str) -> None` | Cancel a debounced save for ``session_id``, if one is queued. | INTERNAL |
 | `_debounced_save` | `async def _debounced_save(sid: str, info: SessionInfo) -> None` | Wait out the debounce window, then persist the session once. | INTERNAL |
-| `shutdown` | `async def shutdown() -> None` | Flush pending saves and persist every session before the process exits. | PUBLIC |
+| `shutdown` | `async def shutdown() -> None` | Flush pending saves, cancel/finalize/save every session (active + parked) via the shared teardown, then close every loop runtime before exit. | PUBLIC |
 

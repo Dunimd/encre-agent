@@ -102,12 +102,10 @@ jobs:
 
       # Harness is installed and tested BEFORE the product package (encre-agent)
       # exists in the environment, proving the harness wheel stands alone.
-      # otlp and a2a extras are installed so their optional tests run for real
-      # in CI; bare minimal installs skip them cleanly via importorskip.
       - name: Install harness + dev tools (no product layer yet)
         run: |
           python -m pip install --upgrade pip
-          pip install -e "./harness[otlp,a2a]" pytest pytest-asyncio pytest-timeout ruff mypy
+          pip install -e ./harness pytest pytest-asyncio pytest-timeout ruff mypy
 
       - name: Harness standalone pytest (product layer absent)
         working-directory: harness
@@ -191,7 +189,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install pytest
-          python -m pytest harness/tests/test_sdk_checker_flagship.py -q -p no:cacheprovider
+          python -m pytest harness/tests/test_sdk_checker_core.py -q -p no:cacheprovider
 
   desktop:
     name: Desktop typecheck

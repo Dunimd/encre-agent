@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Discord platform adapter for the Encre gateway layer.
 
 Composes :class:`DiscordAdapter` from per-responsibility mixins living in this
@@ -48,7 +50,6 @@ ea-connector-discord connector plugin, whose ``GatewayAdapterSpec``
 :data:`encre.gateway.platform_registry.platform_registry` at activation time.
 """
 
-from __future__ import annotations
 
 import os
 

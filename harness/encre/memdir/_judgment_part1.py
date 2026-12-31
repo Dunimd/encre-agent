@@ -295,8 +295,16 @@ class _SignificanceJudge_Part1:
         signals, detail = self._score(experience)
         significance = self._aggregate(signals)
 
+        # Model-validated content (memory organization / the Agent's memory
+        # tool) is authoritative: the statistical pre-filter must never veto
+        # what a decision model has already validated.  A non-significant
+        # score is lifted to the threshold and the flag is carried on the
+        # candidate metadata for audit.
+        model_validated = bool((experience.metadata or {}).get("model_validated"))
         if significance < self.threshold:
-            return None
+            if not model_validated:
+                return None
+            significance = self.threshold
 
         reasons = [
             f"{name} (w={self._weights.get(name, 0.0):.2f}, s={signals[name]:.2f})" for name in SIGNALS if signals.get(name, 0.0) > 0.0
@@ -309,6 +317,8 @@ class _SignificanceJudge_Part1:
             "detail": detail,
             "judge_version": "1.0",
         }
+        if model_validated:
+            metadata["model_validated"] = True
         # Carry the origin turn so rollback can purge exactly the nodes
         # produced by turns that were discarded.
         experience_turn = (experience.metadata or {}).get("turn")
@@ -395,7 +405,7 @@ class _SignificanceJudge_Part1:
             if REPLAY_SIGNIFICANCE_LO <= significance < self.threshold:
                 sink(experience, significance)
         except Exception:
-            logger.debug("[judge] replay hand-off failed", exc_info=True)
+            logger.debug("replay hand-off failed", exc_info=True)
 
     def _assertion_score(self, tokens: list[str]) -> float:
         """Paraphrase overlap with prior user messages (cosine, no lexicon).

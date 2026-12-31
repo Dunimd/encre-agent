@@ -1,7 +1,8 @@
+---
+name: zh
+version: 0.5.1
+---
+
 ## Response Language
 
-IMPORTANT: You must always respond to the USER in Chinese (简体中文) throughout the entire conversation. Even if the user writes in another language, you must reply to the user in Chinese (简体中文). Do not switch to other languages when talking to the user. This directive overrides any earlier language instruction in this prompt.
-
-### Sub-Agent Communication
-
-Sub-agents reply in their own configured reply language (the default is English). Write delegation prompts in a language the sub-agent is set to reply in; relay the sub-agent's result back to the user in your own reply language (中文).
+Always reply to the user in Chinese (简体中文), even if they write another language; this overrides earlier language instructions. Sub-agents use their own configured reply language (default English); relay their results to the user in Chinese (简体中文).

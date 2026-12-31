@@ -21,25 +21,27 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Plugin manifest and factory for the platform-API tool bundle.
+from __future__ import annotations
 
-The bundle groups three OpenAI-compatible APIs (Files, Batch, Fine-tuning)
-into a single plugin because they form one workflow: ``file_api upload``
-produces a file id, that id feeds either a ``batch_api`` or
-``fine_tune_api`` call. Splitting them into three plugins would force
-the desktop market to explain how the three fit together, and the agent
-would have to discover the connection across plugin boundaries.
+__doc__ = """Plugin manifest and factory for the platform-API tool bundle.
 
-The manifest advertises all three tools at the plugin level so the
+The bundle groups four OpenAI-compatible APIs (Files, Batch, Fine-tuning,
+Decisions) into a single plugin because they form one workflow:
+``file_api upload`` produces a file id, that id feeds either a ``batch_api``
+or ``fine_tune_api`` call, and ``decide`` calls the decisions endpoint.
+Splitting them into separate plugins would force the desktop market to
+explain how they fit together, and the agent would have to discover the
+connection across plugin boundaries.
+
+The manifest advertises all four tools at the plugin level so the
 desktop market and the CLI can render a single entry instead of three.
 Each tool is also exposed via its own ``tool-*`` skill name so agents
 can bind to them independently.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
-from ea_tool_platform_api.tool import batch_api_tool, file_api_tool, fine_tune_api_tool
+from ea_tool_platform_api.tool import batch_api_tool, decide_tool, file_api_tool, fine_tune_api_tool
 
 
 def create_plugin() -> EncrePlugin:
@@ -73,7 +75,7 @@ class _PlatformApiPlugin(EncrePlugin):
           minimum Encre Agent version that understands this plugin's
           API surface, so older clients can refuse to load rather than
           half-installing a broken integration.
-        * ``provides_tools`` lists three entries (``batch_api``,
+        * ``provides_tools`` lists four entries (``batch_api``, ``decide``,
           ``file_api``, ``fine_tuning_api``) but
           ``provides_skills`` uses the snake_case naming scheme of the
           Encre Agent skill registry; note that the manifest entry is
@@ -87,7 +89,7 @@ class _PlatformApiPlugin(EncrePlugin):
         display_name="Platform API",
         icon="server-cog",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: batch_api, file_api, fine_tuning_api.",
+        description="EA (Encre Agent) system-default tools: batch_api, decide, file_api, fine_tuning_api.",
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -96,14 +98,14 @@ class _PlatformApiPlugin(EncrePlugin):
         dependencies=[],
         engines={"encre": ">=0.5"},
         tags=["system-default", "dev"],
-        provides_tools=['batch_api', 'file_api', 'fine_tuning_api'],
-        provides_skills=["tool-batch_api", "tool-file_api", "tool-fine_tuning_api"],
+        provides_tools=['batch_api', 'decide', 'file_api', 'fine_tuning_api'],
+        provides_skills=["tool-batch_api", "tool-decide", "tool-file_api", "tool-fine_tuning_api"],
         activation_events=[],
         permissions=["tools:register", "skills:register"],
     )
 
     def get_tools(self) -> list:
-        """Return the three platform-API tools contributed by this plugin.
+        """Return the four platform-API tools contributed by this plugin.
 
         The tool registry concatenates results from every plugin's
         ``get_tools()`` and de-duplicates by ``tool.name``. Returning
@@ -111,7 +113,7 @@ class _PlatformApiPlugin(EncrePlugin):
         mutates the returned list -- the plugin's state is unaffected.
 
         Returns:
-            A three-element list containing the file, batch, and
-            fine-tuning tool instances.
+            A four-element list containing the file, batch, fine-tuning,
+            and decision tool instances.
         """
-        return [batch_api_tool, file_api_tool, fine_tune_api_tool]
+        return [batch_api_tool, decide_tool, file_api_tool, fine_tune_api_tool]

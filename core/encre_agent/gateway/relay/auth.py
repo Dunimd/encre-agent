@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Relay channel authentication (gateway half).
+__doc__ = """Relay channel authentication (gateway half).
 
 The connector-gateway channel is itself authenticated, because a gateway may be
 customer-managed and directly reachable from the internet.  Without this layer,
@@ -42,7 +42,7 @@ simply fails to verify.
    ``sig = HMAC_SHA256(f"{payload}:{exp}", secret).hexdigest()`` and
    ``payload == gateway_id``.  The connector peeks at the payload head to index
    its per-gateway secret table, then verifies.
-   Used by :class:`encre.gateway.relay.ws_transport.WebSocketRelayTransport`.
+   Used by :class:`encre_agent.gateway.relay.ws_transport.WebSocketRelayTransport`.
 
 2. **Inbound delivery signature** (connector -> gateway): the connector signs
    each inbound delivery with the per-tenant delivery key, carried as

@@ -1,59 +1,60 @@
 # `harness/encre/improve/autonomy/governor.py`
 
-**Purpose** — The Firmiana governor: the ONE heartbeat of the self-evolution
-system. It replaced four uncoordinated triggers (the loop's autonomy
-heartbeat, the dream's timer thread, the Firmiana memory-followup poll and the
-core `CommitmentWatcher` scan loop): every idle-time duty flows through
-exactly one tick, in strict priority order — control requests → commitment
-scan → dream window → autonomy duty. The user always wins: the governor
-yields whenever any live loop reports a turn in flight. Self-runs go
-through the delegation engine as isolated child loops with a per-request
-`AgentMode.IDLE` override.
+**Purpose** — The self-evolution heartbeat: one scheduler for every idle-time evolution duty.
 
 | Field | Value |
 |---|---|
-| Package | `encre.improve.autonomy.governor` |
+| Package | `encre.improve.autonomy` |
+| Size | 776 lines |
+| Tag | — |
 | `__all__` | AutonomyGovernor, get_shared_autonomy_governor |
 | Source | [governor.py](../../../../harness/encre/improve/autonomy/governor.py) |
+
+## Role
+
+`AutonomyGovernor` is the harness-owned, process-level scheduler that
+`SelfEvolutionEngine.start()` builds and starts. One tick, strict priority:
+
+1. **Control-plane requests** — `reflect` / `memory_review` / `verify` duties drained from the engine queue (`drain_control_requests`). A memory review runs as an isolated IDLE self-run through delegation.
+2. **Commitment scan** — one scanner (`iter_due_commitments`), stage written before announce, emits `commitment_due` on the engine surface mirror.
+3. **Consolidation window** — `ConsolidationPass.maybe_run` in a worker thread.
+4. **Environment observation** — `env_observer.tick` in a worker thread.
+5. **Autonomy duty** — `proactive.plan(...)` (idle gate, budget, EWMA admission, duty selection) executed as an isolated `AgentMode.IDLE` child delegation; yields whenever any live loop has a turn in flight.
+
+Tool policy is config-driven (`_plan_tool_policy`): `memory_groom` plans run
+with the `memory` policy (memory tools only); other plans are `readonly`
+unless the shared evolution config sets `autonomy_tool_mode=write`, then
+`all`. The harness names no persona, grants or product surface — the optional
+control surface for surface notices comes from the
+`evolution.control_surface_session` host hook (skipped when absent).
+
+The persisted work log lives at `storage_key("runtime", "autonomy_runs.json")`
+(bounded to 100 records); `status()` feeds the desktop evolution card.
 
 ## Exposed / public API
 
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
-| `AutonomyGovernor` | class | `class AutonomyGovernor` | The single scheduler of every idle-time evolution duty (owns the heartbeat task, the commitment-scan clock and the skill-verifier registry). | EXPOSED |
-| `get_shared_autonomy_governor` | function | `def get_shared_autonomy_governor(engine: Any=None) -> AutonomyGovernor` | Process-level singleton bound to the shared evolution engine. | EXPOSED |
+| `AutonomyGovernor` | class | `class AutonomyGovernor` | The single scheduler of every idle-time evolution duty. | EXPOSED |
+| `get_shared_autonomy_governor` | function | `def get_shared_autonomy_governor(engine: Any = None) -> AutonomyGovernor` | Process-wide governor singleton (engine re-bound on start). | PUBLIC |
 
-## Classes
-
-### `AutonomyGovernor`
-
-Visibility: **EXPOSED**
+## Members
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `__init__` | `def __init__(engine: Any) -> None` | Bind the shared evolution engine. | PUBLIC |
-| `ensure_started` | `def ensure_started() -> None` | Idempotently start the heartbeat task on the running event loop (no-op without one). | PUBLIC |
-| `stop` | `async def stop() -> None` | Cooperative stop; safe to call twice. | PUBLIC |
-| `status` | `def status() -> dict[str, Any]` | Liveness record for the manage tool and the desktop Firmiana card (`running`, `live_loops`, tick cadence, last commitment scan, verifier count, local `today`, `autonomy_runs_today` counted from the work log, and runs). | PUBLIC |
-| `wake_firmiana` | `def wake_firmiana(*, reason: str='', source: str='wake_word', session_id: str=FIRMIANA_SESSION_ID) -> dict[str, Any]` | Wake Firmiana: queue one model-driven memory review (`request_memory_review`), never editing memory in the bottom layer (requires `memory` grant). | PUBLIC |
-| `set_task_creator` | `def set_task_creator(creator: Any) -> None` | Register the product-layer bridge that creates real scheduled tasks for Firmiana. | PUBLIC |
-| `firmiana_speak` | `def firmiana_speak(text: str, *, kind: str='conversation', reason: str='', evidence: Any=None) -> dict[str, Any]` | Initiate a proactive Firmiana conversation on `firmiana-main` (requires the `proactive` grant; denial audits `missing_scope="proactive"`). | PUBLIC |
-| `firmiana_create_task` | `def firmiana_create_task(*, title: str, prompt: str, cron: str='', fire_at: float \| None=None, reason: str='', metadata: dict[str, Any] \| None=None) -> dict[str, Any]` | Create a real scheduled task on the user's behalf (requires the `proactive` grant). | PUBLIC |
-| `register_skill_verifier` | `def register_skill_verifier(verifier: Any) -> None` | Register a verify-duty executor (idempotent by identity). | PUBLIC |
-| `_heartbeat` | `async def _heartbeat() -> None` | Tick on the proactive governor's cadence until stopped. | INTERNAL |
-| `_tick` | `async def _tick() -> None` | One tick: control requests → commitment scan → dream window → autonomy duty. The duty stage first requires a live loop that owns a delegation engine, so planning can never burn a daily budget slot for a self-run that nothing can host. | INTERNAL |
-| `_execute_control_request` | `async def _execute_control_request(request: dict[str, Any]) -> None` | Run one Firmiana/user-requested duty (`reflect` / `verify` / `memory_review`; the review runs as a model-driven self-run). | INTERNAL |
-| `_scan_commitments` | `def _scan_commitments() -> None` | One pass over due commitments; stage metadata is written before the `commitment_due` announcement (write-before-announce). | INTERNAL |
-| `_dream_tick` | `async def _dream_tick() -> None` | Offer the clock to `NightlyConsolidator.maybe_run` in a worker thread via `asyncio.to_thread`, so gated dream tools do not refuse a nested asyncio loop on the heartbeat thread; the consolidator gates itself. | INTERNAL |
-| `_execute_plan` | `async def _execute_plan(plan: Any) -> None` | Run the proactive math governor's plan through the one delegation path (origin stamp + `autonomy_run` event). Authority is deny-by-default **per duty**: `_PLAN_SCOPES` maps `memory_groom → memory`, `commitment` / `self_directed → proactive`, any other kind → `evolution`; a missing scope audits `plan_denied` and skips the plan. `memory_groom` plans without the `system` grant run with `tool_policy="memory"` (memory tools only, nothing wider); other plans drop to `tool_policy="readonly"` without `system` (audited as `tool_policy_downgraded`). The model decides and uses the tools itself — no bottom-layer consolidation, curation or forced arbitration drain. | INTERNAL |
-| `_builtin_skill_check` | `def _builtin_skill_check(skill_id: str, reason: str) -> None` | Fallback verify duty when no `SkillVerifier` is registered: reports whether the skill still resolves in a live loop's registry (`verify_result` / `verify_unavailable`), never fabricating acceptance results. | INTERNAL |
-| `_execution_loop` | `def _execution_loop() -> Any` | Round-robin over live loops with a delegation engine, so one workspace cannot starve the others. | INTERNAL |
+| `ensure_started` | `def ensure_started() -> None` | idempotent heartbeat start on the running loop | PUBLIC |
+| `stop` | `async def stop() -> None` | cooperative heartbeat stop | PUBLIC |
+| `status` | `def status() -> dict[str, Any]` | liveness + work log record for the desktop card | PUBLIC |
+| `register_skill_verifier` | `def register_skill_verifier(verifier: Any) -> None` | register a `SkillVerifier` for verify duties (called by `improve.learning.engine`) | PUBLIC |
+| `_heartbeat` / `_tick` | `async def` | the single tick loop | INTERNAL |
+| `_execute_control_request` | `async def` | reflect / memory_review / verify duties | INTERNAL |
+| `_scan_commitments` | `def` | the ONE commitment scan | INTERNAL |
+| `_consolidation_tick` | `async def` | offer the clock to the consolidator | INTERNAL |
+| `_execute_plan` | `async def` | self-run through delegation (`AgentMode.IDLE`, isolated child session) | INTERNAL |
+| `_plan_tool_policy` | `staticmethod` | config-driven tool policy (`memory` / `readonly` / `all`) | INTERNAL |
+| `_control_surface` | `staticmethod` | `evolution.control_surface_session` hook lookup | INTERNAL |
+| `_environment_capability_note` | `def` | awareness switches brief appended to the plan prompt | INTERNAL |
 
-## Module constants
+## Internal-only symbols
 
-| Name | Value |
-|---|---|
-| `_COMMITMENT_SCAN_MIN_INTERVAL` | `60.0` |
-| `_PLAN_SCOPES` | `{'memory_groom': 'memory', 'commitment': 'proactive', 'self_directed': 'proactive'}` |
-
-[End of file.]
+Do not import these across components: `_COMMITMENT_SCAN_MIN_INTERVAL`, `_MAX_RUN_LOG`, `_NON_AUTONOMY_RUN_KINDS`, `_shared_governor`.

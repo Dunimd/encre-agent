@@ -11,7 +11,7 @@ A thin wrapper around the BibiGPT command-line tool for content summarization:
 
 ## How to use
 
-Trigger it when the user wants a summary of a video/audio/podcast URL. The `ea-tool-bibigpt-skill` plugin installs the CLI automatically on activation when `bibi` is missing; verify with `bibi --version`, then run `bibi summarize "<url>"`.
+Trigger it when the user wants a summary of a video/audio/podcast URL. The `ea-tool-bibigpt-skill` plugin provisions the CLI through activation or the runtime CLI readiness gate when `bibi` is missing, then run `bibi summarize "<url>"`.
 
 ## Configuration
 

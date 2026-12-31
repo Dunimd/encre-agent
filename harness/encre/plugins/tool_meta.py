@@ -17,7 +17,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Authoritative tool UI metadata: built-in catalog + plugins, one list out.
+from __future__ import annotations
+
+__doc__ = """Authoritative tool UI metadata: built-in catalog + plugins, one list out.
 
 The desktop renderer renders every tool call from this list only.  Nothing
 about tool names lives in the frontend anymore; the renderer switches on the
@@ -35,7 +37,6 @@ Precedence, lowest to highest:
    a plugin always wins over the catalog and over the builtin declaration.
 """
 
-from __future__ import annotations
 
 from collections.abc import Iterable
 from typing import Any
@@ -94,13 +95,13 @@ def _builtin_tools() -> list[Any]:
                         registry.register(tool)
                 except Exception:
                     logger.warning(
-                        "[tool_meta] built-in plugin tools unavailable: %s",
+                        "built-in plugin tools unavailable: %s",
                         getattr(getattr(plugin, "manifest", None), "name", "?"),
                         exc_info=True,
                     )
             _builtin_tools_cache = registry.all()
         except Exception:
-            logger.warning("[tool_meta] builtin tool instances unavailable", exc_info=True)
+            logger.warning("builtin tool instances unavailable", exc_info=True)
             _builtin_tools_cache = []
     return _builtin_tools_cache
 

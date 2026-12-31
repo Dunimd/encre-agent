@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway` |
-| Size | 351 lines |
+| Size | 349 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [authz.py](../../../core/encre_agent/gateway/authz.py) |

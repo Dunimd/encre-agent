@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 214 lines |
+| Size | 232 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [_discovery_common_part.py](../../../harness/encre/plugins/_discovery_common_part.py) |
@@ -51,8 +51,6 @@ Visibility: **INTERNAL** · Out-of-process shell for untrusted plugin code.
 |---|---|---|---|
 | `__init__` | `def __init__(manifest: PluginManifest) -> None` |  | INTERNAL |
 | `get_tools` | `def get_tools() -> list[Any]` |  | PUBLIC |
-| `get_skills` | `def get_skills() -> list[Any]` |  | PUBLIC |
-| `get_hooks` | `def get_hooks() -> list[Any]` |  | PUBLIC |
-| `on_activate` | `def on_activate(context: Any=None) -> None` |  | PUBLIC |
-| `on_deactivate` | `def on_deactivate() -> None` |  | PUBLIC |
+
+Inherits `get_skills`, `get_hooks`, `on_activate`, and `on_deactivate` from `EncrePlugin` instead of overriding them with identical defaults.
 

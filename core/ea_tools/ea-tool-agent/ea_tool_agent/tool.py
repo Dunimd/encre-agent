@@ -21,19 +21,20 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Module: ea_tool_agent.tool
+from __future__ import annotations
+
+__doc__ = """Module: ea_tool_agent.tool
 
 The ``agent`` tool definition: description, input schema, provider-format
 adapters, and the ``build_tool`` registration.
 
 Execution lives in sibling modules: :mod:`ea_tool_agent.delegation` (single,
 parallel, detached and dispatch paths) and :mod:`ea_tool_agent.workflow`
-(DAG and swarm orchestration); role roster helpers live in
+(DAG workflow and persistent team orchestration); role roster helpers live in
 :mod:`ea_tool_agent.roles`. This module stays limited to the tool contract so
 the package is split by responsibility rather than piled into one file.
 """
 
-from __future__ import annotations
 
 from typing import Any
 
@@ -75,19 +76,17 @@ agent_tool = build_tool(
     description=(
         "Delegate work to autonomous sub-agents: a single prompt, a parallel "
         "`tasks` batch, a detached `async` run, an isolated worktree, a "
-        "dependency-aware `workflow` DAG, or a role-specialised `team` swarm. "
-        "Sub-agents run one delegation level deep and join this session's peer "
-        "channel. Prompts are complete standalone instructions in the sub-agent's "
-        "configured reply language. Read the `tool-agent` guide via "
-        'skill(name="tool-agent") before the first call for timing, limits and '
-        "mode-specific rules."
+        "resumable `workflow` DAG, or this session's persistent `team`. "
+        "Normal sub-agents run one delegation level deep; a team's leader owns "
+        "and manages its members. Read the `tool-agent` guide via "
+        'skill(name="tool-agent") before the first call.'
     ),
     input_schema={
         "type": "object",
         "properties": {
             "prompt": {
                 "type": "string",
-                "description": "Complete instruction for a single sub-agent, or the goal for workflow/team modes. Required unless `tasks` is given.",
+                "description": "Complete instruction for a single sub-agent, or the goal/task for workflow/team modes. Required unless `tasks` is given.",
             },
             "resume_session_id": {
                 "type": "string",
@@ -95,19 +94,22 @@ agent_tool = build_tool(
             },
             "agent_name": {
                 "type": "string",
-                "description": "Sub-agent role name (case-insensitive); applies that role's policy, prompt, approval and model.",
+                "description": "Sub-agent role name (case-insensitive): applies that role's policy, prompt, approval and model. In team mode, selects the Team Leader's role when this session's team is first created.",
             },
             "mode": {
                 "type": "string",
                 "enum": [
                     "sync",
                     "async",
-                    "background",
                     "isolated",
                     "workflow",
                     "team",
                 ],
-                "description": "Execution mode: sync (default), async/background (detached), isolated (temp git worktree), workflow (task DAG), or team (swarm with review and consensus).",
+                "description": "Execution mode: sync (default), async (detached), isolated (temp git worktree), workflow (resumable task DAG), or team (this session's persistent Team Leader; reuse the same team across calls).",
+            },
+            "workflow_id": {
+                "type": "string",
+                "description": "Resume a durable workflow DAG by reusing its workflow_id; settled nodes are skipped and only unfinished nodes run.",
             },
             "isolated": {
                 "type": "boolean",
@@ -151,7 +153,7 @@ agent_tool = build_tool(
         "parallel task",
         "subagent",
         "workflow",
-        "swarm",
+        "team",
     ],
     semantic_type="orchestrate",
     cost_level="high",

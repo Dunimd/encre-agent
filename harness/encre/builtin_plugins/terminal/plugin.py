@@ -21,9 +21,10 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Built-in terminal plugin (shell + background sessions + process control)."""
-
 from __future__ import annotations
+
+__doc__ = """Built-in terminal plugin (shell + background sessions + process control)."""
+
 
 from encre.builtin_plugins.terminal.tool import (
     bash_kill_tool,
@@ -66,6 +67,7 @@ class _TerminalPlugin(EncrePlugin):
         ],
         activation_events=[],
         permissions=["tools:register"],
+        resources={"network": ["*"], "network_listen": ["*"], "file_read": ["**"], "file_write": ["**"], "process_spawn": ["*"]},
     )
 
     def get_tools(self) -> list:

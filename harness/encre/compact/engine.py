@@ -19,7 +19,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Model-driven context compaction -- Claude Code style.
+from __future__ import annotations
+
+__doc__ = """Model-driven context compaction -- Claude Code style.
 
 Architecture
 ------------
@@ -34,7 +36,7 @@ The pipeline runs **before every API call** in the agent loop:
    left untouched and the summariser receives the original context.
 
 2. **Preventive cleanup** -- only when no compaction is needed:
-   deterministic context collapse and microcompact (old tool results only).
+   deterministic tool-result budgeting and microcompact (old tool results only).
 
 3. **Traditional compact** -- the model summarises the conversation into a
    9-section structured block.
@@ -225,29 +227,27 @@ class CompactEngine:
     agent loop.  It does NOT modify session state -- it returns new
     message lists that the caller can choose to adopt.
 
-    **Archive fallback**: Before compaction, original messages are saved
-    to ``session.compact_archives``.  If the model realises the summary
-    is missing critical details, it can request the archive content from
-    previous compact events (displayed as compact boundary cards in the
-    UI).  This prevents permanent information loss from a single lossy
-    summary.
+    **Archive cache (host-side)**: Before compaction, original messages are
+    kept in a bounded in-memory cache keyed by ``session_id`` (and the raw
+    turns remain in the append-only session history).  Host/UI callers can
+    read the latest snapshot via :meth:`get_archive`; the model is NOT given
+    an archive-retrieval tool, so prompts must not promise that capability.
     """
 
     def __init__(self) -> None:
         """Initialise the compaction engine.
 
         Sets up the consecutive-failure counter used by the circuit
-        breaker and the pre-compact message cache that backs the archive
-        fallback (so the model can recall original context if a summary
-        drops critical details).
+        breaker and the bounded in-memory pre-compact message cache exposed
+        via :meth:`get_archive`.
         """
         self._failure_count = 0
         self._last_compact_turn = -1
         # Pre-compact message cache: maps session_id → list of original
         # messages before the most recent compaction.  Saved BEFORE compact
-        # runs so the model can request a recall if the summary missed
-        # critical info.  Capped (LRU, oldest sessions evicted) so long-lived
-        # processes do not accumulate full message lists forever.
+        # runs for host-side inspection/recovery via get_archive().  Capped
+        # (LRU, oldest sessions evicted) so long-lived processes do not
+        # accumulate full message lists forever.
         self._pre_compact_cache: dict[str, list[dict[str, Any]]] = {}
         # Anti-thrash guards (port of Hermes/Claude autocompact): consecutive
         # compactions that saved little (< _INEFFECTIVE_COMPACT_MIN_SAVE%) make
@@ -501,15 +501,15 @@ class CompactEngine:
                 max_tokens=summary_budget,
             )
         except Exception as exc:
-            logger.info("[compact] precompute failed: %s", exc)
+            logger.info("precompute failed: %s", exc)
             return False
         if not summary or len(summary) < 100:
-            logger.info("[compact] precompute produced no usable summary")
+            logger.info("precompute produced no usable summary")
             return False
         validation = _validate_summary_sections(summary)
         if not validation.critical_ok:
             logger.info(
-                "[compact] precompute discarded (missing critical sections %s)",
+                "precompute discarded (missing critical sections %s)",
                 validation.missing,
             )
             return False
@@ -522,7 +522,7 @@ class CompactEngine:
             oldest = next(iter(self._precomputed_summaries))
             self._precomputed_summaries.pop(oldest, None)
         logger.info(
-            "[compact] precomputed summary ready session=%s chars=%d input=%dk",
+            "precomputed summary ready session=%s chars=%d input=%dk",
             session_id or "-", len(summary),
             count_message_tokens(compact_msgs) // 1000,
         )
@@ -542,10 +542,10 @@ class CompactEngine:
             return None
         cached_fingerprint, summary, created_at = entry
         if cached_fingerprint != fingerprint:
-            logger.info("[compact] precomputed summary discarded (context changed)")
+            logger.info("precomputed summary discarded (context changed)")
             return None
         if time.time() - created_at > _PRECOMPUTED_SUMMARY_TTL_SECONDS:
-            logger.info("[compact] precomputed summary discarded (stale)")
+            logger.info("precomputed summary discarded (stale)")
             return None
         return summary
 
@@ -652,7 +652,7 @@ class CompactEngine:
 
         if cleared or summarised:
             logger.info(
-                "[microcompact] cleared=%d summarised=%d kept %d recent turns",
+                "cleared=%d summarised=%d kept %d recent turns",
                 cleared, summarised, keep_recent_turns,
             )
         return result
@@ -679,10 +679,12 @@ class CompactEngine:
         - Summary inserted as user message with ``is_compact_summary: True``
         - Last 2 turns preserved after the summary
 
-        **Archive fallback**: Before compaction, the original messages are
-        cached in ``_pre_compact_cache`` keyed by *session_id*.  The
-        compacted result includes an archive marker so the model can
-        reference it if the summary missed details.
+        **Archive cache (host-side)**: Before compaction, the original messages
+        are cached in ``_pre_compact_cache`` keyed by *session_id* for
+        host-side inspection/recovery via :meth:`get_archive`.  The compacted
+        result carries a truthful compaction notice: earlier turns are out of
+        the active context and the model has no archive-retrieval tool, so it
+        must re-read files or ask the user when a detail is missing.
 
         Returns ``None`` if summarisation fails (circuit breaker open,
         API error, etc.).
@@ -704,7 +706,7 @@ class CompactEngine:
         if not force:
             if self._ineffective_compaction_count >= 2:
                 logger.warning(
-                    "[compact] skipping -- %d consecutive ineffective compactions",
+                    "skipping -- %d consecutive ineffective compactions",
                     self._ineffective_compaction_count,
                 )
                 return _budget_fallback(
@@ -712,7 +714,7 @@ class CompactEngine:
                 )
             if time.time() < self._summary_failure_cooldown_until:
                 logger.warning(
-                    "[compact] skipping -- summary LLM in cooldown until %.1f",
+                    "skipping -- summary LLM in cooldown until %.1f",
                     self._summary_failure_cooldown_until,
                 )
                 return _budget_fallback(
@@ -721,7 +723,7 @@ class CompactEngine:
 
         if self._failure_count >= MAX_CONSECUTIVE_COMPACT_FAILURES:
             logger.warning(
-                "[compact] circuit breaker open -- %d consecutive failures, "
+                "circuit breaker open -- %d consecutive failures, "
                 "attempting segmented rescue",
                 self._failure_count,
             )
@@ -738,7 +740,7 @@ class CompactEngine:
             # Final fallback: keep more recent turns than the legacy
             # 4-turn budget so we lose less middle context.
             logger.warning(
-                "[compact] segmented rescue failed -- falling back to "
+                "segmented rescue failed -- falling back to "
                 "extended budget truncation",
             )
             return _budget_fallback(messages, backend.context_window_size(), keep_recent=8)
@@ -765,7 +767,7 @@ class CompactEngine:
 
         est = count_message_tokens(compact_msgs)
         logger.info(
-            "[compact] starting turn=%d input=%dk budget=%dk window=%dk failures=%d",
+            "starting turn=%d input=%dk budget=%dk window=%dk failures=%d",
             turn_count, est // 1000, _input_budget // 1000,
             _window // 1000, self._failure_count,
         )
@@ -779,7 +781,7 @@ class CompactEngine:
         _reused_precomputed = summary is not None
         if summary is not None:
             logger.info(
-                "[compact] reusing precomputed summary turn=%d chars=%d",
+                "reusing precomputed summary turn=%d chars=%d",
                 turn_count, len(summary),
             )
         else:
@@ -789,7 +791,7 @@ class CompactEngine:
                     max_tokens=summary_budget,
                 )
             except Exception as exc:
-                logger.warning("[compact] API call failed: %s", exc, exc_info=True)
+                logger.warning("API call failed: %s", exc, exc_info=True)
                 self._failure_count += 1
                 # P1: try segmented rescue before plain budget fallback
                 rescued = await _segmented_rescue(
@@ -801,7 +803,7 @@ class CompactEngine:
                 return _budget_fallback(messages, backend.context_window_size(), keep_recent=8)
 
         if not summary or len(summary) < 100:
-            logger.warning("[compact] empty or too-short summary (%d chars)",
+            logger.warning("empty or too-short summary (%d chars)",
                            len(summary) if summary else 0)
             self._failure_count += 1
             rescued = await _segmented_rescue(
@@ -824,7 +826,7 @@ class CompactEngine:
         validation = _validate_summary_sections(summary)
         if not validation.ok and not _reused_precomputed:
             logger.info(
-                "[compact] summary missing sections %s -- one reminder retry",
+                "summary missing sections %s -- one reminder retry",
                 validation.missing,
             )
             try:
@@ -839,13 +841,13 @@ class CompactEngine:
                         summary = retry_summary
                         validation = retry_validation
             except Exception as retry_exc:
-                logger.warning("[compact] section-reminder retry failed: %s", retry_exc)
+                logger.warning("section-reminder retry failed: %s", retry_exc)
         if not validation.critical_ok:
             # The summary cannot be used to resume work (no intent / no user
             # messages / no current state).  Try a segmented pass, then a
             # budget fallback -- accepting it would silently lose the task.
             logger.warning(
-                "[compact] summary lacks critical sections %s -- rescuing",
+                "summary lacks critical sections %s -- rescuing",
                 validation.missing,
             )
             self._failure_count += 1
@@ -863,7 +865,7 @@ class CompactEngine:
         _budgeted = _fit_text_to_tokens(summary, summary_budget)
         if _budgeted != summary:
             logger.info(
-                "[compact] summary trimmed %d -> %d chars (budget %d tokens)",
+                "summary trimmed %d -> %d chars (budget %d tokens)",
                 len(summary), len(_budgeted), summary_budget,
             )
             summary = _budgeted
@@ -877,7 +879,7 @@ class CompactEngine:
             from encre.modes.architecture_contract import scrub_contract_mentions
             scrubbed = scrub_contract_mentions(summary)
             if scrubbed and scrubbed != summary:
-                logger.info("[compact] scrubbed stale contract block from summary (chars %d->%d)",
+                logger.info("scrubbed stale contract block from summary (chars %d->%d)",
                             len(summary), len(scrubbed))
                 summary = scrubbed
         except Exception:
@@ -915,11 +917,11 @@ class CompactEngine:
                 compacted = summary_only
                 new_est = summary_only_est
                 logger.info(
-                    "[compact] summary-only fallback applied turn=%d tokens %dk->%dk",
+                    "summary-only fallback applied turn=%d tokens %dk->%dk",
                     turn_count, est // 1000, new_est // 1000,
                 )
         logger.info(
-            "[compact] done turn=%d msgs %d->%d tokens %dk->%dk "
+            "done turn=%d msgs %d->%d tokens %dk->%dk "
             "(summary %d chars, sections %d/%d)",
             turn_count, len(messages), len(compacted),
             est // 1000, new_est // 1000, len(summary),
@@ -938,14 +940,14 @@ class CompactEngine:
         _save_ratio = (est - new_est) / est if est else 0.0
         if new_est >= _window > 0:
             logger.warning(
-                "[compact] result still over context %dk >= %dk -- treating as ineffective",
+                "result still over context %dk >= %dk -- treating as ineffective",
                 new_est // 1000, _window // 1000,
             )
             self._ineffective_compaction_count += 1
             self._summary_failure_cooldown_until = time.time() + _COMPACT_FAILURE_COOLDOWN_SECONDS
         elif _save_ratio < _INEFFECTIVE_COMPACT_MIN_SAVE:
             logger.warning(
-                "[compact] saved only %.1f%% (ineffective) -- streak=%d",
+                "saved only %.1f%% (ineffective) -- streak=%d",
                 _save_ratio * 100, self._ineffective_compaction_count + 1,
             )
             self._ineffective_compaction_count += 1

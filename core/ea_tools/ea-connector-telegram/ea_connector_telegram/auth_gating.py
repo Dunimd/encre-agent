@@ -86,7 +86,7 @@ class TelegramAuthGatingMixin:
                 return bool(auth_fn(source))
             except Exception:
                 logger.debug(
-                    "[Telegram] Falling back to env-only callback auth for user %s",
+                    "Falling back to env-only callback auth for user %s",
                     normalized_user_id,
                     exc_info=True,
                 )
@@ -221,7 +221,7 @@ class TelegramAuthGatingMixin:
                 return bool(auth_fn(source))
             except Exception:
                 logger.debug(
-                    "[Telegram] Falling back to env-only auth for user %s",
+                    "Falling back to env-only auth for user %s",
                     user_id,
                     exc_info=True,
                 )
@@ -400,7 +400,7 @@ class TelegramAuthGatingMixin:
             try:
                 ignored.add(int(text))
             except (TypeError, ValueError):
-                logger.warning("[%s] Ignoring invalid Telegram thread id: %r", self.name, value)
+                logger.warning('%s Ignoring invalid Telegram thread id: %r', self.name, value)
         return ignored
 
     def _compile_mention_patterns(self) -> List[re.Pattern]:
@@ -423,7 +423,7 @@ class TelegramAuthGatingMixin:
             patterns = [patterns]
         if not isinstance(patterns, list):
             logger.warning(
-                "[%s] telegram mention_patterns must be a list or string; got %s",
+                '%s telegram mention_patterns must be a list or string; got %s',
                 self.name,
                 type(patterns).__name__,
             )
@@ -436,9 +436,9 @@ class TelegramAuthGatingMixin:
             try:
                 compiled.append(re.compile(pattern, re.IGNORECASE))
             except re.error as exc:
-                logger.warning("[%s] Invalid Telegram mention pattern %r: %s", self.name, pattern, exc)
+                logger.warning('%s Invalid Telegram mention pattern %r: %s', self.name, pattern, exc)
         if compiled:
-            logger.info("[%s] Loaded %d Telegram mention pattern(s)", self.name, len(compiled))
+            logger.info('%s Loaded %d Telegram mention pattern(s)', self.name, len(compiled))
         return compiled
 
     def _is_group_chat(self, message: Message) -> bool:
@@ -808,7 +808,7 @@ class TelegramAuthGatingMixin:
                 if int(thread_id) in self._telegram_ignored_threads():
                     return False
             except (TypeError, ValueError):
-                logger.warning("[%s] Ignoring non-numeric Telegram message_thread_id: %r", self.name, thread_id)
+                logger.warning('%s Ignoring non-numeric Telegram message_thread_id: %r', self.name, thread_id)
 
         if not self._is_group_chat(message):
             # Root DM (non-topic): ignore if ignore_root_dm is configured

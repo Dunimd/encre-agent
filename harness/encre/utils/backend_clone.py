@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Thinking-disabled backend cloning for side-channel model calls.
+from __future__ import annotations
+
+__doc__ = """Thinking-disabled backend cloning for side-channel model calls.
 
 Model-assisted side channels (memory significance scoring, task
 decomposition, ...) must never think and must never flip the main
@@ -31,7 +33,6 @@ configuration objects but owns its own ``thinking_enabled`` flag, which
 the provider request builders read per request.
 """
 
-from __future__ import annotations
 
 import contextlib
 import copy

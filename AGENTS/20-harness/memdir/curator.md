@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.memdir` |
-| Size | 1019 lines |
+| Size | 1020 lines |
 | Tag | — |
 | `__all__` | DEFAULT_REINFORCE_DELTA, DEFAULT_SKILL_CONFIDENCE, DEFAULT_SKILL_MIN_USES, DEFAULT_WEAKEN_DELTA, MemoryCurator |
 | Source | [curator.py](../../../harness/encre/memdir/curator.py) |

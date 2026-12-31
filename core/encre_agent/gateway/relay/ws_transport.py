@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""WebSocket relay transport (production).
+__doc__ = """WebSocket relay transport (production).
 
 The gateway dials out to the connector's ``/relay`` WebSocket endpoint,
 authenticates the upgrade with a per-gateway HMAC bearer token, and exchanges
@@ -71,15 +71,15 @@ a plain HTTPS origin in ``config.yaml``.
 
 import asyncio
 import json
-import logging
 import secrets
 from typing import Any, Callable
 from urllib.parse import urlparse, urlunparse
 
 from encre_agent.gateway.relay.auth import make_upgrade_token
 from encre_agent.gateway.relay.descriptor import CapabilityDescriptor
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.gateway.relay.ws_transport")
+logger = get_logger("encre_agent.gateway.relay.ws_transport")
 
 # A 4401 close after a successful handshake marks a terminal revocation.
 _RELAY_UNAUTHORIZED_CLOSE_CODE = 4401
@@ -127,7 +127,7 @@ def _ws_dial_url(url: str) -> str:
 class WebSocketRelayTransport:
     """Production relay transport over an outbound WebSocket.
 
-    Implements the :class:`encre.gateway.relay.transport.RelayTransport`
+    Implements the :class:`encre_agent.gateway.relay.transport.RelayTransport`
     Protocol. The gateway dials the connector, authenticates with a per-gateway
     HMAC bearer token, receives a :class:`CapabilityDescriptor` at handshake,
     and then exchanges frames.
@@ -153,7 +153,7 @@ class WebSocketRelayTransport:
             either is missing the transport dials unauthenticated, which the
             connector may accept or reject.
         _reconnect / _reconnect_base / _reconnect_max: Backoff knobs.  Retries
-            are driven externally by :class:`encre.gateway.run.GatewayRunner`
+            are driven externally by :class:`encre_agent.gateway.run.GatewayRunner`
             today, so these are retained here for an internal loop rather than
             read on every call.
         _ws: The live ``websockets`` connection, or None when disconnected.
@@ -249,7 +249,7 @@ class WebSocketRelayTransport:
     def was_revoked(self) -> bool:
         """Return True if the connector revoked this gateway (4401 after handshake).
 
-        Read by :class:`encre.gateway.relay.adapter.RelayAdapter` to decide
+        Read by :class:`encre_agent.gateway.relay.adapter.RelayAdapter` to decide
         whether a failed connect is terminal.  Never resets: a revoked gateway
         must be re-provisioned, not re-dialed.
 
@@ -336,7 +336,7 @@ class WebSocketRelayTransport:
                 timeout=self._connect_timeout,
             )
         except Exception as e:
-            logger.warning("[relay] connect to %s failed: %s %s", self._url, type(e).__name__, e)
+            logger.warning("connect to %s failed: %s %s", self._url, type(e).__name__, e)
             self._running = False
             return False
 
@@ -351,14 +351,14 @@ class WebSocketRelayTransport:
         try:
             raw = await asyncio.wait_for(self._ws.recv(), timeout=self._connect_timeout)
         except Exception as e:
-            logger.warning("[relay] handshake descriptor not received: %s", e)
+            logger.warning("handshake descriptor not received: %s", e)
             await self._ws.close()
             self._running = False
             return False
 
         frame = json.loads(raw) if isinstance(raw, (str, bytes)) else raw
         if frame.get("type") != "descriptor":
-            logger.error("[relay] expected descriptor, got %s", frame.get("type"))
+            logger.error("expected descriptor, got %s", frame.get("type"))
             await self._ws.close()
             self._running = False
             return False
@@ -367,7 +367,7 @@ class WebSocketRelayTransport:
         self._connected = True
         self._handshake_done = True
         logger.info(
-            "[relay] handshake OK: platform=%s label=%s max_len=%d",
+            "handshake OK: platform=%s label=%s max_len=%d",
             self._descriptor.platform,
             self._descriptor.label,
             self._descriptor.max_message_length,
@@ -414,7 +414,7 @@ class WebSocketRelayTransport:
             try:
                 await self._ws.close()
             except Exception:
-                pass
+                logger.debug("websocket close failed", exc_info=True)
             self._ws = None
         # Fail any outstanding outbound RPC.
         for fut in self._pending.values():
@@ -472,7 +472,7 @@ class WebSocketRelayTransport:
             await self._send_raw(frame)
             return await asyncio.wait_for(fut, timeout=self._outbound_timeout)
         except asyncio.TimeoutError:
-            logger.warning("[relay] outbound %s timed out (requestId=%s)", frame_type, request_id)
+            logger.warning("outbound %s timed out (requestId=%s)", frame_type, request_id)
             return {"success": False, "error": "outbound timed out"}
         finally:
             self._pending.pop(request_id, None)
@@ -575,7 +575,7 @@ class WebSocketRelayTransport:
             await asyncio.wait_for(self._going_idle_ack, timeout=timeout_s)
             return True
         except asyncio.TimeoutError:
-            logger.warning("[relay] going_idle_ack timed out")
+            logger.warning("going_idle_ack timed out")
             return False
         finally:
             self._going_idle_ack = None
@@ -604,7 +604,7 @@ class WebSocketRelayTransport:
         try:
             await self._ws.send(json.dumps(frame, ensure_ascii=False) + "\n")
         except Exception as e:
-            logger.warning("[relay] send failed: %s", e)
+            logger.warning("send failed: %s", e)
             self._connected = False
 
     # ---- read loop / frame dispatch ----
@@ -636,17 +636,17 @@ class WebSocketRelayTransport:
                     try:
                         await self._handle_frame(json.loads(line))
                     except json.JSONDecodeError:
-                        logger.warning("[relay] bad frame: %.80s", line)
+                        logger.warning("bad frame: %.80s", line)
                     except Exception as e:
-                        logger.warning("[relay] frame handler error: %s %s", type(e).__name__, e)
+                        logger.warning("frame handler error: %s %s", type(e).__name__, e)
         except Exception as e:
             # A 4401 close after a successful handshake is a revocation.
             close_code = getattr(getattr(e, "code", None), "value", None) or getattr(e, "code", None)
             if close_code == _RELAY_UNAUTHORIZED_CLOSE_CODE and self._handshake_done:
                 self._was_revoked = True
-                logger.error("[relay] closed 4401 after handshake -- terminal revocation, not reconnecting")
+                logger.error("closed 4401 after handshake -- terminal revocation, not reconnecting")
             else:
-                logger.info("[relay] read loop ended: %s %s", type(e).__name__, e)
+                logger.info("read loop ended: %s %s", type(e).__name__, e)
         finally:
             self._connected = False
             # Fail outstanding RPCs.
@@ -710,4 +710,4 @@ class WebSocketRelayTransport:
             # A late or re-handshake descriptor -- apply it.
             self._descriptor = CapabilityDescriptor.from_dict(frame.get("descriptor", {}))
         else:
-            logger.debug("[relay] unhandled frame type: %s", ftype)
+            logger.debug("unhandled frame type: %s", ftype)

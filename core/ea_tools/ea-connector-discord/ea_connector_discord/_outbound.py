@@ -21,11 +21,12 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""
+from __future__ import annotations
+
+__doc__ = """
 Outbound message, edit, media upload, and typing support for Discord.
 """
 
-from __future__ import annotations
 
 import aiohttp
 import asyncio
@@ -156,7 +157,7 @@ class DiscordOutboundMixin:
                         or "error code: 10008" in err_text
                     ):
                         logger.warning(
-                            "[%s] Reply target %s rejected the reply reference; retrying send without reply reference",
+                            '%s Reply target %s rejected the reply reference; retrying send without reply reference',
                             self.name,
                             reply_to,
                         )
@@ -189,7 +190,7 @@ class DiscordOutboundMixin:
             return result
 
         except Exception as e:  # pragma: no cover - defensive logging
-            logger.error("[%s] Failed to send Discord message: %s", self.name, e, exc_info=True)
+            logger.error('%s Failed to send Discord message: %s', self.name, e, exc_info=True)
             result = SendResult(success=False, error=str(e))
             await asyncio.to_thread(
                 self._record_discord_response,
@@ -225,7 +226,7 @@ class DiscordOutboundMixin:
                 content=starter_content,
             )
         except Exception as e:
-            logger.error("[%s] Failed to create forum thread in %s: %s", self.name, forum_channel.id, e)
+            logger.error('%s Failed to create forum thread in %s: %s', self.name, forum_channel.id, e)
             return SendResult(success=False, error=f"Forum thread creation failed: {e}")
 
         thread_channel = thread if hasattr(thread, "send") else getattr(thread, "thread", None)
@@ -243,7 +244,7 @@ class DiscordOutboundMixin:
                 message_ids.append(str(msg.id))
             except Exception as e:
                 warning = f"Failed to send follow-up chunk to forum thread {thread_id}: {e}"
-                logger.warning("[%s] %s", self.name, warning)
+                logger.warning('%s %s', self.name, warning)
                 warnings.append(warning)
 
         raw_response: Dict[str, Any] = {"message_ids": message_ids, "thread_id": thread_id}
@@ -298,7 +299,7 @@ class DiscordOutboundMixin:
             thread = await forum_channel.create_thread(**kwargs)
         except Exception as e:
             logger.error(
-                "[%s] Failed to create forum thread with file in %s: %s",
+                '%s Failed to create forum thread with file in %s: %s',
                 self.name,
                 getattr(forum_channel, "id", "?"),
                 e,
@@ -450,7 +451,7 @@ class DiscordOutboundMixin:
                 )
             return result
         except Exception as e:  # pragma: no cover - defensive logging
-            logger.error("[%s] Failed to edit Discord message %s: %s", self.name, message_id, e, exc_info=True)
+            logger.error('%s Failed to edit Discord message %s: %s', self.name, message_id, e, exc_info=True)
             return SendResult(success=False, error=str(e))
 
     @staticmethod
@@ -502,7 +503,7 @@ class DiscordOutboundMixin:
             await msg.edit(content=chunks[0])
         except Exception as e:
             logger.error(
-                "[%s] Overflow split: first-chunk edit failed: %s",
+                '%s Overflow split: first-chunk edit failed: %s',
                 self.name,
                 e,
                 exc_info=True,
@@ -527,7 +528,7 @@ class DiscordOutboundMixin:
                 # anchor (10008) or system-message reply (50035) shouldn't lose
                 # the chunk.
                 logger.warning(
-                    "[%s] Overflow continuation send failed (%s); retrying without reply reference",
+                    '%s Overflow continuation send failed (%s); retrying without reply reference',
                     self.name,
                     send_err,
                 )
@@ -535,7 +536,7 @@ class DiscordOutboundMixin:
                     sent = await channel.send(content=chunk, reference=None)
                 except Exception as retry_err:
                     logger.warning(
-                        "[%s] Overflow split: stopped at %d/%d chunks delivered: %s",
+                        '%s Overflow split: stopped at %d/%d chunks delivered: %s',
                         self.name,
                         delivered,
                         len(chunks),
@@ -564,7 +565,7 @@ class DiscordOutboundMixin:
         if not _looks_like_nonconversational_history_message(content):
             self._last_self_message_id[str(channel.id)] = last_id
         logger.debug(
-            "[%s] Overflow split delivered %d chunks; last_id=%s",
+            '%s Overflow split delivered %d chunks; last_id=%s',
             self.name,
             delivered,
             last_id,
@@ -633,10 +634,10 @@ class DiscordOutboundMixin:
             if not channel:
                 channel = await self._client.fetch_channel(int(chat_id))
             if not channel:
-                logger.warning("[%s] Channel %s not found for multi-image send", self.name, chat_id)
+                logger.warning('%s Channel %s not found for multi-image send', self.name, chat_id)
                 return
         except Exception as e:
-            logger.warning("[%s] Failed to resolve channel for multi-image send: %s", self.name, e)
+            logger.warning('%s Failed to resolve channel for multi-image send: %s', self.name, e)
             await super().send_multiple_images(chat_id, images, metadata, human_delay)
             return
 
@@ -658,12 +659,12 @@ class DiscordOutboundMixin:
                     if image_url.startswith("file://"):
                         local_path = unquote(image_url[7:])
                         if not os.path.exists(local_path):
-                            logger.warning("[%s] Skipping missing image: %s", self.name, local_path)
+                            logger.warning('%s Skipping missing image: %s', self.name, local_path)
                             continue
                         files.append(discord.File(local_path, filename=os.path.basename(local_path)))
                     else:
                         if not is_safe_url(image_url):
-                            logger.warning("[%s] Blocked unsafe image URL in batch", self.name)
+                            logger.warning("Blocked unsafe image URL in batch", self.name)
                             continue
                         # Download to BytesIO so it renders inline
                         try:
@@ -676,7 +677,7 @@ class DiscordOutboundMixin:
                             ) as resp:
                                 if resp.status != 200:
                                     logger.warning(
-                                        "[%s] Failed to download image (HTTP %d) in batch: %s",
+                                        '%s Failed to download image (HTTP %d) in batch: %s',
                                         self.name,
                                         resp.status,
                                         image_url[:80],
@@ -686,7 +687,7 @@ class DiscordOutboundMixin:
                                 ext = _image_extension_from_content_type(resp.headers.get("content-type", "image/png"))
                                 files.append(discord.File(io.BytesIO(data), filename=f"image_{len(files)}.{ext}"))
                         except Exception as dl_err:
-                            logger.warning("[%s] Download failed for %s: %s", self.name, image_url[:80], dl_err)
+                            logger.warning('%s Download failed for %s: %s', self.name, image_url[:80], dl_err)
                             continue
 
                 if not files:
@@ -695,7 +696,7 @@ class DiscordOutboundMixin:
                 # Use the first caption if any (Discord only has one message body for the group)
                 content = captions[0] if captions else None
                 logger.info(
-                    "[%s] Sending %d image(s) as single Discord message (chunk %d/%d)",
+                    '%s Sending %d image(s) as single Discord message (chunk %d/%d)',
                     self.name,
                     len(files),
                     chunk_idx + 1,
@@ -712,7 +713,7 @@ class DiscordOutboundMixin:
                     await channel.send(content=content, files=files)
             except Exception as e:
                 logger.warning(
-                    "[%s] Multi-image Discord send failed (chunk %d/%d), falling back to per-image: %s",
+                    '%s Multi-image Discord send failed (chunk %d/%d), falling back to per-image: %s',
                     self.name,
                     chunk_idx + 1,
                     len(chunks),
@@ -740,7 +741,7 @@ class DiscordOutboundMixin:
         """
         for gid, text_ch_id in self._voice_text_channels.items():
             if str(text_ch_id) == str(chat_id) and self.is_in_voice_channel(gid):
-                logger.info("[%s] Playing TTS in voice channel (guild=%d)", self.name, gid)
+                logger.info('%s Playing TTS in voice channel (guild=%d)', self.name, gid)
                 success = await self.play_in_voice_channel(gid, audio_path)
                 return SendResult(success=success)
         return await self.send_voice(chat_id=chat_id, audio_path=audio_path, **kwargs)
@@ -834,7 +835,7 @@ class DiscordOutboundMixin:
                 msg = await channel.send(file=file)
                 return SendResult(success=True, message_id=str(msg.id))
         except Exception as e:  # pragma: no cover - defensive logging
-            logger.error("[%s] Failed to send audio, falling back to base adapter: %s", self.name, e, exc_info=True)
+            logger.error('%s Failed to send audio, falling back to base adapter: %s', self.name, e, exc_info=True)
             return await super().send_voice(chat_id, audio_path, caption, reply_to, metadata=metadata)
 
     async def send_image_file(
@@ -851,7 +852,7 @@ class DiscordOutboundMixin:
         except FileNotFoundError:
             return SendResult(success=False, error=f"Image file not found: {image_path}")
         except Exception as e:  # pragma: no cover - defensive logging
-            logger.error("[%s] Failed to send local image, falling back to base adapter: %s", self.name, e, exc_info=True)
+            logger.error('%s Failed to send local image, falling back to base adapter: %s', self.name, e, exc_info=True)
             return await super().send_image_file(chat_id, image_path, caption, reply_to, metadata=metadata)
 
     async def _download_url_as_file(
@@ -923,7 +924,7 @@ class DiscordOutboundMixin:
             return SendResult(success=False, error="Not connected")
 
         if not is_safe_url(image_url):
-            logger.warning("[%s] Blocked unsafe image URL during Discord send_image", self.name)
+            logger.warning("Blocked unsafe image URL during Discord send_image", self.name)
             return await super().send_image(chat_id, image_url, caption, reply_to, metadata=metadata)
 
         try:
@@ -938,7 +939,7 @@ class DiscordOutboundMixin:
             )
         except Exception as e:  # pragma: no cover - defensive logging
             logger.error(
-                "[%s] Failed to send image attachment, falling back to URL: %s",
+                '%s Failed to send image attachment, falling back to URL: %s',
                 self.name,
                 e,
                 exc_info=True,
@@ -958,7 +959,7 @@ class DiscordOutboundMixin:
             return SendResult(success=False, error="Not connected")
 
         if not is_safe_url(animation_url):
-            logger.warning("[%s] Blocked unsafe animation URL during Discord send_animation", self.name)
+            logger.warning("Blocked unsafe animation URL during Discord send_animation", self.name)
             return await super().send_animation(chat_id, animation_url, caption, reply_to, metadata=metadata)
 
         try:
@@ -973,7 +974,7 @@ class DiscordOutboundMixin:
             )
         except Exception as e:  # pragma: no cover - defensive logging
             logger.error(
-                "[%s] Failed to send animation attachment, falling back to URL: %s",
+                '%s Failed to send animation attachment, falling back to URL: %s',
                 self.name,
                 e,
                 exc_info=True,
@@ -994,7 +995,7 @@ class DiscordOutboundMixin:
         except FileNotFoundError:
             return SendResult(success=False, error=f"Video file not found: {video_path}")
         except Exception as e:  # pragma: no cover - defensive logging
-            logger.error("[%s] Failed to send local video, falling back to base adapter: %s", self.name, e, exc_info=True)
+            logger.error('%s Failed to send local video, falling back to base adapter: %s', self.name, e, exc_info=True)
             return await super().send_video(chat_id, video_path, caption, reply_to, metadata=metadata)
 
     async def send_document(
@@ -1012,7 +1013,7 @@ class DiscordOutboundMixin:
         except FileNotFoundError:
             return SendResult(success=False, error=f"File not found: {file_path}")
         except Exception as e:  # pragma: no cover - defensive logging
-            logger.error("[%s] Failed to send document, falling back to base adapter: %s", self.name, e, exc_info=True)
+            logger.error('%s Failed to send document, falling back to base adapter: %s', self.name, e, exc_info=True)
             return await super().send_document(chat_id, file_path, caption, file_name, reply_to, metadata=metadata)
 
     async def send_typing(self, chat_id: str, metadata=None) -> None:
@@ -1143,7 +1144,7 @@ class DiscordOutboundMixin:
                 info["obfuscated"] = True
             return info
         except Exception as e:  # pragma: no cover - defensive logging
-            logger.error("[%s] Failed to get chat info for %s: %s", self.name, chat_id, e, exc_info=True)
+            logger.error('%s Failed to get chat info for %s: %s', self.name, chat_id, e, exc_info=True)
             return {"name": str(chat_id), "type": "dm", "error": str(e)}
 
     def format_message(self, content: str) -> str:

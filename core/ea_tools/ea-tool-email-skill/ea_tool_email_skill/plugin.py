@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA email-skill tool plugin.
+from __future__ import annotations
+
+__doc__ = """EA email-skill tool plugin.
 
 This plugin registers the ``email-skill`` tool with the Encre Agent plugin
 system. The tool composes, sends and manages email — addressing recipients,
@@ -29,7 +31,6 @@ attaching files and tracking sent mail — so the agent can handle correspondenc
 without leaving the conversation.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA pptx skill plugin.
+from __future__ import annotations
+
+__doc__ = """EA pptx skill plugin.
 
 Registers the bundled pptx skill. This is a system-default skill: it
 ships with the product and is always available, so users can create and
 edit PowerPoint presentations without an extra install step.
 """
 
-from __future__ import annotations
 
 from encre.pluginapi import SkillPlugin
 

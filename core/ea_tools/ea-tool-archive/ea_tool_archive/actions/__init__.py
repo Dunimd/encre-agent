@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Package: ea_tool_archive.actions
+from __future__ import annotations
+
+__doc__ = """Package: ea_tool_archive.actions
 
 Action registry for the ``archive`` tool.
 
@@ -32,7 +34,6 @@ registry so the top-level tool module stays a thin schema + assembly
 layer.
 """
 
-from __future__ import annotations
 
 from typing import Any
 

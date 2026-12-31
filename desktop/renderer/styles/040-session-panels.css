@@ -105,10 +105,6 @@
   display: block;
 }
 
-.summary-panel.ctx-detail-mode #summary-context .summary-panel-header {
-  display: none;
-}
-
 /* The context section now lives behind the session-bar ring button: the
    stacked summary view drops it, the detail subpage (opened from the ring)
    still owns the card unchanged. */
@@ -116,19 +112,18 @@
   display: none;
 }
 
-/* Session-bar context ring: a live usage dial in plain CSS — a conic
-   gradient paints the used fraction clockwise from 12 o'clock, a hole
-   (::after, inset:2px) turns the disc into a thin 2px ring. The button
-   deliberately has NO hover/active chrome of its own — the same quiet
-   ring in every state (these ID-weight declarations override
-   .btn-icon:hover / .active); the panel opening IS the feedback.
-   `--ring-pct` (0..100) is fed from JS on every context change. */
-#btn-context-ring,
-#btn-context-ring:hover,
-#btn-context-ring.active {
+/* Session-bar context ring button: shares the standard `.btn-icon` chrome
+   (hover fill, active accent) with the neighbouring summary/menu buttons.
+   The dial inside is a live CSS conic ring at the same 14px footprint as a
+   Lucide icon, with a 1.5px stroke and transparent centre; `--ring-pct`
+   (0..100) is fed from JS on every context change. */
+#btn-context-ring {
   position: relative;
-  background: none;
-  color: var(--text-secondary);
+}
+
+#btn-context-ring.active {
+  color: var(--accent);
+  background: var(--bg-hover);
 }
 
 #btn-context-ring .ctx-ring {
@@ -136,26 +131,20 @@
   position: absolute;
   inset: 0;
   margin: auto;
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  /* Used arc = live theme accent; track = quiet opaque mix of text tone and
-     paper so the ring stays readable in light and dark; hole = bar paper. */
+  /* Thin 1.5px usage ring: live theme accent over a quiet track, with the
+     centre punched out by a radial-gradient mask so it stays transparent over
+     any surface. */
   --ctx-arc: var(--accent);
-  --ctx-track: color-mix(in srgb, var(--text-muted) 26%, var(--bg-primary));
-  --ctx-hole: var(--bg-primary);
+  --ctx-track: color-mix(in srgb, var(--text-muted) 24%, transparent);
   background: conic-gradient(
     var(--ctx-arc) calc(var(--ring-pct) * 1%),
     var(--ctx-track) 0
   );
-}
-
-#btn-context-ring .ctx-ring::after {
-  content: "";
-  position: absolute;
-  inset: 3px;
-  border-radius: 50%;
-  background: var(--ctx-hole);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 1.75px), #000 calc(100% - 1.25px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 1.75px), #000 calc(100% - 1.25px));
 }
 
 /* Usage figure at the right end of the context section header, styled like
@@ -181,25 +170,67 @@
 .summary-ctx-usage.is-empty {
   color: var(--text-muted);
 }
+/* In the full context page the hero below owns the figures; hide the
+   collapsed-row usage fragment so numbers are not shown twice. */
+.summary-panel.ctx-detail-mode .summary-ctx-usage {
+  display: none;
+}
+
+.si-ctx-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 0 8px 0;
+}
+.si-ctx-hero-main {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.si-ctx-hero-pct {
+  font-size: 24px;
+  line-height: 1;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.si-ctx-hero-pct-unit {
+  margin-left: 1px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.si-ctx-hero-meta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding-bottom: 2px;
+  font-size: 11.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.si-ctx-hero-used {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.si-ctx-hero-divider,
+.si-ctx-hero-window {
+  color: var(--text-muted);
+}
 
 .si-ctx-bar-wrap {
-  padding: 2px 0 10px 0;
+  padding: 0 0 10px 0;
 }
 
 .si-ctx-bar {
   display: flex;
   height: 4px;
-  border-radius: var(--radius-2xs);
+  border-radius: var(--radius-full);
   overflow: hidden;
   background: var(--bg-hover);
-}
-
-.si-ctx-bar-lg {
-  padding: 2px 12px 12px 12px;
-}
-
-.si-ctx-bar-lg .si-ctx-bar {
-  height: 6px;
 }
 
 .si-ctx-seg {
@@ -224,51 +255,59 @@
   background: #a855f7;
 }
 
-.si-ctx-detail-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 0 8px 0;
-}
-
-.si-ctx-detail-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-primary);
-  flex: 1;
-}
-
-/* Empty state of the context detail page: shown before the model has run a
-   real turn, when there is no honest composition to draw yet. */
-/* Stats line above the composition bar: total percentage on the left,
-   exact used/window figures on the right. Sits on its own row, never on
-   the title row. */
-.si-ctx-stats {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 0 4px 0;
-}
-
-.si-ctx-stats-pct {
-  font-size: 12px;
-  font-weight: 650;
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-}
-
-.si-ctx-stats-usage {
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 .si-ctx-rows {
   display: flex;
   flex-direction: column;
-  padding: 2px 0 4px 0;
+  padding: 0;
+}
+.si-ctx-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 0;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.si-ctx-row + .si-ctx-row {
+  border-top: 1px solid var(--border-light);
+}
+.si-ctx-row-label {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.si-ctx-row-tokens {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.si-ctx-row-pct {
+  flex-shrink: 0;
+  width: 36px;
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Latest-turn prompt-cache hit rate: same row recipe as the composition
+   rows above, separated by the shared row divider, with a neutral chip
+   instead of a category colour. */
+.si-ctx-row--cache .si-ctx-row-label {
+  color: var(--text-secondary);
+}
+.si-ctx-row--cache .si-ctx-row-tokens {
+  font-weight: 600;
+}
+.si-ctx-dot--cache {
+  background: var(--text-muted);
+  opacity: 0.6;
 }
 
 /* Colour chip in front of each detail line, matching the composition
@@ -279,23 +318,6 @@
   height: 8px;
   border-radius: 2px;
   flex-shrink: 0;
-}
-
-/* Detail lines reuse the summary-panel row recipe (sp-artifact-item):
-   plain label left, small right-aligned figure · no extra icons or bars. */
-.si-ctx-rows .si-ctx-pct {
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.si-ctx-line-sub {
-  padding-left: 16px;
-}
-
-.si-ctx-line-sub .sp-artifact-name,
-.si-ctx-line-sub .si-ctx-pct {
-  color: var(--text-muted);
 }
 
 /* ── Progress / Todo Items ──────────────────────────────────────── */
@@ -518,51 +540,7 @@
   margin: 5px 0;
 }
 
-/* ── Session Inner · Add Tab Button ──────────────────────────────── */
 /* ── Session Inner · Terminal Panel (VS Code Integrated Terminal style) ─ */
-/* ── Session Inner · Resize Handle ───────────────────────────────── */
-.si-resize-handle {
-  position: absolute;
-  inset-inline-start: 0;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  cursor: col-resize;
-  z-index: 20;
-  background: transparent;
-}
-
-/* The visible resize hint is a short, pointer-centred segment with faded
-   ends instead of a full-height line.  --si-resize-y is tracked from the
-   pointer in session_inner.ts; clamp() keeps the whole faded segment inside
-   the sidebar even when the pointer is near its top or bottom edge. */
-.si-resize-handle::after {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  top: clamp(64px, var(--si-resize-y, 50%), calc(100% - 64px));
-  width: 2px;
-  height: 128px;
-  border-radius: 999px;
-  transform: translateY(-50%);
-  background: linear-gradient(
-    to bottom,
-    transparent 0%,
-    var(--tab-accent) 18%,
-    var(--tab-accent) 82%,
-    transparent 100%
-  );
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--transition-fast);
-}
-
-.si-resize-handle:hover::after,
-.si-resize-handle:active::after,
-.si-resize-handle.resizing::after {
-  opacity: 1;
-}
-
 .si-terminal-wrap {
   display: flex;
   flex-direction: column;

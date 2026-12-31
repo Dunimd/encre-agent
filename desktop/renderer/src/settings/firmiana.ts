@@ -22,7 +22,7 @@
 
 /**
  * Firmiana panel: the unified home of the Firmiana governor card, self-evolution
- * settings (growth, autonomy, designated-model, dream), environment awareness
+ * settings (growth, autonomy, designated-model, consolidation), environment awareness
  * toggles and the two graph editors (evolution and memory).  Every control
  * merge-writes through the backend's admin endpoint
  * (`/evolution/config`); the evolution-graph editor is a timeline SVG of the
@@ -54,6 +54,7 @@ import type { FirmianaAuthoritySnapshot, FirmianaStatusEvent } from "../core/typ
 import { CoreProvider } from "../features/datacenter/provider.js";
 import { TracePage } from "../features/datacenter/trace.js";
 import { emptyState, lucideIcon, settingsCard, settingsItemDivider, settingsItemInfo, settingsItemRow, settingsItemControl } from "../ui/primitives.js";
+import { mountFirmianaScene } from "./firmiana-scene.js";
 
 function _escHtml(value: unknown): string {
   return String(value ?? "").replace(/[&<>"']/g, (c) => (
@@ -121,9 +122,9 @@ const _RUN_STATUS: Record<string, { tone: RunTone; labelKey: string }> = {
 
 const _ORIGIN_KEYS: Record<string, string> = {
   autonomy: "settings.evolutionOriginAutonomy",
-  dream_distill: "settings.evolutionOriginDream",
-  dream_curate: "settings.evolutionOriginDream",
-  dream: "settings.evolutionOriginDream",
+  insight_distill: "settings.evolutionOriginInsight",
+  insight_curate: "settings.evolutionOriginInsight",
+  consolidation: "settings.evolutionOriginInsight",
   explicit_suggestion: "settings.evolutionOriginGuided",
   env_scan: "settings.evolutionOriginEnv",
   session_observation: "settings.evolutionOriginSession",
@@ -381,7 +382,7 @@ const FIRMIANA_CONFIG_DEFAULTS: Record<string, FirmianaConfigValue> = {
   autonomy_max_turns: 8,
   autonomy_tick: 600,
   evolution_model: "",
-  dream_min_interval_hours: 6,
+  consolidation_interval_hours: 6,
   autonomy_tool_mode: "off",
   autonomy_tool_budget: 24,
 };
@@ -622,14 +623,14 @@ export function renderFirmianaPanelImpl(this: any): void {
               [1800, unit("settings.firmianaUnitMinutes", 30)],
               [3600, unit("settings.firmianaUnitHours", 1)],
             ])),
-          selectField("dream_min_interval_hours", "settings.firmianaDreamInterval", "settings.firmianaDreamIntervalDesc",
+          selectField("consolidation_interval_hours", "settings.firmianaConsolidationInterval", "settings.firmianaConsolidationIntervalDesc",
             numbered([0.5, 3, 6, 12, 24, 168], "settings.firmianaUnitHours")),
-          selectField("autonomy_tool_mode", "settings.firmianaDreamTools", "settings.firmianaDreamToolsDesc", [
+          selectField("autonomy_tool_mode", "settings.firmianaAutonomyTools", "settings.firmianaAutonomyToolsDesc", [
             { id: "off", label: t("settings.firmianaUnitNone") },
             { id: "readonly", label: t("settings.firmianaToolReadonly") },
             { id: "write", label: t("settings.firmianaToolWrite") },
           ]),
-          selectField("autonomy_tool_budget", "settings.firmianaDreamToolBudget", "settings.firmianaDreamToolBudgetDesc",
+          selectField("autonomy_tool_budget", "settings.firmianaAutonomyToolBudget", "settings.firmianaAutonomyToolBudgetDesc",
             numbered([0, 6, 12, 24, 48, 100, 200], "settings.firmianaUnitCalls")),
         ],
       },
@@ -700,34 +701,7 @@ export function renderFirmianaPanelImpl(this: any): void {
       ${settingsCard()}${fields.map(renderField).join(settingsItemDivider())}${groupExtra[titleKey] || ""}</div>`;
 
     panel.innerHTML = `
-      <section class="firmiana-settings-scene" aria-hidden="true">
-        <div class="firmiana-scene-glass"></div>
-        <svg viewBox="0 0 900 172" preserveAspectRatio="xMidYMid slice">
-          <g class="firmiana-scene-currents" fill="none" stroke="currentColor" stroke-linecap="round">
-            <path d="M-40 138C96 64 170 166 294 94s200-30 290 12 180 22 356-64"/>
-            <path d="M-30 152C102 80 180 178 304 107s197-29 284 12 179 24 350-54"/>
-            <path d="M-20 165C110 96 188 190 314 121s193-28 278 11 179 25 342-44"/>
-            <path d="M46 112C166 72 246 122 352 90s188-18 268 4" opacity=".5"/>
-          </g>
-          <g class="firmiana-scene-arcs" fill="none" stroke="currentColor" stroke-linecap="round">
-            <path d="M498-18c-36 44-33 85 8 121s44 73 7 86"/>
-            <path d="M520-18c-36 44-33 85 8 121s44 73 7 86"/>
-            <path d="M542-18c-36 44-33 85 8 121s44 73 7 86"/>
-            <path d="M564-18c-34 42-31 81 8 115s42 70 8 84" opacity=".55"/>
-          </g>
-          <g class="firmiana-scene-orbit" transform="translate(742 86)" fill="none" stroke="currentColor">
-            <circle r="32"/>
-            <circle r="22" class="firmiana-scene-orbit-dash"/>
-            <circle r="5" class="firmiana-scene-orbit-core"/>
-            <path d="M-45 14a46 46 0 0 1 70-52" class="firmiana-scene-orbit-arc"/>
-          </g>
-          <g class="firmiana-scene-motes" fill="currentColor">
-            <circle cx="700" cy="46" r="1.8"/><circle cx="728" cy="66" r="1.2"/>
-            <circle cx="678" cy="78" r="1.4"/><circle cx="162" cy="44" r="1.5"/>
-            <circle cx="610" cy="98" r="1.1"/>
-          </g>
-        </svg>
-      </section>
+      <section class="firmiana-settings-scene" aria-hidden="true"></section>
       <section class="firmiana-id-card" aria-label="Firmiana">
         <div class="firmiana-id-main">
           <div class="firmiana-id-avatar" aria-hidden="true">
@@ -763,6 +737,7 @@ export function renderFirmianaPanelImpl(this: any): void {
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({ root: panel });
     }
+    mountFirmianaScene(panel.querySelector<HTMLElement>(".firmiana-settings-scene"));
 
     updateFirmianaAutonomySummary(panel, cfg);
     panel.querySelector("#firmiana-open-workbench")?.addEventListener("click", () => {
@@ -1224,19 +1199,19 @@ export function _renderEvolutionTraceImpl(this: any, panel: HTMLElement, node: R
     const history = Array.isArray(node.history) ? node.history : [];
     const origin = String(node.origin || "");
     const isAutonomy = origin === "autonomy";
-    const isDream = origin.startsWith("dream");
+    const isInsight = origin.startsWith("insight");
     const isGuided = origin === "explicit_suggestion";
     const confidence = `${Math.round(Number(node.confidence || 0) * 100)}%`;
     const version = `v${node.version ?? 1}`;
 
     const produceRows = [
       kv(t("settings.evolutionTraceCreated"), esc(fmtTime(node.created_at))),
-      isAutonomy || isDream || isGuided
+      isAutonomy || isInsight || isGuided
         ? kv(t("settings.evolutionTraceOriginRun"), esc(_originLabel(origin)))
         : "",
       isAutonomy && node.origin_plan ? kv(t("settings.evolutionTracePlan"), esc(String(node.origin_plan))) : "",
       isAutonomy && node.origin_run ? kv(t("settings.evolutionTraceSession"), esc(String(node.origin_run))) : "",
-      !isAutonomy && !isDream && !isGuided && node.session_id
+      !isAutonomy && !isInsight && !isGuided && node.session_id
         ? kv(t("settings.evolutionTraceSession"), esc(String(node.session_id).slice(0, 24)))
         : "",
     ].filter(Boolean).join("");

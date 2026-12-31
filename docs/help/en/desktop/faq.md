@@ -13,9 +13,6 @@ A: Check network and model quota. Look at the error card on the reply: rate limi
 
 ## Chat & sessions
 
-**Q: Temporary chat vs regular session?**
-A: A temporary chat clears itself on exit — good for quick Q&A; regular sessions persist.
-
 **Q: I deleted a message by mistake — can I recover it?**
 A: Use the "undo" shortcut right after a single delete. For whole sessions, export as Markdown first.
 

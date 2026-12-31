@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""MCP (Model Context Protocol) client implementation.
+from __future__ import annotations
+
+__doc__ = """MCP (Model Context Protocol) client implementation.
 
 Implements the standard JSON-RPC 2.0 based MCP protocol with support for:
 - Two transport modes: stdio (subprocess) and HTTP (streamable HTTP with SSE)
@@ -31,9 +33,7 @@ Implements the standard JSON-RPC 2.0 based MCP protocol with support for:
 - MCP resources (resources/list, resources/read) and prompts (prompts/list, prompts/get)
 """
 
-from __future__ import annotations
 
-import logging
 from typing import Any
 
 from encre.tools._mcp_transport import (
@@ -48,6 +48,7 @@ from encre.tools._mcp_transport import (
 from encre.tools.mcp_http import MCPStreamableHTTPTransport
 from encre.tools.mcp_reverse import MCPReverseRequestHandlers, handle_server_request
 from encre.tools.mcp_stdio import MCPStdioTransport
+from encre.logging_config import get_logger
 
 __all__ = [
     "CLIENT_NAME",
@@ -72,7 +73,7 @@ __all__ = [
     "handle_server_request",
 ]
 
-logger = logging.getLogger("encre.tools.mcp")
+logger = get_logger("encre.tools.mcp")
 
 # ──────────────────────────────────────────────────────────────────────
 # JSON-RPC 2.0 constants

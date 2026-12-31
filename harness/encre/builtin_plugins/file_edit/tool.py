@@ -21,14 +21,14 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""EA File Edit Tool - mandatory builtin package."""
+from __future__ import annotations
+
+__doc__ = """EA File Edit Tool - mandatory builtin package."""
 
 import re
 from typing import Any
 
-from encre.pluginapi.native_glob import compute_diff as _native_diff
-from encre.pluginapi.native_glob import read_file as _native_read
-from encre.pluginapi.native_glob import write_file as _native_write
+from encre.pluginapi.fs import compute_diff, read_text, write_text
 from encre.pluginapi.tools import build_tool, guard_tool_path
 from encre.pluginapi.ui import ui_dict
 
@@ -140,7 +140,7 @@ async def _file_edit_execute(**kwargs: Any) -> str:
         edits = [(str(old_str), str(new_str), bool(kwargs.get("replace_all", False)))]
 
     try:
-        original = _native_read(file_path, 0, 0)
+        original = read_text(file_path)
     except FileNotFoundError:
         return f"Error: File not found: {file_path}"
     except PermissionError:
@@ -163,7 +163,7 @@ async def _file_edit_execute(**kwargs: Any) -> str:
     compute_full_diff = dry_run or len(original) <= 100_000
     add_count = del_count = 0
     if compute_full_diff:
-        diff_text = _native_diff(original, content)
+        diff_text = compute_diff(original, content)
         add_count = len(_DIFF_ADD_RE.findall(diff_text))
         del_count = len(_DIFF_DEL_RE.findall(diff_text))
     else:
@@ -182,7 +182,7 @@ async def _file_edit_execute(**kwargs: Any) -> str:
         return "```json\n" + json.dumps(proposal, ensure_ascii=False) + "\n```"
 
     try:
-        _native_write(file_path, content)
+        write_text(file_path, content)
     except PermissionError:
         return f"Error: Permission denied writing file: {file_path}"
     except Exception as e:
@@ -199,20 +199,19 @@ async def _file_edit_execute(**kwargs: Any) -> str:
 file_edit_tool = build_tool(
     name="file_edit",
     description=(
-        "Apply search-and-replace edits to an existing file. Supports unique single-match, "
-        "replace_all, multi-hunk via 'edits' array, and whitespace-tolerant fallback. "
-        "Returns a diff. Use dry_run=true to preview without writing. "
-        "Read the file via file_read first; do not re-read if already in context."
+        "Apply exact search-and-replace edits to an existing file. Supports unique "
+        "match, replace_all, multiple edits via 'edits', whitespace-tolerant fallback, "
+        "and dry_run preview. Returns a diff; read the file first if needed."
     ),
     input_schema={
         "type": "object",
         "properties": {
             "file_path": {"type": "string", "description": "Path to the file to edit (required)."},
-            "old_str": {"type": "string", "description": "Text to replace (single-edit mode)."},
+            "old_str": {"type": "string", "description": "Exact text to replace (single-edit mode)."},
             "new_str": {"type": "string", "description": "Replacement text (single-edit mode)."},
             "replace_all": {"type": "boolean", "description": "Replace every occurrence (default false)."},
             "edits": {"type": "array", "description": "List of {old_str, new_str, replace_all} hunks."},
-            "dry_run": {"type": "boolean", "default": False, "description": "Preview without writing."},
+            "dry_run": {"type": "boolean", "default": False, "description": "Preview proposal JSON without writing."},
             "tool_call_id": {"type": "string", "description": "Optional tool-call id for UI routing."},
         },
         "required": ["file_path"],

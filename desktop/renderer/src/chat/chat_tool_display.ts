@@ -20,6 +20,7 @@
  * Non-compliance may result in service termination or legal liability.
  */
 
+import { getState } from "../core/state.js";
 import type { ToolCallState } from "../core/types.js";
 import { safeCreateIcons } from "../core/ui_boundary.js";
 import { t } from "../features/i18n.js";
@@ -114,6 +115,66 @@ export function compactPath(p: string, max = 88): string {
   return tail1.length <= max ? tail1 : compactText(name, max);
 }
 
+function normalizeDisplayPath(path: string): string {
+  let value = (path || "").trim().replace(/\\/g, "/");
+  if (!value) return "";
+  const drive = value.match(/^[A-Za-z]:/)?.[0] || "";
+  if (drive) value = value.slice(2);
+  const unc = !drive && value.startsWith("//");
+  if (unc) value = value.slice(2);
+  const absolute = !drive && !unc && value.startsWith("/");
+  const parts: string[] = [];
+  for (const part of value.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (parts.length && parts[parts.length - 1] !== "..") parts.pop();
+      else if (!absolute) parts.push("..");
+    } else {
+      parts.push(part);
+    }
+  }
+  const joined = parts.join("/");
+  if (drive) return `${drive}/${joined}`;
+  if (unc) return `//${joined}`;
+  return `${absolute ? "/" : ""}${joined}`;
+}
+
+function displayPathKey(path: string): string {
+  return /^(?:[A-Za-z]:\/|\/\/)/.test(path) ? path.toLowerCase() : path;
+}
+
+/**
+ * Relative path shown in a file tool's summary:
+ * - work mode: relative to the active workspace;
+ * - general / other modes: relative to the current session's files directory;
+ * - outside that root: the full path, never a shortened fragment.
+ *
+ * The raw tool argument is resolved lexically against the mode's root so a
+ * relative input still normalises (e.g. `./src/a.ts` -> `src/a.ts`) and a
+ * relative escape outside the root is shown as the full resolved path.
+ */
+function displayFilePath(path: string): string {
+  const raw = (path || "").trim();
+  if (!raw) return "";
+  const st = getState();
+  const rootSource = st.workspaceMode === "workspace"
+    ? st.activeWorkspace
+    : st.sessionFilesDirs[st.sessionId];
+  const root = normalizeDisplayPath(rootSource || "");
+  if (!root) return raw;
+  const rawSlash = raw.replace(/\\/g, "/");
+  const absolute = /^[A-Za-z]:/.test(rawSlash) || rawSlash.startsWith("/");
+  const target = normalizeDisplayPath(absolute ? raw : `${root}/${raw}`);
+  if (!target) return raw;
+  const rootKey = displayPathKey(root);
+  const targetKey = displayPathKey(target);
+  const rootPrefix = rootKey.endsWith("/") ? rootKey : `${rootKey}/`;
+  if (targetKey.startsWith(rootPrefix) && target.length > root.length) {
+    return target.slice(root.length + 1);
+  }
+  return absolute ? raw : target;
+}
+
 /**
  * Try to extract a short human-readable summary from a JSON result string.
  * Returns null if the input is not valid JSON or no usable field is found.
@@ -203,8 +264,26 @@ function toolTargetUrl(tc: ToolCallState): string {
   return m ? m[1] : "";
 }
 
+/**
+ * Full filesystem path when a tool call's summary strip represents a single
+ * file that the viewer can open (UI metadata: compact `item` card whose
+ * result is a file path — e.g. the built-in file-read tool). Empty otherwise.
+ */
+export function toolFileLinkTarget(tc: ToolCallState): string {
+  const meta = metaFor(tc.name);
+  if (meta.card !== "item" || meta.result !== "file") return "";
+  return toolFilePath(tc).trim();
+}
+
 export function getToolSummary(tc: ToolCallState): string {
   const meta = metaFor(tc.name);
+  // File tools always show WHICH file was targeted, regardless of whether the
+  // result is still streaming, compacted/collapsed, or replaced by a summary.
+  // Showing the target from the call arguments keeps the strip useful even
+  // when the backend has collapsed the result body.
+  if (meta.result === "file") {
+    return compactPath(displayFilePath(toolFilePath(tc)), 88);
+  }
   // For tools with result, show result summary instead of params
   if (tc.result) {
     // Backend collapse stub — never leak call ids/previews into the UI.
@@ -252,13 +331,6 @@ export function getToolSummary(tc: ToolCallState): string {
     // dumping the raw serialized object into the strip summary.
     const jsonSummary = extractJsonSummary(tc.result);
     if (jsonSummary) return jsonSummary;
-    if (meta.result === "file") {
-      // File tools always show WHICH file was targeted, never the tool result:
-      // file_read returns the file's raw content, so falling back to
-      // `compactText(tc.result)` turned the summary into a dump of its first
-      // lines and hid the file name entirely.
-      return compactPath(toolFilePath(tc), 88);
-    }
     if (meta.result === "match_count") {
       const match = tc.result.match(/(\d+)\s*match/i);
       return match ? t("chat.toolMatches", { count: parseInt(match[1], 10) }) : compactText(tc.result, 88);
@@ -274,7 +346,6 @@ export function getToolSummary(tc: ToolCallState): string {
   if (meta.body === "terminal") {
     return compactText(firstParam(tc, meta.keys), 96);
   }
-  if (meta.result === "file") return compactPath(toolFilePath(tc), 88);
   if (meta.result === "discover") return t("chat.toolDiscoverTools");
   if (meta.result === "path") return compactPath(firstParam(tc, meta.keys), 88);
   if (meta.keys.length > 0) return compactText(firstParam(tc, meta.keys), 88);
@@ -298,7 +369,7 @@ export function getToolInlineSummary(tc: ToolCallState): string {
   // File tools lead with the target file name — same rule as getToolSummary,
   // just narrower, and never shortened in a way that hides the name.
   if (meta.result === "file") {
-    return compactPath(toolFilePath(tc), 42) || getToolSummary(tc);
+    return compactPath(displayFilePath(toolFilePath(tc)), 42) || getToolSummary(tc);
   }
   // URL-strategy tools (browser): page URL only, never the result dump.
   if (meta.result === "url") return compactText(toolTargetUrl(tc), 42);

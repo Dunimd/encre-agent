@@ -186,7 +186,7 @@ export class CoreProvider implements DataProvider {
 
   /**
    * One session's conversation trace, fetched live. No `turn` asks core for
-   * the overview (meta + per-turn summaries); a turn index asks for that
+   * the overview (name + flat event stream); a turn index asks for that
    * turn's full messages. Null when core is unreachable or the session has
    * no directory -- the trace page shows its failure state rather than a
    * fabricated timeline.

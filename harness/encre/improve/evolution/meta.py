@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Metacognitive capability tracking for the evolution subsystem.
+__doc__ = """Metacognitive capability tracking for the evolution subsystem.
 
 :class:`EncreMetaCognition` classifies each turn into skill domains (using
 :data:`_DOMAIN_TAXONOMY`), tracks a rolling :class:`CapabilityProfile`

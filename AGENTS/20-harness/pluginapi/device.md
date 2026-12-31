@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 33 lines |
+| Size | 55 lines |
 | Tag | FROZEN PLUGIN API |
 | `__all__` | 23 names (dynamic: `sorted(_EXPORTS)`) |
 | Source | [device.py](../../../harness/encre/pluginapi/device.py) |
@@ -40,7 +40,7 @@ module `encre_agent.*`).
 | `device_permissions_from_legacy` | `encre.device.permissions` |
 | `device_provider_category` | `encre.device.permissions` |
 | `device_tool_denial` | `encre.device.permissions` |
-| `get_logger` | `encre.device.context.providers.gpu` |
+| `get_logger` | `encre.logging_config` |
 | `is_device_permission_allowed` | `encre.device.permissions` |
 | `is_device_provider_allowed` | `encre.device.permissions` |
 | `normalize_device_permissions` | `encre.device.permissions` |

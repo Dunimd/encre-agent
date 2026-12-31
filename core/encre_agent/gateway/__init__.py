@@ -23,17 +23,17 @@
 
 from __future__ import annotations
 
-"""Encre gateway package: the IM-platform bridge layer.
+__doc__ = """Encre gateway package: the IM-platform bridge layer.
 
 This is the Python layer that binds third-party messaging vendors to the
 Encre agent runtime. Each vendor has an adapter under
-:mod:`encre.gateway.platforms` that normalises inbound events into
-:class:`encre.gateway.platforms.base.MessageEvent` and exposes a
+:mod:`encre_agent.gateway.platforms` that normalises inbound events into
+:class:`encre_agent.gateway.platforms.base.MessageEvent` and exposes a
 :meth:`BasePlatformAdapter.send` method for outbound delivery. Inbound events
-are funnelled by :class:`encre.gateway.run.GatewayRunner`, which authorises
+are funnelled by :class:`encre_agent.gateway.run.GatewayRunner`, which authorises
 the sender, resolves a durable session key, invokes the Rust agent core, and
 pushes result deltas back through
-:class:`encre.gateway.stream_consumer.GatewayStreamConsumer`.
+:class:`encre_agent.gateway.stream_consumer.GatewayStreamConsumer`.
 
 Two execution topologies are supported:
 
@@ -41,7 +41,7 @@ Two execution topologies are supported:
   the default and the fast path, because a platform message and the agent call
   never cross a process boundary.
 * Remote -- adapters run in a separate host and speak the
-  :mod:`encre.gateway.ws_bridge` protocol over WebSocket.
+  :mod:`encre_agent.gateway.ws_bridge` protocol over WebSocket.
   :class:`GatewayMessage` and :class:`GatewayOp` are the wire frames for that
   protocol; they are re-exported here so callers only import the package root.
 
@@ -65,12 +65,18 @@ Public API:
     * :class:`MessageEvent` / :class:`SendResult` / :class:`PlatformEntry`.
 """
 
-from encre.pluginapi._resolver import register_sources
+from encre.contracts.host_extensions import (
+    register_host_namespaces,
+    register_host_sources,
+)
+from encre.plugins.sdk_guard import register_internal_packages
 
-# Product-owned backing modules for the frozen plugin API facades.  The
-# harness facades stay free of product imports and resolve through these
-# registrations once the product gateway package is loaded.
-register_sources(
+# Product-owned backing modules for the optional plugin facades.  The base
+# contracts own the registry and plugin SDK reads it lazily, so the product
+# layer never imports ``encre.pluginapi``.
+register_host_namespaces(("encre_agent",))
+register_internal_packages(("encre_agent",))
+register_host_sources(
     "gateway",
     (
         "encre.config",
@@ -93,9 +99,10 @@ register_sources(
         "encre_agent.host_tools.microsoft_graph_client",
     ),
 )
-register_sources(
+register_host_sources(
     "system",
     (
+        "encre_agent.paths",
         "encre_agent.secure_io",
         "encre_agent.crypto",
         "encre_agent.secret_prompt",
@@ -103,6 +110,13 @@ register_sources(
         "encre_agent.provider_catalog",
         "encre_agent.commands",
         "encre_agent.slack_cli",
+    ),
+)
+register_host_sources(
+    "runtime",
+    (
+        "encre_agent.host_tools.lazy_deps",
+        "encre_agent.host_tools.env_passthrough",
     ),
 )
 

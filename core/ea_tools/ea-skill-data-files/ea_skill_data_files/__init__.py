@@ -21,14 +21,15 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Re-export the plugin factory for the data-files skill.
+from __future__ import annotations
+
+__doc__ = """Re-export the plugin factory for the data-files skill.
 
 The package is the importable entry point of the ``ea-skill-data-files`` plugin.
 It only re-exports ``create_plugin`` so the plugin loader can discover and
 instantiate the skill without importing implementation details.
 """
 
-from __future__ import annotations
 
 from ea_skill_data_files.plugin import create_plugin
 

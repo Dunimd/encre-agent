@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.modes` |
-| Size | 580 lines |
+| Size | 583 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [mode_manager.py](../../../harness/encre/modes/mode_manager.py) |

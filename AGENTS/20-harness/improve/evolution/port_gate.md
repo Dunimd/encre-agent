@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.improve.evolution` |
-| Size | 447 lines |
+| Size | 472 lines |
 | `__all__` | EvolutionWriteGate, ProbationLedger |
 | Source | [port_gate.py](../../../../harness/encre/improve/evolution/port_gate.py) |
 
@@ -25,7 +25,7 @@ module re-exports every name below, so import from there.
 |---|---|---|
 | `snapshot_root` | `@property def snapshot_root(self) -> Path` | Directory holding every snapshot (diagnostics only). |
 | `restore` | `def restore(self, snapshot_id: str) -> bool` | Restore ``snapshot_id`` over the live memory root (undoable). |
-| `prioritize` | `@staticmethod def prioritize(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]` | Order dream candidates by replay priority, not by recency. |
+| `prioritize` | `@staticmethod def prioritize(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]` | Order consolidation candidates by replay priority, not by recency. |
 | `compare` | `@classmethod def compare(cls, before: dict[str, float], after: dict[str, float]) -> str` | Classify a window as ``degraded`` / ``neutral`` / ``improved``. |
 | `snapshot` | `def snapshot(label: str='') -> str` | Copy the memory root into a new snapshot and return its id. |
 | `protect` | `def protect(entry: Any) -> bool` | Whether ``entry`` is a protected (machine-immutable) node. |

@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Local policy-enforcing HTTP/HTTPS proxy for process-wide network egress.
+__doc__ = """Local policy-enforcing HTTP/HTTPS proxy for process-wide network egress.
 
 Mirrors Codex's network proxy: every HTTP client that honours the standard
 ``HTTP_PROXY`` / ``HTTPS_PROXY`` environment variables (httpx, requests,
@@ -42,6 +42,8 @@ The proxy binds to loopback only, chooses an ephemeral port, and runs as a
 daemon thread owned by the process that started it.
 """
 
+import contextlib
+import http.client
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,6 +53,20 @@ from urllib.parse import urlsplit
 from encre.logging_config import get_logger
 
 logger = get_logger("encre.network_policy_proxy")
+
+_HOP_BY_HOP = frozenset({
+    "connection",
+    "content-length",
+    "host",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+})
 
 
 def _match(pattern: str, host: str) -> bool:
@@ -75,8 +91,17 @@ class _ProxyHandler(BaseHTTPRequestHandler):
 
     def do_CONNECT(self) -> None:
         """HTTPS tunnel: authorize the host, then relay raw bytes both ways."""
-        target = self.path  # host:port
-        host = target.rsplit(":", 1)[0] if ":" in target else target
+        authority = urlsplit("//" + self.path)
+        host = authority.hostname or ""
+        try:
+            port = authority.port or 443
+        except ValueError:
+            port = 0
+        if not host or not 0 < port < 65536:
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         allowed, reason = self._verdict(host)
         if not allowed:
             self.send_response(403)
@@ -85,7 +110,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             logger.warning("proxy denied CONNECT %s: %s", host, reason)
             return
         try:
-            upstream = socket.create_connection((host, int(target.rsplit(":", 1)[1])), timeout=10)
+            upstream = socket.create_connection((host, port), timeout=10)
         except Exception as exc:
             logger.warning("proxy upstream connect failed for %s: %s", host, exc)
             self.send_response(502)
@@ -119,11 +144,16 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         upstream.close()
 
     def _do_absolute(self) -> None:
-        """Plain HTTP: authorize absolute-form URL, then forward with urllib."""
-        from urllib.request import Request, urlopen
-
+        """Plain HTTP: authorize absolute-form URL, then forward via http.client."""
         parts = urlsplit(self.path)
+        scheme = parts.scheme.lower()
         host = parts.hostname or ""
+        if scheme not in ("http", "https") or not host:
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            logger.warning("proxy rejected invalid URL %r", self.path[:200])
+            return
         allowed, reason = self._verdict(host)
         if not allowed:
             self.send_response(403)
@@ -131,33 +161,67 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             self.end_headers()
             logger.warning("proxy denied %s: %s", host, reason)
             return
-        length = int(self.headers.get("Content-Length", "0") or 0)
-        body = self.rfile.read(length) if length else None
         try:
-            req = Request(self.path, data=body, method=self.command)
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            port = parts.port or (443 if scheme == "https" else 80)
+        except ValueError:
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if length < 0 or not 0 < port < 65536 or self.headers.get("Transfer-Encoding"):
+            self.send_response(400)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = self.rfile.read(length) if length else None
+        target = parts.path or "/"
+        if parts.query:
+            target += "?" + parts.query
+        host_header = f"[{host}]" if ":" in host else host
+        if parts.port:
+            host_header += f":{parts.port}"
+        conn_cls = http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
+        conn = conn_cls(host, port, timeout=30)
+        response_started = False
+        try:
+            conn.putrequest(self.command, target, skip_host=True, skip_accept_encoding=True)
+            conn.putheader("Host", host_header)
             for key, value in self.headers.items():
-                if key.lower() not in ("host", "proxy-connection", "content-length"):
-                    req.add_header(key, value)
-            with urlopen(req, timeout=30) as resp:
-                payload = resp.read()
-                self.send_response(resp.status)
-                for key, value in resp.headers.items():
-                    if key.lower() not in ("transfer-encoding", "connection"):
-                        self.send_header(key, value)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
+                if key.lower() not in _HOP_BY_HOP:
+                    conn.putheader(key, value)
+            if body is not None:
+                conn.putheader("Content-Length", str(len(body)))
+            conn.putheader("Connection", "close")
+            conn.endheaders(body)
+            resp = conn.getresponse()
+            payload = resp.read()
+            self.send_response(resp.status, resp.reason)
+            response_started = True
+            for key, value in resp.getheaders():
+                if key.lower() not in _HOP_BY_HOP:
+                    self.send_header(key, value)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            if self.command != "HEAD":
                 self.wfile.write(payload)
         except Exception as exc:
             logger.warning("proxy forward failed for %s: %s", host, exc)
-            self.send_response(502)
-            self.send_header("Content-Length", "0")
-            self.end_headers()
+            if not response_started:
+                with contextlib.suppress(Exception):
+                    self.send_response(502)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+        finally:
+            conn.close()
 
     do_GET = _do_absolute
     do_POST = _do_absolute
     do_PUT = _do_absolute
+    do_PATCH = _do_absolute
     do_DELETE = _do_absolute
     do_HEAD = _do_absolute
+    do_OPTIONS = _do_absolute
 
 
 class _Server(ThreadingHTTPServer):
@@ -192,13 +256,13 @@ class PolicyProxy:
             self._default = default if default in ("allow", "deny") else "allow"
 
     def check(self, host: str) -> tuple[bool, str]:
+        host = (host or "").lower().rstrip(".")
+        if not host:
+            return False, "proxy request has no hostname"
         with self._lock:
             patterns, default = self._patterns, self._default
         if not patterns and default == "allow":
             return True, ""
-        host = (host or "").lower().rstrip(".")
-        if not host:
-            return False, "proxy request has no hostname"
         for pattern, verdict in patterns:
             if _match(pattern, host):
                 if verdict == "deny":
@@ -219,7 +283,7 @@ class PolicyProxy:
             daemon=True,
         )
         self._thread.start()
-        logger.info("[proxy] policy proxy listening on %s", self.url)
+        logger.info("policy proxy listening on %s", self.url)
         return self.url
 
     @property

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Single source of truth for ALL subprocess spawning in Encre.
+from __future__ import annotations
+
+__doc__ = """Single source of truth for ALL subprocess spawning in Encre.
 
 Merges the former ``tools/builtin/_popen`` and
 ``tools/builtin/_suppress_window`` (they implemented the same
@@ -55,7 +57,6 @@ Usage::
     result = await run_oneshot("cargo build", stop_event=stop, timeout=600)
 """
 
-from __future__ import annotations
 
 import asyncio
 import os
@@ -440,6 +441,117 @@ def read_process_cmdline(pid: int) -> str | None:
         return " ".join(proc.cmdline())
     except Exception:
         return None
+
+
+def read_process_start_time(pid: int) -> float | None:
+    """Return *pid*'s creation time in epoch seconds, or ``None``.
+
+    Process inspection stays inside the capability seam so product code does
+    not need a raw ``psutil`` dependency or a sandbox capability grant.
+    """
+    if pid <= 0:
+        return None
+    try:
+        import psutil
+
+        return float(psutil.Process(pid).create_time())
+    except Exception:
+        return None
+
+
+_PROTECTED_PROCESS_IDS = frozenset({0, 1, 4})
+
+
+def list_processes(
+    name_filter: str = "",
+    limit: int = 50,
+    sort: str = "memory",
+) -> dict[str, Any]:
+    """Return a filtered, sorted snapshot of host processes.
+
+    Fields per entry: ``pid``, ``ppid``, ``name``, ``status``,
+    ``memory_percent``.  ``count`` is the filtered total before ``limit``.
+    """
+    import psutil
+
+    filt = str(name_filter or "").strip().lower()
+    try:
+        limit_int = max(1, min(200, int(limit)))
+    except (TypeError, ValueError):
+        limit_int = 50
+    sort_key = str(sort or "memory").lower()
+    rows: list[dict[str, Any]] = []
+    for proc in psutil.process_iter(
+        ["pid", "ppid", "name", "status", "memory_percent"]
+    ):
+        info = proc.info
+        name = str(info.get("name") or "")
+        if filt and filt not in name.lower():
+            continue
+        rows.append(
+            {
+                "pid": info.get("pid"),
+                "ppid": info.get("ppid"),
+                "name": name,
+                "status": info.get("status"),
+                "memory_percent": round(float(info.get("memory_percent") or 0.0), 2),
+            }
+        )
+    keymap = {
+        "memory": lambda r: (-r["memory_percent"], r["pid"]),
+        "name": lambda r: (r["name"].lower(), r["pid"]),
+        "pid": lambda r: (r["pid"],),
+    }
+    rows.sort(key=keymap.get(sort_key, keymap["memory"]))
+    return {"count": len(rows), "processes": rows[:limit_int]}
+
+
+def terminate_process_tree(pid: int, force: bool = False) -> dict[str, Any]:
+    """Terminate *pid* and its child tree with a graceful pass first.
+
+    Protected pids (0/1/4) and the current process are refused.  Returns
+    ``{"pid", "name", "signalled", "forced", "survived"}`` on success or
+    ``{"error": ...}`` on failure.  With ``force=True`` survivors are killed
+    after a short grace period.
+    """
+    import psutil
+
+    if pid in _PROTECTED_PROCESS_IDS or pid == os.getpid():
+        return {"error": f"refusing to kill protected or own process (pid {pid})"}
+    try:
+        proc = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return {"error": f"no such process: {pid}"}
+    except psutil.AccessDenied:
+        return {"error": f"access denied for pid {pid}"}
+    try:
+        name = proc.name()
+        children = proc.children(recursive=True)
+    except (psutil.NoSuchProcess, psutil.AccessDenied) as exc:
+        return {"error": str(exc)}
+    killed: list[int] = []
+    targets = [*children, proc]
+    for target in targets:
+        try:
+            target.terminate()
+            killed.append(target.pid)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    _, alive = psutil.wait_procs(targets, timeout=3)
+    if alive and force:
+        for target in alive:
+            try:
+                target.kill()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+        _, alive = psutil.wait_procs(targets, timeout=2)
+    return {
+        "pid": pid,
+        "name": name,
+        "signalled": killed,
+        "forced": force,
+        "survived": [target.pid for target in alive],
+    }
 
 
 def _decode_output(value: Any) -> str:

@@ -20,7 +20,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Transport layer for the Encre Agent Harness MCP client.
+from __future__ import annotations
+
+__doc__ = """Transport layer for the Encre Agent Harness MCP client.
 
 A pure leaf: it imports nothing from :mod:`encre.tools.mcp`, so the
 dependency arrow stays one-way (``mcp -> _mcp_transport``).  Owns the
@@ -30,7 +32,6 @@ JSON-RPC over its stdio) and :class:`HttpTransport` (streamable HTTP) --
 plus the MCP error hierarchy and a small quote-stripping helper.
 """
 
-from __future__ import annotations
 
 import asyncio
 import contextlib

@@ -21,7 +21,9 @@
 # DISCLAIMER: Users must comply with applicable AI regulations.
 # Non-compliance may result in service termination or legal liability.
 
-"""Built-in plugins shipped with the harness.
+from __future__ import annotations
+
+__doc__ = """Built-in plugins shipped with the harness.
 
 These eight capability families (file read/write/edit, terminal, web search,
 plugin management, plugin API discovery, memory) are plugins like any other:
@@ -41,13 +43,12 @@ The loop's own control tools (``goal_complete`` / ``submit_review``) are NOT
 plugins and stay in :mod:`encre.tools.builtin`.
 """
 
-from __future__ import annotations
 
 import importlib
-import logging
 from typing import Any
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger("encre.builtin_plugins")
+logger = get_logger("encre.builtin_plugins")
 
 _PLUGIN_MODULES: tuple[str, ...] = (
     "file_read",

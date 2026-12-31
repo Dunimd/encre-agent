@@ -26,9 +26,7 @@ from __future__ import annotations
 """Outbound delivery, AI Card streaming and reaction mixin for ``DingTalkAdapter``."""
 
 import json
-import logging
 import re
-import traceback
 import uuid
 from typing import Any, Dict, Optional
 
@@ -39,8 +37,9 @@ from alibabacloud_dingtalk.robot_1_0 import models as dingtalk_robot_models
 from alibabacloud_tea_util import models as tea_util_models
 
 from encre.pluginapi.gateway import SendResult
+from encre.pluginapi.system import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class _DingTalkOutboundMixin:
@@ -70,13 +69,13 @@ class _DingTalkOutboundMixin:
                     finalize=True,
                 )
                 logger.debug(
-                    "[%s] AI Card sibling closed: %s",
+                    '%s AI Card sibling closed: %s',
                     self.name,
                     out_track_id,
                 )
             except Exception as e:
                 logger.debug(
-                    "[%s] Sibling close failed for %s: %s",
+                    '%s Sibling close failed for %s: %s',
                     self.name,
                     out_track_id,
                     e,
@@ -104,7 +103,7 @@ class _DingTalkOutboundMixin:
                 tea_util_models.RuntimeOptions(),
             )
         except Exception as exc:
-            logger.error("[%s] Robot OTO fallback failed: %s", self.name, exc)
+            logger.error('%s Robot OTO fallback failed: %s', self.name, exc)
             return SendResult(success=False, error=f"Robot fallback failed: {exc}")
         body = getattr(response, "body", None)
         invalid = getattr(body, "invalid_staff_id_list", None) or []
@@ -122,7 +121,7 @@ class _DingTalkOutboundMixin:
         """Send a markdown reply via DingTalk session webhook."""
         metadata = metadata or {}
         logger.debug(
-            "[%s] send() chat_id=%s card_enabled=%s",
+            '%s send() chat_id=%s card_enabled=%s',
             self.name,
             chat_id,
             bool(self._card_template_id and self._card_sdk),
@@ -134,7 +133,7 @@ class _DingTalkOutboundMixin:
             webhook_info = self._get_valid_webhook(chat_id)
             if not webhook_info:
                 logger.warning(
-                    "[%s] No valid session_webhook for chat_id=%s; trying robot OTO fallback",
+                    '%s No valid session_webhook for chat_id=%s; trying robot OTO fallback',
                     self.name,
                     chat_id,
                 )
@@ -189,9 +188,9 @@ class _DingTalkOutboundMixin:
                     self._streaming_cards.setdefault(chat_id, {})[result.message_id] = content
                 return result
 
-            logger.warning("[%s] AI Card send failed, falling back to webhook", self.name)
+            logger.warning("AI Card send failed, falling back to webhook", self.name)
 
-        logger.debug("[%s] Sending via webhook", self.name)
+        logger.debug("Sending via webhook", self.name)
         # Normalize markdown for plain-text delivery (keep markdown syntax
         # in the text body -- no platform-specific markdown wrapper).
         chunks = self.truncate_message(content, self.MAX_MESSAGE_LENGTH) or [""]
@@ -206,13 +205,13 @@ class _DingTalkOutboundMixin:
                 resp = await self._http_client.post(session_webhook, json=payload, timeout=15.0)
                 if resp.status_code >= 300:
                     body = resp.text
-                    logger.warning("[%s] Send failed HTTP %d: %s", self.name, resp.status_code, body[:200])
+                    logger.warning('%s Send failed HTTP %d: %s', self.name, resp.status_code, body[:200])
                     return SendResult(success=False, error=f"HTTP {resp.status_code}: {body[:200]}")
                 last_result = SendResult(success=True, message_id=uuid.uuid4().hex[:12])
         except httpx.TimeoutException:
             return SendResult(success=False, error="Timeout sending message to DingTalk")
         except Exception as e:
-            logger.error("[%s] Send error: %s", self.name, e)
+            logger.error('%s Send error: %s', self.name, e)
             return SendResult(success=False, error=str(e))
 
         # Webhook path: fire Done only for final replies, same as the card path.
@@ -364,7 +363,7 @@ class _DingTalkOutboundMixin:
             else:
                 if not sender_staff_id:
                     logger.warning(
-                        "[%s] AI Card skipped: missing sender_staff_id for DM",
+                        "AI Card skipped: missing sender_staff_id for DM",
                         self.name,
                     )
                     return None
@@ -397,7 +396,7 @@ class _DingTalkOutboundMixin:
             )
 
             logger.info(
-                "[%s] AI Card %s: %s",
+                '%s AI Card %s: %s',
                 self.name,
                 "created+finalized" if finalize else "created (streaming)",
                 out_track_id,
@@ -406,10 +405,10 @@ class _DingTalkOutboundMixin:
 
         except Exception as e:
             logger.warning(
-                "[%s] AI Card create failed: %s\n%s",
+                '%s AI Card create failed: %s',
                 self.name,
                 e,
-                traceback.format_exc(),
+                exc_info=True,
             )
             return None
 
@@ -449,7 +448,7 @@ class _DingTalkOutboundMixin:
                 if not self._streaming_cards.get(chat_id):
                     self._streaming_cards.pop(chat_id, None)
                 logger.debug(
-                    "[%s] AI Card finalized (edit): %s",
+                    '%s AI Card finalized (edit): %s',
                     self.name,
                     message_id,
                 )
@@ -461,7 +460,7 @@ class _DingTalkOutboundMixin:
                 self._streaming_cards.setdefault(chat_id, {})[message_id] = content
             return SendResult(success=True, message_id=message_id)
         except Exception as e:
-            logger.warning("[%s] Card edit failed: %s", self.name, e)
+            logger.warning('%s Card edit failed: %s', self.name, e)
             return SendResult(success=False, error=str(e))
 
     async def _stream_card_content(
@@ -544,14 +543,14 @@ class _DingTalkOutboundMixin:
                 )
                 await self._robot_sdk.robot_reply_emotion_with_options_async(request, sdk_headers, runtime)
             logger.info(
-                "[%s] _send_emotion: %s %s on msg=%s",
+                '%s _send_emotion: %s %s on msg=%s',
                 self.name,
                 action,
                 emoji_name,
                 open_msg_id[:24],
             )
         except Exception:
-            logger.debug("[%s] _send_emotion %s failed", self.name, action, exc_info=True)
+            logger.debug('%s _send_emotion %s failed', self.name, action, exc_info=True)
 
     @staticmethod
     def _normalize_markdown(text: str) -> str:

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.contracts` |
-| Size | 47 lines |
+| Size | 48 lines |
 | Tag | — |
 | `__all__` | get_shared_evolution_engine, set_evolution_engine_provider |
 | Source | [evolution_lookup.py](../../../harness/encre/contracts/evolution_lookup.py) |

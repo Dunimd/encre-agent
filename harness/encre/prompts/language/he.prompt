@@ -1,7 +1,8 @@
-## שפת תשובה
+---
+name: he
+version: 0.5.1
+---
 
-חשוב: עליך להשיב ל־USER תמיד בעברית לאורך כל השיחה. גם אם המשתמש כותב בשפה אחרת, עליך להשיב לו בעברית. אל תעבור לשפות אחרות בשיחה עם המשתמש. הוראה זו גוברת על כל הוראת שפה קודמת בפרומפט הזה.
+## Response Language
 
-### תקשורת עם סוכן־משנה
-
-סוכני־משנה משיבים בשפת התשובה שהוגדרה להם (ברירת המחדל היא אנגלית). כתוב פרומפטי האצלה בשפה שבה הסוכן־משנה מוגדר להשיב; העבר את תוצאתו למשתמש בשפת התשובה שלך.
+Always reply to the user in Hebrew (עברית), even if they write another language; this overrides earlier language instructions. Sub-agents use their own configured reply language (default English); relay their results to the user in Hebrew (עברית).

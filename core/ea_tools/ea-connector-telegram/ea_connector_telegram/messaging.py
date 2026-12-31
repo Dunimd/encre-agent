@@ -210,7 +210,7 @@ class TelegramMessagingMixin:
                         except Exception as md_error:
                             # Markdown parsing failed, so try plain text.
                             if "parse" in str(md_error).lower() or "markdown" in str(md_error).lower():
-                                logger.warning("[%s] MarkdownV2 parse failed, falling back to plain text: %s", self.name, md_error)
+                                logger.warning('%s MarkdownV2 parse failed, falling back to plain text: %s', self.name, md_error)
                                 plain_chunk = _strip_mdv2(chunk)
                                 msg = await self._bot.send_message(
                                     chat_id=normalize_telegram_chat_id(chat_id),
@@ -246,7 +246,7 @@ class TelegramMessagingMixin:
                                 if not retried_thread_not_found:
                                     retried_thread_not_found = True
                                     logger.warning(
-                                        "[%s] Thread %s not found, retrying once with same thread_id",
+                                        '%s Thread %s not found, retrying once with same thread_id',
                                         self.name,
                                         effective_thread_id,
                                     )
@@ -257,7 +257,7 @@ class TelegramMessagingMixin:
                                 # the stale binding so future inbound messages
                                 # are not redirected back to it.
                                 logger.warning(
-                                    "[%s] Thread %s not found, retrying without message_thread_id",
+                                    '%s Thread %s not found, retrying without message_thread_id',
                                     self.name,
                                     effective_thread_id,
                                 )
@@ -285,7 +285,7 @@ class TelegramMessagingMixin:
                                 # dropped together.
                                 safe_send_error = _redact_telegram_error_text(send_err)
                                 logger.warning(
-                                    "[%s] Reply target deleted, retrying without reply_to: %s",
+                                    '%s Reply target deleted, retrying without reply_to: %s',
                                     self.name,
                                     safe_send_error,
                                 )
@@ -327,7 +327,7 @@ class TelegramMessagingMixin:
                             wait = 2**_send_attempt
                             safe_send_error = _redact_telegram_error_text(send_err)
                             logger.warning(
-                                "[%s] Network error on send (attempt %d/3), retrying in %ds: %s",
+                                '%s Network error on send (attempt %d/3), retrying in %ds: %s',
                                 self.name,
                                 _send_attempt + 1,
                                 wait,
@@ -343,7 +343,7 @@ class TelegramMessagingMixin:
                                 wait = float(retry_after) if retry_after is not None else 1.0
                                 safe_send_error = _redact_telegram_error_text(send_err)
                                 logger.warning(
-                                    "[%s] Telegram flood control on send (attempt %d/3), retrying in %.1fs: %s",
+                                    '%s Telegram flood control on send (attempt %d/3), retrying in %.1fs: %s',
                                     self.name,
                                     _send_attempt + 1,
                                     wait,
@@ -382,7 +382,7 @@ class TelegramMessagingMixin:
 
         except Exception as e:
             safe_error = _redact_telegram_error_text(e)
-            logger.error("[%s] Failed to send Telegram message: %s", self.name, safe_error)
+            logger.error('%s Failed to send Telegram message: %s', self.name, safe_error)
             err_str = str(e).lower()
             error_kind = classify_send_error(e)
             # Message too long — content exceeded 4,096 characters. Return
@@ -390,7 +390,7 @@ class TelegramMessagingMixin:
             # the remainder.
             if "message_too_long" in err_str or "too long" in err_str:
                 logger.debug(
-                    "[%s] send() content too long, falling back to new-message continuation",
+                    "send() content too long, falling back to new-message continuation",
                     self.name,
                 )
                 return SendResult(success=False, error="message_too_long", error_kind="too_long")
@@ -553,7 +553,7 @@ class TelegramMessagingMixin:
                 # Fallback: strip MarkdownV2 escapes and retry as clean plain text
                 safe_format_error = _redact_telegram_error_text(fmt_err)
                 logger.warning(
-                    "[%s] MarkdownV2 edit failed, falling back to plain text: %s",
+                    '%s MarkdownV2 edit failed, falling back to plain text: %s',
                     self.name,
                     safe_format_error,
                 )
@@ -574,7 +574,7 @@ class TelegramMessagingMixin:
             # (e.g. MarkdownV2 escapes).  Same fix as the pre-flight path.
             if "message_too_long" in err_str or "too long" in err_str:
                 logger.debug(
-                    "[%s] edit_message overflow (%d UTF-16 > %d), splitting",
+                    '%s edit_message overflow (%d UTF-16 > %d), splitting',
                     self.name,
                     utf16_len(content),
                     self.MAX_MESSAGE_LENGTH,
@@ -606,7 +606,7 @@ class TelegramMessagingMixin:
             if retry_after is not None or "retry after" in err_str:
                 wait = retry_after if retry_after else 1.0
                 logger.warning(
-                    "[%s] Telegram flood control, waiting %.1fs",
+                    '%s Telegram flood control, waiting %.1fs',
                     self.name,
                     wait,
                 )
@@ -627,7 +627,7 @@ class TelegramMessagingMixin:
                 except Exception as retry_err:
                     safe_retry_error = _redact_telegram_error_text(retry_err)
                     logger.error(
-                        "[%s] Edit retry failed after flood wait: %s",
+                        '%s Edit retry failed after flood wait: %s',
                         self.name,
                         safe_retry_error,
                     )
@@ -654,7 +654,7 @@ class TelegramMessagingMixin:
             if _is_transient:
                 safe_error = _redact_telegram_error_text(e)
                 logger.warning(
-                    "[%s] Transient network error editing message %s (will retry): %s",
+                    '%s Transient network error editing message %s (will retry): %s',
                     self.name,
                     message_id,
                     safe_error,
@@ -662,7 +662,7 @@ class TelegramMessagingMixin:
                 return SendResult(success=False, error=safe_error, retryable=True)
             safe_error = _redact_telegram_error_text(e)
             logger.error(
-                "[%s] Failed to edit Telegram message %s: %s",
+                '%s Failed to edit Telegram message %s: %s',
                 self.name,
                 message_id,
                 safe_error,
@@ -734,7 +734,7 @@ class TelegramMessagingMixin:
                 except Exception as fmt_err:
                     if "not modified" not in str(fmt_err).lower():
                         logger.warning(
-                            "[%s] Overflow split: MarkdownV2 first-chunk edit failed, falling back to plain text: %s",
+                            '%s Overflow split: MarkdownV2 first-chunk edit failed, falling back to plain text: %s',
                             self.name,
                             _redact_telegram_error_text(fmt_err),
                         )
@@ -757,7 +757,7 @@ class TelegramMessagingMixin:
                 pass
             else:
                 logger.error(
-                    "[%s] Overflow split: first-chunk edit failed: %s",
+                    '%s Overflow split: first-chunk edit failed: %s',
                     self.name,
                     _redact_telegram_error_text(e),
                     exc_info=True,
@@ -824,7 +824,7 @@ class TelegramMessagingMixin:
                             break
                         except Exception as _retry_err:
                             logger.warning(
-                                "[%s] Overflow continuation no-reply retry failed: %s",
+                                '%s Overflow continuation no-reply retry failed: %s',
                                 self.name,
                                 _redact_telegram_error_text(_retry_err),
                             )
@@ -834,7 +834,7 @@ class TelegramMessagingMixin:
                         # try plain text on next loop iteration
                         continue
                     logger.warning(
-                        "[%s] Overflow continuation send failed: %s",
+                        '%s Overflow continuation send failed: %s',
                         self.name,
                         _redact_telegram_error_text(send_err),
                     )
@@ -848,7 +848,7 @@ class TelegramMessagingMixin:
                 # delivery and leave the Telegram topic clipped after the last
                 # delivered chunk.
                 logger.warning(
-                    "[%s] Overflow split: stopped at %d/%d chunks delivered",
+                    '%s Overflow split: stopped at %d/%d chunks delivered',
                     self.name,
                     1 + len(continuation_ids),
                     len(chunks),
@@ -875,7 +875,7 @@ class TelegramMessagingMixin:
 
         last_id = continuation_ids[-1] if continuation_ids else message_id
         logger.debug(
-            "[%s] Overflow split delivered %d chunks; last_id=%s",
+            '%s Overflow split delivered %d chunks; last_id=%s',
             self.name,
             1 + len(continuation_ids),
             last_id,
@@ -905,7 +905,7 @@ class TelegramMessagingMixin:
             return True
         except Exception as e:
             logger.debug(
-                "[%s] Failed to delete Telegram message %s: %s",
+                '%s Failed to delete Telegram message %s: %s',
                 self.name,
                 message_id,
                 _redact_telegram_error_text(e),
@@ -1010,7 +1010,7 @@ class TelegramMessagingMixin:
                 # treats it as "fall back to edit-based for this response".
                 if use_markdown and self._is_bad_request_error(e):
                     logger.debug(
-                        "[%s] sendMessageDraft MarkdownV2 rejected, retrying as plain text (chat=%s draft_id=%s): %s",
+                        '%s sendMessageDraft MarkdownV2 rejected, retrying as plain text (chat=%s draft_id=%s): %s',
                         self.name,
                         chat_id,
                         draft_id,
@@ -1018,7 +1018,7 @@ class TelegramMessagingMixin:
                     )
                     continue
                 logger.debug(
-                    "[%s] sendMessageDraft failed (chat=%s draft_id=%s): %s",
+                    '%s sendMessageDraft failed (chat=%s draft_id=%s): %s',
                     self.name,
                     chat_id,
                     draft_id,
@@ -1047,7 +1047,7 @@ class TelegramMessagingMixin:
         except Exception as send_err:
             if message_thread_id is not None and self._is_bad_request_error(send_err) and self._is_thread_not_found_error(send_err):
                 logger.warning(
-                    "[%s] Thread %s not found for control message, retrying without message_thread_id",
+                    '%s Thread %s not found for control message, retrying without message_thread_id',
                     self.name,
                     message_thread_id,
                 )
@@ -1153,7 +1153,7 @@ class TelegramMessagingMixin:
                 self._record_typing_cooldown(chat_id, e)
             # Typing failures are non-fatal; log at debug level only.
             logger.debug(
-                "[%s] Failed to send Telegram typing indicator: %s",
+                '%s Failed to send Telegram typing indicator: %s',
                 self.name,
                 _redact_telegram_error_text(e),
                 exc_info=True,
@@ -1185,7 +1185,7 @@ class TelegramMessagingMixin:
             }
         except Exception as e:
             logger.error(
-                "[%s] Failed to get Telegram chat info for %s: %s",
+                '%s Failed to get Telegram chat info for %s: %s',
                 self.name,
                 chat_id,
                 _redact_telegram_error_text(e),
@@ -1385,7 +1385,7 @@ class TelegramMessagingMixin:
             )
             return True
         except Exception as e:
-            logger.debug("[%s] set_message_reaction failed (%s): %s", self.name, emoji, _redact_telegram_error_text(e))
+            logger.debug('%s set_message_reaction failed (%s): %s', self.name, emoji, _redact_telegram_error_text(e))
             return False
 
     async def _clear_reactions(self, chat_id: str, message_id: str) -> bool:
@@ -1406,7 +1406,7 @@ class TelegramMessagingMixin:
             )
             return True
         except Exception as e:
-            logger.debug("[%s] clear reactions failed: %s", self.name, _redact_telegram_error_text(e))
+            logger.debug('%s clear reactions failed: %s', self.name, _redact_telegram_error_text(e))
             return False
 
     async def on_processing_start(self, event: MessageEvent) -> None:

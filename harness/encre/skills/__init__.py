@@ -23,7 +23,7 @@
 
 from __future__ import annotations
 
-"""Skills system package.
+__doc__ = """Skills system package.
 
 Exposes the :class:`EncreSkillRegistry` and the
 :class:`BundledSkillDefinition` data structure used to register, resolve, and

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.contracts` |
-| Size | 75 lines |
+| Size | 76 lines |
 | Tag | — |
 | `__all__` | API_VERSION, EVENT_SCHEMA_VERSION, HARNESS_VERSION, PLUGIN_API_VERSION, TOOL_SPEC_VERSION |
 | Source | [version.py](../../../harness/encre/contracts/version.py) |

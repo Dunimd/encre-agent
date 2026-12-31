@@ -23,10 +23,10 @@
 
 from __future__ import annotations
 
-"""Settings-domain handlers: models, providers, agents, MCP, data.
+__doc__ = """Settings-domain handlers: models, providers, agents, MCP, data.
 
 Owns every client-visible configuration surface and is one of the mixin
-families composed into :class:`encre.transport.ws.EncreWSHandler` (mapped into
+families composed into :class:`encre_agent.transport.ws.EncreWSHandler` (mapped into
 ``_DISPATCH`` under ``ClientConfigure``, ``ClientGetConfig``,
 ``ClientListModels``, ``ClientFetchModels``, ``ClientValidateModel``,
 ``ClientUpdateProviders``, ``ClientSetActiveModel``, ``ClientDeleteModel``,
@@ -64,10 +64,7 @@ Public API highlights:
 import asyncio
 import contextlib
 import json
-import logging
 import os
-import time
-import traceback
 from typing import Any
 
 from encre import AgentConfig, ModelConfig
@@ -86,6 +83,7 @@ from encre_agent.server.protocol import (
     ClientConfigure,
     ClientDeleteModeHook,
     ClientDeleteModel,
+    ClientDeleteSshHost,
     ClientDeleteWorkspaceHook,
     ClientExportData,
     ClientFetchModels,
@@ -108,20 +106,20 @@ from encre_agent.server.protocol import (
     ClientValidateModel,
     ClientWechatScan,
 )
-from encre import is_synthetic_user_message
 from encre_agent.settings_manager import (
     load_settings,
     save_custom_slash_commands,
 )
 from encre import set_search_engine_url
+from encre.logging_config import get_logger
 
-logger = logging.getLogger("encre.transport.ws")
+logger = get_logger(__name__)
 
 
 class SettingsHandlers:
     """Model, config, MCP, agent and data-management mixin.
 
-    Composed into :class:`encre.transport.ws.EncreWSHandler`; every method
+    Composed into :class:`encre_agent.transport.ws.EncreWSHandler`; every method
     assumes the host provides ``_get_or_create_session``, ``_manager``,
     ``_default_config``, ``_adapter_manager``, ``_workspace_path``, ``_send``,
     ``_persist_config``, ``_build_config_data``,
@@ -169,7 +167,7 @@ class SettingsHandlers:
             try:
                 models = await asyncio.wait_for(backend.list_models(), timeout=5)
             except asyncio.TimeoutError:
-                logger.warning("[list_models] provider timed out, returning empty list")
+                logger.warning("provider timed out, returning empty list")
                 models = []
         await self._send(ws, "models_list", models=models)
 
@@ -193,7 +191,7 @@ class SettingsHandlers:
           ``_default_config`` so :mod:`encre.gateway` adapter sessions pick
           the same credentials up.
         - ``adapter_<name>_<field>`` ->
-          :func:`encre.gateway.adapter_manager.AdapterManager.apply_config`
+          :func:`encre_agent.gateway.adapter_manager.AdapterManager.apply_config`
           for the running instance, and a merge into ``adapter_configs`` for
           persistence.
         - ``custom_slash_commands``, ``keybinds`` -> their own persistence
@@ -225,7 +223,7 @@ class SettingsHandlers:
             ws: The requesting WebSocket.
             msg: The :class:`ClientConfigure` request carrying the patch.
         """
-        session = self._manager.get_session(self._current_session_id) if self._current_session_id else None
+        session = self._manager.get_live_session(self._current_session_id) if self._current_session_id else None
         if session is None:
             session = self._get_or_create_session()
         self._manager.touch(session.session_id)
@@ -258,7 +256,7 @@ class SettingsHandlers:
             _domain_policy_keys & set(msg.config.keys())
         )
         _rebuild = (_backend_keys | _network_proxy_keys) & set(msg.config.keys())
-        logger.info("[configure] keys=%s, rebuild=%s", list(msg.config.keys()), _rebuild)
+        logger.info("keys=%s, rebuild=%s", list(msg.config.keys()), _rebuild)
         # Plugin-declared settings rows write into the canonical
         # ``plugin_config/<plugin>/<field>`` namespace.  They are collected
         # here and handed to the plugin-config store below: a generic
@@ -274,7 +272,7 @@ class SettingsHandlers:
             # value.  Lists may also be emptied explicitly (provider
             # whitelist, model-cycle order).
             if value is None:
-                logger.info("[configure] skip key=%s (null)", key)
+                logger.info("skip key=%s (null)", key)
                 continue
             if key == "permission_settings":
                 # Owned by the dedicated merge/read branch below.  Generic
@@ -322,16 +320,16 @@ class SettingsHandlers:
                             raise ValueError("expected a list")
                         value = [str(item) for item in value if str(item)]
                 except (TypeError, ValueError, json.JSONDecodeError):
-                    logger.warning("[configure] key=%s rejected invalid value %r", key, value)
+                    logger.warning("key=%s rejected invalid value %r", key, value)
                     continue
                 setattr(session.agent.config, key, value)
                 if key in config_store.PANEL_SETTING_KEYS:
                     _applied_panel_values[key] = value
-                logger.info("[configure] set %s: %r -> %r", key, old_val, value)
+                logger.info("set %s: %r -> %r", key, old_val, value)
             elif key.startswith("plugin_config/"):
                 _plugin_patch[key] = value
             else:
-                logger.warning("[configure] key=%s NOT found on EncreConfig, skipping", key)
+                logger.warning("key=%s NOT found on EncreConfig, skipping", key)
         # Mirror accepted panel settings into _default_config so sessions
         # created later (new_session / resume) inherit them instead of stale
         # values.  _applied_panel_values excludes rejected/unknown keys and
@@ -390,7 +388,7 @@ class SettingsHandlers:
         _cache_keys = {"language", "language_preference", "device_context_enabled", "device_permissions"}
         if _cache_keys & _applied_panel_values.keys() and hasattr(session, "agent") and hasattr(session.agent, "loop"):
             session.agent.loop.clear_prompt_cache()
-            logger.info("[configure] cleared system prompt cache due to language/device permission change")
+            logger.info("cleared system prompt cache due to language/device permission change")
         if self._adapter_manager:
             adapter_keys = {k: v for k, v in msg.config.items() if k.startswith("adapter_")}
             if adapter_keys:
@@ -427,7 +425,7 @@ class SettingsHandlers:
                         self._default_config.adapter_configs[aid].update(fields)
                     else:
                         self._default_config.adapter_configs[aid] = fields
-                logger.info("[configure] applied %d adapter config keys and persisted", len(adapter_keys))
+                logger.info("applied %d adapter config keys and persisted", len(adapter_keys))
         if "custom_slash_commands" in msg.config:
             custom_cmds = msg.config["custom_slash_commands"]
             if isinstance(custom_cmds, list):
@@ -440,12 +438,12 @@ class SettingsHandlers:
                     live_registry = getattr(getattr(live, "agent", None), "command_registry", None)
                     if live_registry is not None:
                         load_user_commands(live_registry)
-                logger.info("[configure] saved %d custom slash commands", len(custom_cmds))
+                logger.info("saved %d custom slash commands", len(custom_cmds))
         if "keybinds" in msg.config:
             raw = msg.config["keybinds"]
             if isinstance(raw, dict):
                 save_keybinds(raw)
-                logger.info("[configure] saved keybinds (%d entries)", len(raw.get("keybinds", [])))
+                logger.info("saved keybinds (%d entries)", len(raw.get("keybinds", [])))
         if "permission_settings" in msg.config:
             raw = msg.config["permission_settings"]
             if isinstance(raw, dict):
@@ -470,7 +468,7 @@ class SettingsHandlers:
                         other_cfg.permission_settings = dict(session.agent.config.permission_settings)
                         with contextlib.suppress(Exception):
                             other.agent.safety.invalidate_policy_cache()
-                    logger.info("[configure] applied permission_settings (%d entries)", len(raw))
+                    logger.info("applied permission_settings (%d entries)", len(raw))
         # A single write at the end: models, adapters, UI settings and
         # permission_settings all hit disk in one pass, so a partially
         # updated config can never be saved.
@@ -478,7 +476,7 @@ class SettingsHandlers:
         if _plugin_patch:
             for pkey, pvalue in _plugin_patch.items():
                 config_store.set_plugin_config(pkey, pvalue)
-            logger.info("[configure] saved %d plugin setting(s)", len(_plugin_patch))
+            logger.info("saved %d plugin setting(s)", len(_plugin_patch))
         if _proxy_reapply_keys:
             # Reflect the just-persisted proxy settings into the process
             # environment. Runs AFTER the persist so load_settings() reads the
@@ -500,14 +498,14 @@ class SettingsHandlers:
                 )
                 apply_network_proxy(proxy_settings)
             except Exception as exc:
-                logger.warning("[configure] network proxy apply failed: %s", exc)
+                logger.warning("network proxy apply failed: %s", exc)
         if _rebuild:
             # The backend is rebuilt AFTER the proxy environment is refreshed:
             # every HTTP client snapshots the proxy configuration when it is
             # constructed, so building it first captured the previous tunnel
             # and the new proxy setting appeared to have no effect.
             session.agent.rebuild_backend()
-            logger.info("[configure] backend rebuilt due to key change")
+            logger.info("backend rebuilt due to key change")
             # Mirror the backend keys into _default_config so adapter
             # sessions spawned by the EventRouter use the same credentials
             # instead of the stale startup values.
@@ -517,7 +515,7 @@ class SettingsHandlers:
             if "models" in msg.config and isinstance(msg.config["models"], list):
                 self._default_config.models = [ModelConfig.from_dict(m) if isinstance(m, dict) else m for m in msg.config["models"]]
                 self._default_config.apply_active_model()
-                logger.info("[configure] synced models to _default_config")
+                logger.info("synced models to _default_config")
         # Echo canonical values: accepted fields use their coerced value,
         # while rejected/null fields echo the current config so an optimistic
         # renderer can roll back immediately.  Unknown keys are omitted;
@@ -603,7 +601,7 @@ class SettingsHandlers:
             # come and go while the user is scanning.
             if qrcode_token:
                 _t = asyncio.ensure_future(self._poll_wechat_scan(ws, adapter, qrcode_token, platform=platform))
-                self._tasks.add(_t)
+                self._track_task(_t, self._tasks)
                 self._wechat_poll_tasks[platform] = _t
         except Exception as e:
             await self._send(ws, "wechat_scan_result", qrcode_url="", success=False, message=str(e))
@@ -643,7 +641,7 @@ class SettingsHandlers:
         info = None
         wanted_sid = getattr(msg, "session_id", "") or ""
         if wanted_sid:
-            info = self._manager.get_session(wanted_sid)
+            info = self._manager.get_live_session(wanted_sid)
             if info is None:
                 info = await asyncio.to_thread(
                     self._manager.load_or_create_session,
@@ -666,6 +664,23 @@ class SettingsHandlers:
         _apply_session_files_dir(config_data, info.session_id)
         await self._send(ws, "config_data", config=config_data)
 
+    async def _h_delete_ssh_host(self, ws: Any, msg: ClientDeleteSshHost) -> None:
+        """Remove a literal Host alias from the local OpenSSH config.
+
+        The reply is a fresh ``config_data`` snapshot so the SSH settings panel
+        immediately drops the alias from ``ssh_local_hosts``.
+        """
+        alias = str(msg.alias or "").strip()
+        if not alias:
+            await self._h_get_config(ws, ClientGetConfig())
+            return
+        from encre.capabilities.ssh_config import ssh_config_remove_host
+
+        removed = await asyncio.to_thread(ssh_config_remove_host, alias)
+        if not removed:
+            logger.info("local config alias not found or not removable: %s", alias)
+        await self._h_get_config(ws, ClientGetConfig())
+
     async def _h_get_session_files_dir(self, ws: Any, msg: ClientGetSessionFilesDir) -> None:
         """Reply with the absolute per-session files directory for one session.
 
@@ -682,7 +697,7 @@ class SettingsHandlers:
             sid = self._current_session_id or self._get_or_create_session().session_id
         # Ensure the session exists on disk; a brand-new session has no state
         # yet and its files dir must exist before the tree can list it.
-        session = self._manager.get_session(sid)
+        session = self._manager.get_live_session(sid)
         if session is None:
             await asyncio.to_thread(
                 self._manager.load_or_create_session,
@@ -752,7 +767,7 @@ class SettingsHandlers:
         try:
             self._manager._schedule_save(info)
         except Exception:
-            logger.debug("[model scope] session save failed", exc_info=True)
+            logger.debug("session save failed", exc_info=True)
 
     def _sync_model_scope(self, info: Any, index: int) -> None:
         """Apply a model selection to the storage scope that owns it.
@@ -826,14 +841,14 @@ class SettingsHandlers:
                 try:
                     other.agent.rebuild_backend()
                 except Exception:
-                    logger.debug("[model scope] sibling backend rebuild failed", exc_info=True)
+                    logger.debug("sibling backend rebuild failed", exc_info=True)
             session = getattr(other.agent, "session", None)
             if session is not None:
                 session.metadata["active_model"] = dict(identity)
             try:
                 self._manager._schedule_save(other)
             except Exception:
-                logger.debug("[model scope] sibling save failed", exc_info=True)
+                logger.debug("sibling save failed", exc_info=True)
 
     async def _h_update_providers(self, ws: Any, msg: ClientUpdateProviders) -> None:
         """Replace the provider list, rebuild the backend, and persist.
@@ -857,20 +872,21 @@ class SettingsHandlers:
         before_snapshot = await asyncio.to_thread(self._build_config_data, info)
         providers = [ProviderConfig.from_dict(p) if isinstance(p, dict) else p for p in msg.providers]
         # Provider names share ONE namespace: built-in providers are identified
-        # by their official catalog label, custom ones (openai_compatible) by
-        # the user-defined name. Duplicates are rejected outright -- e.g. a
-        # custom provider may not masquerade as "DeepSeek" when the built-in
-        # DeepSeek is already configured. The display name is what the model
-        # selector shows, so ambiguity there would make it impossible to tell
-        # which endpoint a model actually talks to.
+        # by their official catalog label, custom compatible providers by the
+        # user-defined name. Duplicates are rejected outright -- e.g. a custom
+        # provider may not masquerade as "DeepSeek" when the built-in DeepSeek
+        # is already configured. The display name is what the model selector
+        # shows, so ambiguity there would make it impossible to tell which
+        # endpoint a model actually talks to.
         from encre_agent.provider_catalog import PROVIDERS as _backend_providers
+        from encre_agent.provider_catalog import is_custom_provider as _is_custom_provider
 
         label_by_id = {str(p.get("id", "")): str(p.get("label", "")) for p in _backend_providers}
         seen: dict[str, str] = {}
         for p in providers:
             if not isinstance(p, ProviderConfig) or not p.backend_type:
                 continue
-            if p.backend_type == "openai_compatible":
+            if _is_custom_provider(p.backend_type):
                 display = p.name.strip()
                 if not display:
                     await self._send(ws, "error", message="Custom provider requires a name", code="provider_name_required")
@@ -892,7 +908,7 @@ class SettingsHandlers:
         # workspace session writes it to the project and its siblings.
         self._default_config.providers = providers
         self._sync_model_scope(info, msg.active_model_index)
-        logger.info("[update_providers] providers=%d, calling _persist_config", len(providers))
+        logger.info("providers=%d, calling _persist_config", len(providers))
         self._persist_config(info)
         await self._send_models_updated(ws, info)
         # Providers changed -- push the config delta only. The ``models_updated``
@@ -926,13 +942,11 @@ class SettingsHandlers:
         conversation of that workspace. Workspace choices never touch the
         global default, so projects stay isolated from each other.
 
-        A switch is also RECORDED like a tool call: a persisted UI notice on
-        the session plus a live ``model_switch`` frame, so the desktop shows
-        the "模型已从 A 更改为 B" line for manual switches exactly as it does
-        for automatic model-pool cycling. A fresh ``context_usage`` frame
-        follows so the context gauge re-baselines on the NEW model's window
-        immediately (a 1M model must not keep rendering against the old 128K
-        cap, and a switch down to 128K must show the smaller budget at once).
+        Model switches are not persisted or announced as a transcript notice;
+        a fresh ``context_usage`` frame follows so the context gauge
+        re-baselines on the NEW model's window immediately (a 1M model must not
+        keep rendering against the old 128K cap, and a switch down to 128K must
+        show the smaller budget at once).
         """
         info = self._get_or_create_session()
         self._manager.touch(info.session_id)
@@ -942,12 +956,6 @@ class SettingsHandlers:
             if not target.enabled:
                 await self._send(ws, "error", message=f"Model '{target.name}' is disabled", code="model_disabled")
                 return
-            _prev_model = ""
-            try:
-                _prev_active = info.agent.config.get_active_model()
-                _prev_model = getattr(_prev_active, "model_id", "") or ""
-            except Exception:
-                _prev_model = ""
             info.agent.config.active_model_index = msg.model_index
             _resolve_model_context_windows(info.agent.config.models)
             info.agent.config.apply_active_model()
@@ -957,54 +965,6 @@ class SettingsHandlers:
             self._sync_model_scope(info, msg.model_index)
             self._persist_config(info)
             await self._send_models_updated(ws, info)
-            # ── Record and announce the switch ─────────────────────────
-            _new_model = getattr(target, "model_id", "") or getattr(target, "name", "")
-            session = getattr(info.agent, "session", None)
-            # A conversation that has not started yet gets no switch record:
-            # there is no round to anchor the line to, and informing the user
-            # "model changed" for a conversation with no content is noise.
-            _has_turn = session is not None and any(m.get("role") == "user" and not is_synthetic_user_message(m) for m in session.messages)
-            if _new_model and _new_model != _prev_model and _has_turn:
-                _notice_id = f"ms-{int(time.time() * 1000)}-{msg.model_index}"
-                _notice: dict = {}
-                if session is not None:
-                    try:
-                        _notice = (
-                            session.record_ui_notice(
-                                "model_switch",
-                                {
-                                    "from_model": _prev_model,
-                                    "to_model": _new_model,
-                                    "reason": "",
-                                    "source": "manual",
-                                },
-                                notice_id=_notice_id,
-                            )
-                            or {}
-                        )
-                    except Exception:
-                        logger.warning("[set_active_model] notice record failed", exc_info=True)
-                    # Persist the notice with the session (no turn is running,
-                    # so nothing else would trigger a save).
-                    try:
-                        self._manager._schedule_save(info)
-                    except Exception:
-                        logger.debug("[set_active_model] schedule_save failed", exc_info=True)
-                # Consecutive switches with no round in between coalesce on the
-                # session: the returned notice carries the net change
-                # (chain-start from_model -> final model) beneath the ORIGINAL
-                # id, so live clients refresh the existing line in place.
-                await self._send(
-                    ws,
-                    "model_switch",
-                    from_model=str(_notice.get("from_model", _prev_model)),
-                    to_model=str(_notice.get("to_model", _new_model)),
-                    reason=str(_notice.get("reason", "")),
-                    source=str(_notice.get("source", "manual")),
-                    notice_id=str(_notice.get("id", _notice_id)),
-                    anchor_id=str(_notice.get("anchor_id", "")),
-                    session_id=info.session_id,
-                )
             # Re-baseline the context gauge against the new backend's window.
             await self._send_context_usage_frame(ws, info)
         else:
@@ -1033,7 +993,7 @@ class SettingsHandlers:
         try:
             flat = info.agent.config.models
             if 0 <= msg.model_index < len(flat):
-                logger.info("[delete_model] deleting index=%d, total_models=%d", msg.model_index, len(flat))
+                logger.info("deleting index=%d, total_models=%d", msg.model_index, len(flat))
                 # Locate the owning provider by object identity: the flat view
                 # stamps the same ModelConfig instances the providers hold, so
                 # ``is`` is both fast and unambiguous.
@@ -1064,13 +1024,12 @@ class SettingsHandlers:
                     self._default_config.active_model_index = info.agent.config.active_model_index
                 self._persist_config(info)
                 await self._send_models_updated(ws, info)
-                logger.info("[delete_model] done, remaining=%d", len(info.agent.config.models))
+                logger.info("done, remaining=%d", len(info.agent.config.models))
             else:
-                logger.warning("[delete_model] invalid index %d (max %d)", msg.model_index, len(flat))
+                logger.warning("invalid index %d (max %d)", msg.model_index, len(flat))
                 await self._send(ws, "error", message="Invalid model index", code="invalid_index")
         except Exception as exc:
-            logger.error("[delete_model] failed: %s\n%s", exc, traceback.format_exc())
-            await self._send(ws, "error", message=f"Delete model failed: {exc}", code="handler_error")
+            await self._send_internal_error(ws, exc, operation="handler")
 
     async def _h_fetch_models(self, ws: Any, msg: ClientFetchModels) -> None:
         """Fetch the model catalogue from a provider endpoint.
@@ -1125,12 +1084,15 @@ class SettingsHandlers:
           which reasoning levels the provider currently accepts; this result,
           never a static table, drives the level selector.
 
-        The response always carries ``context_window``, resolved from the model
-        registry without a network call.
+        The response always carries ``context_window``, resolved from the live
+        provider metadata endpoint (falling back to the model registry /
+        protocol default).
 
-        With ``msg.save_only`` ("Save Only") the connectivity chat and the
-        capability probe are skipped entirely: only the context window and,
-        when ``probe_reasoning`` is set, the reasoning levels are refreshed.
+        Each probe runs only when its corresponding request flag/selection
+        asks for it: ``probe_connectivity``, ``probe_context_window``,
+        ``probe_reasoning``, and ``capabilities`` (``None`` = legacy full
+        probe, ``[]`` = no capability probe). Callers can therefore validate
+        only changed items instead of re-probing an unchanged provider.
 
         Nothing is persisted here: the results are returned so the provider
         dialog can attach them to the model row before calling
@@ -1176,16 +1138,18 @@ class SettingsHandlers:
             }.items()
             if v is not None
         }
-        backend = create_backend(
-            msg.backend_type,
-            api_key=msg.api_key,
-            base_url=msg.base_url,
-            model=msg.model_id,
-            extra_headers=msg.headers or None,
-            retry_config=probe_retry,
-            http_timeout=_PROBE_CHAT_TIMEOUT,
+        backend_kwargs: dict[str, Any] = {
+            "api_key": msg.api_key,
+            "base_url": msg.base_url,
+            "model": msg.model_id,
+            "extra_headers": msg.headers or None,
+            "retry_config": probe_retry,
+            "http_timeout": _PROBE_CHAT_TIMEOUT,
             **_sampling,
-        )
+        }
+        if msg.protocol:
+            backend_kwargs["protocol"] = msg.protocol
+        backend = create_backend(msg.backend_type, **backend_kwargs)
         if backend is None:
             await self._send(
                 ws,
@@ -1200,27 +1164,35 @@ class SettingsHandlers:
             probe_multimodal = "unknown"
             reasoning_levels: list[str] = []
             reasoning_support = "unknown"
-            # Context window comes from the model registry (no network
-            # call) and is always returned, so a Save Only also persists the real
-            # window rather than leaving a zero for a later load to fill in.
+            # Context window is probed only when the caller requests it (new
+            # model, changed connection, or missing stored window). Returning
+            # 0 tells the caller to keep its existing value.
             context_window = 0
+            if msg.probe_context_window:
+                try:
+                    context_window = int(
+                        await asyncio.wait_for(
+                            backend.probe_context_window(),
+                            timeout=_PROBE_CHAT_TIMEOUT,
+                        )
+                        or 0
+                    )
+                except Exception:
+                    logger.debug("context window probe failed for %s", msg.model_id, exc_info=True)
+                if context_window <= 0:
+                    try:
+                        context_window = int(backend.context_window_size() or 0)
+                    except Exception:
+                        context_window = 0
             try:
-                context_window = int(backend.context_window_size() or 0)
-            except Exception:
-                context_window = 0
-            try:
-                if msg.save_only:
-                    # Save Only refreshes exactly two things: the context window
-                    # (above) and, when the thinking toggle is on, the reasoning
-                    # levels (below). No connectivity chat and no other
-                    # capability probe runs.
-                    validated = True
-                else:
-                    # The whole validation is time-boxed: a hung endpoint must be
-                    # able to fail the request rather than holding the WebSocket
-                    # open for minutes. The chat timeout is deliberately shorter
-                    # than the default backend timeout so that an unresponsive "hi"
-                    # reply gets surfaced quickly.
+                # Connectivity is probed only when requested; changed
+                # capabilities/reasoning no longer force an extra chat ping.
+                if msg.probe_connectivity:
+                    # The whole validation is time-boxed: a hung endpoint must
+                    # be able to fail the request rather than holding the
+                    # WebSocket open for minutes. The chat timeout is
+                    # deliberately shorter than the default backend timeout so
+                    # that an unresponsive "hi" reply gets surfaced quickly.
                     try:
                         await asyncio.wait_for(
                             _validate_chat(backend, msg.max_tokens),
@@ -1228,37 +1200,42 @@ class SettingsHandlers:
                         )
                     except asyncio.TimeoutError:
                         raise _ProbeTimeoutError(_timed_out("connectivity probe"))
-                    validated = True
-                    # Full capability probe runs synchronously here, so the
-                    # dialog waits on the result before closing.
+                validated = True
+                selected_nodes = (
+                    set(msg.capabilities) if msg.capabilities is not None else None
+                )
+                # Capability probes run only for the requested nodes; an empty
+                # list skips capability probing entirely.
+                should_probe_caps = selected_nodes is None or bool(selected_nodes)
+                if should_probe_caps:
                     try:
                         caps = await asyncio.wait_for(
                             probe_backend_capabilities(
                                 backend,
-                                include_multimodal=bool(msg.multimodal),
+                                include_multimodal=(
+                                    bool(msg.multimodal)
+                                    if selected_nodes is None
+                                    else "multimodal_input" in selected_nodes
+                                ),
+                                selected_nodes=selected_nodes,
                             ),
                             timeout=_PROBE_TOTAL_TIMEOUT,
                         )
-                        if msg.multimodal:
+                        if selected_nodes is None:
+                            if msg.multimodal:
+                                probe_multimodal = caps.get("multimodal_input", "unknown")
+                        elif "multimodal_input" in selected_nodes:
                             probe_multimodal = caps.get("multimodal_input", "unknown")
                     except asyncio.TimeoutError:
                         logger.warning(
-                            "[validate_model] capability probe timed out for %s",
+                            "capability probe timed out for %s",
                             msg.model_id,
                         )
                     except Exception:
-                        logger.warning(
-                            "[validate_model] capability probe failed for %s: %s",
-                            msg.model_id,
-                            traceback.format_exc(),
-                        )
+                        logger.warning("capability probe failed for %s", msg.model_id, exc_info=True)
                     if msg.multimodal and probe_multimodal == "unsupported":
-                        # Provider-level capability toggle: the endpoint just
-                        # has no support for multimodal -- record the probe
-                        # result and let the caller decide (no hard failure; the
-                        # model is saved without multimodal enabled).
                         logger.info(
-                            "[validate_model] multimodal unsupported for %s",
+                            "multimodal unsupported for %s",
                             msg.model_id,
                         )
 
@@ -1278,22 +1255,19 @@ class SettingsHandlers:
                                 msg.model_id,
                                 headers=msg.headers or None,
                                 sampling=_sampling,
+                                protocol=msg.protocol,
                             ),
                             timeout=_PROBE_REASONING_TIMEOUT,
                         )
                         caps["reasoning"] = reasoning_support
                     except asyncio.TimeoutError:
                         logger.warning(
-                            "[validate_model] reasoning probe timed out for %s",
+                            "reasoning probe timed out for %s",
                             msg.model_id,
                         )
                     except Exception:
                         reasoning_levels, reasoning_support = [], "unknown"
-                        logger.warning(
-                            "[validate_model] reasoning probe failed for %s: %s",
-                            msg.model_id,
-                            traceback.format_exc(),
-                        )
+                        logger.warning("reasoning probe failed for %s", msg.model_id, exc_info=True)
             except _ProbeTimeoutError as e:
                 await self._send(ws, "model_validation_error", model_id=msg.model_id, request_id=msg.request_id, message=str(e))
             except Exception as e:
@@ -1334,8 +1308,7 @@ class SettingsHandlers:
         try:
             await self._send(ws, "mode_hooks_list", **self._hooks_frame())
         except Exception as exc:
-            logger.error("[list_mode_hooks] failed: %s\n%s", exc, traceback.format_exc())
-            await self._send(ws, "error", message=f"List hooks failed: {exc}", code="handler_error")
+            await self._send_internal_error(ws, exc, operation="handler")
 
     def _hooks_workspace(self) -> str:
         """The workspace root the connection's agent is operating in, if any."""
@@ -1412,7 +1385,7 @@ class SettingsHandlers:
 
             configured = _load_workspaces() or []
         except Exception as exc:  # pragma: no cover - defensive guard
-            logger.warning("[mode_hooks] workspace registry unavailable: %s", exc)
+            logger.warning("workspace registry unavailable: %s", exc)
             configured = []
 
         for record in configured:
@@ -1515,7 +1488,12 @@ class SettingsHandlers:
         if workspace:
             from encre import load_project_hooks
 
-            load_project_hooks(hook_system, workspace)
+            info = getattr(self, "_info", None)
+            agent = getattr(info, "agent", None)
+            trusted = bool(
+                getattr(getattr(agent, "config", None), "trust_project_hooks", False)
+            )
+            load_project_hooks(hook_system, workspace, trusted=trusted)
         apply_hooks_for_mode(hook_system, WORKSPACE_SCOPE, workspace or None)
 
     def _hook_scope_ok(self, scope: str) -> bool:
@@ -1553,8 +1531,7 @@ class SettingsHandlers:
             self._reload_mode_hooks_now(scope)
             await self._send(ws, "mode_hooks_list", **self._hooks_frame())
         except Exception as exc:
-            logger.error("[save_mode_hook] failed: %s\n%s", exc, traceback.format_exc())
-            await self._send(ws, "error", message=f"Save hook failed: {exc}", code="handler_error")
+            await self._send_internal_error(ws, exc, operation="handler")
 
     async def _h_delete_mode_hook(self, ws: Any, msg: ClientDeleteModeHook) -> None:
         """Delete one flat-scope entry by its id, then hot-reload the scope."""
@@ -1575,8 +1552,7 @@ class SettingsHandlers:
             self._reload_mode_hooks_now(scope)
             await self._send(ws, "mode_hooks_list", **self._hooks_frame())
         except Exception as exc:
-            logger.error("[delete_mode_hook] failed: %s\n%s", exc, traceback.format_exc())
-            await self._send(ws, "error", message=f"Delete hook failed: {exc}", code="handler_error")
+            await self._send_internal_error(ws, exc, operation="handler")
 
     async def _h_save_workspace_hook(self, ws: Any, msg: ClientSaveWorkspaceHook) -> None:
         """Create or update one hook in one workspace's bucket."""
@@ -1607,8 +1583,7 @@ class SettingsHandlers:
             self._reload_workspace_hooks(workspace)
             await self._send(ws, "mode_hooks_list", **self._hooks_frame())
         except Exception as exc:
-            logger.error("[save_workspace_hook] failed: %s\n%s", exc, traceback.format_exc())
-            await self._send(ws, "error", message=f"Save workspace hook failed: {exc}", code="handler_error")
+            await self._send_internal_error(ws, exc, operation="handler")
 
     async def _h_delete_workspace_hook(self, ws: Any, msg: ClientDeleteWorkspaceHook) -> None:
         """Delete one hook from one workspace's bucket by its id."""
@@ -1629,8 +1604,7 @@ class SettingsHandlers:
             self._reload_workspace_hooks(workspace)
             await self._send(ws, "mode_hooks_list", **self._hooks_frame())
         except Exception as exc:
-            logger.error("[delete_workspace_hook] failed: %s\n%s", exc, traceback.format_exc())
-            await self._send(ws, "error", message=f"Delete workspace hook failed: {exc}", code="handler_error")
+            await self._send_internal_error(ws, exc, operation="handler")
 
     async def _h_update_workspace_hooks(self, ws: Any, msg: ClientUpdateWorkspaceHooks) -> None:
         """Add, enable/disable or remove an entire workspace bucket."""
@@ -1673,8 +1647,7 @@ class SettingsHandlers:
             self._reload_workspace_hooks(workspace)
             await self._send(ws, "mode_hooks_list", **self._hooks_frame())
         except Exception as exc:
-            logger.error("[update_workspace_hooks] failed: %s\n%s", exc, traceback.format_exc())
-            await self._send(ws, "error", message=f"Update workspace failed: {exc}", code="handler_error")
+            await self._send_internal_error(ws, exc, operation="handler")
 
     async def _h_plugin_config_get(self, ws: Any, msg: ClientPluginConfigGet) -> None:
         """Read one plugin-config value from the encrypted config store.
@@ -1690,8 +1663,7 @@ class SettingsHandlers:
             value = load_config().get(str(msg.key))
             await self._send(ws, "plugin_config_loaded", key=str(msg.key), value=value)
         except Exception as exc:
-            logger.error("[plugin_config_get] failed: %s\n%s", exc, traceback.format_exc())
-            await self._send(ws, "error", message=f"plugin config read failed: {exc}", code="handler_error")
+            await self._send_internal_error(ws, exc, operation="handler")
 
     async def _h_plugin_config_set(self, ws: Any, msg: ClientPluginConfigSet) -> None:
         """Persist one plugin-config value and confirm to the sender."""
@@ -1701,8 +1673,7 @@ class SettingsHandlers:
             config_store.set_plugin_config(str(msg.key), msg.value)
             await self._send(ws, "plugin_config_saved", key=str(msg.key))
         except Exception as exc:
-            logger.error("[plugin_config_set] failed: %s\n%s", exc, traceback.format_exc())
-            await self._send(ws, "error", message=f"plugin config save failed: {exc}", code="handler_error")
+            await self._send_internal_error(ws, exc, operation="handler")
 
     async def _h_update_agent(self, ws: Any, msg: ClientUpdateAgent) -> None:
         """Update the live agent configuration and persist it.
@@ -1774,7 +1745,7 @@ class SettingsHandlers:
                     )
                 except Exception as exc:
                     logger.error(
-                        "[update_agent] failed to mirror config into workspace %s: %s",
+                        "failed to mirror config into workspace %s: %s",
                         self._workspace_path,
                         exc,
                     )
@@ -1845,8 +1816,8 @@ class SettingsHandlers:
                 request_id=msg.request_id,
             )
         except Exception as e:
-            logger.error("[export_data] failed: %s", e)
-            await self._send(ws, "error", message=str(e), code="export_data_error")
+            logger.exception("export data failed")
+            await self._send_error(ws, "export_data_error", str(e), scope="request")
 
     async def _h_import_data(self, ws: Any, msg: ClientImportData) -> None:
         """Import a data archive, re-encrypting with this machine's key.
@@ -1907,8 +1878,8 @@ class SettingsHandlers:
                 kept=result["kept"],
             )
         except Exception as e:
-            logger.error("[import_data] failed: %s", e)
-            await self._send(ws, "error", message=str(e), code="import_data_error")
+            logger.exception("import data failed")
+            await self._send_error(ws, "import_data_error", str(e), scope="request")
 
     async def _h_agent_list(self, ws: Any, msg: ClientAgentList) -> None:
         """Return the saved agent profiles and the active index."""
@@ -1937,20 +1908,20 @@ class SettingsHandlers:
         info = self._get_or_create_session()
         idx = msg.index
         total_before = len(info.agent.config.agents)
-        logger.info("[agent_delete] index=%d, total_before=%d", idx, total_before)
+        logger.info("index=%d, total_before=%d", idx, total_before)
         if 0 <= idx < total_before:
             deleted_name = info.agent.config.agents[idx].name
             del info.agent.config.agents[idx]
-            logger.info("[agent_delete] deleted agent '%s' at index %d", deleted_name, idx)
+            logger.info("deleted agent '%s' at index %d", deleted_name, idx)
             if info.agent.config.active_agent_index >= len(info.agent.config.agents):
                 info.agent.config.active_agent_index = len(info.agent.config.agents) - 1
-                logger.info("[agent_delete] adjusted active_agent_index to %d", info.agent.config.active_agent_index)
+                logger.info("adjusted active_agent_index to %d", info.agent.config.active_agent_index)
             self._persist_config(info)
         else:
-            logger.warning("[agent_delete] invalid index %d (total=%d)", idx, total_before)
+            logger.warning("invalid index %d (total=%d)", idx, total_before)
         agents = [a.to_dict() for a in info.agent.config.agents]
         await self._send(ws, "agents_updated", agents=agents, active_index=info.agent.config.active_agent_index)
-        logger.info("[agent_delete] done, remaining=%d", len(agents))
+        logger.info("done, remaining=%d", len(agents))
 
     async def _h_agent_update(self, ws: Any, msg: ClientAgentUpdate) -> None:
         """Update an agent profile in place and persist.
@@ -2018,7 +1989,7 @@ class SettingsHandlers:
                 for s in stats["sessions"]:
                     raw = (s.get("model", "") or "").strip()
                     if not raw or raw == "unknown":
-                        s["model"] = "(unknown model)"
+                        s["model"] = ""
                         s["model_status"] = "unknown"
                     elif raw in model_names:
                         s["model"] = model_names[raw]
@@ -2028,6 +1999,18 @@ class SettingsHandlers:
                         # id so the historical record is preserved.
                         s["model"] = raw
                         s["model_status"] = "deleted"
+            if stats.get("daily_usage"):
+                for d in stats["daily_usage"]:
+                    raw = (d.get("model", "") or "").strip()
+                    if not raw or raw == "unknown":
+                        d["model"] = ""
+                        d["model_status"] = "unknown"
+                    elif raw in model_names:
+                        d["model"] = model_names[raw]
+                        d["model_status"] = "active"
+                    else:
+                        d["model"] = raw
+                        d["model_status"] = "deleted"
             if stats.get("model_breakdown"):
                 mb: dict[str, dict[str, Any]] = {}
                 for raw, data in stats["model_breakdown"].items():
@@ -2053,5 +2036,6 @@ class SettingsHandlers:
                 "total_tool_calls": 0,
                 "tool_call_breakdown": {},
                 "model_breakdown": {},
+                "daily_usage": [],
                 "sessions": [],
             }

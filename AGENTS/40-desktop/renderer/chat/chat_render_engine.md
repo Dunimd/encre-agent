@@ -2,8 +2,16 @@
 
 | Field | Value |
 |---|---|
-| Size | 1635 lines |
+| Size | 1796 lines |
 | Source | [chat_render_engine.ts](../../../../desktop/renderer/src/chat/chat_render_engine.ts) |
+
+## Error-card delete action
+
+A turn containing an `error_card` (or `hasError`) still gets the action row and adds `.msg-delete-error-btn` (trash icon, `data-message-id` = server id) when the assistant message has a server id; the click confirms and deletes only that broken assistant message via `chat_actions`. `turnHasError` resets with the rest of the turn state in `closeTurn`.
+
+## Empty-transcript states
+
+`renderImpl` never owns or reports a loader. It asks the one canonical query `getSessionLoadPhase(state.sessionId) === "loading"` (only when not in `subAgentView`): while true it clears `#message-list` and the transcript caches so the outgoing conversation/notices cannot sit behind the incoming session's app-level `#content-loading` overlay. Cached snapshots and just-loaded transcripts (`"refreshing"`) render normally; a session with no messages shows the welcome screen. App owns the overlay lifecycle exclusively, so a session/view switch can never paint the outgoing conversation under the incoming session id or Firmiana's messenger skin.
 
 ## Firmiana turn actions
 
@@ -53,17 +61,18 @@ first snapshot lands.
 | `computeExpandedImpl` | function | `export function computeExpandedImpl(this: Chat, kind: string, id: string, autoExpand: boolean, thinkingActive: boolean): boolean {` | PUBLIC |
 | `activeThinkingIdImpl` | function | `export function activeThinkingIdImpl(this: Chat, timeline: TimelineItem[], isRunning: boolean): string \| null {` | PUBLIC |
 | `applyAutoExpandImpl` | function | `export function applyAutoExpandImpl(this: Chat, timeline: TimelineItem[], autoExpand: boolean, isRunning = false): void {` | PUBLIC |
-| `buildTimelineHTMLImpl` | function | `export function buildTimelineHTMLImpl(this: Chat, timeline: TimelineItem[], allMsgs?: Message[], treatAsSubAgent = false): string …` | PUBLIC |
+| `buildTimelineHTMLImpl` | function | `export function buildTimelineHTMLImpl(this: Chat, timeline: TimelineItem[], allMsgs?: Message[], treatAsSubAgent = false, deferAllMarkdown = false): string {` | PUBLIC |
 | `patchToolItemImpl` | function | `export function patchToolItemImpl(this: Chat, tcId: string): boolean {` | PUBLIC |
 | `refreshToolCardsImpl` | function | `export function refreshToolCardsImpl(this: Chat): void {` | PUBLIC |
 | `appendTimelineTailImpl` | function | `export function appendTimelineTailImpl(this: Chat, timeline: TimelineItem[], prevCount: number): boolean {` | PUBLIC |
+| `prependTimelineHistoryImpl` | function | `export function prependTimelineHistoryImpl(this: Chat, timeline: TimelineItem[], boundary: number, allMsgs?: Message[]): boolean {` | PUBLIC |
 | `fullRenderImpl` | function | `export function fullRenderImpl(this: Chat, timeline: TimelineItem[], allMsgs?: Message[]): void {` | PUBLIC |
 | `updateScrollIndicatorImpl` | function | `export function updateScrollIndicatorImpl(this: Chat): void {` | PUBLIC |
 | `incrementalTextUpdateImpl` | function | `export function incrementalTextUpdateImpl(this: Chat, timeline: TimelineItem[]): void {` | PUBLIC |
 
 ## INTERNAL — non-exported functions
 
-`isBodyAtBottom`, `syncRetryCountdown`, `closeTurn`, `findStreamingSplit`, `renderStreamingMarkdownImpl`, `flattenTimelineItems`, `TIMELINE_SEGMENT_EXPANDED`, `noteBodyScroll`, `pinBodyTail`, `pinBodyTails`, `_stopRetryCountdown`, `_paintRetryCountdown`, `requestRenderImpl`, `renderForceImpl`, `renderImpl`, `buildDelegatedPromptBubbleImpl`, `renderSubAgentIntoImpl`, `computeExpandedImpl`, `activeThinkingIdImpl`, `applyAutoExpandImpl`, `buildTimelineHTMLImpl`, `_replaceToolCard`, `patchToolItemImpl`, `refreshToolCardsImpl`, `appendTimelineTailImpl`, `fullRenderImpl`, `updateScrollIndicatorImpl`, `incrementalTextUpdateImpl`
+`isBodyAtBottom`, `syncRetryCountdown`, `closeTurn`, `findStreamingSplit`, `renderStreamingMarkdownImpl`, `flattenTimelineItems`, `TIMELINE_SEGMENT_EXPANDED`, `noteBodyScroll`, `pinBodyTail`, `pinBodyTails`, `_stopRetryCountdown`, `_paintRetryCountdown`, `requestRenderImpl`, `renderForceImpl`, `renderImpl`, `buildDelegatedPromptBubbleImpl`, `renderSubAgentIntoImpl`, `computeExpandedImpl`, `activeThinkingIdImpl`, `applyAutoExpandImpl`, `buildTimelineHTMLImpl`, `_replaceToolCard`, `patchToolItemImpl`, `refreshToolCardsImpl`, `appendTimelineTailImpl`, `prependTimelineHistoryImpl`, `fullRenderImpl`, `updateScrollIndicatorImpl`, `incrementalTextUpdateImpl`
 
 ## Execution segments
 
@@ -89,8 +98,19 @@ seed-incremental-sigs loop in `fullRenderImpl` keep patching cards by their own
   paths register the inserted/replaced nodes in `itemEls` and seed their
   `incrementalSigs` (thinking and tool items), so the next incremental pass
   updates the new cards instead of skipping absent ids. A tail that starts a
-  new turn (`user`, `ai_header`, compact/model-switch notices) is
+  new turn (`user` only; `ai_header` opens the assistant section and compact
+  strips are inline in the owning turn) is
   rejected so `fullRender` builds the new `.turn` wrapper.
+- `prependTimelineHistoryImpl` is the history-backfill fast path: when the
+  previous render key is an exact suffix of the new one, only the new head
+  items (`timeline.slice(0, boundary)`) are built and inserted before the first
+  existing node. Existing turns/markdown/media/scroll nodes are untouched;
+  new nodes are hydrated/indexed/seeded individually, existing
+  `.user-item[data-user-idx]` ordinals shift by the head's real-user count, and
+  `scrollTop` advances by the inserted height so the reader's anchor stays put.
+  It calls `buildTimelineHTMLImpl(..., deferAllMarkdown=true)` so every
+  historical head block starts in the cheap raw-text path and upgrades later in
+  idle slices. Any structural mismatch falls back to `fullRender`.
 
 ## Rendering performance
 

@@ -71,6 +71,7 @@ a large catalogue.
 import json
 from typing import Any
 
+from encre.pluginapi import ensure_cli_ready_for_skill
 from encre.pluginapi.runtime import resolve_loop
 from encre.pluginapi.tools import build_tool
 
@@ -138,6 +139,21 @@ async def _skill_execute(**kwargs: Any) -> str:
     # Normalise to the canonical skill name so aliases and exact names share
     # one cache entry.
     canonical = skill.name
+
+    readiness = await ensure_cli_ready_for_skill(canonical)
+    if readiness is not None and not readiness.ready:
+        return json.dumps(
+            {
+                "activated": False,
+                "status": "not_ready",
+                "plugin": readiness.plugin,
+                "stage": readiness.stage,
+                "readiness": readiness.public_payload(),
+                "error": readiness.message,
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
 
     try:
         body = await registry.activate(canonical, args)
