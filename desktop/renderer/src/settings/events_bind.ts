@@ -81,22 +81,18 @@ export function initSettingsDomEvents(this: any): void {
     // ── Event delegation on panel containers ─────────────────────────
     // These survive innerHTML replacement — no need to re-bind after render.
 
-    // Library panel: auto-refresh on backend tree/content pushes. All click
-    // logic is bound inside the panel itself (delegated on the library
-    // containers in _bindLibraryInteractions), so nothing to route here.
+    // Library panel: re-render on backend tree/content pushes so the list
+    // and the open document stay in sync with the manager.
     let lastLibTreeRef = getState().libraryTree;
     let lastLibContentRef = getState().libraryContent;
     subscribe(() => {
       const app = document.getElementById("app");
       if (!app?.classList.contains("settings-mode")) return;
       const st = getState();
-      if (st.libraryTree !== lastLibTreeRef) {
+      if (st.libraryTree !== lastLibTreeRef || st.libraryContent !== lastLibContentRef) {
         lastLibTreeRef = st.libraryTree;
-        if (this.panels.library) this.refreshLibraryTree();
-      }
-      if (st.libraryContent !== lastLibContentRef) {
         lastLibContentRef = st.libraryContent;
-        if (this.panels.library) this.refreshLibraryContent();
+        if (this.panels.library) this.renderLibrary();
       }
     }, ["libraryTree", "libraryContent"]);
 
@@ -540,6 +536,18 @@ export function initSettingsDomEvents(this: any): void {
         if (this.currentPanel === "usage") void this._renderUsageSection();
       }
     }, ["usageStats"]);
+
+    // Auto-refresh the prompt-cache diagnostics card when a new report lands.
+    let lastPromptCacheReport = getState().promptCacheReport;
+    subscribe(() => {
+      const app = document.getElementById("app");
+      if (!app?.classList.contains("settings-mode")) return;
+      const cur = getState().promptCacheReport;
+      if (cur !== lastPromptCacheReport) {
+        lastPromptCacheReport = cur;
+        if (this.currentPanel === "usage") void this._renderUsageSection();
+      }
+    }, ["promptCacheReport"]);
 
     // Auto-refresh gateway panel when gatewayStatus (or its first snapshot) arrives
     let lastGatewayStatus = getState().gatewayStatus;

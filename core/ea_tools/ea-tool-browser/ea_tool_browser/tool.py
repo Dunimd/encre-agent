@@ -33,32 +33,24 @@ relay that the frontend re-pushes every time the webview guest is
 (re)created.
 
 Because multiple chat sessions can share the same desktop process,
-state is kept per-session: :data:`_sessions` and :data:`_cdp_ws_urls`
-are dicts keyed by session ID. The active session ID is set by the
-tool executor immediately before each call, so the tool can look up
-the caller's browser without the caller needing to pass a session ID
-in its own arguments.
+state is kept per-session in the SDK runtime (``encre.pluginapi.runtime``):
+the active session ID is set by the tool executor immediately before each
+call, and the runtime owns the per-session browser session map and CDP URL
+map. The tool looks up the caller's browser without needing a session ID in
+its own arguments.
 """
 import asyncio
 import json
 import re
 import time
 import urllib.parse
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from encre.pluginapi import runtime as _runtime
 from encre.pluginapi.tools import build_tool
 from encre.pluginapi.system import get_logger
 
-if TYPE_CHECKING:
-    from encre.pluginapi.system import EncreBrowserSession
-
 logger = get_logger(__name__)
-
-# Per-session browser state - each chat session gets its own isolated browser
-_sessions: dict[str, EncreBrowserSession] = _runtime.browser_sessions
-_cdp_ws_urls: dict[str, str] = _runtime.browser_cdp_ws_urls
-_DEFAULT_KEY = _runtime.BROWSER_DEFAULT_KEY
 
 
 def set_session_id(sid: str) -> None:
@@ -81,17 +73,10 @@ def set_engine_requester(requester: Any) -> None:
     The requester is what tells the browser session to ask the host
     to install the engine (Chromium binary) it needs. It is passed
     through the runtime so it can be installed on sessions that are
-    created *after* the requester is registered (``_get_session``
-    forwards it to any newly-constructed session).
-
-    We also push the requester to any sessions that already exist so
-    that a session created before this call is not left without a
-    working engine-install path.
+    created *after* the requester is registered, and the runtime also
+    pushes it to sessions that already exist.
     """
-    _runtime.set_engine_requester(requester)
-    for s in _sessions.values():
-        if hasattr(s, "set_engine_requester"):
-            s.set_engine_requester(requester)
+    _runtime.configure_browser_engine_requester(requester)
 
 
 def set_cdp_url(url: str) -> None:
@@ -101,15 +86,11 @@ def set_cdp_url(url: str) -> None:
     when the URL is empty it is a signal that the browser tab was
     closed and the pending URL should be dropped.
 
-    Before the session ID is known, the URL is stored under
-    ``_DEFAULT_KEY`` so it is not lost; the URL is migrated to the
-    real session ID the first time :func:`_get_session` is called
-    with the real ID set.
+    Before the session ID is known, the runtime stores the URL under its
+    default key so it is not lost; the URL is migrated to the real
+    session ID the first time a session is looked up.
     """
-    if _runtime.get_browser_session_id():
-        _cdp_ws_urls[_runtime.get_browser_session_id()] = url
-    else:
-        _cdp_ws_urls[_DEFAULT_KEY] = url
+    _runtime.set_cdp_url(url)
 
 
 def clear_cdp_url() -> None:
@@ -132,46 +113,6 @@ def set_search_engine_url(url: str) -> None:
     _runtime.set_search_engine_url(url)
 
 
-def _get_session():
-    """Get or create the browser session for the current session ID.
-
-    Sessions are created lazily so the module can be imported without
-    instantiating any Chromium objects. The URL may have been stored
-    under the default key by :func:`set_cdp_url` before the session ID
-    was known; we migrate it here so that the next
-    :func:`_ensure_connected` call sees the correct endpoint.
-    """
-    key = _runtime.get_browser_session_id() if _runtime.get_browser_session_id() else _DEFAULT_KEY
-    if key not in _sessions:
-        # Deferred import: the browser session class pulls in a large
-        # chunk of the Encre harness. Importing it here (rather than
-        # at module load) means importing this tool does not force the
-        # entire harness into memory until the browser is actually used.
-        from encre.pluginapi.system import EncreBrowserSession
-
-        _sessions[key] = EncreBrowserSession()
-        req = _runtime.get_engine_requester()
-        if req is not None and hasattr(_sessions[key], "set_engine_requester"):
-            _sessions[key].set_engine_requester(req)
-    # Migrate URL from default key to real session ID when it becomes available
-    if _runtime.get_browser_session_id() and _DEFAULT_KEY in _cdp_ws_urls:
-        _cdp_ws_urls[_runtime.get_browser_session_id()] = _cdp_ws_urls.pop(_DEFAULT_KEY)
-    return _sessions[key]
-
-
-def _get_cdp_url() -> str | None:
-    """Get the CDP URL for the current session.
-
-    Falls back to the default-key entry when no session-specific URL
-    has been recorded yet; this covers the race where the frontend
-    pushes the URL before the session ID is registered.
-    """
-    sid = _runtime.get_browser_session_id()
-    if sid and sid in _cdp_ws_urls:
-        return _cdp_ws_urls[sid]
-    return _cdp_ws_urls.get(_DEFAULT_KEY)
-
-
 async def _ensure_connected():
     """Ensure the browser session is connected to the CDP relay.
 
@@ -185,8 +126,8 @@ async def _ensure_connected():
     or a URL that has since changed) is detected up front so we can
     reconnect without waiting for the next call to fail.
     """
-    session = _get_session()
-    cdp_url = _get_cdp_url()
+    session = _runtime.get_browser_session()
+    cdp_url = _runtime.get_cdp_url()
     # If the session thinks it's connected but the transport is dead, reset
     if session._connected:
         if session._transport is None or not session._transport.connected:
@@ -202,7 +143,7 @@ async def _ensure_connected():
 
     deadline = time.monotonic() + 30
     while True:
-        cdp_url = _get_cdp_url()
+        cdp_url = _runtime.get_cdp_url()
         if cdp_url:
             try:
                 await session.connect(cdp_url)
@@ -238,7 +179,7 @@ async def _browser_execute(**kwargs: Any) -> str:
     # Extract session_id from kwargs (injected by the tool executor)
     _runtime.set_browser_session_id(kwargs.pop("_session_id", ""))
     action = kwargs.get("action", "")
-    session = _get_session()
+    session = _runtime.get_browser_session()
     await _ensure_connected()
 
     if not session._connected or session._transport is None or not session._transport.connected:
@@ -441,8 +382,6 @@ async def _browser_execute(**kwargs: Any) -> str:
 
     elif action == "close_session":
         await session.close()
-        global _session
-        _session = None
         return "Browser session closed"
 
     elif action == "a11y_snapshot":

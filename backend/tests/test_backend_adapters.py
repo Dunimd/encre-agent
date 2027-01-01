@@ -459,7 +459,7 @@ def test_profile_capabilities_and_endpoint_overrides_are_data_driven():
         "responses_api", "image_generation", "image_edit", "image_variation",
         "audio_transcription", "audio_translation", "text_to_speech",
         "video_generation", "embeddings", "moderation", "rerank", "files",
-        "batch", "fine_tuning", "realtime", "decisions",
+        "batch", "fine_tuning", "realtime", "decisions", "native_compaction",
     }
     profiles = {p.name: p for p in PROFILES}
     for profile in PROFILES:
@@ -500,7 +500,7 @@ def test_profile_thinking_flag_requires_a_wire_envelope():
 def test_explicit_capability_selection_probes_even_when_profile_declines():
     """Manual selection must reach the live probe instead of short-circuiting."""
     import asyncio
-    from encre.backends._multimodal_part3 import _capability_probe, _probe_openai_nodes
+    from encre.backends._multimodal_probe import _capability_probe, _probe_openai_nodes
     from encre.utils.types import ImageGenerationResponse
 
     class _ProbeBackend:

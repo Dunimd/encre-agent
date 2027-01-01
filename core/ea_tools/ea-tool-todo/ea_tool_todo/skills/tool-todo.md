@@ -1,7 +1,6 @@
 ---
 name: tool-todo
 description: "Maintain the session's structured task list: submit the full list each time, with one item in progress, and get stable IDs back."
-hidden: true
 context: inline
 ---
 

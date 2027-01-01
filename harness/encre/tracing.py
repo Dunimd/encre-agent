@@ -86,7 +86,7 @@ class _NoOpSpan:
     def record_exception(self, exc: Exception) -> None:
         logger.debug("exception suppressed", exc_info=True)
 
-    def end(self) -> None:
+    def end(self, end_time: int | None = None) -> None:
         pass
 
 

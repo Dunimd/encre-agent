@@ -615,6 +615,20 @@ def _unpack_install_from_index(entry: dict[str, Any]) -> str:
             factory_target = cp.get("ea.plugins", cp.options("ea.plugins")[0]).strip()
             if ":" not in factory_target:
                 raise RuntimeError("plugin entry point target is not 'module:factory'")
+            requires_dist: list[str] = []
+            metadata_member = next(
+                (n for n in zf.namelist() if n.endswith(".dist-info/METADATA")),
+                None,
+            )
+            if metadata_member is not None:
+                for line in zf.read(metadata_member).decode("utf-8", errors="replace").splitlines():
+                    if not line.startswith("Requires-Dist:"):
+                        continue
+                    requirement = line.split(":", 1)[1].strip()
+                    if "extra ==" in requirement or "extra==" in requirement:
+                        continue
+                    if requirement:
+                        requires_dist.append(requirement)
 
             plugins_root = get_data_dir("plugins", ensure=True)
             dest = plugins_root / pkg
@@ -628,7 +642,11 @@ def _unpack_install_from_index(entry: dict[str, Any]) -> str:
                 out = staging / Path(*PurePosixPath(info.filename).parts)
                 out.parent.mkdir(parents=True, exist_ok=True)
                 write_bytes(out, zf.read(info))
-        write_text(staging / "pyproject.toml", _gen_pyproject(entry, name, factory_target), encoding="utf-8")
+        write_text(
+            staging / "pyproject.toml",
+            _gen_pyproject(entry, name, factory_target, requires_dist),
+            encoding="utf-8",
+        )
         if dest.exists():
             remove_tree(dest)
         rename(staging, dest)
@@ -650,7 +668,12 @@ def _unpack_install_from_index(entry: dict[str, Any]) -> str:
     return str(dest)
 
 
-def _gen_pyproject(entry: dict[str, Any], name: str, factory_target: str) -> str:
+def _gen_pyproject(
+    entry: dict[str, Any],
+    name: str,
+    factory_target: str,
+    dependencies: list[str] | None = None,
+) -> str:
     """Render the ``pyproject.toml`` a pip-less install leaves beside code.
 
     ``pyproject.toml`` is the directory scanner's single source of metadata
@@ -692,6 +715,8 @@ def _gen_pyproject(entry: dict[str, Any], name: str, factory_target: str) -> str
         lines.append(f"authors = [{', '.join(authors)}]")
     if entry.get("license"):
         lines.append(f"license = {{ text = {s(entry['license'])} }}")
+    if dependencies:
+        lines.append(f"dependencies = {json.dumps([str(dep) for dep in dependencies], ensure_ascii=False)}")
     lines += ["", '[project.entry-points."ea.plugins"]', f"{s(name)} = {s(factory_target)}"]
 
     tool = [f"tier = {s(tier)}"]

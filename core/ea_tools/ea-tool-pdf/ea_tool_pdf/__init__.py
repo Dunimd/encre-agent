@@ -44,4 +44,4 @@ class from ``ea_tool_pdf.plugin``.
 from ea_tool_pdf.tool import pdf_tool
 from ea_tool_pdf.plugin import create_plugin
 
-__all__ = [pdf_tool, 'create_plugin']
+__all__ = [pdf_tool, "create_plugin"]

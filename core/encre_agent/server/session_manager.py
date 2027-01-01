@@ -100,6 +100,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from encre import EncreConfig
 from encre import is_turn_filename
 from encre_agent.paths import get_data_dir
+from encre_agent.code_mode import install_code_mode_tool
 from encre.capabilities.fs import move, remove_tree, write_text
 from encre_agent.crypto import decrypt
 from encre.execution import ExecutionRecord, get_execution_kernel, session_execution_id
@@ -118,7 +119,11 @@ if TYPE_CHECKING:
 # The persistent Firmiana conversation id.  The harness is the single source of
 # truth (``encre_agent.firmiana.constants``); the gateway re-exports it so the literal
 # never exists in two places.
-from encre_agent.firmiana import FIRMIANA_SESSION_ID  # noqa: E402
+from encre_agent.firmiana import (
+    AUTONOMY_SESSION_PREFIX,
+    FIRMIANA_SESSION_ID,
+)
+from encre_agent.firmiana.sessions import firmiana_sessions_dir, is_firmiana_session
 from encre.logging_config import get_logger
 
 # Version of the message_count/preview summary stored in session index rows.
@@ -253,17 +258,20 @@ class SessionInfo:
 
 
 def _create_default_tool_registry() -> ToolRegistry:
-    """Build a fresh, empty tool registry.
+    """Build a fresh registry with the product-layer default tools.
 
-    No tools are wired in here: agents populate the registry through their
-    plugin system, so two sessions built under different plugin bundles can
-    expose different tool surfaces without this module needing to know about
-    any concrete tool implementation.
+    Product capabilities that are not plugins are registered directly here
+    (currently the Code Mode ``run_code`` tool), while plugin tools are added
+    later by the agent's plugin host.  Two sessions built under different
+    plugin bundles still expose different plugin surfaces without this module
+    knowing about individual plugins.
 
     Returns:
-        An empty :class:`~encre.tools.registry.ToolRegistry`.
+        A :class:`~encre.tools.registry.ToolRegistry` with product tools.
     """
-    return ToolRegistry()
+    registry = ToolRegistry()
+    install_code_mode_tool(registry)
+    return registry
 
 
 # Process-wide prototype registry, materialised once on first use and
@@ -474,6 +482,7 @@ class SessionManager:
         self._index_disk_rows: dict[str, tuple[tuple[int, int] | None, dict[str, Any]]] = {}
         self._bootstrapped = False
         self._sessions_changed_callbacks: list[Callable[[], None]] = []
+        self._session_activity_callbacks: list[Callable[[str, str], None]] = []
         self._dir_sessions: dict[str, dict[str, SessionInfo]] = {}
         self._dir_bootstrapped: dict[str, bool] = {}
         # The harness execution kernel is authoritative across processes.
@@ -519,7 +528,28 @@ class SessionManager:
         """
         self._sessions_changed_callbacks.append(callback)
 
-    def notify_session_completed(self) -> None:
+    def on_session_activity(self, callback: Callable[[str, str], None]) -> None:
+        """Register a callback for meaningful per-session transitions.
+
+        Unlike :meth:`on_sessions_changed` (a coarse list-refresh signal),
+        this feed reports *which* session changed and why: state transitions,
+        run completions, session creation and protocol-side plan/goal updates.
+        Callbacks receive ``(session_id, reason)`` and run synchronously; a
+        failing subscriber is logged and skipped.
+        """
+        self._session_activity_callbacks.append(callback)
+
+    def notify_session_activity(self, session_id: str | None, reason: str) -> None:
+        """Broadcast one per-session activity transition to registered listeners."""
+        sid = str(session_id or "")
+        for cb in list(self._session_activity_callbacks):
+            try:
+                cb(sid, str(reason or "activity"))
+            except Exception as exc:
+                _fire_logger = get_logger("encre_agent.server.session")
+                _fire_logger.warning("session activity callback error: %s", exc)
+
+    def notify_session_completed(self, session_id: str = "") -> None:
         """Notify subscribers that an agent run finished and its session was saved.
 
         This is the completion boundary: by the time it fires, the new
@@ -534,6 +564,8 @@ class SessionManager:
         _fire_logger = get_logger("encre_agent.server.session")
         _fire_logger.info("notify_session_completed, %d callback(s)", len(self._sessions_changed_callbacks))
         self._fire_sessions_changed()
+        if session_id:
+            self.notify_session_activity(session_id, "completed")
 
     def _fire_sessions_changed(self) -> None:
         """Dispatch to every registered change callback, containing failures.
@@ -634,14 +666,6 @@ class SessionManager:
         _dir = get_data_dir() / "workspaces" / ws_id / "sessions" if ws_id else get_data_dir() / "sessions"
         await self._switch_sessions_dir(_dir)
 
-    def _index_path(self) -> pathlib.Path:
-        """Return the on-disk path of the active directory's ``index.json``.
-
-        Returns:
-            Path of the active directory's encrypted index file.
-        """
-        return pathlib.Path(self._get_sessions_dir()) / "index.json"
-
     def _session_dir_path(self, session_id: str) -> pathlib.Path:
         """Resolve the on-disk directory of one session, searching beyond the active pool.
 
@@ -658,6 +682,8 @@ class SessionManager:
         Returns:
             Directory holding this session's ``meta.json`` and transcript.
         """
+        if session_id == FIRMIANA_SESSION_ID:
+            return firmiana_sessions_dir() / session_id
         sessions_dir = self._get_sessions_dir()
         info = self._sessions.get(session_id)
         if info is not None and info.sessions_dir:
@@ -702,6 +728,9 @@ class SessionManager:
             a session, which is the safe outcome for a partial read.
         """
         candidates: list[str] = []
+        firmiana_dir = str(firmiana_sessions_dir(ensure=False))
+        if firmiana_dir != current_sessions_dir:
+            candidates.append(firmiana_dir)
         try:
             workspace_root = get_data_dir() / "workspaces"
             if workspace_root.is_dir():
@@ -748,11 +777,7 @@ class SessionManager:
                 if raw:
                     parsed = json.loads(raw)
                     if isinstance(parsed, dict):
-                        table = {
-                            str(k): float(v)
-                            for k, v in parsed.items()
-                            if isinstance(v, (int, float))
-                        }
+                        table = {str(k): float(v) for k, v in parsed.items() if isinstance(v, (int, float))}
         except Exception:
             table = {}
         self._deleted_ids_cache[sessions_dir] = table
@@ -858,11 +883,7 @@ class SessionManager:
                         if disk:
                             deleted_ids = self._load_deleted_ids(sessions_dir)
                             for sid, row in disk.items():
-                                if (
-                                    sid not in index
-                                    and sid not in self._index_tombstones
-                                    and sid not in deleted_ids
-                                ):
+                                if sid not in index and sid not in self._index_tombstones and sid not in deleted_ids:
                                     index[sid] = row
                 except Exception:
                     pass
@@ -1062,39 +1083,6 @@ class SessionManager:
             self._index_tombstones.add(session_id)
             self._index_dirty = True
 
-    @staticmethod
-    def _extract_preview_from_messages(messages: list[dict[str, Any]]) -> str:
-        """Build a sidebar preview from a transcript.
-
-        Only user turns qualify, since an assistant preamble would be a
-        spoiler and a system turn would be noise.  Content may be a plain
-        string or the multi-block form ``[{"type": "text", "text": ...}]``
-        used by the OpenAI-compatible transport, and both shapes are handled.
-        The result is capped at 80 characters so a pasted file cannot blow up
-        a single sidebar row.
-
-        Args:
-            messages: Ordered transcript, oldest first.
-
-        Returns:
-            The trimmed first non-empty user text, or ``""`` when no user
-            message exists yet.
-        """
-        for m in messages:
-            if m.get("role") != "user":
-                continue
-            c = m.get("content", "")
-            if isinstance(c, str) and c.strip():
-                return c.strip()[:80]
-            if isinstance(c, list):
-                for b in c:
-                    if not isinstance(b, dict):
-                        continue
-                    text = b.get("text", "")
-                    if isinstance(text, str) and text.strip() and b.get("type") == "text":
-                        return text.strip()[:80]
-        return ""
-
     def _bootstrap_index_from_disk(self) -> None:
         """Bring the active directory's index into step with the real directory listing.
 
@@ -1136,10 +1124,10 @@ class SessionManager:
                     if not entry.is_dir() or entry.name.startswith("."):
                         continue
                     sid = entry.name
-                    if sid == FIRMIANA_SESSION_ID:
-                        index.pop(sid, None)
+                    if sid == FIRMIANA_SESSION_ID or sid.startswith(AUTONOMY_SESSION_PREFIX):
                         self._index_tombstones.add(sid)
-                        repaired = True
+                        if index.pop(sid, None) is not None:
+                            repaired = True
                         continue
                     if sid in self._load_deleted_ids(sessions_dir):
                         # Tombstoned (deleted) session whose earlier directory
@@ -1154,14 +1142,8 @@ class SessionManager:
                             remove_tree(entry.path, ignore_errors=True)
                         continue
                     existing = index.get(sid)
-                    entry_names = [
-                        _e.name
-                        for _e in get_store().list(entry.path)
-                        if not _e.is_dir
-                    ]
-                    has_turn_files = any(
-                        is_turn_filename(name) for name in entry_names
-                    )
+                    entry_names = [_e.name for _e in get_store().list(entry.path) if not _e.is_dir]
+                    has_turn_files = any(is_turn_filename(name) for name in entry_names)
                     has_view = "view.json" in entry_names
                     view_summary: tuple[str, int] | None = None
                     if isinstance(existing, dict):
@@ -1264,11 +1246,7 @@ class SessionManager:
             # turnover).  Drop the row and collect the directory when it holds
             # no transcript or user artifact, so the index stops growing and
             # listing never has to scan hundreds of dead entries again.
-            zero_sids = [
-                sid
-                for sid, row in list(index.items())
-                if isinstance(row, dict) and (row.get("message_count") or 0) <= 0
-            ]
+            zero_sids = [sid for sid, row in list(index.items()) if isinstance(row, dict) and (row.get("message_count") or 0) <= 0]
             for sid in zero_sids:
                 index.pop(sid, None)
                 self._index_tombstones.add(sid)
@@ -1286,9 +1264,7 @@ class SessionManager:
             for sid in [
                 sid
                 for sid, row in list(index.items())
-                if isinstance(row, dict)
-                and sid not in resident
-                and not os.path.isdir(os.path.join(sessions_dir, sid))
+                if isinstance(row, dict) and sid not in resident and not os.path.isdir(os.path.join(sessions_dir, sid))
             ]:
                 index.pop(sid, None)
                 self._index_tombstones.add(sid)
@@ -1307,7 +1283,6 @@ class SessionManager:
         except Exception:
             pass
         return index
-
 
     @staticmethod
     def _gc_orphan_shell(dir_path: str) -> None:
@@ -1381,9 +1356,7 @@ class SessionManager:
             if session_id in index:
                 index.pop(session_id, None)
                 self._save_index_for_dir(sessions_dir, index)
-                if os.path.normcase(os.path.abspath(sessions_dir)) == os.path.normcase(
-                    os.path.abspath(self._get_sessions_dir())
-                ):
+                if os.path.normcase(os.path.abspath(sessions_dir)) == os.path.normcase(os.path.abspath(self._get_sessions_dir())):
                     self._index = index
                     self._index_dirty = False
         except Exception:
@@ -1442,6 +1415,11 @@ class SessionManager:
                 sessions_dir = info.sessions_dir or self._get_sessions_dir()
                 dir_path = pathlib.Path(sessions_dir) / info.session_id
                 sess.save_to_dir(str(dir_path))
+                # The Firmiana namespace owns its session trees directly; it
+                # keeps no directory index row for them (non-session state
+                # files share the same folder).
+                if info.session_id == FIRMIANA_SESSION_ID:
+                    return
 
                 index = self._load_index_for_dir(sessions_dir)
                 entry = self._make_index_entry(info, preview)
@@ -1504,13 +1482,14 @@ class SessionManager:
         agent.session.id = session_id
         agent.telemetry.session_id = session_id
         info = SessionInfo(session_id=session_id, agent=agent)
-        info.sessions_dir = self._get_sessions_dir()
+        info.sessions_dir = str(firmiana_sessions_dir()) if session_id == FIRMIANA_SESSION_ID else self._get_sessions_dir()
         from encre.time_format import format_datetime
 
         placeholder_name = f"New Session {format_datetime(seconds=True)}"
         info.metadata["name"] = placeholder_name
         self._sessions[session_id] = info
         self._fire_sessions_changed()
+        self.notify_session_activity(session_id, "created")
 
         # Attach the flush to the instant a user message lands, so a kill before
         # the model answers still leaves a resumable transcript on disk.
@@ -1671,9 +1650,7 @@ class SessionManager:
         try:
             return self._execution_kernel.get(session_execution_id(session_id))
         except Exception:
-            logger.debug(
-                "record read failed for %s", session_id, exc_info=True
-            )
+            logger.debug("record read failed for %s", session_id, exc_info=True)
             return None
 
     def is_execution_live(self, session_id: str) -> bool:
@@ -1728,13 +1705,12 @@ class SessionManager:
         """
         try:
             record = self._execution_kernel.cancel(
-                session_execution_id(session_id), reason=reason,
+                session_execution_id(session_id),
+                reason=reason,
             )
             return record is not None
         except Exception:
-            logger.debug(
-                "cancel failed for %s", session_id, exc_info=True
-            )
+            logger.debug("cancel failed for %s", session_id, exc_info=True)
             return False
 
     def get_session_state(self, session_id: str) -> str:
@@ -1798,7 +1774,11 @@ class SessionManager:
                 if info is not None:
                     break
         if info is not None:
+            previous = info.state
             info.state = new_state
+            if previous != new_state:
+                state_value = getattr(new_state, "value", str(new_state))
+                self.notify_session_activity(session_id, f"state:{state_value}")
 
     def mark_session_event(self, session_id: str | None) -> None:
         """Advance the per-session event clock used by zombie detection.
@@ -1871,7 +1851,11 @@ class SessionManager:
         return flagged
 
     def force_kill_session(
-        self, session_id: str, timeout: float = 5.0, *, finalize: bool = True,
+        self,
+        session_id: str,
+        timeout: float = 5.0,
+        *,
+        finalize: bool = True,
     ) -> bool:
         """Kill a resident session's run through the shared cancel chain.
 
@@ -1998,11 +1982,7 @@ class SessionManager:
             if callable(task_loop):
                 with contextlib.suppress(Exception):
                     loop_for_finalize = task_loop()
-        if (
-            loop_for_finalize is None
-            or loop_for_finalize.is_closed()
-            or not loop_for_finalize.is_running()
-        ):
+        if loop_for_finalize is None or loop_for_finalize.is_closed() or not loop_for_finalize.is_running():
             logger.warning(
                 "cannot schedule cancel finalization for %s: no running loop",
                 getattr(info, "session_id", ""),
@@ -2200,7 +2180,12 @@ class SessionManager:
                 info.sessions_dir = str(dir_path.parent)
                 target_dir = info.sessions_dir or self._get_sessions_dir()
                 active_dir = target_dir == self._get_sessions_dir()
-                if active_dir and self._bootstrapped:
+                if session_id == FIRMIANA_SESSION_ID:
+                    # Firmiana sessions have no directory index row; the
+                    # session tree in ``<data>/firmiana/<id>`` is authoritative.
+                    index: dict[str, Any] = {}
+                    active_dir = False
+                elif active_dir and self._bootstrapped:
                     # The in-memory mirror is already authoritative for the
                     # active directory; re-reading + decrypting the whole
                     # 50 KB index.json on every cold session open was pure
@@ -2234,7 +2219,7 @@ class SessionManager:
                 # already identical avoids re-encrypting + fsyncing the whole
                 # index on every cold small-session open.
                 new_row = self._make_index_entry(info)
-                if index.get(session_id) != new_row:
+                if session_id != FIRMIANA_SESSION_ID and index.get(session_id) != new_row:
                     index[session_id] = new_row
                     # This resume-sync carries no delete intent: a failed index
                     # load must never shrink the on-disk table.
@@ -2252,13 +2237,9 @@ class SessionManager:
                 # A corrupt transcript must not wedge the session: fall back to
                 # a fresh session reusing the same id so the caller's handle
                 # remains valid.
-                return self._apply_firmiana_identity(
-                    self.create_session(config=config, session_id=session_id, mode=mode)
-                )
+                return self._apply_firmiana_identity(self.create_session(config=config, session_id=session_id, mode=mode))
 
-        return self._apply_firmiana_identity(
-            self.create_session(config=config, session_id=session_id, mode=mode)
-        )
+        return self._apply_firmiana_identity(self.create_session(config=config, session_id=session_id, mode=mode))
 
     @staticmethod
     def _apply_firmiana_identity(info: SessionInfo) -> SessionInfo:
@@ -2289,7 +2270,11 @@ class SessionManager:
         return info
 
     async def _cancel_session_runtime(
-        self, info: SessionInfo, *, timeout: float = 3.0, finalize: bool = True,
+        self,
+        info: SessionInfo,
+        *,
+        timeout: float = 3.0,
+        finalize: bool = True,
     ) -> None:
         """Stop one resident session's runtime before it is saved or dropped.
 
@@ -2322,7 +2307,10 @@ class SessionManager:
         # same loop thread cancels immediately, a worker thread marshals onto
         # the task's loop.
         self._cancel_session_runtime_sync(
-            info, timeout=0.0, finalize=False, abort_inflight=False,
+            info,
+            timeout=0.0,
+            finalize=False,
+            abort_inflight=False,
             settle_execution=False,
         )
         task = getattr(info, "agent_task", None)
@@ -2332,7 +2320,8 @@ class SessionManager:
             except asyncio.TimeoutError:
                 logger.warning(
                     "agent task still unwinding after %ss session=%s -- forcing execution record terminal",
-                    timeout, getattr(info, "session_id", ""),
+                    timeout,
+                    getattr(info, "session_id", ""),
                 )
                 # A stuck tool/plugin task must not leave the durable execution
                 # RUNNING for hours after the user pressed Stop or eviction.
@@ -2394,6 +2383,7 @@ class SessionManager:
                 if abort_inflight and loop_obj is not None:
                     abort = getattr(loop_obj, "abort_inflight", None)
                     if callable(abort):
+
                         async def _abort_inflight() -> None:
                             with contextlib.suppress(Exception):
                                 await abort()
@@ -2445,7 +2435,8 @@ class SessionManager:
             await loop_obj.aclose()
         except Exception:
             logger.warning(
-                "session %s loop aclose failed", getattr(info, "session_id", ""),
+                "session %s loop aclose failed",
+                getattr(info, "session_id", ""),
                 exc_info=True,
             )
 
@@ -2506,7 +2497,10 @@ class SessionManager:
         """
         await self._cancel_pending_save(session_id)
         await asyncio.to_thread(
-            self.force_kill_session, session_id, 3.0, finalize=False,
+            self.force_kill_session,
+            session_id,
+            3.0,
+            finalize=False,
         )
         live = self.get_live_session(session_id)
         if live is not None:
@@ -2592,8 +2586,14 @@ class SessionManager:
         # session on the next listing or restart.  Every sessions directory is
         # stamped so a folder surviving in any of them stays invisible.
         active_dir = self._get_sessions_dir()
+        firmiana_dir = str(firmiana_sessions_dir(ensure=False))
         try:
             for dir_path in self._all_sessions_dirs():
+                # Deletion tombstones are index-bootstrap state; the Firmiana
+                # namespace has no index and only tombstone when its own
+                # resident session is being deleted.
+                if dir_path == firmiana_dir and session_id != FIRMIANA_SESSION_ID:
+                    continue
                 self._record_deleted_ids(dir_path, [session_id])
         except Exception:
             pass
@@ -2616,7 +2616,6 @@ class SessionManager:
         if had_index:
             removed = True
         if not removed:
-
             get_logger("encre_agent.server.session").warning("_delete_session_from_disk: session %s not found anywhere", session_id)
         return removed
 
@@ -2869,7 +2868,11 @@ class SessionManager:
         """
         dirs: list[str] = []
         active = self._get_sessions_dir()
-        for d in (active, str(get_data_dir() / "sessions")):
+        for d in (
+            active,
+            str(get_data_dir() / "sessions"),
+            str(firmiana_sessions_dir(ensure=False)),
+        ):
             if d not in dirs:
                 dirs.append(d)
         try:
@@ -2933,6 +2936,21 @@ class SessionManager:
                 if resolved is None:
                     return False
                 target_dir = resolved
+        if session_id == FIRMIANA_SESSION_ID:
+            # Firmiana sessions keep their state directly in meta.json and do
+            # not participate in the directory index.
+            if info is None:
+                return False
+            info.metadata["name"] = new_name
+            if manual:
+                info.metadata["name_manually_renamed"] = True
+            sess = getattr(info.agent, "session", None)
+            if sess is not None:
+                sess.metadata["name"] = new_name
+                if manual:
+                    sess.metadata["name_manually_renamed"] = True
+            self._fire_sessions_changed()
+            return True
         index = self._load_index_for_dir(target_dir)
         if session_id not in index:
             # Resident but never flushed to a directory index: build a row so
@@ -3138,6 +3156,145 @@ class SessionManager:
                 result.append(row)
         return result
 
+    def oversight_activity_snapshot(self, *, limit: int = 30) -> list[dict[str, Any]]:
+        """Read-only snapshot of every other agent session for Firmiana.
+
+        Firmiana is the user's personal agent with the highest authority the
+        user grants it, so another session's state, mode, standing
+        Goal/Spec objective and recent conversation tail are observable to it
+        without a second permission model.  Nothing here mutates a session.
+        Firmiana-owned sessions (resident, autonomy, task runs) and archived
+        sessions are excluded.
+
+        Returns:
+            Rows sorted running-first, then with an active goal, newest first.
+        """
+        try:
+            from encre.modes.goal import ActiveGoal
+        except Exception:
+            ActiveGoal = None  # type: ignore[assignment,misc]
+        rows: list[dict[str, Any]] = []
+        for info in self.iter_sessions():
+            sid = str(getattr(info, "session_id", "") or "")
+            if not sid or is_firmiana_session(sid):
+                continue
+            sess = getattr(info.agent, "session", None)
+            sess_meta = getattr(sess, "metadata", None) or {}
+            meta = dict(getattr(info, "metadata", None) or {})
+            if meta.get("archived") or sess_meta.get("archived"):
+                continue
+            state_obj = getattr(info, "state", None)
+            state = str(getattr(state_obj, "value", state_obj) or "idle")
+            preview = ""
+            message_count = 0
+            if sess is not None:
+                try:
+                    message_count, preview = sess.get_summary()
+                except Exception:
+                    logger.debug("oversight summary failed", exc_info=True)
+            goal: dict[str, Any] | None = None
+            raw_goal = sess_meta.get("active_goal")
+            if isinstance(raw_goal, dict) and raw_goal and ActiveGoal is not None:
+                try:
+                    parsed = ActiveGoal.from_dict(raw_goal)
+                    if parsed is not None:
+                        pending = parsed.pending_items()
+                        goal = {
+                            "kind": parsed.kind,
+                            "title": parsed.title or parsed.kind,
+                            "total": parsed.total,
+                            "done": parsed.done_count(),
+                            "complete": parsed.is_complete(),
+                            "approved": bool(parsed.approved),
+                            "pending": [item.text for item in pending[:6]],
+                            "pending_count": len(pending),
+                            "updated_at": parsed.updated_at,
+                            "files": list(parsed.files[:6]),
+                        }
+                except Exception:
+                    logger.debug("oversight goal read failed", exc_info=True)
+            moments: list[float] = []
+            for raw_moment in (
+                info.last_active,
+                getattr(info, "last_event_ts", None),
+                getattr(sess, "last_message_at", None) if sess is not None else None,
+                getattr(sess, "updated_at", None) if sess is not None else None,
+            ):
+                try:
+                    if raw_moment is not None:
+                        moments.append(float(raw_moment))
+                except (TypeError, ValueError):
+                    continue
+            last_active = max(moments) if moments else 0.0
+            name = str(info.metadata.get("name") or sess_meta.get("name") or (preview or "")[:60] or sid[:8])
+            rows.append(
+                {
+                    "session_id": sid,
+                    "name": name,
+                    "state": state,
+                    "mode": str(sess_meta.get("slash_command_mode") or "normal"),
+                    "channel": str(sess_meta.get("channel") or info.metadata.get("channel") or "normal"),
+                    "last_active": float(last_active or 0.0),
+                    "message_count": int(message_count or 0),
+                    "preview": str(preview or ""),
+                    "goal": goal,
+                    "recent": self._oversight_recent_messages(sess),
+                }
+            )
+        running = {"running", "awaiting_approval"}
+        rows.sort(
+            key=lambda row: (
+                0 if row.get("state") in running else 1,
+                0 if row.get("goal") else 1,
+                -float(row.get("last_active") or 0.0),
+            )
+        )
+        cap = max(1, min(50, int(limit or 30)))
+        return rows[:cap]
+
+    @staticmethod
+    def _oversight_text(content: Any) -> str:
+        """Flatten one message content value to plain text (best effort)."""
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: list[str] = []
+            for part in content:
+                if isinstance(part, dict):
+                    text = part.get("text") or part.get("content") or ""
+                    if isinstance(text, str):
+                        parts.append(text)
+                elif isinstance(part, str):
+                    parts.append(part)
+            return " ".join(parts)
+        if isinstance(content, dict):
+            return str(content.get("text") or content.get("content") or "")
+        return str(content or "")
+
+    @classmethod
+    def _oversight_recent_messages(cls, session: Any) -> list[dict[str, str]]:
+        """Return the last two non-synthetic user/assistant snippets."""
+        try:
+            messages = getattr(session, "messages", None) or []
+            recent: list[dict[str, str]] = []
+            for msg in reversed(messages):
+                if not isinstance(msg, dict):
+                    continue
+                role = str(msg.get("role") or "")
+                if role not in ("user", "assistant") or msg.get("is_synthetic"):
+                    continue
+                text = " ".join(cls._oversight_text(msg.get("content")).split())
+                if not text:
+                    continue
+                recent.append({"role": role, "content": text[:240]})
+                if len(recent) >= 2:
+                    break
+            recent.reverse()
+            return recent
+        except Exception:
+            logger.debug("oversight recent messages failed", exc_info=True)
+            return []
+
     def query_index(self, include_archived: bool = False) -> list[dict[str, Any]]:
         """Return clean index rows for the active sessions directory.
 
@@ -3146,7 +3303,9 @@ class SessionManager:
         """
         return self.query_index_for_dir(self._get_sessions_dir(), include_archived=include_archived)
 
-    def query_index_for_dir(self, sessions_dir: str, *, include_archived: bool = False, default_channel: str = "normal") -> list[dict[str, Any]]:
+    def query_index_for_dir(
+        self, sessions_dir: str, *, include_archived: bool = False, default_channel: str = "normal"
+    ) -> list[dict[str, Any]]:
         """Return reconciled index rows for any *sessions_dir*.
 
         Runs the canonical ``_reconcile_index_in_dir`` pass for that directory
@@ -3157,7 +3316,9 @@ class SessionManager:
         clean = self._reconcile_index_in_dir(sessions_dir)
         return self._project_index_rows(sessions_dir, clean, include_archived=include_archived, default_channel=default_channel)
 
-    def _project_index_rows(self, sessions_dir: str, index: dict[str, Any], *, include_archived: bool = False, default_channel: str = "normal") -> list[dict[str, Any]]:
+    def _project_index_rows(
+        self, sessions_dir: str, index: dict[str, Any], *, include_archived: bool = False, default_channel: str = "normal"
+    ) -> list[dict[str, Any]]:
         """Project reconciled *index* rows for *sessions_dir* into list payloads."""
         # Snapshot the table under the lock, then release it: the loop below
         # does blocking per-session meta.json reads, and holding a threading
@@ -3166,7 +3327,7 @@ class SessionManager:
         entries: list[dict[str, Any]] = []
         index_items = list(index.items())
         for sid, entry in index_items:
-            if sid == FIRMIANA_SESSION_ID:
+            if sid == FIRMIANA_SESSION_ID or sid.startswith(AUTONOMY_SESSION_PREFIX):
                 continue
             with self._lock:
                 in_memory = sid in self._sessions or any(sid in d for d in self._dir_sessions.values())
@@ -3199,6 +3360,7 @@ class SessionManager:
         # remains resolvable by id through load_or_create_session.
         entries = [e for e in entries if (e.get("message_count") or 0) > 0]
         return entries
+
     async def cleanup_idle(self) -> int:
         """Evict in-memory sessions idle past the timeout.
 

@@ -263,6 +263,7 @@ class EncreTelemetry:
         self.permission_decisions: list[PermissionDecisionRecord] = []
         self.turns: list[TurnRecord] = []
         self.retries: list[RetryObservation] = []
+        self.prompt_cache_reports: list[dict[str, Any]] = []
         self.total_redactions: int = 0  # secret redaction replacements
         self._session_started_at: float = time.time()
         self._output_dir: str = ""
@@ -575,6 +576,23 @@ class EncreTelemetry:
         logger.warning(json.dumps(entry, ensure_ascii=False))
         self._write_jsonl(entry)
 
+    def record_prompt_cache(self, report: dict[str, Any]) -> None:
+        """Record one per-request prompt-cache diagnostic report."""
+        if not self.enabled or not isinstance(report, dict):
+            return
+        entry: dict[str, Any] = {
+            "event": "prompt_cache",
+            "session_id": self.session_id,
+            "parent_session_id": self.parent_session_id or None,
+            "timestamp": time.time(),
+        }
+        for key, value in report.items():
+            if key not in ("event", "session_id", "timestamp"):
+                entry[key] = value
+        self.prompt_cache_reports.append(entry)
+        logger.debug(json.dumps(entry, ensure_ascii=False))
+        self._write_jsonl(entry)
+
     def get_summary(self) -> dict[str, Any]:
         """Aggregate all in-memory records into a session summary dict.
 
@@ -631,6 +649,12 @@ class EncreTelemetry:
             "session_cache_hit_rate": round(
                 session_cache_hit_tokens / session_input_tokens, 4
             ) if session_input_tokens else 0.0,
+            "prompt_cache_requests": len(self.prompt_cache_reports),
+            "prompt_cache": (
+                dict(self.prompt_cache_reports[-1])
+                if self.prompt_cache_reports
+                else None
+            ),
             "total_redactions": self.total_redactions,
         }
 
@@ -674,6 +698,7 @@ class EncreTelemetry:
         self.tool_calls.clear()
         self.turns.clear()
         self.retries.clear()
+        self.prompt_cache_reports.clear()
         self.total_redactions = 0
         self._session_started_at = time.time()
         self._session_cost_usd = 0.0

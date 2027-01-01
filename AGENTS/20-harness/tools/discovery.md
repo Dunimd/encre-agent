@@ -15,7 +15,7 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `BASE_TOOLS` | constant | `frozenset[str]` | The 21 built-in plugin tool names always listed in the default payload. | EXPOSED |
-| `CONTROL_TOOLS` | constant | `frozenset[str]` | Harness loop-control tools (`goal_complete`, `submit_review`) that join the default payload when registered. | EXPOSED |
+| `CONTROL_TOOLS` | constant | `frozenset[str]` | Loop-control workflow tool names (`goal_complete`, `submit_review`) that join the default payload when registered (submission itself is the `ea-tool-submit-review` plugin; review handling stays in the harness). | EXPOSED |
 | `ToolDiscovery` | class | `class ToolDiscovery` | BM25 index over every registered tool and builder of the bare default payload. | EXPOSED |
 
 ## Internal-only symbols

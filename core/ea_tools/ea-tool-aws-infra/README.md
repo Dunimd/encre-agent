@@ -14,11 +14,26 @@ The skill is **read-only by default**; any write action requires explicit user c
 
 ## How to use
 
-Trigger it when the user asks to inspect or audit AWS resources. Start with `sts get-caller-identity` and `configure list` to establish identity, then run the narrowest read command for the target service and triage health/cost.
+Trigger it when the user asks to inspect or audit AWS resources. Run the narrowest read command for the target service and triage health/cost; use `sts get-caller-identity` and `configure list` to establish the effective account and region when needed.
 
 ## Configuration
 
-Requires AWS credentials (the standard `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_REGION` env vars, `AWS_PROFILE`, SSO cache, or `aws configure`) and a region.
+AWS login lives on the plugin settings page through the shared connector-auth card with two method tabs:
+
+- **Sign in with a browser** — runs the official `aws login --profile <profile> --region <region>` flow (minimum AWS CLI 2.32.0) and shows the sign-in URL in Encre while the CLI handles the localhost callback and caches temporary credentials under `~/.aws/login/cache`. Logout runs `aws logout --profile <profile>`.
+- **Access key** — stores an IAM access key ID, secret access key, optional STS session token, and default region encrypted in Encre, then injects the official AWS CLI environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_DEFAULT_REGION`, `AWS_REGION`) into sandboxed runs.
+
+Existing `aws configure` / `aws sso` profiles are recognized from the official shared files (`~/.aws/credentials`, `~/.aws/config`, or the `AWS_SHARED_CREDENTIALS_FILE` / `AWS_CONFIG_FILE` overrides) and verified with `aws sts get-caller-identity` when offline evidence is unavailable.
+
+## Permissions
+
+The package declares the real capabilities of `aws`:
+
+- `process_spawn`: `aws` — turning it off refuses the command before launch.
+- `network`: official AWS endpoints (`*.amazonaws.com`, `*.amazonaws.com.cn`, `*.api.aws`, `*.api.amazonwebservices.com.cn`).
+- `network_listen`: loopback callback listener for `aws login` (`127.0.0.1:*`).
+- `file_read` / `file_write`: the shared `~/.aws/**` config, credential, login, SSO and cache tree.
+- `environment`: AWS auth/config variables plus `AWS_PAGER` (disabled) and basic host variables.
 
 ## Requirements
 

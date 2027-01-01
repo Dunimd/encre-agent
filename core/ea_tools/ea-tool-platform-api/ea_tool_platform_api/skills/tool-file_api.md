@@ -1,7 +1,6 @@
 ---
 name: tool-file-api
 description: "Upload, list, retrieve or delete files through the backend's OpenAI-compatible Files API, returning file IDs used by batch and fine-tuning."
-hidden: true
 context: inline
 ---
 

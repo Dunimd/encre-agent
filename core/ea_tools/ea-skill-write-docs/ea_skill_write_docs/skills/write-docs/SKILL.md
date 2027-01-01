@@ -7,7 +7,6 @@ aliases:
   - doc-writer
 argument_hint: "[code, API, or project to document]"
 user_invocable: true
-hidden: true
 context: inline
 ---
 

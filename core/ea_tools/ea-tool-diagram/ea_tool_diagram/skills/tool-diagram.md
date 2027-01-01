@@ -1,7 +1,6 @@
 ---
 name: tool-diagram
 description: "Render Mermaid, Graphviz/DOT, or PlantUML source into PNG/SVG, or save the DSL for later rendering."
-hidden: true
 context: inline
 ---
 

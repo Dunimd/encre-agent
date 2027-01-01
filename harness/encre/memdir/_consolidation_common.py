@@ -22,9 +22,12 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from typing import Any
 from encre.logging_config import get_logger
-logger = get_logger('encre.memdir.consolidation')
+
+logger = get_logger("encre.memdir.consolidation")
 
 
 #: Gray-zone confidence band: below this a node is already considered
@@ -36,12 +39,43 @@ GRAY_ZONE_LO = 0.45
 GRAY_ZONE_HI = 0.60
 
 
+#: OS-managed directories file-awareness (Recent shortcut metadata) must never
+#: inspect.  User data directories stay observable; the user can edit the list.
+def _default_env_file_excludes() -> list[str]:
+    if sys.platform == "win32":
+        system_root = os.environ.get("SystemRoot") or r"C:\Windows"
+        program_files = os.environ.get("ProgramFiles") or r"C:\Program Files"
+        program_files_x86 = os.environ.get("ProgramFiles(x86)") or r"C:\Program Files (x86)"
+        program_data = os.environ.get("ProgramData") or r"C:\ProgramData"
+        return [system_root, program_files, program_files_x86, program_data]
+    if sys.platform == "darwin":
+        return ["/System", "/Library", "/Applications", "/private", "/usr", "/bin", "/sbin"]
+    return [
+        "/bin",
+        "/boot",
+        "/dev",
+        "/etc",
+        "/lib",
+        "/lib64",
+        "/proc",
+        "/run",
+        "/sbin",
+        "/sys",
+        "/usr",
+        "/var",
+    ]
+
+
+_DEFAULT_ENV_FILE_EXCLUDES: list[str] = _default_env_file_excludes()
+
+
 #: Defaults for the shared evolution config.  Autonomy, consolidation consolidation
 #: and proactive reports share one switch, one quiet window and one budget;
 #: ``autonomy_quiet_start`` is also the periodic consolidation floor.
 _EVOLUTION_DEFAULTS: dict[str, Any] = {
     "env_app_scan": False,
     "env_file_scan": False,
+    "env_file_exclude_paths": list(_DEFAULT_ENV_FILE_EXCLUDES),
     # Proactive autonomy governor (hot-read by evolution/proactive.py).
     "autonomy_enabled": True,
     "autonomy_daily_budget": 6,
@@ -50,12 +84,15 @@ _EVOLUTION_DEFAULTS: dict[str, Any] = {
     "autonomy_idle_after": 1800.0,
     "autonomy_max_turns": 8,
     "autonomy_tick": 600.0,
-    # Explicit model override shared by memory arbitration, consolidation verdicts
-    # and long-haul autonomous runs.
-    "evolution_model": "",
-    # Consolidation/autonomy tool gate: "off" | "readonly" | "write"; destructive
-    # tools are always refused regardless of this mode.
-    "autonomy_tool_mode": "off",
+    "autonomy_watch_interval": 1800.0,
+    # Explicit model overrides: ``decision_model`` handles judgment calls
+    # (memory arbitration, task decomposition); ``execution_model`` runs
+    # autonomous tasks, memory grooming and background execution.
+    "decision_model": "",
+    "execution_model": "",
+    # Consolidation/autonomy tool gate: "readonly" | "write"; destructive tools
+    # are always refused regardless of this mode.
+    "autonomy_tool_mode": "readonly",
     "autonomy_tool_budget": 24,
     # Consolidation runs whenever the machine is idle and the interval has
     # elapsed, with the periodic floor at ``autonomy_quiet_start``.

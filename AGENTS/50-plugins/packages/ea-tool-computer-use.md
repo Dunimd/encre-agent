@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Version | `0.6.0` |
+| Version | `0.5.1` |
 | Entry point | `ea_tool_computer_use.plugin:create_plugin` |
 | Module dir | `ea_tool_computer_use` |
 | Source | [ea-tool-computer-use/](../../../core/ea_tools/ea-tool-computer-use) |

@@ -76,7 +76,7 @@ def test_load_search_config_reads_only_encre_exa_api_key(monkeypatch):
 
 def test_builtin_web_search_manifest_grants_network_egress():
     from encre.builtin_plugins.web_search.plugin import create_plugin
-    from encre.plugins._transport_part import guard_policy_kwargs_for
+    from encre.plugins._transport_core import guard_policy_kwargs_for
 
     plugin = create_plugin()
     kwargs = guard_policy_kwargs_for(plugin.manifest, plugin.manifest.name)

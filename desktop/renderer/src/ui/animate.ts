@@ -24,6 +24,12 @@ import { TransitionHelper } from "./transition-helper.js";
 
 /** Per-element show/hide sequence for whole-slot sub-views. */
 const _viewSeq = new WeakMap<Element, number>();
+/** Cancel handles for in-flight view exit/enter watches. */
+const _viewExitCancel = new WeakMap<Element, () => void>();
+const _viewEnterCancel = new WeakMap<Element, () => void>();
+/** Views whose enter fade is running; the swap backdrop stays up until it ends. */
+const _viewEntering = new Set<Element>();
+let _viewBaseEnterTimer = 0;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Surface lifecycle — one JS entry point for UI motion.
@@ -187,14 +193,104 @@ export function removeAnimated(
   });
 }
 
+function hasLeavingViews(): boolean {
+  return !!document.querySelector(".view-leaving");
+}
+
+function cancelViewEnterWatch(el: Element): void {
+  const cancel = _viewEnterCancel.get(el);
+  if (cancel) {
+    cancel();
+    _viewEnterCancel.delete(el);
+  }
+  _viewEntering.delete(el);
+}
+
+/** Keep the solid swap backdrop behind every page transition until both the
+ *  outgoing fade and the incoming fade have completely finished. */
+function syncViewSwapState(): void {
+  const body = document.getElementById("main-body");
+  if (!body) return;
+  const pending = !!document.querySelector(".view-enter-pending");
+  body.classList.toggle(
+    "view-swapping",
+    hasLeavingViews() || pending || _viewEntering.size > 0,
+  );
+}
+
+/** Start the opacity entrance for a view that has been held at opacity 0. */
+function releaseViewEnter(el: Element): void {
+  if (!el.classList.contains("view-enter-pending")) return;
+  cancelViewEnterWatch(el);
+  el.classList.remove("view-enter-pending");
+  _viewEntering.add(el);
+  const finish = (ev?: Event): void => {
+    if (ev) {
+      if (ev.target !== el) return;
+      const prop = (ev as TransitionEvent).propertyName;
+      if (prop && prop !== "opacity") return;
+    }
+    cancelViewEnterWatch(el);
+    syncViewSwapState();
+  };
+  const ms = TransitionHelper.step("--motion-enter", 180);
+  const timer = window.setTimeout(() => finish(), ms > 0 ? ms + 40 : 0);
+  const onEnd = (ev: Event): void => finish(ev);
+  el.addEventListener("transitionend", onEnd);
+  _viewEnterCancel.set(el, () => {
+    window.clearTimeout(timer);
+    el.removeEventListener("transitionend", onEnd);
+  });
+  syncViewSwapState();
+}
+
+/** Release every view held behind the outgoing page, in DOM order. */
+function releasePendingViewEnters(): void {
+  if (hasLeavingViews()) return;
+  document.querySelectorAll(".view-enter-pending").forEach((el) => releaseViewEnter(el));
+}
+
+/** Clean fade-in of the base chat chrome once the last page has left. */
+function replayBaseContentEnter(el: Element): void {
+  if (!["settings-view", "automation-view", "market-view", "agents-view", "search-view", "child-view"].includes(el.id)) return;
+  const main = document.getElementById("main-content");
+  if (!main) return;
+  const app = document.getElementById("app");
+  if (app?.classList.contains("settings-mode") || app?.classList.contains("child-mode") || main.classList.contains("agents-mode")) return;
+  for (const id of ["search-view", "agents-view", "automation-view", "market-view"]) {
+    const view = document.getElementById(id);
+    if (view && !view.classList.contains("hidden")) return;
+  }
+  window.clearTimeout(_viewBaseEnterTimer);
+  main.classList.remove("view-base-enter");
+  void main.getBoundingClientRect();
+  main.classList.add("view-base-enter");
+  const ms = TransitionHelper.step("--motion-enter", 180);
+  _viewBaseEnterTimer = window.setTimeout(() => {
+    main.classList.remove("view-base-enter");
+  }, ms > 0 ? ms + 40 : 0);
+}
+
+function afterViewHidden(el: Element): void {
+  if (!hasLeavingViews()) {
+    const pending = document.querySelector(".view-enter-pending");
+    if (pending) {
+      releasePendingViewEnters();
+    } else if (_viewEntering.size === 0) {
+      replayBaseContentEnter(el);
+    }
+  }
+  syncViewSwapState();
+}
+
 /**
  * Show/hide a whole-slot sub-view (`#settings-view`, `#child-view`, …).
  *
- * Enter and exit are both one opacity-only fade owned by CSS
- * (`--motion-enter` / `--motion-exit`). `.view-leaving` lifts the outgoing
- * view out of flow for the fade, then `.hidden` is applied. No transform is
- * involved: animating a full-slot panel's geometry relayouts the shell every
- * frame, which is the visible hitch users read as "the switch stutters".
+ * Every full-page switch is strictly sequential: the outgoing view fades to a
+ * solid content backdrop, `.hidden` lands, and only then is the incoming
+ * view released from `.view-enter-pending` to fade in. The two pages never
+ * overlap and no transform or inline opacity is written, so rapid or
+ * interrupted switches leave no residue behind.
  *
  * `#settings-view` keeps `.hidden` permanently and is displayed purely by
  * `#app.settings-mode`, so `showViewAnimated(…, false)` there only drops the
@@ -206,40 +302,91 @@ export function hideViewAnimated(
 ): void {
   if (!el) return;
   if (!options.force && el.classList.contains("hidden")) return;
-  if (options.immediate) {
-    // Handing the slot to another view: drop the outgoing view in the same
-    // tick instead of fading it above the incoming one.
-    _viewSeq.set(el, (_viewSeq.get(el) ?? 0) + 1);
+  const seq = (_viewSeq.get(el) ?? 0) + 1;
+  _viewSeq.set(el, seq);
+  _viewExitCancel.get(el)?.();
+  _viewExitCancel.delete(el);
+  const wasPending = el.classList.contains("view-enter-pending");
+  cancelViewEnterWatch(el);
+  el.classList.remove("view-enter-pending");
+
+  if (options.immediate || wasPending) {
+    // Handing the slot to another view (or hiding a page that never finished
+    // becoming visible): drop it in the same tick instead of fading nothing.
     el.classList.remove("view-leaving");
     el.classList.add("hidden");
     options.onHidden?.();
+    if (options.immediate) {
+      if (!hasLeavingViews()) releasePendingViewEnters();
+      syncViewSwapState();
+    } else {
+      afterViewHidden(el);
+    }
     return;
   }
-  const seq = (_viewSeq.get(el) ?? 0) + 1;
-  _viewSeq.set(el, seq);
+
   el.classList.add("view-leaving");
+  syncViewSwapState();
   let done = false;
   const finish = (ev?: Event): void => {
     if (done) return;
-    if (ev && ev.target !== el) return;
+    if (ev) {
+      if (ev.target !== el) return;
+      const prop = (ev as TransitionEvent).propertyName;
+      if (prop && prop !== "opacity") return;
+    }
     if ((_viewSeq.get(el) ?? 0) !== seq) return;
     done = true;
-    el.removeEventListener("transitionend", finish);
-    window.clearTimeout(timer);
+    _viewExitCancel.get(el)?.();
+    _viewExitCancel.delete(el);
     el.classList.remove("view-leaving");
     el.classList.add("hidden");
     options.onHidden?.();
+    afterViewHidden(el);
   };
   const ms = TransitionHelper.step("--motion-exit", 120);
-  const timer = window.setTimeout(finish, ms > 0 ? ms + 40 : 0);
-  el.addEventListener("transitionend", finish);
+  const timer = window.setTimeout(() => finish(), ms > 0 ? ms + 40 : 0);
+  const onEnd = (ev: Event): void => finish(ev);
+  el.addEventListener("transitionend", onEnd);
+  _viewExitCancel.set(el, () => {
+    window.clearTimeout(timer);
+    el.removeEventListener("transitionend", onEnd);
+  });
 }
 
 export function showViewAnimated(el: Element | null | undefined, removeHidden = true): void {
   if (!el) return;
-  _viewSeq.set(el, (_viewSeq.get(el) ?? 0) + 1);
+  const seq = (_viewSeq.get(el) ?? 0) + 1;
+  _viewSeq.set(el, seq);
+  _viewExitCancel.get(el)?.();
+  _viewExitCancel.delete(el);
+  cancelViewEnterWatch(el);
   el.classList.remove("view-leaving");
   if (removeHidden) el.classList.remove("hidden");
+  el.classList.remove("view-enter-pending");
+  if (!el.isConnected) {
+    syncViewSwapState();
+    return;
+  }
+  // Hold at opacity 0, flush the style once, and only then fade in. This works
+  // for pre-existing views (`#settings-view`) where @starting-style never fires.
+  el.classList.add("view-enter-pending");
+  void (el as HTMLElement).getBoundingClientRect();
+  if (hasLeavingViews()) {
+    // The outgoing page's finish() will release this pending entrance.
+    syncViewSwapState();
+    return;
+  }
+  window.requestAnimationFrame(() => {
+    if ((_viewSeq.get(el) ?? 0) !== seq) return;
+    if (!el.classList.contains("view-enter-pending")) return;
+    if (hasLeavingViews()) {
+      syncViewSwapState();
+      return;
+    }
+    releaseViewEnter(el);
+  });
+  syncViewSwapState();
 }
 
 /** Axis a collapse surface folds along: rows (default) or columns. */

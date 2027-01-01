@@ -47,10 +47,64 @@ from typing import Any
 
 from encre.contracts.version import TOOL_SPEC_VERSION
 
-__all__ = ["ToolSpec"]
+__all__ = [
+    "ToolSpec",
+    "anthropic_tool_schema",
+    "openai_tool_schema",
+    "tool_discovery_card",
+]
 
 #: Tool names are model-visible identifiers: letters, digits, ``_ . : -``.
 _NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,127}$")
+
+
+def openai_tool_schema(
+    name: str, description: str, parameters: dict[str, Any]
+) -> dict[str, Any]:
+    """Return the canonical OpenAI function-tool schema for a tool."""
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": parameters,
+        },
+    }
+
+
+def anthropic_tool_schema(
+    name: str, description: str, parameters: dict[str, Any]
+) -> dict[str, Any]:
+    """Return the canonical Anthropic tool schema for a tool."""
+    return {
+        "name": name,
+        "description": description,
+        "input_schema": parameters,
+    }
+
+
+def tool_discovery_card(
+    *,
+    name: str,
+    category: str,
+    description: str,
+    parameters: dict[str, Any],
+    semantic_type: str,
+    cost_level: str,
+    retryability: str,
+    safe_fallback: str,
+) -> dict[str, Any]:
+    """Return the canonical discovery-card payload for a tool."""
+    return {
+        "name": name,
+        "category": category,
+        "description": description,
+        "parameters": parameters,
+        "semantic_type": semantic_type,
+        "cost_level": cost_level,
+        "retryability": retryability,
+        "safe_fallback": safe_fallback,
+    }
 
 
 @dataclass
@@ -118,14 +172,7 @@ class ToolSpec:
 
     def to_openai_schema(self) -> dict[str, Any]:
         """Return the model-facing function schema (OpenAI tool format)."""
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.input_schema,
-            },
-        }
+        return openai_tool_schema(self.name, self.description, self.input_schema)
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-native dict representation."""

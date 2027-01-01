@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 701 lines |
+| Size | 712 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [workspace_store.py](../../../../core/encre_agent/protocol/handlers/workspace_store.py) |
@@ -16,7 +16,7 @@ _No public top-level classes or functions._
 
 ## Internal-only symbols
 
-Do not import these across components: `_workspace_config_path`, `_load_workspace_config`, `_save_workspace_config`, `_register_workspace_if_missing`, `_apply_workspace_config`, `_get_workspaces_path`, `_make_workspace_id`, `_get_workspace_dir`, `_find_workspace_path`, `_remove_session_from_workspace_indices`, `_ensure_workspace_dirs`, `_load_workspaces`, `_save_workspaces`, `_ICON_SIZE`, `_get_workspace_icon_file`, `_write_workspace_icon_file`, `_remove_workspace_icon_file`, `_read_workspace_icon_data_url`, `_ICON_FONT_STACK`, `_generate_default_workspace_icon`, `_normalize_workspace_icon`, `_workspaces_with_session_counts`
+Do not import these across components: `_workspace_config_path`, `_load_workspace_config`, `_save_workspace_config`, `_register_workspace_if_missing`, `_apply_workspace_config`, `_get_workspaces_path`, `_make_workspace_id`, `_get_workspace_dir`, `_remove_session_from_workspace_indices`, `_ensure_workspace_dirs`, `_load_workspaces`, `_save_workspaces`, `_ICON_SIZE`, `_get_workspace_icon_file`, `_write_workspace_icon_file`, `_remove_workspace_icon_file`, `_read_workspace_icon_data_url`, `_ICON_FONT_STACK`, `_generate_default_workspace_icon`, `_normalize_workspace_icon`, `_workspaces_with_session_counts`
 
 ## Module constants
 
@@ -37,7 +37,6 @@ Do not import these across components: `_workspace_config_path`, `_load_workspac
 | `_get_workspaces_path` | `def _get_workspaces_path() -> str` | Path of the encrypted workspace registry file. | INTERNAL |
 | `_make_workspace_id` | `def _make_workspace_id(folder_path: str) -> str` | Generate a stable workspace id from the folder path. | INTERNAL |
 | `_get_workspace_dir` | `def _get_workspace_dir(ws_id: str) -> str` | Data directory for a workspace. | INTERNAL |
-| `_find_workspace_path` | `def _find_workspace_path(ws_id: str) -> str \| None` | Return the absolute filesystem path for a workspace id. | INTERNAL |
 | `_remove_session_from_workspace_indices` | `def _remove_session_from_workspace_indices(session_id: str) -> None` | Remove a session id from every workspace session index. | INTERNAL |
 | `_ensure_workspace_dirs` | `def _ensure_workspace_dirs(ws_id: str) -> str` | Create the workspace data directories. | INTERNAL |
 | `_load_workspaces` | `def _load_workspaces() -> list[dict[str, Any]]` | Load the encrypted workspace registry, migrating legacy records. | INTERNAL |
@@ -52,6 +51,11 @@ Do not import these across components: `_workspace_config_path`, `_load_workspac
 
 ## Notes
 
+- `_apply_workspace_config` applies `sandbox_posture` through the strict
+  `parse_sandbox_posture`; an invalid stored value logs a warning and leaves the
+  inherited posture unchanged without aborting the rest of the overlay.
+  `_save_workspace_config` includes `sandbox_posture` in its allowlist (`None` clears
+  the override).
 - `_apply_workspace_config` reads the pool through the shared
   `target_models_from_config_dict`. `models_enabled=true` with no models maps
   to `workspace_pool_state="empty"` (runs refused); false or legacy

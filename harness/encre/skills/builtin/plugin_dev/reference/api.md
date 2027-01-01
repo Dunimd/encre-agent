@@ -223,7 +223,7 @@ Tool runtime facade for plugins.
 - `MAX_SUB_AGENT_DEPTH` = `1`
 - `_current_workspace` = `<ContextVar name='bash_workspace' default=None at 0x000001AC14F59260>`
 - `_get_progress_emitter() -> 'Any'` 鈥?Return the active tool-progress emitter, or ``None`` when unset.
-- `_get_workspace() -> 'str | None'` 鈥?Return the current sandbox workspace path (set by the loop per turn).
+- `get_workspace() -> 'str | None'` 鈥?Return the current sandbox workspace path (set by the loop per turn).
 - `_resolve_loop() -> 'Any'` 鈥?Resolve the loop, preferring the per-turn active loop over the parent.
 - `browser_cdp_ws_urls` = `{}`
 - `browser_sessions` = `{}`

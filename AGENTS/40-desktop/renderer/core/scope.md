@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 380 lines |
+| Size | 381 lines |
 | Source | [scope.ts](../../../../desktop/renderer/src/core/scope.ts) |
 
 ## Exports
@@ -26,6 +26,7 @@
 | `unregisterSurface` | function | `export function unregisterSurface(el: HTMLElement): void {` | PUBLIC |
 | `swapSession` | function | `export function swapSession(oldSid: string, newSid: string, live: (sid: string) => boolean = () => false): void {` | PUBLIC |
 | `swapPanel` | function | `export function swapPanel(oldPanel: string, newPanel: string): void {` | PUBLIC |
+| `closePanelSurfaces` | function | `export function closePanelSurfaces(): void {` | PUBLIC |
 | `closeEphemeralSurfaces` | function | `export function closeEphemeralSurfaces(): void {` | PUBLIC |
 | `evictScope` | function | `export function evictScope(scope: SurfaceScope, key: string): void {` | PUBLIC |
 | `surfaceCount` | function | `export function surfaceCount(scope?: SurfaceScope): number {` | PUBLIC |
@@ -33,3 +34,11 @@
 ## INTERNAL — non-exported functions
 
 `fallbackRoot`, `isViewShown`, `_shelves`, `_detach`, `_reattach`, `_discard`, `_find`
+
+## View visibility
+
+`isChatContentVisible()` is the single authority for whether the chat view occupies the content slot: it returns false in settings/child mode, while `#main-content.agents-mode` is active, and whenever any full-page sibling view (`search-view`, `agents-view`, `automation-view`, `market-view`) is displayed and not `.view-leaving`.
+
+## Panel lifecycle
+
+Panel surfaces are split by `restore`: draft editors (`restore: true`, mounted through `registerPanelEditorSurface`) shelf on a panel-to-panel hop and restore when their panel returns, while transient panel surfaces (confirms, pickers, progress) are discarded. Leaving settings calls `swapPanel(panel, "")`, which delegates to `closePanelSurfaces()`: every panel surface is discarded and removed from the DOM, every `_panelShelf` entry is dropped, and nothing can reappear on reopening a panel.

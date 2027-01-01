@@ -61,6 +61,7 @@ from encre_agent.paths import get_data_dir
 from encre.capabilities.fs import write_bytes
 from encre.utils.loop_helpers import tool_call_name
 from encre_agent.secure_io import read_json
+from encre_agent.firmiana.constants import FIRMIANA_STORE_NAME
 from encre_agent.server.session_manager import FIRMIANA_SESSION_ID
 from encre_agent.session_inventory import is_autonomy_session_meta, iter_session_records
 from encre.logging_config import get_logger
@@ -617,9 +618,11 @@ _BROWSER_ROW_READERS = {
 def _iter_sessions_stores(root: Path) -> Any:
     """Yield every sessions directory that can hold desktop sessions.
 
-    The union mirrors ``SessionManager._all_sessions_dirs``: the global
-    store plus one store per Workspace workspace directory.  Missing stores are
-    skipped -- an install with no Workspace workspaces has no rows to lose.
+    Yield order puts Firmiana's dedicated session namespace first so its
+    relocated ``firmiana-main`` / ``autonomy-*`` trees win over any legacy
+    copies still sitting in the global store.  Missing stores are skipped --
+    an install with no Firmiana data or Workspace workspaces has no rows to
+    lose.
 
     Args:
         root: The data root.
@@ -627,6 +630,7 @@ def _iter_sessions_stores(root: Path) -> Any:
     Yields:
         Existing sessions directory paths.
     """
+    yield root / FIRMIANA_STORE_NAME
     yield root / "sessions"
     workspace_root = root / "workspaces"
     try:
@@ -1265,9 +1269,11 @@ def _find_session_dir(root: Path, sid: str) -> Path | None:
         cand = store / sid
         if cand.is_dir() and not cand.is_symlink():
             candidates.append(cand)
-    # Firmiana's autonomous runs may also live under
-    # ``<data>/sub_agents/<autonomy-...>``; prefer whichever directory actually
-    # holds persisted turn files instead of stopping at an empty placeholder.
+    # Firmiana's autonomous runs live under
+    # ``<data>/firmiana/<autonomy-...>`` (legacy copies may remain under
+    # ``<data>/sub_agents/<autonomy-...>``); prefer whichever directory
+    # actually holds persisted turn files instead of stopping at an empty
+    # placeholder.
     sub = root / "sub_agents" / sid
     if sub.is_dir() and not sub.is_symlink():
         candidates.append(sub)

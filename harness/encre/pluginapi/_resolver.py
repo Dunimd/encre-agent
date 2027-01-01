@@ -108,6 +108,7 @@ SUBFACADE_NAMES: tuple[str, ...] = (
     "skills",
     "ssh",
     "storage",
+    "watch",
 )
 
 #: Process-local cache of already-wrapped exported values.

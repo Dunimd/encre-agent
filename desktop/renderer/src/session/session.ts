@@ -30,13 +30,12 @@
  * overlays for sessions shown inside the workspace tree.
  */
 
-import { getState, subscribe, setSessionId, clearMessages, setSessionState, setSubAgentView, clearSubAgentBreadcrumb, removeSessionById, markSessionDeleted, setActiveWorkspace } from "../core/state.js";
+import { getState, subscribe, setSessionId, clearMessages, setSessionState, removeSessionById, markSessionDeleted } from "../core/state.js";
 import { scheduleRender, runRenderPhase } from "../core/render_scheduler.js";
 import { guardHtml } from "../core/ui_boundary.js";
 import { send } from "../core/ws.js";
 import { pluginMenuSpecs } from "../features/plugin_contributions.js";
 import { renderPluginSlot, PLUGIN_SLOTS } from "../plugin_sdk/slots.js";
-import { setRequestedSessionId } from "../core/stream.js";
 import { t, onLocaleChange } from "../features/i18n.js";
 import { Dialog } from "../ui/dialog.js";
 import { showContextMenu, hideContextMenu, renderContextMenuItems, renderMenu, type ContextMenuItemSpec } from "../ui/context-menu.js";
@@ -46,7 +45,7 @@ import type { SessionEntryData, SessionSource, WorkspaceEntry } from "../core/ty
 import { escapeText as escHtml } from "../core/text.js";
 import { lucideIcon, statusDot, spinnerHtml } from "../ui/primitives.js";
 import { isDataLoading, dataArrived } from "../core/data-load.js";
-import { FIRMIANA_SESSION_ID, setFirmianaMode } from "../chat/firmiana_profile.js";
+import { FIRMIANA_SESSION_ID } from "../chat/firmiana_profile.js";
 
 /** Display name for a session: in demo mode the real title/preview is replaced
  *  with a neutral "Task N" label (stable per session id); real data is kept
@@ -539,42 +538,10 @@ export class Session {
         setSessionState("idle", sid);
       }
       if (sid !== getState().sessionId) {
-        // Leaving Firmiana is a click-time decision. Waiting for the backend
-        // session_ready keeps `firmiana-mode` on while the next transcript loads,
-        // which paints an ordinary conversation with Firmiana bubble styling.
-        if (sid !== FIRMIANA_SESSION_ID) setFirmianaMode(false);
-        // Wipe the entire content area BEFORE flipping the session id so
-        // every residual widget from the previous session is gone.  The
-        // (window as any).__appCleanupContentArea() bridge is set by app.ts
-        // at construction time; it nukes sub-agent view, tool detail
-        // panel, mention dropdown, queue card, mode chip, attachments,
-        // session-inner sidebar (and its terminal/editor tabs),
-        // automation view, child view, and forces the welcome screen
-        // back to its initial state.
-        const cleanup = (window as any).__appCleanupContentArea as
-          | ((opts?: { keepAutomationFlag?: boolean }) => void)
-          | undefined;
-        cleanup?.({ keepAutomationFlag: false });
-
-        // Clear any active sub-agent view overlay (including automation
-        // sub-agent views) when explicitly switching to a different session.
-        setSubAgentView(null);
-        clearSubAgentBreadcrumb();
-        (window as any).__isAutomationView = false;
-        (window as any).__activeAutomationJobId = "";
-        const requestId = crypto.randomUUID();
-        // In Workspace mode the flat list mixes every workspace's sessions, so
-        // the clicked session may live in a different workspace than the
-        // active one. Sync the local active-workspace pointer (state only,
-        // no backend round-trip) so the workspace selector and session
-        // context stay consistent with the session being opened.
-        const wsMeta = target.dataset.ws;
-        if (getState().workspaceMode === "workspace" && wsMeta && wsMeta !== getState().activeWorkspace) {
-          setActiveWorkspace(wsMeta);
-        }
-        setSessionId(sid);
-        setRequestedSessionId(sid, requestId);
-        send({ type: "resume", session_id: sid, request_id: requestId });
+        // One session-switch entry for every sidebar row, search result and
+        // workspace switch: the app gate closes settings first, cleans the
+        // content area, syncs the workspace pointer and resumes the session.
+        (window as any).__appResumeSession?.(sid, { workspace: target.dataset.ws || "" });
       } else {
         // Same session: still hand the content slot back to the chat if the
         // automation page / plugin market was covering it.

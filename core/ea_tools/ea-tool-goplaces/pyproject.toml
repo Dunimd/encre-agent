@@ -8,10 +8,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ea-tool-goplaces"
 version = "0.5.1"
-description = "EA (Encre Agent) system-default tool: goplaces."
+description = "EA (Encre Agent) system-default Goplaces CLI (goplaces) tool and skill for Google Places API (New) and Routes."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
+    { name = "OpenClaw" },
     { name = "Dunimd Team", email = "dunimd@outlook.com" },
 ]
 keywords = [
@@ -19,6 +20,14 @@ keywords = [
     "agent",
     "tool",
     "goplaces",
+    "google-places",
+    "google-maps",
+    "places",
+    "nearby",
+    "directions",
+    "routes",
+    "travel",
+    "cli",
     "system-default",
 ]
 classifiers = [

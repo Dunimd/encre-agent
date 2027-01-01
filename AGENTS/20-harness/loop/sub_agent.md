@@ -29,8 +29,13 @@ sub-agent records group runs by. Runs saved before that stamp carry no owner.
 Storage roots follow the parent: in workspace mode the child inherits
 `config.workspace` when it exists; in general mode the child sets
 `loop.files_session_id` to the parent session id so relative file writes and
-shell confinement resolve to the parent's `sessions/<id>/files` directory
-instead of an isolated child-only folder.
+shell confinement resolve to the parent's `<session files>/` directory instead
+of an isolated child-only folder. Runs whose `origin_metadata` marks them as
+first-class session records (`origin == "autonomy"` or truthy `session_record`)
+persist their session tree at `session_storage_key(session_id)` (host-routed;
+default `sessions/<id>`, Firmiana routes `firmiana-main`, `autonomy-*` and
+`firmiana-task-*` to `<data>/firmiana/<id>`), while ordinary sub-agents stay
+under `sub_agents/<id>`.
 
 Isolated runs create a :class:`~encre.sub_agent.worktree.WorktreeIsolation`
 and bind the child `config.workspace` to `temp_dir` via the internal

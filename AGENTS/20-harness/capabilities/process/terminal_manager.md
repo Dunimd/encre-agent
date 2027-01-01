@@ -1,6 +1,6 @@
 # `harness/encre/capabilities/process/terminal_manager.py`
 
-**Purpose** — Persistent terminal session manager.  Shell discovery/availability lives in `shell_discovery.py` (`discover_shells`, `default_shell_path`, `resolve_shell`); `execute` resolves the requested terminal against probed availability and raises `FileNotFoundError` when none exists.  On every platform `_spawn` launches the probed shell through `spawn_confined_shell(launch, cwd=cwd, workspace=workspace)` so the session runs inside the OS confinement core; each result envelope carries the honest `isolation` and `capabilities` reported by the spawned process.
+**Purpose** — Persistent terminal session manager.  Shell discovery/availability lives in `shell_discovery.py` (`discover_shells`, `default_shell_path`, `resolve_shell`); `execute` resolves the requested terminal against probed availability and raises `FileNotFoundError` when none exists.  On every platform `_spawn` launches the probed shell through `spawn_confined_shell(launch, cwd=cwd, workspace=workspace)` so the session runs inside the OS confinement core; each result envelope carries the honest `isolation`, `enforcement` completeness (`full` with OS isolation, `partial` on the degraded path) and `capabilities` reported by the spawned process.
 
 | Field | Value |
 |---|---|
@@ -42,6 +42,7 @@ Visibility: **INTERNAL**
 | `cmd_count` | `int` | `0` |
 | `lock` | `asyncio.Lock` | `field(default_factory=asyncio.Lock)` |
 | `isolation` | `str` | `'none'` |
+| `enforcement` | `str` | `'partial'` |
 | `capabilities` | `dict[str, object]` | `field(default_factory=dict)` |
 | `loop` | `asyncio.AbstractEventLoop \| None` | `None` |
 

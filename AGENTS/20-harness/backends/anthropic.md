@@ -65,7 +65,17 @@ Visibility: **PUBLIC** · Anthropic Messages protocol backend; model-agnostic, n
 
 ## Native compaction
 
-`AnthropicBackend.native_compact()` posts a non-streaming `/messages` request
-with `anthropic-beta: compact-2026-01-12`, edit `compact_20260112` (trigger
-`input_tokens` 50000, `pause_after_compaction: true`) and returns the
-`compaction` content block text; non-200 / missing block -> `None`.
+`AnthropicBackend.native_compact()` uses Claude's on-demand compaction API:
+`POST /messages` with `anthropic-beta: compact-2026-09-04`,
+`compaction: {"type": "summarize"}`, the same system/tools as the chat request
+and `max_tokens >= 16000` for summary room. The response must contain exactly
+one non-empty signed `compaction` block, which is preserved verbatim in
+`NativeCompaction.block` (with a `prefix_fingerprint` over system+tools in
+`meta`). Subsequent chat requests replay that signed block first in the
+Anthropic messages projection (only for the issuing scope), always carry the
+same beta header, and omit kept-tail thinking blocks when the system/tools
+fingerprint changed so kept thinking stays valid; failures fall back to the
+local summariser. Anthropic-compatible relays that return 200 without a
+`compaction` block (or 404/405/501, or a 400 explicitly rejecting
+compaction/beta) set `_native_compaction_unavailable`, so later compactions
+skip the probe and use the local summariser without repeated failed calls.

@@ -1,7 +1,6 @@
 ---
 name: tool-archive
 description: "Create, extract, list, or inspect zip/tar/gz/bz2/xz archives with one structured interface instead of shelling out."
-hidden: true
 context: inline
 ---
 

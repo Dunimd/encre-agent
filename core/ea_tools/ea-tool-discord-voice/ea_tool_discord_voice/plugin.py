@@ -32,54 +32,13 @@ and leaving channels via ``/voice``, voice reply modes, the ambient/speech
 mixer settings and the audio stack requirements.
 
 Activation checks ``requires_bins`` for the ``ffmpeg`` binary (used to decode
-replies and resample inbound audio) and runs the platform ``bootstrap`` step
-when it is missing.
+replies and resample inbound audio).  FFmpeg itself only distributes source
+code, so no automatic installer is attempted; users install a build from the
+official download page (platform builds linked there).
 """
 
 
-from typing import Any
-
 from encre.pluginapi import SkillPlugin
-
-_BOOTSTRAP: list[dict[str, Any]] = [
-    {
-        "when": "bin_missing:ffmpeg",
-        "platforms": ["win32"],
-        "command": [
-            "winget",
-            "install",
-            "--id",
-            "Gyan.FFmpeg",
-            "--exact",
-            "--silent",
-            "--accept-package-agreements",
-            "--accept-source-agreements",
-        ],
-        "timeout": 600,
-    },
-    {
-        "when": "bin_missing:ffmpeg",
-        "platforms": ["darwin"],
-        "command": ["brew", "install", "ffmpeg"],
-        "timeout": 600,
-    },
-    {
-        "when": "bin_missing:ffmpeg",
-        "platforms": ["linux"],
-        "command": [
-            "sh",
-            "-c",
-            (
-                "if command -v apt-get >/dev/null 2>&1; then "
-                "sudo apt-get update -y && sudo apt-get install -y ffmpeg; "
-                "elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y ffmpeg; "
-                "elif command -v pacman >/dev/null 2>&1; then sudo pacman -S --noconfirm ffmpeg; "
-                "else echo 'no supported package manager for ffmpeg' >&2; exit 1; fi"
-            ),
-        ],
-        "timeout": 900,
-    },
-]
 
 
 def create_plugin() -> SkillPlugin:
@@ -99,7 +58,44 @@ class _SkillPlugin(SkillPlugin):
     """SkillPlugin registration for ea-tool-discord-voice."""
 
     name = 'ea-tool-discord-voice'
+    author = 'Discord'
+    co_authors = ['Dunimd Team <dunimd@outlook.com>']
     display_name = 'Discord Voice'
     category = 'comms'
+    version = '0.5.1'
+    description = (
+        'Discord voice channels with Encre Agent: join or leave a channel, switch '
+        'voice reply modes (voice messages, TTS all, off), tune the ambient/speech '
+        'mixer, and troubleshoot the ffmpeg, Opus and DAVE audio path.'
+    )
+    homepage = 'https://discord.com'
+    docs = 'https://discord.dev/topics/voice-connections'
+    tags = [
+        'system-default',
+        'tool',
+        'comms',
+        'discord',
+        'discord-voice',
+        'voice',
+        'tts',
+        'ffmpeg',
+        'audio',
+        'mixer',
+        'voice-chat',
+    ]
     requires_bins = ['ffmpeg']
-    bootstrap = _BOOTSTRAP
+    #: FFmpeg is a local audio CLI: the Discord connector decodes and resamples
+    #: audio in the session workspace (implicit in the terminal sandbox); it
+    #: needs the binary plus standard runtime temp/PATH environment variables.
+    resources = {
+        'process_spawn': ['ffmpeg'],
+        'environment': [
+            'PATH',
+            'HOME',
+            'USERPROFILE',
+            'TEMP',
+            'TMP',
+            'SYSTEMROOT',
+            'COMSPEC',
+        ],
+    }

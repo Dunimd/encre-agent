@@ -77,7 +77,11 @@ def render(ctx: dict[str, Any]) -> str | None:
     for i in range(arr.shape[0]):
         for j in range(arr.shape[1]):
             ax.text(
-                j, i, f"{arr[i, j]:.1f}", ha="center", va="center",
+                j,
+                i,
+                f"{arr[i, j]:.1f}",
+                ha="center",
+                va="center",
                 fontsize=9,
                 color="w" if arr[i, j] > arr.max() / 2 else "k",
             )

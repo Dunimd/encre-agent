@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.manage` |
-| Size | 1516 lines |
+| Size | 1515 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [tool.py](../../../../harness/encre/builtin_plugins/manage/tool.py) |
@@ -18,7 +18,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_manage_execute`, `_plugin_registry`, `_resolve_plugin_name`, `_resolve_local_plugin_path`, `_evo_engine`, `_evo_status`, `_evo_reflect`, `_evo_veto`, `_host_manage_actions`, `_manage_action_names`, `_host_manage_doc`, `_host_manage_params`, `_record_manage_op`, `_plugin_list`, `_plugin_install`, `_plugin_uninstall`, `_plugin_enable`, `_plugin_disable`, `_plugin_activate`, `_plugin_reload`, `_plugin_restart`, `_session_id`, `_parameter_summary`, `_compact_description`, `_tool_guide_name`, `_WORD_RE`, `_SENTENCE_SPLIT_RE`, `_NEGATIVE_CLAUSE_RE`, `_SKILL_INDEX_CACHE`, `_positive_skill_text`, `_skill_search_index`, `_search_terms`, `_match_skills`, `_discover`, `_permission_gate`, `_install_via_pipeline`, `_install_agent`, `_install_skill`, `_install_mcp`
+Do not import these across components: `_manage_execute`, `_plugin_registry`, `_resolve_plugin_name`, `_resolve_local_plugin_path`, `_evo_engine`, `_evo_status`, `_evo_reflect`, `_evo_veto`, `_host_manage_actions`, `_manage_action_names`, `_host_manage_doc`, `_host_manage_params`, `_record_manage_op`, `_plugin_list`, `_plugin_install`, `_plugin_uninstall`, `_plugin_enable`, `_plugin_disable`, `_plugin_activate`, `_plugin_reload`, `_plugin_restart`, `_parameter_summary`, `_compact_description`, `_tool_guide_name`, `_WORD_RE`, `_SENTENCE_SPLIT_RE`, `_NEGATIVE_CLAUSE_RE`, `_SKILL_INDEX_CACHE`, `_positive_skill_text`, `_skill_search_index`, `_search_terms`, `_match_skills`, `_discover`, `_permission_gate`, `_install_via_pipeline`, `_install_agent`, `_install_skill`, `_install_mcp`
 
 ## Module constants
 
@@ -36,7 +36,7 @@ Do not import these across components: `_manage_execute`, `_plugin_registry`, `_
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `_manage_execute` | `async def _manage_execute(**kwargs: Any) -> str` |  | INTERNAL |
-| `_dispatch_manage_action` | `async def _dispatch_manage_action(loop: Any, action: str, kwargs: dict[str, Any]) -> str` | Dispatch a manage action to its handler; timeout errors are caught once in `_manage_execute`. | INTERNAL |
+| `_dispatch_manage_action` | `async def _dispatch_manage_action(loop: Any, action: str, kwargs: dict[str, Any]) -> str` | Dispatch a manage action to its handler (awaiting an awaitable host-action result); timeout errors are caught once in `_manage_execute`. | INTERNAL |
 | `_host_manage_call` | `def _host_manage_call(fn: Any, *args: Any, **kwargs: Any) -> Any` | Run a host-owned plugin-management mutation through the SDK `host_scoped_call` seam outside the agent guard. | INTERNAL |
 | `_plugin_registry` | `def _plugin_registry() -> Any` | Return the shared plugin registry (lazy import avoids cycles). | INTERNAL |
 | `_resolve_plugin_name` | `def _resolve_plugin_name(registry: Any, name: str) -> str \| None` | Resolve a manage-tool name to a real plugin name by scanning `registry.list_plugin_summaries()` (accepts canonical name, manifest display name, or stripped prefix match). | INTERNAL |
@@ -59,7 +59,6 @@ Do not import these across components: `_manage_execute`, `_plugin_registry`, `_
 | `_plugin_activate` | `async def _plugin_activate(loop: Any, kwargs: dict[str, Any]) -> str` | Explicitly activate a registered but inactive plugin (e.g. a newly written/installed local plugin); returns `already_active` for active plugins and refuses disabled ones (no-op, never re-activates a healthy plugin). | INTERNAL |
 | `_plugin_reload` | `async def _plugin_reload(_loop: Any, kwargs: dict[str, Any]) -> str` | Hot-reload one plugin: deactivate, re-import, re-activate. | INTERNAL |
 | `_plugin_restart` | `async def _plugin_restart(_loop: Any, _kwargs: dict[str, Any]) -> str` | Delegate to `registry.restart_plugins` through the shared bounded `run_plugin_operation` runner for one batched deactivate→forget→discover/auto-activate→restore-manual rebuild. | INTERNAL |
-| `_session_id` | `def _session_id(loop: Any) -> str` | Return the loop's session id ('' when unavailable). | INTERNAL |
 | `_search_terms` | `def _search_terms(text: str) -> set[str]` | Tokenise mixed English/Chinese text for keyword discovery with plural folding and CJK bigrams. | INTERNAL |
 | `_parameter_summary` | `def _parameter_summary(schema: Any) -> list[str]` | Compact argument outline for a discovery card: one bounded line per property (name, type, required, enum, array item type) instead of the full nested JSON schema. | INTERNAL |
 | `_compact_description` | `def _compact_description(text: Any, limit: int = 240) -> str` | Collapse a tool description to one bounded line for discovery output. | INTERNAL |

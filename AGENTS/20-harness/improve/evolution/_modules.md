@@ -16,5 +16,5 @@
 | [reflex.md](reflex.md) | 2 classes, 0 functions |
 | [reviewer.md](reviewer.md) | 2 classes, 2 functions |
 | [telemetry_replay.md](telemetry_replay.md) | Cross-session telemetry replay into the strategy optimizer. |
-| [_engine_profile_part.md](_engine_profile_part.md) | 1 classes, 1 functions |
-| [_engine_runtime_part.md](_engine_runtime_part.md) | 1 classes, 1 functions |
+| [_profile_mixin.md](_profile_mixin.md) | 1 classes, 1 functions |
+| [_runtime_mixin.md](_runtime_mixin.md) | 1 classes, 1 functions |

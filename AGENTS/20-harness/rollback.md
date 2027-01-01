@@ -7,7 +7,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 738 lines |
+| Size | 731 lines |
 | Tag | — |
 | `__all__` | CommitEntry, EncreRollbackGit |
 | Source | [rollback.py](../../harness/encre/rollback.py) |
@@ -21,7 +21,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_log`, `_resolve_base`, `_base`, `_index_file`, `_HASH_LEN`, `_MAX_FILE_STATES_BYTES`, `_MAX_STATE_BYTES`, `_MAX_MESSAGES`, `_MAX_COMMITS_PER_SESSION`, `_json_len`, `_bounded_file_states`, `_bounded_state`, `_session_dir`, `_read_file_b64`, `_record_state`, `_objects_dir`, `_refs_dir`, `_head_path`, `_obj_path`
+Do not import these across components: `_log`, `_resolve_base`, `_base`, `_index_file`, `_HASH_LEN`, `_MAX_FILE_STATES_BYTES`, `_MAX_STATE_BYTES`, `_MAX_MESSAGES`, `_MAX_COMMITS_PER_SESSION`, `_json_len`, `_bounded_file_states`, `_bounded_state`, `_session_dir`, `_read_file_b64`, `_record_state`, `_head_path`, `_obj_path`
 
 ## Module constants
 

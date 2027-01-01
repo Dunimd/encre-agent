@@ -58,8 +58,9 @@ from typing import Any
 #: of silently mis-rendering new frame kinds.  Bump on any change that adds,
 #: removes, or repurposes a frame name — additions are minor, removals and
 #: repurposings are major.
-WIRE_PROTOCOL_VERSION = 2
+WIRE_PROTOCOL_VERSION = 3
 
+from encre.events.lifecycle import PromptCacheReported
 from encre.events.retry import RetryObservation
 from encre.logging_config import get_logger
 from encre.utils.types import (
@@ -278,7 +279,12 @@ def _project(event: Any, snapshot: SessionSnapshot | None) -> WireFrame | None:
     if isinstance(event, PermissionRequest):
         return WireFrame(
             "permission_request",
-            {"tool_name": event.tool_name, "reason": event.reason},
+            {
+                "tool_name": event.tool_name,
+                "reason": event.reason,
+                "escalation": bool(getattr(event, "escalation", False)),
+                "justification": str(getattr(event, "justification", "") or ""),
+            },
         )
 
     if isinstance(event, QuestionRequest):
@@ -435,6 +441,9 @@ def _project(event: Any, snapshot: SessionSnapshot | None) -> WireFrame | None:
                 "status": event.status,
             },
         )
+
+    if isinstance(event, PromptCacheReported):
+        return WireFrame("prompt_cache", event.to_payload())
 
     if isinstance(event, Finish):
         last_msg_id = None

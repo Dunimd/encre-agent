@@ -61,6 +61,7 @@ from encre.capabilities.process.sandbox import (
 )
 from encre.logging_config import get_logger
 from encre.tools.runtime import _resolve_loop
+from encre.utils.loop_helpers import loop_session_id
 
 logger = get_logger(__name__)
 
@@ -189,7 +190,7 @@ def guard_tool_path(path: str, *, tool: str, for_write: bool) -> PathGuardResult
         # still apply the write blacklist.
         return validate_path(path, tool=tool, for_write=for_write, workspace_roots=[])
 
-    sid = str(getattr(loop.session, "id", "") or "")
+    sid = loop_session_id(loop)
     files_sid = loop_files_session_id(loop)
 
     # General mode ignores any attached workspace: relative / virtual paths
@@ -273,15 +274,17 @@ def resolve_write_target(path: str, session: Any = None) -> str:
     cfg = getattr(src, "config", None)
     sid = str(
         getattr(src, "id", "")
-        or getattr(getattr(loop, "session", None), "id", "")
+        or loop_session_id(loop)
         or ""
     )
-    general = (
-        _loop_is_general(loop)
-        if loop is not None
-        else not str(getattr(cfg, "workspace", "") or "").strip()
-    )
-    files_sid = loop_files_session_id(loop) if general and loop is not None else sid
+    if session is not None:
+        # Explicit session context is authoritative: an unrelated active loop
+        # left in the context must not switch this session's mode.
+        general = not str(getattr(cfg, "workspace", "") or "").strip()
+        files_sid = sid
+    else:
+        general = _loop_is_general(loop) if loop is not None else True
+        files_sid = loop_files_session_id(loop) if general and loop is not None else sid
     ws_raw = "" if general else (str(getattr(cfg, "workspace", "") or "") if cfg is not None else "")
     if general:
         roots = [str(get_session_files_dir(files_sid))]

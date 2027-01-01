@@ -282,6 +282,7 @@ BUILTIN_TOOL_UI: dict[str, ToolUi] = {
     # -- web -------------------------------------------------------------
     "web_search": ui_dict(icon="globe", label="Web Search", body=BODY_WEB_RESULTS, keys=("query", "q")),
     "web_fetch": ui_dict(icon="cloud-download", label="Web Fetch", card=CARD_ITEM, body=BODY_WEB_FETCHED, keys=("url", "uri")),
+    "content_watch": ui_dict(icon="eye", label="Content Watch", card=CARD_ITEM, keys=("target", "name", "watcher_id", "kind")),
     "rest_client": ui_dict(icon="send", label="Rest Client", card=CARD_ITEM),
     "cloud_storage": ui_dict(icon="hard-drive"),
     # -- search / discovery ---------------------------------------------

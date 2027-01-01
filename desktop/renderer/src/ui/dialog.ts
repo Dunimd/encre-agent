@@ -53,6 +53,7 @@ import { removeAnimated } from "./animate.js";
 import { modelFormLabel, modelFormRow, spinnerHtml } from "./primitives.js";
 import { escapeHtml } from "../core/text.js";
 import {
+  currentSurfacePanel,
   defaultSurfaceScope,
   hasSurface,
   isContentSurfaceRoot,
@@ -154,6 +155,7 @@ interface ModalEntry {
   resolve: Resolve<any>;
   reject: (reason?: any) => void;
   scope: SurfaceScope;
+  panelKey: string;
   restore: boolean;
 }
 
@@ -161,6 +163,8 @@ interface ContainerState {
   queue: ModalEntry[];
   currentOverlay: HTMLElement | null;
   currentResolve: Resolve<any> | null;
+  currentScope: SurfaceScope | null;
+  currentPanelKey: string;
 }
 
 /**
@@ -173,6 +177,7 @@ interface ContainerState {
 export class Dialog {
   private static containerStates: Map<HTMLElement, ContainerState> = new Map();
   private static progressOverlays: Map<HTMLElement, HTMLElement> = new Map();
+  private static progressScopes: Map<HTMLElement, SurfaceScope> = new Map();
   /**
    * Global z-index counter, incremented for every overlay so later dialogs
    * always stack above earlier ones. The start value sits above every other
@@ -193,6 +198,7 @@ export class Dialog {
   private static resolveMount(opts?: DialogOptions & ProgressOptions): {
     container: HTMLElement;
     scope: SurfaceScope;
+    panelKey: string;
     restore: boolean;
     docked: boolean;
   } {
@@ -213,6 +219,7 @@ export class Dialog {
     return {
       container,
       scope,
+      panelKey: scope === "panel" ? currentSurfacePanel() : "",
       restore: opts?.restore ?? false,
       docked: opts?.container
         ? (!!opts?.inline || isContentSurfaceRoot(opts.container))
@@ -223,7 +230,13 @@ export class Dialog {
   private static getContainerState(container: HTMLElement): ContainerState {
     let cs = this.containerStates.get(container);
     if (!cs) {
-      cs = { queue: [], currentOverlay: null, currentResolve: null };
+      cs = {
+        queue: [],
+        currentOverlay: null,
+        currentResolve: null,
+        currentScope: null,
+        currentPanelKey: "",
+      };
       this.containerStates.set(container, cs);
     }
     return cs;
@@ -296,6 +309,17 @@ export class Dialog {
    */
   private static processQueue(container: HTMLElement): void {
     const cs = this.getContainerState(container);
+    const activePanel = currentSurfacePanel();
+    // Drop queued panel dialogs whose panel is no longer active. A dialog
+    // queued on one settings panel must never surface on another panel (or
+    // outside settings) when the queue advances.
+    for (let i = cs.queue.length - 1; i >= 0; i--) {
+      const entry = cs.queue[i];
+      if (entry.scope === "panel" && entry.panelKey && entry.panelKey !== activePanel) {
+        cs.queue.splice(i, 1);
+        entry.resolve(undefined);
+      }
+    }
     // A panel re-render can wipe a mounted overlay without dismissing it.
     // Treat an overlay that is both out of the DOM and no longer owned as
     // closed (resolve as cancelled) so the per-container queue cannot
@@ -305,11 +329,22 @@ export class Dialog {
     // of being silently cancelled because a session switch took it off-screen.
     if (cs.currentOverlay && !cs.currentOverlay.isConnected && !hasSurface(cs.currentOverlay)) {
       cs.currentOverlay = null;
+      cs.currentScope = null;
+      cs.currentPanelKey = "";
       const staleResolve = cs.currentResolve;
       cs.currentResolve = null;
       if (staleResolve) staleResolve(undefined);
     }
-    if (cs.currentOverlay) return;
+    if (cs.currentOverlay) {
+      // A panel-scoped overlay that survived its panel (e.g. a queued picker
+      // opened before the panel switched) is closed, never re-shown.
+      if (cs.currentScope === "panel" && cs.currentPanelKey && cs.currentPanelKey !== activePanel) {
+        const staleOverlay = cs.currentOverlay;
+        this.forceDismiss(container, staleOverlay);
+        return;
+      }
+      return;
+    }
     if (cs.queue.length === 0) return;
 
     let bestIdx = 0;
@@ -326,10 +361,13 @@ export class Dialog {
     const overlay = entry.build();
     cs.currentOverlay = overlay;
     cs.currentResolve = entry.resolve;
+    cs.currentScope = entry.scope;
+    cs.currentPanelKey = entry.panelKey;
     overlay.style.zIndex = String(++this.zCounter);
     container.appendChild(overlay);
     registerSurface(overlay, {
       scope: entry.scope,
+      ...(entry.scope === "panel" ? { panelKey: entry.panelKey } : {}),
       parent: container,
       restore: entry.restore,
       onClose: () => this.forceDismiss(container, overlay),
@@ -349,6 +387,8 @@ export class Dialog {
     overlay.remove();
     if (cs.currentOverlay === overlay) {
       cs.currentOverlay = null;
+      cs.currentScope = null;
+      cs.currentPanelKey = "";
       const resolve = cs.currentResolve;
       cs.currentResolve = null;
       resolve?.(undefined);
@@ -394,6 +434,8 @@ export class Dialog {
         if (cs.currentOverlay === overlay) {
           cs.currentOverlay = null;
           cs.currentResolve = null;
+          cs.currentScope = null;
+          cs.currentPanelKey = "";
         }
         settle();
         this.processQueue(container);
@@ -409,7 +451,7 @@ export class Dialog {
    * removed when the dialog is dismissed.
    */
   private static enqueue<T>(
-    mount: { container: HTMLElement; scope: SurfaceScope; restore: boolean },
+    mount: { container: HTMLElement; scope: SurfaceScope; panelKey: string; restore: boolean },
     priority: DialogPriority,
     build: (resolve: Resolve<T>) => HTMLElement,
   ): Promise<T> {
@@ -421,10 +463,39 @@ export class Dialog {
         resolve,
         reject,
         scope: mount.scope,
+        panelKey: mount.panelKey,
         restore: mount.restore,
       });
       this.processQueue(mount.container);
     });
+  }
+
+  /**
+   * Cancel every dialog and progress card owned by `scope`: queued entries are
+   * settled as cancelled, mounted overlays are removed immediately, and
+   * progress cards are torn down. Used when leaving settings (panel scope) so
+   * an unanswered confirm or picker can never resurface later.
+   */
+  static cancelScope(scope: SurfaceScope): void {
+    for (const [container, cs] of [...this.containerStates]) {
+      const keep: ModalEntry[] = [];
+      for (const entry of cs.queue) {
+        if (entry.scope === scope) entry.resolve(undefined);
+        else keep.push(entry);
+      }
+      cs.queue = keep;
+      if (cs.currentOverlay && cs.currentScope === scope) {
+        const overlay = cs.currentOverlay;
+        this.forceDismiss(container, overlay);
+      }
+    }
+    for (const [container, overlay] of [...this.progressOverlays]) {
+      if (this.progressScopes.get(overlay) !== scope) continue;
+      unregisterSurface(overlay);
+      overlay.remove();
+      this.progressOverlays.delete(container);
+      this.progressScopes.delete(overlay);
+    }
   }
 
   // ── Public API ─────────────────────────────────────────────────────
@@ -840,6 +911,7 @@ export class Dialog {
       unregisterSurface(existing);
       existing.remove();
       this.progressOverlays.delete(mount.container);
+      this.progressScopes.delete(existing);
     }
 
     const overlay = document.createElement("div");
@@ -848,6 +920,7 @@ export class Dialog {
       : "encre-dialog-overlay";
     overlay.style.zIndex = String(++this.zCounter);
     this.progressOverlays.set(mount.container, overlay);
+    this.progressScopes.set(overlay, mount.scope);
     overlay.onclick = (e) => {
       if (e.target !== overlay) return;
       if (options?.cancellable === false) return;
@@ -908,6 +981,7 @@ export class Dialog {
           if (this.progressOverlays.get(mount.container) === overlay) {
             this.progressOverlays.delete(mount.container);
           }
+          this.progressScopes.delete(overlay);
         },
         "encre-dialog-dismissing",
       );
@@ -996,6 +1070,7 @@ export class Dialog {
     mount.container.appendChild(overlay);
     registerSurface(overlay, {
       scope: mount.scope,
+      ...(mount.scope === "panel" ? { panelKey: mount.panelKey } : {}),
       parent: mount.container,
       restore: mount.restore,
       onClose: () => {
@@ -1004,6 +1079,7 @@ export class Dialog {
         if (this.progressOverlays.get(mount.container) === overlay) {
           this.progressOverlays.delete(mount.container);
         }
+        this.progressScopes.delete(overlay);
       },
     });
 

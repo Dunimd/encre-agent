@@ -72,11 +72,13 @@ def _evals_mod() -> ModuleType:
 
 
 def _run_cli(*args: str, timeout: float = 120.0) -> subprocess.CompletedProcess[str]:
+    existing = os.environ.get("PYTHONPATH", "")
+    parts = [str(REPO_ROOT / "harness"), str(REPO_ROOT / "core")]
+    if existing:
+        parts.append(existing)
     env = {
         **os.environ,
-        "PYTHONPATH": os.pathsep.join(
-            [str(REPO_ROOT / "harness"), str(REPO_ROOT / "core")]
-        ),
+        "PYTHONPATH": os.pathsep.join(parts),
         "ENCRE_DATA_DIR": str(Path(os.environ.get("TEMP", str(REPO_ROOT))) / "encre-evals-pytest-sub"),
     }
     return subprocess.run(

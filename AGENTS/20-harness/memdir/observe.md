@@ -20,7 +20,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_evolution_dir`, `_system_observation_allowed`, `_foreground_app`
+Do not import these across components: `_system_observation_allowed`, `_foreground_app`
 `_system_observation_allowed`
 
 ## Module constants
@@ -57,7 +57,7 @@ Visibility: **EXPOSED** · Throttled read-only sampler turning machine usage int
 | `_save` | `def _save() -> None` | Persist rhythm state (failure logged only). | INTERNAL |
 | `tick` | `def tick() -> None` | Run one throttled sampling pass (called by the governor). | PUBLIC |
 | `_tick` | `def _tick() -> None` | One sampling pass: app sighting + recent-file snapshot; app sighting is skipped when the `system` device permission is off. | INTERNAL |
-| `_scan_recent` | `def _scan_recent(today: str) -> None` | Track the Recent-shortcuts folder against the stored snapshot. | INTERNAL |
+| `_scan_recent` | `def _scan_recent(today: str) -> None` | Track the Recent-shortcuts folder against the stored snapshot; resolve each shortcut target and skip targets under `env_file_exclude_paths` (unresolved targets fail closed when exclusions are configured). | INTERNAL |
 | `directive` | `def directive() -> str` | Render the usage-rhythm snapshot for the context compiler; returns `""` when the `system` device permission is off. | PUBLIC |
 
 ## Module-level functions
@@ -65,3 +65,6 @@ Visibility: **EXPOSED** · Throttled read-only sampler turning machine usage int
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `intake_explicit_suggestion` | `def intake_explicit_suggestion(bus: Any, content: str, session_id: str='', reason: str='') -> str` | Turn a user-written suggestion into a high-confidence graph node. | EXPOSED |
+| `_normalize_path` | `def _normalize_path(raw: str) -> str` | Expand environment variables and normalize a configured or observed path. | INTERNAL |
+| `_excluded_path` | `def _excluded_path(path: str, excludes: list[str]) -> bool` | Prefix-match a normalized path against configured exclusion roots. | INTERNAL |
+| `_lnk_target_path` | `def _lnk_target_path(lnk_path: str) -> str` | Best-effort local target path extraction from a Windows `.lnk` file for exclusion filtering. | INTERNAL |

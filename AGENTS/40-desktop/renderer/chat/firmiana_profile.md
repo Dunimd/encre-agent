@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `desktop/renderer/src/chat` |
-| Exports | 7 (`FIRMIANA_SESSION_ID`, `FIRMIANA_DISPLAY_NAME`, `isFirmianaSession`, `setFirmianaMode`, `isFirmianaMode`, `formatFirmianaTime`, `needsTimeSeparator`) |
+| Exports | 12 (`FIRMIANA_SESSION_ID`, `FIRMIANA_DISPLAY_NAME`, `getFirmianaDisplayName`, `setFirmianaDisplayName`, `isFirmianaSession`, `setFirmianaMode`, `isFirmianaMode`, `isTimeExpanded`, `toggleTimeExpanded`, `formatFirmianaTime`, `needsTimeSeparator`, `formatFirmianaTimeFull`) |
 | Source | [firmiana_profile.ts](../../../../desktop/renderer/src/chat/firmiana_profile.ts) |
 
 ## Exposed / public API
@@ -13,13 +13,17 @@
 | Symbol | Kind | Signature | Purpose |
 |---|---|---|---|
 | `FIRMIANA_SESSION_ID` | constant | `"firmiana-main"` | The persistent Firmiana conversation's session id. It is never listed as task history. |
-| `FIRMIANA_DISPLAY_NAME` | constant | `"Firmiana"` | The label `updateSessionBarName` fixes the session bar to while Firmiana is open. |
+| `FIRMIANA_DISPLAY_NAME` | constant | `"Firmiana"` | Default brand label for the Firmiana conversation and action bar. |
+| `getFirmianaDisplayName` | function | `() => string` | Live display name currently used by the session bar and selection action bar (profile name, defaulting to `Firmiana`). |
+| `setFirmianaDisplayName` | function | `(name: string \| null \| undefined) => void` | Apply the profile-provided name from a `firmiana_status`/`firmiana_profile` reply and dispatch `firmiana-display-name` so mounted Firmiana surfaces repaint without recreating the session. |
 | `isFirmianaSession` | function | `(sessionId: string \| null \| undefined) => boolean` | True when the given session id is the Firmiana conversation. |
 | `setFirmianaMode` | function | `(on: boolean) => void` | Toggle the `firmiana-mode` body class — the one switch behind the messenger look. |
 | `isFirmianaMode` | function | `() => boolean` | True while the messenger look is active. |
+| `isTimeExpanded` | function | `(sessionId: string \| null \| undefined) => boolean` | True when the given session's time labels are shown in their expanded (full) form. |
+| `toggleTimeExpanded` | function | `(sessionId: string \| null \| undefined) => boolean` | Flip the session's expanded time state; returns the new state. |
 | `formatFirmianaTime` | function | `(timestamp: number) => string` | WeChat-style label: clock time today, "yesterday + time", weekday + time within a week, full date beyond. Uses `Intl`, so no extra translation keys. |
 | `needsTimeSeparator` | function | `(timestamp: number, previousTimestamp: number) => boolean` | True when a 5-minute-or-longer silence precedes the message. |
-| `formatFirmianaTimeFull` | function | `(timestamp: number) => string` | Expanded divider form: year/month/day + weekday + clock time, ordered by the active locale through `Intl`. |
+| `formatFirmianaTimeFull` | function | `(timestamp: number) => string` | Expanded divider form: weekday + configured date + configured clock time. Date follows the Settings `date_format` field order and `timezone`, time follows `time_format`; zh/ja/ko lead with the date in CJK units (`2026年12月6日 星期日 21:17`), other locales lead with the weekday. Internal helper `formatCjkDate` formats the zoned date in CJK units. |
 
 ## Presentation profile
 
@@ -65,7 +69,11 @@ ordinary session (`firmiana-main`) — `firmiana-mode` only changes what is pain
   separate replies;
 - long silences get a centered WeChat-style time divider; its `data-short` /
   `data-full` pair lets a click toggle between the clock and the full
-  date + weekday form (both rendered by `Intl` in the active locale);
+  date + weekday form (date/time formats, timezone and locale wording all
+  follow the Settings time-display options; zh/ja/ko use `2026年12月6日 星期日 21:17`). The
+  expanded state is session-scoped (`isTimeExpanded` / `toggleTimeExpanded`,
+  keyed by `sessionId`), shared with the ordinary chat's agent-header time, so
+  one click flips every time label in the session;
 - every bubble carries one hover-only action, **reply**, which opens the
   shared composer quote preview (`quoteMessage`); text selection there offers
   copy only.

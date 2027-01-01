@@ -190,14 +190,6 @@ def _record_state(session: Any, kind: str, payload: dict[str, Any]) -> None:
         _log.debug("state marker failed kind=%s", kind, exc_info=True)
 
 
-def _objects_dir(session_id: str) -> str:
-    return _join(_base(), session_id, "objects")
-
-
-def _refs_dir(session_id: str) -> str:
-    return _join(_base(), session_id, "refs", "heads")
-
-
 def _head_path(session_id: str) -> str:
     return _join(_base(), session_id, "refs", "heads", "master")
 
@@ -290,7 +282,8 @@ class EncreRollbackGit:
     @staticmethod
     def _read_object(session_id: str, commit_hash: str) -> dict[str, Any] | None:
         p = _obj_path(session_id, commit_hash)
-        if not get_store().exists(str(p)):
+        from encre.storage.io import key_exists
+        if not key_exists(p):
             return None
         return read_json(p, default=None)
 

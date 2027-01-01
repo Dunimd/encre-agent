@@ -1,7 +1,6 @@
 ---
 name: ezbookkeeping
 description: Use ezBookkeeping API Tools script to record new transactions, query transactions, retrieve account information, retrieve categories, retrieve tags...
-hidden: true
 context: inline
 ---
 

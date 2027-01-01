@@ -57,8 +57,12 @@ def render(ctx: dict[str, Any]) -> None:
         color = series.get("color", None)
         offset = (i - (len(series_list) - 1) / 2) * bar_width
         bars = ax.bar(
-            x_pos + offset, vals, bar_width,
-            label=lbl or None, color=color, alpha=0.85,
+            x_pos + offset,
+            vals,
+            bar_width,
+            label=lbl or None,
+            color=color,
+            alpha=0.85,
         )
         # Value annotation above each bar so quantities are readable
         # directly from the figure.
@@ -66,8 +70,11 @@ def render(ctx: dict[str, Any]) -> None:
             ax.annotate(
                 format_num(v),
                 (rect.get_x() + rect.get_width() / 2, rect.get_height()),
-                textcoords="offset points", xytext=(0, 3),
-                ha="center", va="bottom", fontsize=8,
+                textcoords="offset points",
+                xytext=(0, 3),
+                ha="center",
+                va="bottom",
+                fontsize=8,
             )
     ax.set_xticks(x_pos)
     ax.set_xticklabels(x_data, rotation=45 if x_data and any(len(str(v)) > 4 for v in x_data) else 0, ha="right" if x_data else "center")

@@ -15,3 +15,8 @@
 - PUBLIC functions: `create_plugin`
 - INTERNAL symbols: `_PdfPlugin`
 - Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+
+## Skills
+
+- `tool-pdf` -> `skills/tool-pdf.md`
+- `pdf` -> `skills/pdf/SKILL.md`

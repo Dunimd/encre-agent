@@ -101,3 +101,22 @@ def test_agent_aliases_delegate_to_kernel() -> None:
     import encre.agent as agent
 
     assert agent._get_shared_plugin_registry_raw is services.shared_plugin_registry_raw
+
+
+def test_plugin_hosts_for_orders_and_dedupes_hosts() -> None:
+    from encre.plugins.host import plugin_hosts_for
+
+    agent_host = object()
+    shared_host = object()
+
+    class Registry:
+        pass
+
+    registry = Registry()
+    assert plugin_hosts_for(None) == []
+    assert plugin_hosts_for(registry) == []
+    registry.agent_host = agent_host
+    registry.host = shared_host
+    assert plugin_hosts_for(registry) == [agent_host, shared_host]
+    registry.host = agent_host
+    assert plugin_hosts_for(registry) == [agent_host]

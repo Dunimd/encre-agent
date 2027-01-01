@@ -263,6 +263,7 @@ class WorkspacesHandlers:
                          request_id=msg.request_id,
                          active_model_index=getattr(info.agent.config, "active_model_index", 0),
                          context_usage=self.context_usage_payload(info),
+                         prompt_cache=self.prompt_cache_payload(info),
                          session_files_dir=str(get_session_files_dir(info.session_id)),
                          **self._session_mode_payload(info))
         await self._send_session_mode(ws, info)

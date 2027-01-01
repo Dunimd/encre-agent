@@ -1,7 +1,6 @@
 ---
 name: tool-lsp
 description: "Symbol-accurate code intelligence via a language server: definition, references, hover, diagnostics and document symbols at a cursor position."
-hidden: true
 context: inline
 ---
 

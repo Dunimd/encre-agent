@@ -1,7 +1,6 @@
 ---
 name: tool-media
 description: "ffmpeg-backed audio/video work: probe metadata, re-encode, extract audio or frames, compress, trim, grab a frame, or transcribe speech."
-hidden: true
 context: inline
 ---
 

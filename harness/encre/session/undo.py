@@ -296,17 +296,12 @@ class UndoStack:
                 bpath = record.get("backup_path")
                 if not bpath:
                     return False
-                if Path(str(bpath)).is_absolute():
-                    if not os.path.isfile(bpath):
-                        return False
-                    data = read_fs_bytes(bpath)
-                else:
-                    if not key_exists(bpath):
-                        return False
-                    stored = read_stored_bytes(bpath)
-                    if stored is None:
-                        return False
-                    data = stored
+                if not key_exists(bpath):
+                    return False
+                stored = read_stored_bytes(bpath)
+                if stored is None:
+                    return False
+                data = stored
                 parent = os.path.dirname(path)
                 if parent:
                     makedirs(parent)

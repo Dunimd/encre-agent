@@ -20,4 +20,9 @@
 |---|---|---|
 | `onTakeover` | `() => void` | User clicked "take over" — host must release input isolation. |
 | `onRelease` | `() => void` | User clicked "hand back" — host must re-engage isolation. |
-| `variant` | `"browser" \| "desktop"` (optional, default `browser`) | Which surface is operated. `browser` = embedded webview (subtle 10 % tint, page wording). `desktop` = whole application window (22 % tint + inset edge ring + top banner, computer wording), used by [computer-control.md](computer-control.md). |
+| `variant` | `"browser" \| "desktop"` (optional, default `browser`) | Which surface is operated. `browser` = embedded webview (subtle 10 % accent tint, page wording). `desktop` = whole application window (22 % accent tint + inset edge ring + top banner, computer wording), used by [computer-control.md](computer-control.md). |
+
+The shared `.agent-control-pill` status/request panel is a dynamic-glass `panel` target
+(see [glass.md](../ui/glass.md)) styled in `desktop/renderer/styles/200-browser.css`; its
+overlay tints, active banner dot, and primary agree/hand-back actions all follow the active
+skin's `--accent` tokens rather than the fixed `--success` green.

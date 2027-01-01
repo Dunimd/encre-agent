@@ -59,6 +59,7 @@ export type ServerEvent =
   | CompactFailedEvent
   | CompactEvent
   | RetryNoticeEvent
+  | PromptCacheReportEvent
   | SystemMessageEvent
   | SlashCommandResultEvent
   | ModelsList
@@ -102,6 +103,10 @@ export type ServerEvent =
   | FirmianaVetoEvent
   | FirmianaAuthorizeEvent
   | FirmianaWakeEvent
+  | FirmianaProfileEvent
+  | FirmianaGoalEvent
+  | FirmianaTaskEvent
+  | FirmianaWatchEvent
   | SessionRenamed
   | WorkspaceOpened
   | WorkspacesList
@@ -496,6 +501,8 @@ export interface SessionReady {
     session_id?: string;
     breakdown?: ContextUsageBreakdown | null;
   } | null;
+  /** Latest persisted prompt-cache diagnostics for this session. */
+  prompt_cache?: PromptCacheReportEvent | null;
 }
 
 /**
@@ -760,6 +767,10 @@ export type ClientMessage =
   | ClientFirmianaVeto
   | ClientFirmianaAuthorize
   | ClientFirmianaWake
+  | ClientFirmianaProfile
+  | ClientFirmianaGoal
+  | ClientFirmianaTask
+  | ClientFirmianaWatch
   | ClientMessageFeedback
   | ClientRenameSession
   | ClientArchiveSession
@@ -1318,6 +1329,7 @@ export interface ClientUpdateAgent {
   specialty?: string;
   permission_mode?: string;
   max_turns?: number;
+  sandbox_posture?: string;
 }
 
 export interface ClientSearch {
@@ -1478,6 +1490,8 @@ export interface WorkspaceConfig {
   system_prompt?: string | null;
   /** Default permission mode for new sessions in this workspace. */
   permission_mode?: string | null;
+  /** Default sandbox confinement level for new sessions in this workspace. */
+  sandbox_posture?: string | null;
   /** App-language override applied to this workspace's sessions. */
   language?: string | null;
   permissions?: Record<string, unknown> | null;
@@ -1551,7 +1565,9 @@ export interface ProviderModelMeta {
   reasoning_levels?: string[];
   /** Verified per-model capability verdicts ("supported" / "unsupported").
    *  Models under the same provider can differ, so this is stored separately
-   *  from the provider-level summary and drives that model's runtime gates. */
+   *  from the provider-level summary and drives that model's runtime gates.
+   *  Includes the probe's derived `multimodal_input_pdf/audio/video` verdicts
+   *  alongside the selectable nodes. */
   capabilities?: Record<string, string>;
   thinking_config?: ThinkingConfigData;
   /** Per-model sampling overrides (model sub-page).  Omitted = backend defaults. */
@@ -1612,6 +1628,37 @@ export interface ContextUsageEvent {
   context_window: number;
   session_id?: string;
   breakdown?: ContextUsageBreakdown | null;
+}
+
+export interface PromptCacheReportEvent {
+  type: "prompt_cache";
+  session_id?: string;
+  turn: number;
+  model: string;
+  prompt_tokens_total: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  hit_rate: number;
+  prefix_hash: string;
+  first_changed_index: number;
+  first_changed_label: string;
+  first_changed_section: string;
+  first_changed_block_index: number;
+  changed_kind: string;
+  tools_changed: boolean;
+  cache_invalidated: boolean;
+  cache_boundary_breached: boolean;
+  stable_segments: number;
+  segment_count: number;
+  total_bytes: number;
+  cache_read_source: string;
+  cache_write_source: string;
+  cumulative_hit_rate: number;
+  cumulative_requests: number;
+  cumulative_prompt_tokens_total: number;
+  cumulative_cache_read_tokens: number;
+  cumulative_cache_creation_tokens: number;
+  source_fields: string[];
 }
 
 export interface AgentStateSnapshot {
@@ -2121,6 +2168,50 @@ export interface ClientFirmianaWake {
   session_id?: string;
 }
 
+/** Update Firmiana's conversation style and proactivity. */
+export interface ClientFirmianaProfile {
+  type: "firmiana_profile";
+  style?: string;
+  proactivity?: string;
+}
+
+/** Mutate Firmiana's long-running goals / responsibilities from the desktop panel. */
+export interface ClientFirmianaGoal {
+  type: "firmiana_goal";
+  op: string;
+  goal_id?: string;
+  title?: string;
+  detail?: string;
+  next_step?: string;
+  progress?: number;
+  due_at?: number | null;
+  note?: string;
+  status?: string;
+}
+
+/** List or control Firmiana's scheduled tasks from the desktop panel. */
+export interface ClientFirmianaTask {
+  type: "firmiana_task";
+  op?: "list" | "pause" | "resume" | "cancel";
+  job_id?: string;
+}
+
+/** Manage Firmiana's content subscriptions from the desktop panel. */
+export interface ClientFirmianaWatch {
+  type: "firmiana_watch";
+  op?: "list" | "templates" | "add" | "remove" | "check" | "updates";
+  watcher_id?: string;
+  template_id?: string;
+  kind?: string;
+  target?: string;
+  category?: string;
+  name?: string;
+  params?: Record<string, unknown>;
+  interval?: number | string | null;
+  notify_policy?: string;
+  limit?: number | string | null;
+}
+
 /** One thumbs-up/down rating for an assistant turn, fed to self-evolution. */
 /** Ask the server to run one Office plugin tool (`document`, `spreadsheet`,
  *  `presentation`) against a file on disk.  The viewer's editing commands are
@@ -2194,6 +2285,120 @@ export interface FirmianaAuthoritySnapshot {
   audit?: Record<string, unknown>[];
 }
 
+/** Firmiana behavior profile (display name is fixed by the product). */
+export interface FirmianaProfile {
+  name: string;
+  style: "balanced" | "concise" | "warm" | "direct";
+  proactivity: "quiet" | "balanced" | "active";
+  updated_at?: number;
+}
+
+/** One Firmiana-origin scheduled task. */
+export interface FirmianaTask {
+  id: string;
+  name: string;
+  prompt?: string;
+  cron?: string;
+  fire_at?: number | null;
+  state?: string;
+  suspended?: boolean;
+  created_at?: number | null;
+  last_fired?: number | null;
+  last_result?: string;
+  goal_id?: string;
+  recurring?: boolean;
+}
+
+/** One actionable row of the "what needs me now" digest. */
+export interface FirmianaBriefingItem {
+  kind: string;
+  priority?: number;
+  title: string;
+  detail?: string;
+  goal_id?: string;
+  job_id?: string;
+  watcher_id?: string;
+  url?: string;
+  due_at?: number | null;
+  ts?: number | string | null;
+}
+
+export interface FirmianaBriefing {
+  generated_at?: number;
+  items: FirmianaBriefingItem[];
+  summary?: Record<string, number>;
+  activity?: FirmianaActivityItem[];
+}
+
+/** One long-running goal / responsibility tracked by Firmiana. */
+export interface FirmianaGoal {
+  id: string;
+  title: string;
+  detail: string;
+  status: "active" | "paused" | "done" | "dropped";
+  progress: number;
+  next_step: string;
+  due_at: number | null;
+  created_at: number;
+  updated_at: number;
+  last_note?: string;
+  completed_at?: number;
+  job_ids?: string[];
+}
+
+/** One entry in Firmiana's unified real-activity trail. */
+export interface FirmianaActivityItem {
+  ts: number;
+  kind: string;
+  title?: string;
+  detail?: string;
+  goal_id?: string;
+  job_id?: string;
+  metadata?: Record<string, unknown>;
+}
+
+/** One content subscription (watcher) owned by Firmiana's watch interface. */
+export interface FirmianaWatch {
+  id: string;
+  kind: string;
+  target: string;
+  params?: Record<string, unknown>;
+  name: string;
+  interval?: number;
+  notify_policy?: string;
+  last_success?: number;
+  last_error?: string;
+  failures?: number;
+  provider_available?: boolean;
+  provider_source?: string;
+  template_id?: string;
+}
+
+/** One recent detected change for a watched source. */
+export interface FirmianaWatchUpdate {
+  watcher_id: string;
+  name: string;
+  target: string;
+  kind: string;
+  at: number;
+  summary: string;
+}
+
+/** One ready-made subscription template exposed by a watch provider. */
+export interface FirmianaWatchTemplate {
+  id: string;
+  kind: string;
+  label: string;
+  description?: string;
+  category?: string;
+  target?: string;
+  target_label?: string;
+  params?: Record<string, unknown>;
+  interval?: number;
+  notify_policy?: string;
+  tags?: string[];
+}
+
 export interface FirmianaStatusEvent {
   type: "firmiana_status";
   status: {
@@ -2209,6 +2414,63 @@ export interface FirmianaStatusEvent {
     authority?: FirmianaAuthoritySnapshot;
     pending_tasks?: FirmianaPendingTask[];
     control_requests?: Record<string, unknown>[];
+    profile?: FirmianaProfile;
+    goals?: FirmianaGoal[];
+    goal_summary?: Record<string, number>;
+    tasks?: FirmianaTask[];
+    task_summary?: Record<string, number>;
+    watches?: FirmianaWatch[];
+    watch_updates?: FirmianaWatchUpdate[];
+    briefing?: FirmianaBriefing;
+    activity?: FirmianaActivityItem[];
+  } | null;
+  error: string;
+}
+
+export interface FirmianaWatchEvent {
+  type: "firmiana_watch";
+  result: {
+    ok?: boolean;
+    status?: string;
+    watcher_id?: string;
+    kind?: string;
+    target?: string;
+    name?: string;
+    template_id?: string;
+    notify_policy?: string;
+    error?: string;
+    watchers?: FirmianaWatch[];
+    updates?: FirmianaWatchUpdate[];
+    templates?: FirmianaWatchTemplate[];
+    results?: Array<{ id: string; status: string; error?: string }>;
+  } | null;
+  error: string;
+}
+
+export interface FirmianaTaskEvent {
+  type: "firmiana_task";
+  result: {
+    ok?: boolean;
+    task?: FirmianaTask;
+    tasks?: FirmianaTask[];
+    summary?: Record<string, number>;
+  } | null;
+  error: string;
+}
+
+export interface FirmianaProfileEvent {
+  type: "firmiana_profile";
+  result: { ok?: boolean; profile?: FirmianaProfile } | null;
+  error: string;
+}
+
+export interface FirmianaGoalEvent {
+  type: "firmiana_goal";
+  result: {
+    ok?: boolean;
+    goal?: FirmianaGoal;
+    goals?: FirmianaGoal[];
+    summary?: Record<string, number>;
   } | null;
   error: string;
 }
@@ -2555,6 +2817,10 @@ export interface PermissionRequest {
   type: "permission_request";
   tool_name: string;
   reason: string;
+  /** True when the tool requested a one-shot sandbox escalation. */
+  escalation?: boolean;
+  /** The model's stated reason for the sandbox escalation. */
+  justification?: string;
   session_id?: string;
 }
 
@@ -2842,6 +3108,9 @@ export interface LibraryNode {
   name: string;
   order: number;
   created_at: number;
+  updated_at?: number;
+  favorite?: boolean;
+  deleted_at?: number;
   status?: string;
   original_url?: string;
   original_path?: string;
@@ -2891,6 +3160,8 @@ export interface SessionSnapshot {
   contextTokens?: number;
   contextWindow?: number;
   contextUsageBreakdown?: ContextUsageBreakdown | null;
+  /** Per-session latest prompt-cache diagnostic report. */
+  promptCacheReport?: PromptCacheReportEvent | null;
 }
 
 /** The complete global application state held by the state store. */
@@ -2942,6 +3213,7 @@ export interface AppState {
     specialty: string;
     permission_mode: string;
     max_turns: number;
+    sandbox_posture: string;
   };
   searchResults: SearchResultEntry[];
   automationHistory: any[];
@@ -3000,6 +3272,7 @@ export interface AppState {
   contextTokens: number;
   contextWindow: number;
   contextUsageBreakdown: ContextUsageBreakdown | null;
+  promptCacheReport: PromptCacheReportEvent | null;
   agentState: AgentStateSnapshot | null;
   spec: SpecData | null;
   reviewCard: ReviewData | null;
@@ -3839,6 +4112,7 @@ export function createEmptySessionSnapshot(): SessionSnapshot {
     contextTokens: 0,
     contextWindow: 0,
     contextUsageBreakdown: null,
+    promptCacheReport: null,
   };
 }
 
@@ -3917,6 +4191,7 @@ export function createEmptyState(): AppState {
       specialty: "general",
       permission_mode: "default",
       max_turns: 0,
+      sandbox_posture: "workspace-write",
     },
     searchResults: [],
     automationHistory: [],
@@ -3950,6 +4225,7 @@ export function createEmptyState(): AppState {
     contextTokens: 0,
     contextWindow: 0,
     contextUsageBreakdown: null,
+    promptCacheReport: null,
     agentState: null,
   };
 }

@@ -12,7 +12,7 @@
 
 | Package | `core.encre_agent.server` |
 
-| Size | 1637 lines |
+| Size | 1750 lines |
 
 | Tag | — |
 
@@ -59,13 +59,12 @@ Visibility: **PUBLIC** · Top-level server that wires the agent runtime to the n
 
 | `_handle_connection` | `async def _handle_connection(ws) -> None` | Dispatch one WebSocket connection to the message handler. | INTERNAL |
 
-| `_handle_http` | `async def _handle_http(path: str, request_headers) -> tuple[int, str, dict[str, str]] \| None` | Dispatch one admin HTTP path, including plugin contributions. | INTERNAL |
 
 | `_call_plugin_http` | `def _call_plugin_http(path: str, request_headers) -> tuple[int, str, list[tuple[str, str]]] \| None` | Dispatch an admin HTTP path to a matching plugin route (best effort). | INTERNAL |
 
 | `_serve_plugin_asset` | `def _serve_plugin_asset(path: str) -> tuple[int, str, dict[str, str]] \| None` | Serve a plugin-bundled frontend file; accepts `ui/panel.html` and `panel.html` spellings, and resolves the UI bundle from both `<pkg>/ui` and `<pkg>/<module>/ui` (the `encre-plugin init` layout). | INTERNAL |
 
-| `_safe_broadcast_automation_update` | `def _safe_broadcast_automation_update(job: Any) -> None` | Wrapper around broadcast_automation_update that logs errors. | INTERNAL |
+| `_safe_broadcast_automation_update` | `def _safe_broadcast_automation_update(job: Any) -> None` | Wrapper around broadcast_automation_update that logs errors; Firmiana-origin jobs are skipped (they are not part of the automation surface) and still routed to `notify_task_completion`. | INTERNAL |
 
 | `start` | `async def start() -> None` | Bind the port and bring every subsystem up. | PUBLIC |
 
@@ -96,9 +95,34 @@ Visibility: **PUBLIC** · Top-level server that wires the agent runtime to the n
 
 
 
-- `_on_evolution_event(kind, event)` — mirrors evolution events to `evolution_event` frames; skips any `kind.startswith("firmiana_")` so an Firmiana report is never also mirrored (one message, one surface).
+- `_on_evolution_event(kind, event)` — mirrors evolution events to `evolution_event` frames; skips any `kind.startswith("firmiana_")`.
 
-- `_on_firmiana_surface(kind, event)` — adapts the surface-listener signature `(kind, event)` to `_on_firmiana_event(payload)` for `kind == "firmiana_message"`.
+`start()` registers `_on_firmiana_event` on the product-layer Firmiana surface
+listener registry (`register_firmiana_surface_listener`), registers
+`self._manager.oversight_activity_snapshot` via
+`encre_agent.firmiana.oversight.set_session_snapshot_provider` so Firmiana's
+briefing and `evolution.watch_due` see every other agent session, registers
+`self._manager.on_session_activity(oversight.notify_session_activity)` and
+`oversight.set_wake_callback(_wake_firmiana_governor)` (which calls
+`get_shared_autonomy_governor(_get_engine()).wake()`) so session state/goal
+changes and completions produce a fresh oversight event and wake the governor
+immediately, and bootstraps
+`get_shared_proactive_report_bus(engine)` for evolution-derived triggers, so
+proactive delivery no longer depends on the evolution engine surface. It also
+wires the Firmiana task creator and task controller (`_FirmianaTaskController`)
+to the automation scheduler for create/list/pause/resume/cancel. Firmiana task
+metadata carries `session_prefix="firmiana-task-"` and `session_record=True` so
+each task run persists under `<data>/firmiana/` and keeps Firmiana's authority
+scope; Firmiana-origin jobs stay hidden from the generic automation list,
+history, progress and control frames. `_ensure_firmiana_resident` also starts
+the shared evolution engine on the resident loop after loading the session
+(governor heartbeat works before any user turn) and resumes the process-wide
+watch service through `encre_agent.firmiana.watch.resume_watches()` so
+persisted watchers keep firing after restart regardless of which provider
+plugin supplied them; `content_changed` events reach the shared proactive bus
+through `watch.subscribe_watch_changes()` (the normalized `watch_update`
+report then passes the shared proactive gate). The commitment wake listener
+reads `event.payload` (or a plain dict) from governor surface announcements.
 
 
 

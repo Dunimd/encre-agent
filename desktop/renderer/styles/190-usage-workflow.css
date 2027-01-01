@@ -913,3 +913,115 @@
   color: var(--text-primary);
   word-break: break-word;
 }
+
+/* ── Prompt cache diagnostics (settings · usage) ───────────────────── */
+.prompt-cache-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.prompt-cache-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.prompt-cache-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.prompt-cache-meta {
+  margin-inline-start: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.prompt-cache-empty-text {
+  padding: 6px 0 2px;
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+.prompt-cache-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 8px;
+}
+.prompt-cache-stat {
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  background: var(--card-surface);
+}
+.prompt-cache-stat-value {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prompt-cache-stat-label {
+  margin-top: 2px;
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.prompt-cache-diagnosis {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-light);
+  font-size: 11.5px;
+  line-height: 17px;
+  color: var(--text-secondary);
+}
+.prompt-cache-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.prompt-cache-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-full);
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+.prompt-cache-chip.is-warn {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+}
+.prompt-cache-chip.is-danger {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 35%, transparent);
+}
+.prompt-cache-break {
+  color: var(--text-primary);
+}
+.prompt-cache-source {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}

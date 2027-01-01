@@ -37,7 +37,9 @@ from pathlib import Path
 from typing import Any
 
 from encre.logging_config import get_logger
+from encre.loop.approval_state import build_approval_run_state, resolve_permission_decision
 from encre.loop.stability import BACKGROUND_PRIORITY, INTERACTIVE_PRIORITY
+from encre.plugins.host import plugin_hosts_for
 from encre.utils.loop_helpers import tool_call_name
 from encre.loop.state import LoopState as LoopRunState
 from encre.utils.types import GoalModeChanged, create_review_data
@@ -60,24 +62,8 @@ def _resolve_loop_permission(
     ``EncreLoop.resolve_permission(..., rule=...)`` contract instead of the
     loop carrying compatibility branches for older entry-point shapes.
     """
-    if decision is None and approve is None:
-        raise TypeError("resolve_permission requires a decision (or approve=)")
-    effective = approve if decision is None else decision
-    if not isinstance(effective, bool) or not isinstance(remember, bool):
-        raise TypeError("resolve_permission requires boolean decision and remember values")
+    effective, remember = resolve_permission_decision(decision, remember, approve)
     loop.resolve_permission(effective, remember, rule=rule)
-
-
-def _plugin_hosts_for(reg: Any) -> list:
-    """Plugin hosts to consult: the agent host first, then the shared one."""
-    hosts: list = []
-    agent_host = getattr(reg, "agent_host", None)
-    if agent_host is not None:
-        hosts.append(agent_host)
-    shared_host = getattr(reg, "host", None)
-    if shared_host is not None and shared_host not in hosts:
-        hosts.append(shared_host)
-    return hosts
 
 
 class LoopControlMixin:
@@ -269,25 +255,6 @@ class LoopControlMixin:
         """Expose the accumulated question answers text (write accessor)."""
         self._mode_mgr._question_answers = value
 
-    async def _wait_for_permission_decision(self, tool_name: str) -> bool:
-        """Forward a permission wait to the mode manager.
-
-        The loop runtime state moves to ``waiting_permission`` for the
-        duration of the wait and back to ``running`` once the decision (or a
-        cancel) resolves it.
-
-        Args:
-            tool_name: The tool whose execution is awaiting approval.
-
-        Returns:
-            ``True`` if the user approved, ``False`` if denied.
-        """
-        self._transition_loop(LoopRunState.WAITING_PERMISSION, {"tool": tool_name})
-        try:
-            return await self._mode_mgr.wait_for_permission_decision(tool_name)
-        finally:
-            self._transition_loop(LoopRunState.RUNNING, {"tool": tool_name})
-
     async def _request_permission(
         self,
         tool_name: str,
@@ -453,65 +420,7 @@ class LoopControlMixin:
         batch: list[dict[str, Any]] | None,
     ) -> Any:
         """Construct a JSON-safe ``RunState`` from the current loop/session."""
-        import time
-        import uuid
-
-        from encre.session.run_state import RunState
-
         session_messages = list(getattr(self.session, "messages", None) or [])
-        done_ids = {
-            str(m.get("tool_call_id"))
-            for m in session_messages
-            if isinstance(m, dict) and m.get("role") == "tool" and m.get("tool_call_id")
-        }
-        completed: list[dict[str, Any]] = []
-        seen_completed: set[str] = set()
-        for m in session_messages:
-            if isinstance(m, dict) and m.get("role") == "tool" and m.get("tool_call_id"):
-                tid = str(m["tool_call_id"])
-                if tid not in seen_completed:
-                    seen_completed.add(tid)
-                    completed.append({
-                        "tool_call_id": tid,
-                        "name": str(m.get("name") or ""),
-                        "content": str(m.get("content") or "")[:8000],
-                        "is_error": bool(m.get("is_error", False)),
-                    })
-
-        pending: list[dict[str, Any]] = []
-        seen_pending: set[str] = set()
-        cur_id = str(tool_call_id or f"hitl_{uuid.uuid4().hex[:12]}")
-        ordered_items: list[dict[str, Any]] = [
-            it for it in (batch or []) if isinstance(it, dict)
-        ]
-        if not any(str(it.get("id") or "") == cur_id for it in ordered_items):
-            ordered_items.insert(0, {"id": cur_id, "name": tool_name, "args": dict(args)})
-        ordered_items.sort(key=lambda it: 0 if str(it.get("id") or "") == cur_id else 1)
-        for item in ordered_items:
-            iid = str(item.get("id") or "") or f"hitl_{uuid.uuid4().hex[:12]}"
-            if iid in seen_pending:
-                continue
-            if iid in done_ids or isinstance(item.get("result"), str):
-                res_text = item.get("result")
-                if isinstance(res_text, str) and iid not in seen_completed and iid not in done_ids:
-                    seen_completed.add(iid)
-                    completed.append({
-                        "tool_call_id": iid,
-                        "name": str(item.get("name") or ""),
-                        "content": res_text[:8000],
-                        "is_error": bool(item.get("is_error", False)),
-                    })
-                continue
-            seen_pending.add(iid)
-            item_reason = reason if iid == cur_id else str(item.get("reason") or reason)
-            pending.append({
-                "id": iid,
-                "name": str(item.get("name") or tool_name),
-                "args": dict(item.get("args") or {}) if isinstance(item.get("args"), dict) else {},
-                "reason": item_reason,
-                "policy_decision": {"behavior": "ask", "reason": item_reason},
-            })
-
         run_mode_wire = ""
         try:
             rm = getattr(self, "run_mode", None)
@@ -524,14 +433,16 @@ class LoopControlMixin:
             for attr in ("used_tokens", "max_tokens", "used_calls", "max_calls", "grace_enabled"):
                 if hasattr(bs, attr):
                     budget_state[attr] = getattr(bs, attr)
-        return RunState(
-            run_id=f"{getattr(self.session, 'id', 'run')}:{int(time.time() * 1000)}",
+        return build_approval_run_state(
+            run_id_prefix=str(getattr(self.session, "id", "run")),
             session_id=str(getattr(self.session, "id", "") or "default"),
             active_branch_id=str(getattr(self.session, "active_branch_id", "") or ""),
-            status="waiting_permission",
-            pending_tool_calls=pending,
-            completed_tool_results=completed,
-            messages_snapshot=session_messages,
+            session_messages=session_messages,
+            tool_name=tool_name,
+            args=args,
+            tool_call_id=tool_call_id,
+            reason=reason,
+            batch=batch,
             mode=run_mode_wire,
             budget_state=budget_state,
             permission_mode=str(getattr(getattr(self, "config", None), "permission_mode", "") or ""),
@@ -579,6 +490,7 @@ class LoopControlMixin:
             PolicyDecision,
         )
         from encre.loop.tool_execution import (
+            complete_tool_call,
             gate_tool_call,
             normalize_policy_decision,
             normalize_tool_result,
@@ -590,7 +502,6 @@ class LoopControlMixin:
             load_run_state,
             save_run_state,
         )
-        from encre.utils.types import create_tool_call_end, create_tool_result
 
         if decisions is None and approve is None:
             raise ValueError(
@@ -855,9 +766,16 @@ class LoopControlMixin:
                         content = f"Resumed tool {cname} failed: {type(exc).__name__}: {exc}"
 
             if not gate_recorded:
-                self.session.add_tool_result(cid, content, is_error=is_error, client_id=client_id)
-                yield create_tool_result(id=client_id, content=content, is_error=is_error)
-                yield create_tool_call_end(id=client_id)
+                async for _resume_ev in complete_tool_call(
+                    self,
+                    None,
+                    tool_name=cname,
+                    call_id=cid,
+                    client_id=client_id,
+                    result=content,
+                    is_error=is_error,
+                ):
+                    yield _resume_ev
             tool_done_ids.add(cid)
             rs.completed_tool_results.append({
                 "tool_call_id": cid,
@@ -895,15 +813,22 @@ class LoopControlMixin:
             if oid in answered_now:
                 continue
             ocontent = "Tool call was interrupted before execution completed and was not re-run."
-            self.session.add_tool_result(oid, ocontent, is_error=True)
+            async for _orphan_ev in complete_tool_call(
+                self,
+                None,
+                tool_name=oname,
+                call_id=oid,
+                client_id=oid,
+                result=ocontent,
+                is_error=True,
+            ):
+                yield _orphan_ev
             rs.completed_tool_results.append({
                 "tool_call_id": oid,
                 "name": oname,
                 "content": ocontent,
                 "is_error": True,
             })
-            yield create_tool_result(id=oid, content=ocontent, is_error=True)
-            yield create_tool_call_end(id=oid)
 
         rs.pending_tool_calls = []
         rs.messages_snapshot = copy.deepcopy(list(self.session.messages))
@@ -976,7 +901,7 @@ class LoopControlMixin:
         if reg is None:
             return "abstain"
         votes: list[bool] = []
-        for host in _plugin_hosts_for(reg):
+        for host in plugin_hosts_for(reg):
             try:
                 votes.extend(await host.collect_permission_votes(tool_name))
             except Exception:
@@ -1161,9 +1086,9 @@ class LoopControlMixin:
         _channel = self.session.metadata.get("channel", "")
         if _workspace and _channel == "workspace":
             return os.path.join(_workspace, ".encre", mode, review_id)
-        from encre.storage.keys import storage_key
+        from encre.storage.session_store import session_storage_key
 
-        return storage_key("sessions", self.session.id or "default", "reviews", mode, review_id)
+        return session_storage_key(self.session.id or "default", "reviews", mode, review_id)
 
     # ── Review submission (submit_review tool) ──────────────────────────
 

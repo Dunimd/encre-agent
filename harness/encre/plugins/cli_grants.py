@@ -130,9 +130,9 @@ def resolve_cli_grants(command: str) -> CliGrantDecision | None:
     if not program:
         return None
     try:
-        from encre.plugins.registry import get_shared_plugin_registry_raw
+        from encre.plugins.registry import get_shared_plugin_registry
 
-        registry = get_shared_plugin_registry_raw()
+        registry = get_shared_plugin_registry()
         manifests = registry.list_all()
     except Exception:
         return None

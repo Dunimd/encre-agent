@@ -23,11 +23,11 @@
 
 from __future__ import annotations
 
-"""Generate an HTML report from run_loop.py output.
+"""Generate an HTML report from skill description optimization results.
 
-Takes the JSON output from run_loop.py and generates a visual HTML report
-showing each description attempt with check/x for each test case. Distinguishes
-between train and test queries.
+Takes an iteration JSON file (the shape produced by the skill-creator workflow)
+and generates a visual HTML report showing each description attempt with
+pass/fail for each test case. Distinguishes between train and test queries.
 """
 
 import argparse
@@ -41,8 +41,8 @@ def generate_html(data: dict, auto_refresh: bool = False, skill_name: str = "") 
     """Generate HTML report from loop output data. If auto_refresh is True, adds a meta refresh tag.
 
     Args:
-        data: The output dict from `run_loop.run_loop`, containing `history`,
-            `holdout`, `original_description`, `best_description`,
+        data: The skill description optimization result dict, containing
+            `history`, `holdout`, `original_description`, `best_description`,
             `best_score`, `iterations_run`, and optionally `best_test_score`,
             `best_train_score`, `train_size`, `test_size`.
         auto_refresh: When `True`, embeds a 5-second meta refresh so the page
@@ -185,7 +185,7 @@ def generate_html(data: dict, auto_refresh: bool = False, skill_name: str = "") 
 <body>
     <h1>""" + title_prefix + """Skill Description Optimization</h1>
     <div class="explainer">
-        <strong>Optimizing your skill's description.</strong> This page updates automatically as Claude tests different versions of your skill's description. Each row is an iteration - a new description attempt. The columns show test queries: green checkmarks mean the skill triggered correctly (or correctly didn't trigger), red crosses mean it got it wrong. The "Train" score shows performance on queries used to improve the description; the "Test" score shows performance on held-out queries the optimizer hasn't seen. When it's done, Claude will apply the best-performing description to your skill.
+        <strong>Optimizing your skill's description.</strong> This page tracks the results of different versions of your skill's description. Each row is an iteration - a new description attempt. The columns show test queries: green checkmarks mean the skill triggered correctly (or correctly didn't trigger), red crosses mean it got it wrong. The "Train" score shows performance on queries used to improve the description; the "Test" score shows performance on held-out queries the optimizer hasn't seen. When it's done, the agent applies the best-performing description to the skill.
     </div>
 """]
 
@@ -334,8 +334,8 @@ def generate_html(data: dict, auto_refresh: bool = False, skill_name: str = "") 
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate HTML report from run_loop output")
-    parser.add_argument("input", help="Path to JSON output from run_loop.py (or - for stdin)")
+    parser = argparse.ArgumentParser(description="Generate HTML report from skill description evaluation results")
+    parser.add_argument("input", help="Path to evaluation results JSON (or - for stdin)")
     parser.add_argument("-o", "--output", default=None, help="Output HTML file (default: stdout)")
     parser.add_argument("--skill-name", default="", help="Skill name to include in the report title")
     args = parser.parse_args()

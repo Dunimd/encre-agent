@@ -328,7 +328,6 @@ def test_split_modules_keep_public_mixin_surface() -> None:
 
     assert hasattr(PhaseToolsMixin, "_phase_prepare_tools")
     assert hasattr(PhaseToolsMixin, "_phase_secondary_tools")
-    assert hasattr(PhaseToolsMixin, "_non_interactive_ask")
     assert hasattr(PhaseModelMixin, "_phase_model")
     assert hasattr(PhasePromptMixin, "_build_turn_system_prompt")
     for name in (
@@ -347,7 +346,7 @@ def test_split_modules_keep_public_mixin_surface() -> None:
         _append_to_system_prompt,
         _make_llm_gateway,
     )
-    from encre.loop.phases.tools import _session_has_tool_work  # noqa: F401
+    from encre.loop.phases.tools import PrepareToolsMixin  # noqa: F401
     from encre.loop.runner import _MAIN_SESSION_HARD_TURN_CAP  # noqa: F401
     assert _THINK_OPEN.pattern and copy.deepcopy(_THINK_CLOSE.pattern)
 
@@ -428,3 +427,68 @@ def test_abort_inflight_cascades_to_child_backends_once() -> None:
         assert sorted(closed) == ["child", "parent"]
     finally:
         loop._child_loops.discard(child)
+
+
+def test_prepare_tool_buffer_shared_pipeline_validates_and_admits() -> None:
+    """Primary and secondary preparation share one validation/admission path."""
+    from types import SimpleNamespace
+
+    from encre.loop.tool_execution import prepare_tool_buffer
+
+    sdk, _ = _make_loop([{"text": "never used"}], tools=[DelayEchoTool()])
+    loop = sdk.loop
+    t = SimpleNamespace(turn_events=0)
+
+    async def _run(
+        buffers: dict[int, dict[str, Any]],
+        prepared: list[dict[str, Any]],
+        *,
+        prefix: str,
+        record_rejections: bool,
+    ) -> list[Any]:
+        events: list[Any] = []
+        async for event in prepare_tool_buffer(
+            loop,
+            t,
+            buffers,
+            prepared,
+            client_prefix=prefix,
+            record_rejections=record_rejections,
+        ):
+            events.append(event)
+        return events
+
+    primary_buffers = {
+        0: {"id": "c1", "name": "delay_echo", "arguments": '{"text":"ok"}'},
+        1: {"id": "c2", "name": "missing_tool", "arguments": "{}"},
+        2: {"id": "c3", "name": "delay_echo", "arguments": "not-json"},
+        3: {"id": "c4", "name": "delay_echo", "arguments": '{"delay":1}'},
+    }
+    primary: list[dict[str, Any]] = []
+    primary_events = asyncio.run(
+        _run(primary_buffers, primary, prefix="call_t_", record_rejections=True)
+    )
+    assert [p["client_id"] for p in primary] == [
+        "call_t_0",
+        "call_t_1",
+        "call_t_2",
+        "call_t_3",
+    ]
+    assert primary[0]["skip"] is False and primary[0]["args"] == {"text": "ok"}
+    assert [p["skip"] for p in primary[1:]] == [True, True, True]
+    assert "Unknown tool: missing_tool" in primary[1]["error"]
+    assert "Invalid JSON arguments" in primary[2]["error"]
+    assert "invalid arguments for tool 'delay_echo'" in primary[3]["error"]
+    assert sum(type(ev).__name__ == "ToolCallStart" for ev in primary_events) == 4
+
+    secondary_buffers = {
+        0: {"id": "s1", "name": "missing_tool", "arguments": "{}"},
+        1: {"id": "s2", "name": "delay_echo", "arguments": '{"text":"extra"}'},
+    }
+    secondary: list[dict[str, Any]] = []
+    asyncio.run(
+        _run(secondary_buffers, secondary, prefix="call_t_extra_", record_rejections=False)
+    )
+    assert len(secondary) == 1
+    assert secondary[0]["client_id"] == "call_t_extra_1"
+    assert secondary[0]["args"] == {"text": "extra"}

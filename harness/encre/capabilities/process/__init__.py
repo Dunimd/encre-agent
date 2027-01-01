@@ -48,6 +48,7 @@ from encre.capabilities.process.sandbox import (
     remap_tool_path,
     parse_sandbox_posture,
     resolve_sandbox_posture,
+    scrubbed_child_env,
     spawn_confined,
     spawn_confined_shell,
     spawn_plain,

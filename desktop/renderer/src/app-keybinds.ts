@@ -82,23 +82,25 @@ export function initKeybindActionsImpl(this: any): void {
 
   // ── Session Management ───────────────────────────────────────────
   a["new_session"] = () => {
-    if (isFirmianaSession(getState().sessionId)) {
-      this.closeFirmianaOverlay();
-      return;
-    }
-    // Closes the automation page / plugin market and clears every residual
-    // content-area widget (sub-agent view, tool detail panel, transcript, …)
-    // before requesting a brand-new session.
-    this.cleanupContentArea({ keepAutomationFlag: false });
-    resetChat();
-    const requestId = crypto.randomUUID();
-    setRequestedSessionId("", requestId);
-    send({ type: "new_session", request_id: requestId });
+    this.leaveSettings(() => {
+      if (isFirmianaSession(getState().sessionId)) {
+        this.closeFirmianaOverlay();
+        return;
+      }
+      // Closes the automation page / plugin market and clears every residual
+      // content-area widget (sub-agent view, tool detail panel, transcript, …)
+      // before requesting a brand-new session.
+      this.cleanupContentArea({ keepAutomationFlag: false });
+      resetChat();
+      const requestId = crypto.randomUUID();
+      setRequestedSessionId("", requestId);
+      send({ type: "new_session", request_id: requestId });
+    });
   };
   a["close_tab"] = () => {
     const app = document.getElementById("app");
     if (app?.classList.contains("settings-mode")) {
-      this.settings.close();
+      this.leaveSettings(() => {});
     } else if (getState().sessionId) {
       const requestId = crypto.randomUUID();
       setRequestedSessionId("", requestId);
@@ -187,7 +189,7 @@ export function initKeybindActionsImpl(this: any): void {
   a["retry_concise"] = () => doRetry("concise");
 
   // ── Search ──────────────────────────────────────────────────────
-  a["search_global"] = () => this.search.open();
+  a["search_global"] = () => this.leaveSettings(() => this.search.open());
   a["search_settings"] = () => {
     const app = document.getElementById("app");
     if (app?.classList.contains("settings-mode")) {
@@ -197,7 +199,6 @@ export function initKeybindActionsImpl(this: any): void {
 
   // ── Settings ─────────────────────────────────────────────────────
   const openSetting = (panel: PanelId) => {
-    this.automationPanel.hide();
     this.settings.open();
     this.settings.switchPanel(panel);
   };
@@ -351,7 +352,10 @@ export function initKeybindActionsImpl(this: any): void {
   };
 
   // ── Workspace ────────────────────────────────────────────────────
-  a["workspace_open"] = () => this.workspace.openFolder();
+  a["workspace_open"] = () => {
+    if (this.settings.isOpen()) this.leaveSettings(() => { void this.workspace.openFolder(); });
+    else void this.workspace.openFolder();
+  };
   a["workspace_close"] = () => this.workspace.forceExit();
   // ── Browser / ESD sub-app (Edge-parity; scope `browser` gates these) ─
   a["browser_back"] = () => dispatchBrowserShortcut("browser_back");
@@ -470,8 +474,9 @@ export function bindKeyboardShortcutsImpl(this: any): void {
     // When shortcuts panel is open, only allow Escape to close settings
     if (document.documentElement.dataset.shortcutPanelActive === "true") {
       if (e.key === "Escape") {
-        this.settings.close();
-        setActiveToolId(null);
+        this.leaveSettings(() => {
+          setActiveToolId(null);
+        });
       }
       return;
     }
@@ -519,11 +524,17 @@ export function bindKeyboardShortcutsImpl(this: any): void {
         return;
       }
 
-      this.settings.close();
+      if (wasSettingsOpen) {
+        this.leaveSettings(() => {
+          setActiveToolId(null);
+          this.search.close();
+        });
+        return;
+      }
       setActiveToolId(null);
       this.search.close();
 
-      if (wasSettingsOpen || wasSearchOpen) return;
+      if (wasSearchOpen) return;
       // Otherwise fall through — the dispatch loop below will fire
       // `cancel` (bound to `escape`) if its scope is satisfied.
     }

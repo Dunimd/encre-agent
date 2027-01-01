@@ -23,9 +23,18 @@ from __future__ import annotations
 """Offline evals must pass and emit zero stderr tracebacks / exceptions (SPEC C.4/J.2)."""
 
 
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+
+def _pythonpath(repo_root: Path) -> str:
+    existing = os.environ.get("PYTHONPATH", "")
+    parts = [str(repo_root / "harness"), str(repo_root / "core")]
+    if existing:
+        parts.append(existing)
+    return os.pathsep.join(parts)
 
 
 def test_offline_evals_pass_with_empty_stderr() -> None:
@@ -38,10 +47,8 @@ def test_offline_evals_pass_with_empty_stderr() -> None:
         text=True,
         timeout=180,
         env={
-            **__import__("os").environ,
-            "PYTHONPATH": f"{repo_root / 'harness'};{repo_root / 'core'}"
-            if sys.platform == "win32"
-            else f"{repo_root / 'harness'}:{repo_root / 'core'}",
+            **os.environ,
+            "PYTHONPATH": _pythonpath(repo_root),
         },
     )
     assert proc.returncode == 0, f"run_evals failed: {proc.stdout}\n{proc.stderr}"

@@ -24,4 +24,4 @@ Provider credentials come from the standard SDK environment variables (or explic
 
 ## Requirements
 
-Bundled with Encre Agent. SDKs declared in `pyproject.toml`: `boto3>=1.34`, `google-cloud-storage>=2.10`, `azure-storage-blob>=12.19`; each provider SDK is imported lazily when its provider is used. Manual fallback if an import fails: `python -m pip install boto3` (or the matching provider package). No CLI binary is required or declared.
+Bundled with Encre Agent. SDKs declared in `pyproject.toml`: `boto3>=1.34`, `google-cloud-storage>=2.10`, `azure-storage-blob>=12.19`; each provider SDK is imported lazily when its provider is used and installed automatically with the package. No CLI binary is required or declared.

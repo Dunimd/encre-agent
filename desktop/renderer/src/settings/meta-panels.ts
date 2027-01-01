@@ -430,7 +430,7 @@ export function renderGitImpl(this: any): void {
           ${settingsItemControl("", " settings-item-control--wide")}
             <div class="input-wrapper input-wrapper--dialog">
               <textarea class="setting-rich-text" id="git-commit-input" spellcheck="false"
-                        rows="4" placeholder="Conventional Commits...">${this.esc(commit)}</textarea>
+                        rows="4" placeholder="${this.esc(t("settings.gitCommitInstructionPlaceholder"))}">${this.esc(commit)}</textarea>
             </div>
           </div>`, "", " settings-item-row--stacked")}
       </div>`;

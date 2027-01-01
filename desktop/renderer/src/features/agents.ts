@@ -32,6 +32,7 @@ import { send } from "../core/ws.js";
 import { subscribe } from "../core/state.js";
 import { escapeHtml } from "../core/text.js";
 import type { AgentTaskAgent, AgentTaskItem, AgentTasksEvent } from "../core/types.js";
+import { hideViewAnimated, showViewAnimated } from "../ui/animate.js";
 import {
   emptyCenter,
   emptyTitle,
@@ -120,20 +121,26 @@ export class Agents {
   open(): void {
     if (this.active) return;
     this.active = true;
-    this.el.classList.remove("hidden");
     document.getElementById("main-content")?.classList.add("agents-mode");
     document.getElementById("btn-sidebar-agents")?.classList.add("active");
     this.render();
+    showViewAnimated(this.el);
     this.refresh();
   }
 
-  /** Hide the task center and restore the chat surface. */
-  close(): void {
-    if (!this.active) return;
+  /** Hide the task center and restore the chat surface. `immediate` is the
+   *  content-reset hand-off: snap the view away without its exit fade. */
+  close(immediate = false): void {
+    if (!this.active && !immediate) return;
     this.active = false;
-    this.el.classList.add("hidden");
-    document.getElementById("main-content")?.classList.remove("agents-mode");
     document.getElementById("btn-sidebar-agents")?.classList.remove("active");
+    hideViewAnimated(this.el, {
+      immediate,
+      force: immediate,
+      onHidden: () => {
+        document.getElementById("main-content")?.classList.remove("agents-mode");
+      },
+    });
   }
 
   /** Ask the backend for the latest cross-session projection. */

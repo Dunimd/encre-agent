@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 783 lines |
+| Size | 790 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [context.py](../../../harness/encre/plugins/context.py) |
@@ -56,12 +56,13 @@ Visibility: **PUBLIC** · Per-plugin API surface handed to ``on_activate(context
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `__init__` | `def __init__(plugin_name: str, *, undo_sink: Callable[[str, _UNDO], None] \| None=None, tool_registry: Any=None, backend_registry: Any=None, loop_bus: Any=None, event_bus: Any=None, permission_registry: Any=None, command_registry: Any=None, sub_agent_registry: Any=None, template_registry: Any=None, context_registry: Any=None, ui_registry: Any=None, contribution_registry: Any=None, gateway_registry: Any=None, memory_registry: Any=None, ws_handler_registry: Any=None, http_route_registry: Any=None, lifecycle_registry: Any=None, broadcast_host: Any=None, service_registry: Any=None, llm_host: Any=None, memory_host: Any=None, manifest: Any=None) -> None` |  | PUBLIC |
+| `__init__` | `def __init__(plugin_name: str, *, undo_sink: Callable[[str, _UNDO], None] \| None=None, tool_registry: Any=None, backend_registry: Any=None, loop_bus: Any=None, event_bus: Any=None, permission_registry: Any=None, command_registry: Any=None, sub_agent_registry: Any=None, template_registry: Any=None, context_registry: Any=None, ui_registry: Any=None, contribution_registry: Any=None, gateway_registry: Any=None, memory_registry: Any=None, watch_provider_registry: Any=None, ws_handler_registry: Any=None, http_route_registry: Any=None, lifecycle_registry: Any=None, broadcast_host: Any=None, service_registry: Any=None, llm_host: Any=None, memory_host: Any=None, manifest: Any=None) -> None` |  | PUBLIC |
 | `_gate` | `def _gate(surface: str) -> bool` | Return True when the plugin may use *surface*. | INTERNAL |
 | `record_undo` | `def record_undo(undo: _UNDO) -> _UNDO` | Record *undo* on the plugin's rollback stack and return it. | PUBLIC |
 | `drain_undos` | `def drain_undos() -> list[_UNDO]` | Return and clear locally-buffered undos (used when no sink). | PUBLIC |
 | `broadcast` | attribute `_BroadcastApi` | Server-initiated push to every connected client (declares `ws:register`). | PUBLIC |
 | `services` | attribute `_ServicesApi` | Replace core capability providers (declares `loop:intercept`). | PUBLIC |
+| `watch_providers` | attribute `_WatchProvidersApi` | Register external-source watch providers consumed by the content-watch engine (declares `watch:register`). | PUBLIC |
 | `logger` | attribute `logging.Logger` | Ambient logger named `encre.plugin.<plugin_name>`. | PUBLIC |
 | `data_dir` | attribute `pathlib.Path` | Lazily resolved per-plugin private data directory (requires a host-local store). | PUBLIC |
 

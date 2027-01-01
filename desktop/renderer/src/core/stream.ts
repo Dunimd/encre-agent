@@ -74,7 +74,7 @@ let _migrationProgress: ReturnType<typeof Dialog.progress> | null = null;
  *  announces its revision on every `session_ready` (`protocol_version`,
  *  single source of truth: encre.events.wire).  A mismatch means frame
  *  vocabulary drift: log loudly instead of silently mis-rendering. */
-const SUPPORTED_WIRE_VERSION = 1;
+const SUPPORTED_WIRE_VERSION = 3;
 let _negotiatedWireVersion = 0;
 
 function _adoptWireVersion(version: number | undefined): void {
@@ -552,6 +552,7 @@ function _isSessionBoundStreamEvent(type: ServerEvent["type"]): boolean {
     type === "compact" ||
     type === "compact_starting" ||
     type === "retry" ||
+    type === "prompt_cache" ||
     type === "run_started";
 }
 
@@ -1177,12 +1178,13 @@ function applyConfigSnapshot(cfg: Record<string, unknown>): void {
   if (typeof cfg.session_files_dir === "string" && cfg.session_files_dir && snapshotSid) {
     state.setSessionFilesDir(snapshotSid, cfg.session_files_dir);
   }
-  if (("system_prompt" in cfg) || ("default_specialty" in cfg) || ("permission_mode" in cfg) || ("max_turns" in cfg)) {
+  if (("system_prompt" in cfg) || ("default_specialty" in cfg) || ("permission_mode" in cfg) || ("max_turns" in cfg) || ("sandbox_posture" in cfg)) {
     state.setAgentConfig({
       system_prompt: (cfg.system_prompt as string) || "",
       specialty: (cfg.default_specialty as string) || "general",
       permission_mode: (cfg.permission_mode as string) || "auto",
       max_turns: (cfg.max_turns as number) ?? 0,
+      sandbox_posture: (cfg.sandbox_posture as string) || "workspace-write",
     });
   }
   if (cfg.permission_settings) {
@@ -1579,6 +1581,18 @@ export function handleEvent(event: ServerEvent): void {
       // immediately, without a config re-pull after the session switch.
       const readyFilesDir = (event as { session_files_dir?: string }).session_files_dir;
       if (readyFilesDir) state.setSessionFilesDir(event.session_id, readyFilesDir);
+      // The latest persisted prompt-cache diagnostics travel with every session
+      // open frame; only overwrite when the backend sent the key so a legacy
+      // placeholder frame without it never clears a live report.
+      if (
+        "prompt_cache" in (event as any) &&
+        state.getState().sessionId === event.session_id
+      ) {
+        state.updatePromptCacheReport(
+          ((event as { prompt_cache?: any }).prompt_cache ?? null) as any,
+          event.session_id,
+        );
+      }
       // The backend is the single source of truth for a session's model: the
       // resume reply carries the target session's own active index, so the
       // indicator always reflects what this conversation will actually run on.
@@ -2217,6 +2231,10 @@ export function handleEvent(event: ServerEvent): void {
           state.setSessionState("running", _eventSessionId(event));
         },
         activeContentRoot(),
+        {
+          escalation: event.escalation === true,
+          justification: typeof event.justification === "string" ? event.justification : "",
+        },
       );
       // Ensure the main chat area updates immediately so users see the
       // tool call card with a "pending" indicator rather than a frozen UI.
@@ -3059,6 +3077,7 @@ export function handleEvent(event: ServerEvent): void {
         specialty: (ac.specialty as string) || "general",
         permission_mode: (ac.permission_mode as string) || "auto",
         max_turns: (ac.max_turns as number) ?? 0,
+        sandbox_posture: (ac.sandbox_posture as string) || "workspace-write",
       });
       break;
     }
@@ -3362,6 +3381,11 @@ export function handleEvent(event: ServerEvent): void {
       (window as any).__sessionInner?.requestRender?.();
       break;
 
+    case "prompt_cache":
+      if (!_hasSessionId(event as any)) break;
+      state.updatePromptCacheReport(event as any, _eventSessionId(event as any));
+      break;
+
     case "agent_state":
       if (!_hasSessionId(event as any)) break;
       const _mode = (event as any).mode;
@@ -3661,6 +3685,10 @@ export function handleEvent(event: ServerEvent): void {
     case "firmiana_veto":
     case "firmiana_authorize":
     case "firmiana_wake":
+    case "firmiana_profile":
+    case "firmiana_goal":
+    case "firmiana_task":
+    case "firmiana_watch":
       // One-shot replies to the Firmiana card's requests, same DOM-signal pattern
       // as the data-center replies: the Firmiana provider resolves the pending
       // request that asked; every response must reach its waiter.

@@ -70,6 +70,7 @@ async def _chart_execute(**kwargs: Any) -> str:
         # non-interactive "Agg" backend so the module works on headless
         # servers and in CI where no display server is available.
         import matplotlib
+
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
         import numpy as np

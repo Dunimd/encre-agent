@@ -39,4 +39,5 @@ Visibility: **PUBLIC** · Mutable state shared by all phases of one ``run()`` in
 ## Notes
 
 - Turn-scoped `end_of_turn_done` is reset by `reset_turn()` and set once `_phase_end_of_turn` runs; `_finalize_exit_turn` uses it to run the skipped tail exactly once on `TurnExit` without double-counting iterations that already completed `EndOfTurnPhase`.
+- `final_exit` (reset by `reset_turn()`) is set by the runner while converging the turn tail on a `TurnExit` path so `EndOfTurnPhase` forwards `final_exit=True` to `_phase_end_of_turn`; this keeps grace-call suppression identical for built-in and same-name replacement tail phases.
 - `budget_usage_accounted` de-duplicates token-budget charging between the auto-continue gate in `PostStreamPhase` and `_phase_end_of_turn`.

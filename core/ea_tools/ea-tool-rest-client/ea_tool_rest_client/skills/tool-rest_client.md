@@ -1,7 +1,6 @@
 ---
 name: tool-rest-client
 description: "Call a REST or GraphQL API endpoint and get back status, headers and a parsed body, with JSON handling and a timeout."
-hidden: true
 context: inline
 ---
 

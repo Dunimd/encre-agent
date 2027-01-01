@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any  # noqa: F401
 
 
+from encre.contracts.delegation import DelegationRequest
 from encre.execution import ExecutionConflict, ExecutionStatus, LostExecutionOwnership, get_execution_kernel
 
 
@@ -72,9 +73,9 @@ from encre.storage.io import write_text as write_stored_text
 from encre.time_format import format_datetime  # noqa: F401
 
 
-from ._scheduler_crud_part import _SchedulerCrudMixin as _SchedulerCrudMixin
+from ._scheduler_crud import _SchedulerCrudMixin as _SchedulerCrudMixin
 
-from ._scheduler_exec_part import _SchedulerExecMixin as _SchedulerExecMixin
+from ._scheduler_exec import _SchedulerExecMixin as _SchedulerExecMixin
 
 
 logger = get_logger("encre.scheduler")
@@ -362,22 +363,22 @@ class EncreScheduler(_SchedulerCrudMixin, _SchedulerExecMixin):
         node_name: str,
         event_callback: Any = None,
     ) -> tuple[str | None, str]:
-        """Run a single DAG node via ``delegate``.
+        """Run a single DAG node via ``EncreLoop.submit_delegation``.
 
         Returns ``(session_id, content)``. The session_id is the
         sub-agent's persisted session, the content is the assistant
         text extracted from the sub-agent's messages.
         """
-        result = await parent_agent.loop.delegate(
-            prompt=prompt,
-            system_prompt=f"You are executing a single step of a scheduled workflow. Step: {node_name}",
-            tool_policy="all",
-            progress_callback=None,
-            event_callback=event_callback,
+        result = await parent_agent.loop.submit_delegation(
+            DelegationRequest(
+                prompt=prompt,
+                system_prompt=f"You are executing a single step of a scheduled workflow. Step: {node_name}",
+                tool_policy="all",
+                progress_callback=None,
+                event_callback=event_callback,
+            )
         )
-        session_id = result.get("session_id")
-        content = result.get("content") or ""
-        return session_id, content
+        return result.session_id, result.content or ""
 
     def _save(self) -> None:
         if not self._durable_path:

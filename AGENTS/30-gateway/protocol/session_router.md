@@ -64,8 +64,8 @@ Visibility: **PUBLIC** · Multi-session event router backed by the :class:`Sessi
 | `_queue_drain_blocked` | `def _queue_drain_blocked(session_id: str) -> bool` | Whether queued prompts must be held back for *session_id*. | INTERNAL |
 | `set_connected_adapters` | `def set_connected_adapters(names: list[str]) -> None` | Update the list of connected adapter names. | PUBLIC |
 | `router_context` | `@asynccontextmanager async def router_context(timeout: float \| None=None) -> AsyncIterator[None]` | Context manager: acquire the router lock to serialize operations. | PUBLIC |
-| `submit` | `async def submit(channel_name: str, prompt: str, *, session_id: str \| None=None, system_prompt: str \| None=None, target_model_ids: list[str] \| None=None) -> str` | Submit a prompt and collect the full text response (non-streaming). | PUBLIC |
-| `submit_stream` | `async def submit_stream(channel_name: str, prompt: str, *, session_id: str \| None=None, system_prompt: str \| None=None, target_model_ids: list[str] \| None=None, metadata: dict[str, Any] \| None=None) -> AsyncGenerator[AgentEvent, None]` | Submit a prompt and stream AgentEvent results. | PUBLIC |
+| `submit` | `async def submit(channel_name: str, prompt: str, *, session_id: str \| None=None, system_prompt: str \| None=None, target_model_ids: list[str] \| None=None, attachments: list[dict[str, Any]] \| None=None) -> str` | Submit a prompt and collect the full text response (non-streaming). | PUBLIC |
+| `submit_stream` | `async def submit_stream(channel_name: str, prompt: str, *, session_id: str \| None=None, system_prompt: str \| None=None, target_model_ids: list[str] \| None=None, metadata: dict[str, Any] \| None=None, queue_if_busy: bool=True, attachments: list[dict[str, Any]] \| None=None) -> AsyncGenerator[AgentEvent, None]` | Submit a prompt and stream AgentEvent results. | PUBLIC |
 | `set_pending_store` | `def set_pending_store(store: Any) -> None` | Wire an optional durable store for the submit backlog. | PUBLIC |
 | `backlog` | `@property def backlog() -> SubmitBacklog` | Return the busy-submit backlog owned by this router. | PUBLIC |
 | `_run_drained_entry` | `async def _run_drained_entry(session_id: str, entry: dict[str, Any]) -> None` | Execute one drained submit without a streaming consumer. | INTERNAL |
@@ -80,3 +80,11 @@ Visibility: **PUBLIC** · Multi-session event router backed by the :class:`Sessi
   yields `Finish(reason="error", error="empty_model_pool")` and returns before
   creating or loading a session. `None` remains unrestricted, and backlog
   entries preserve `[]` instead of collapsing it to `None`.
+- `submit_stream` accepts optional `attachments` (staged attachment dicts) and
+  routes them through `encre_agent.attachments.acompose_turn_input` — the same
+  pipeline as desktop composer attachments. Busy backlog entries preserve the
+  attachment list and `_run_drained_entry` replays them through the same path.
+  Multimodal turns store the content array as the user message and run the
+  loop with an empty prompt (caller-staged signal); text-only turns keep the
+  user's original prompt and inject attachment notes as a synthetic context
+  message.

@@ -2,7 +2,6 @@
 name: frontend-design
 description: "Build distinctive, production-grade frontend interfaces that avoid generic AI-slop aesthetics. Use for components, pages, apps, and landing pages where the look is part of the deliverable."
 user_invocable: true
-hidden: true
 context: inline
 ---
 

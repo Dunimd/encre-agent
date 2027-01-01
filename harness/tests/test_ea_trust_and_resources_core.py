@@ -32,7 +32,7 @@ from types import SimpleNamespace
 import pytest
 from encre.capabilities import fs
 from encre.kernel import services as kernel_services
-from encre.plugins import _transport_part as transport_part
+from encre.plugins import _transport_core as transport_part
 from encre.plugins import _trust_store, audit as audit_mod, discovery_cache, ea_scan, sdk_guard
 from encre.plugins import integrity as integrity_mod
 from encre.plugins import _worker as worker_mod
@@ -43,7 +43,6 @@ from encre.plugins.state import PluginStateStore, plugin_data_dir, safe_name_for
 from encre.plugins.types import EncrePlugin, PluginManifest, PluginSource, PluginState
 from encre.sandbox import guard
 from encre.storage.file_store import FileStore
-from encre.storage.memory import MemoryStore
 
 
 @pytest.fixture()
@@ -62,7 +61,6 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     kernel_services.set_store(FileStore(root=data_root))
     monkeypatch.setattr(integrity_mod, "_BASELINE_MEM", {})
     monkeypatch.setattr(integrity_mod, "_HASH_MEM", {})
-    monkeypatch.setattr(integrity_mod, "_HASH_DIRTY", False)
     monkeypatch.setattr(ea_scan, "_DEPLOY_CHECKED", False)
     monkeypatch.setattr(ea_scan, "_BUNDLED_SOURCE_PROVIDER", None)
     monkeypatch.setattr(transport_part, "_LOCAL_POLICY_OVERRIDE", None)
@@ -474,7 +472,7 @@ def test_r4_forged_bundled_names_and_stamp_never_launder_third_party_pkg(
     assert "ea_tool_r4_evil" not in sys.modules
     assert "ea-r4-evil" not in reg._pending
     assert reg._states["ea-r4-evil"] == PluginState.DISCOVERED
-    from encre.plugins._discovery_common_part import _ProcessLazyPlugin
+    from encre.plugins._discovery_common import _ProcessLazyPlugin
 
     assert isinstance(reg._plugins["ea-r4-evil"], _ProcessLazyPlugin)
     with pytest.raises(RuntimeError):
@@ -766,7 +764,12 @@ def test_r4_secret_hardlink_auto_index_denied_without_manual_inodes(
 
 def test_r4_clean_no_site_import_without_pth_side_effects(tmp_path: Path) -> None:
     harness_dir = str(Path(__file__).resolve().parents[1])
-    site_dir = sysconfig.get_path("purelib") or ""
+    site_dirs = [
+        d for d in (
+            sysconfig.get_path("purelib") or "",
+            __import__("site").getusersitepackages() or "",
+        ) if d and Path(d).is_dir()
+    ]
     data_dir = str(tmp_path / "probe_data")
     probe = r"""
 import os
@@ -774,9 +777,10 @@ import sys
 
 assert "importlib.util" not in sys.modules, "importlib.util preloaded under -S"
 sys.path.append(sys.argv[1])
-if sys.argv[2]:
-    sys.path.append(sys.argv[2])
-os.environ["ENCRE_DATA_DIR"] = sys.argv[3]
+for extra in sys.argv[2:-1]:
+    if extra and os.path.isdir(extra):
+        sys.path.append(extra)
+os.environ["ENCRE_DATA_DIR"] = sys.argv[-1]
 
 import importlib.util
 assert importlib.util.spec_from_file_location is not None
@@ -787,7 +791,7 @@ from encre.sdk import EncreSDK
 from encre.safety.engine import EncreSafetyEngine
 import encre.loop.runner
 import encre.model_gateway
-import encre.plugins._discovery_loader_part
+import encre.plugins._discovery_loader
 
 assert EncreSDK is not None and EncreSafetyEngine is not None
 print("CLEAN_NO_SITE_OK")
@@ -795,7 +799,7 @@ print("CLEAN_NO_SITE_OK")
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     proc = subprocess.run(
-        [sys.executable, "-B", "-S", "-I", "-c", probe, harness_dir, site_dir, data_dir],
+        [sys.executable, "-B", "-S", "-I", "-c", probe, harness_dir, *site_dirs, data_dir],
         cwd=str(tmp_path),
         env=env,
         capture_output=True,

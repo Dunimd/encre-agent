@@ -94,7 +94,7 @@ import { runScheduledRenderNow } from "../core/render_scheduler.js";
 import { activeContentRoot, registerSurface, unregisterSurface } from "../core/scope.js";
 import { hideViewAnimated, showViewAnimated } from "../ui/animate.js";
 import { renderCrumbs } from "../ui/crumbs.js";
-import { mountPanelEditor } from "../ui/panel_editor.js";
+import { mountPanelEditor, registerPanelEditorSurface } from "../ui/panel_editor.js";
 import { openPluginAddEditor, closePluginAddEditor } from "./plugin_add.js";
 import { renderMarketHeroBackdrop } from "./market-hero-art.js";
 import { Dialog } from "../ui/dialog.js";
@@ -525,6 +525,7 @@ export class Market {
         files: d.error ? [] : (d.files || []),
         error: !!d.error,
       });
+      if (this.skillReader && this.readerView?.skill === d.name) this.renderSkillReader();
       if (this.isOpen && this.detailName) this.renderBody();
     });
     // One file inside a skill package, answering the reader's walk.  The reply
@@ -901,14 +902,11 @@ export class Market {
       if (input) this.setSystemAutoActivate(input.checked);
     });
     const embedded = this.embedded;
-    registerSurface(card, {
-      scope: embedded ? "panel" : "ephemeral",
-      panelKey: embedded ? "plugins" : undefined,
-      mode: embedded ? "self" : undefined,
-      onHide: embedded ? () => card?.classList.add("panel-editor-off") : undefined,
-      onShow: embedded ? () => card?.classList.remove("panel-editor-off") : undefined,
-      onClose: dispose,
-    });
+    if (embedded) {
+      registerPanelEditorSurface(card, "plugins", dispose);
+    } else {
+      registerSurface(card, { scope: "ephemeral", onClose: dispose });
+    }
     input?.focus();
   }
 
@@ -1490,7 +1488,7 @@ export class Market {
   private offBadgeHtml(): string {
     const label = t("market.disabled");
     return `<span class="market-off-badge" data-tooltip="${esc(label)}" aria-label="${esc(label)}">
-        ${lucideIcon("power-off")}
+        ${lucideIcon("ban")}
       </span>`;
   }
 
@@ -1637,7 +1635,7 @@ export class Market {
         ? ""
         : `<button type="button" class="btn" data-action="install-version" data-name="${esc(a.name)}" data-version="${esc(rel.version)}">${esc(t("market.install"))}</button>`;
     return `
-          ${settingsCard(" market-offer-row")}
+          ${settingsCard("", " market-offer-row")}
             <span class="market-offer-icon">${lucideIcon("package")}</span>
             <span class="market-offer-text">
               <span class="market-offer-title">${esc(rel.version)}</span>
@@ -1768,6 +1766,7 @@ export class Market {
     key: string,
     withSwitch = true,
     trailingHtml = "",
+    rowCls = "",
   ): string {
     const on = this.optionEnabled(plugin, kind, key);
     const control = withSwitch
@@ -1776,7 +1775,7 @@ export class Market {
         </label>`
       : "";
     return `
-      ${settingsCard("", " market-offer-row")}
+      ${settingsCard("", ` market-offer-row${rowCls}`)}
         <span class="market-offer-icon">${iconHtml}</span>
         <span class="market-offer-text">
           <span class="market-offer-title">${esc(title)}</span>
@@ -1837,13 +1836,12 @@ export class Market {
    *
    * The text is the skill registry's — the same ``SkillInfo`` the settings
    * skills page and the chat command palette read — so the market never
-   * paraphrases a plugin's skill.  A declared skill whose body the registry has
-   * not answered (a disabled plugin, for instance) gets no arrow: there is
-   * nothing there to read, so the card claims no way in.
+   * paraphrases a plugin's skill.  Every skill row keeps its corner arrow:
+   * the reader owns the pending/error state, so a skill whose detail has not
+   * arrived yet (or whose plugin is disabled) still exposes the same way in.
    */
   private skillOffer(name: string, centralDesc = ""): string {
     const known = this.skillDetails.get(name);
-    const readable = !!known && !known.error;
     const desc = known?.description || centralDesc;
     return `
       ${settingsCard(` data-skill="${esc(name)}"`, " market-offer-row")}
@@ -1852,10 +1850,9 @@ export class Market {
           <span class="market-offer-title">${esc(name)}</span>
           ${desc ? `<span class="market-offer-desc">${esc(desc)}</span>` : ""}
         </span>
-        ${readable ? `
         <button type="button" class="btn-icon" data-action="skill" data-skill="${esc(name)}" data-tooltip="${esc(t("market.viewSkill"))}">
           ${lucideIcon("arrow-up-right")}
-        </button>` : ""}
+        </button>
       </div>`;
   }
 
@@ -1905,17 +1902,18 @@ export class Market {
 
   /** One tool the plugin provides, drawn with the tool's own declared label
    *  and glyph — this app has no tool description to show, so none is invented. */
-  private toolOffer(plugin: string, name: string): string {
+  private toolOffer(a: MarketItem, name: string, cli = ""): string {
     const meta = metaFor(name);
     const label = meta.label && meta.label !== name ? meta.label : "";
-    const icon = toolIconHtml(name) || pluginIconHtml(this.find(plugin)?.icon || "", plugin, { emojiClass: "market-emoji" });
+    const icon = toolIconHtml(name) || pluginIconHtml(a.icon, a.name, { emojiClass: "market-emoji" });
     return `
-      ${settingsCard(" market-offer-row")}
+      ${settingsCard("", ` market-offer-row${cli ? " market-cli-row" : ""}`)}
         <span class="market-offer-icon">${icon}</span>
         <span class="market-offer-text">
           <span class="market-offer-title">${esc(name)}</span>
           ${label ? `<span class="market-offer-desc">${esc(label)}</span>` : ""}
         </span>
+        ${cli ? this.cliStatusHtml(a, cli) : ""}
       </div>`;
   }
 
@@ -1937,7 +1935,9 @@ export class Market {
     const skills = p.skills || [];
     const tools = p.tools || [];
     const clis = a.requiresBins || [];
-    const toolCount = clis.length + tools.length;
+    const toolNames = new Set(tools);
+    const standaloneClis = clis.filter((s) => !toolNames.has(s));
+    const toolCount = tools.length + standaloneClis.length;
     const imConnectors = a.connectorRefs.filter((c) => c.kind === "im").map((c) => c.name);
     const mcp = a.connectorRefs.filter((c) => c.kind === "mcp").map((c) => c.name);
     const declared = a.permissions || [];
@@ -1987,10 +1987,23 @@ export class Market {
           ${embedded ? "" : this.skillFileOffers(skills)}` : ""}
         ${toolCount ? `
           <div class="market-sec-title">${t("market.surfaceTools")}<span class="market-sec-count">${toolCount}</span></div>
-          ${clis.map((s) => this.cliOffer(a, s)).join("")}
-          ${embedded
-            ? tools.map((s) => this.settingRow(toolIconHtml(s) || pluginIconHtml(a.icon, a.name, { emojiClass: "market-emoji" }), s, a.name, "tool", s, false)).join("")
-            : tools.map((s) => this.toolOffer(a.name, s)).join("")}` : ""}
+          ${standaloneClis.map((s) => this.cliOffer(a, s)).join("")}
+          ${tools.map((s) => {
+            const cli = clis.includes(s) ? s : "";
+            if (embedded) {
+              return this.settingRow(
+                toolIconHtml(s) || pluginIconHtml(a.icon, a.name, { emojiClass: "market-emoji" }),
+                s,
+                a.name,
+                "tool",
+                s,
+                false,
+                cli ? this.cliStatusHtml(a, cli) : "",
+                cli ? " market-cli-row" : "",
+              );
+            }
+            return this.toolOffer(a, s, cli);
+          }).join("")}` : ""}
         ${imConnectors.length || mcp.length ? `
           <div class="market-sec-title">${t("market.surfaceMcp")}<span class="market-sec-count">${imConnectors.length + mcp.length}</span></div>
           ${embedded
@@ -2026,22 +2039,26 @@ export class Market {
    *  executable; red: missing); the tooltip carries the probed version (or
    *  "not installed").  No description line and no visible version text —
    *  this row is reused for every CLI-backed tool package. */
-  private cliOffer(a: MarketItem, name: string): string {
+  private cliStatusHtml(a: MarketItem, name: string): string {
     const status = a.binStatus[name];
     const installed = !!status?.installed;
     const version = installed ? (status?.version || "").trim() : "";
     const tip = installed
       ? (version ? `${name} ${version}` : t("market.catInstalled"))
       : t("pluginAuth.cliMissing");
+    return `<span class="market-cli-meta">
+          <span class="market-cli-dot ${installed ? "is-installed" : "is-missing"}" data-tooltip="${esc(tip)}" aria-label="${esc(tip)}"></span>
+        </span>`;
+  }
+
+  private cliOffer(a: MarketItem, name: string): string {
     return `
       ${settingsCard("", " market-offer-row market-cli-row")}
         <span class="market-offer-icon">${pluginIconHtml(a.icon, a.name, { emojiClass: "market-emoji" })}</span>
         <span class="market-offer-text">
           <span class="market-offer-title">${esc(name)}</span>
         </span>
-        <span class="market-cli-meta">
-          <span class="market-cli-dot ${installed ? "is-installed" : "is-missing"}" data-tooltip="${esc(tip)}" aria-label="${esc(tip)}"></span>
-        </span>
+        ${this.cliStatusHtml(a, name)}
       </div>`;
   }
 
@@ -2049,7 +2066,7 @@ export class Market {
    *  drawn with the same platform brand icon the connector settings panel uses. */
   private gatewayOffer(name: string): string {
     return `
-      ${settingsCard(" market-offer-row")}
+      ${settingsCard("", " market-offer-row")}
         <span class="market-offer-icon">${platformIconHtml(name, 22)}</span>
         <span class="market-offer-text">
           <span class="market-offer-title">${esc(name)}</span>
@@ -2068,7 +2085,7 @@ export class Market {
         : `stdio · ${[srv.command || "", ...(srv.args || [])].join(" ").trim()}`;
     }
     return `
-      ${settingsCard(" market-offer-row")}
+      ${settingsCard("", " market-offer-row")}
         <span class="market-offer-icon">${lucideIcon(CONNECTOR_ICON)}</span>
         <span class="market-offer-text">
           <span class="market-offer-title">${esc(name)}${srv?.disabled ? ` · ${t("market.disabled")}` : ""}</span>
@@ -2095,8 +2112,12 @@ export class Market {
    * list that was rebuilt underneath the reader.
    */
   private openSkillReader(name: string, entry?: string): void {
+    if (!name) return;
     const known = this.skillDetails.get(name);
-    if (!known || known.error) return;
+    if (!known && !this.skillDetailPending.has(name)) {
+      this.skillDetailPending.add(name);
+      send({ type: "get_skill_detail", name });
+    }
     // The trail's bottom is what the back arrow lands on: the entry sheet by
     // default, or the document the reader was opened on directly (a sub-skill
     // card) — one back press then returns to the plugin page.
@@ -2134,14 +2155,11 @@ export class Market {
     // Same ownership rule as the add editor: panel-owned in settings (shelved
     // on panel hops, restored on return), ephemeral on the standalone view.
     const embedded = this.embedded;
-    registerSurface(card, {
-      scope: embedded ? "panel" : "ephemeral",
-      panelKey: embedded ? "plugins" : undefined,
-      mode: embedded ? "self" : undefined,
-      onHide: embedded ? () => card.classList.add("panel-editor-off") : undefined,
-      onShow: embedded ? () => card.classList.remove("panel-editor-off") : undefined,
-      onClose: () => this.closeSkillReader(),
-    });
+    if (embedded) {
+      registerPanelEditorSurface(card, "plugins", () => this.closeSkillReader());
+    } else {
+      registerSurface(card, { scope: "ephemeral", onClose: () => this.closeSkillReader() });
+    }
     this.renderSkillReader();
   }
 
@@ -2178,7 +2196,22 @@ export class Market {
     // sheet.  The package's markdown documents surface on the plugin detail
     // page as offer cards instead (see :meth:`skillFileOffers`), and links
     // inside a document still walk the package's own tree via the trail.
-    const entryBody = this.skillDetails.get(view.skill)?.body || "";
+    const known = this.skillDetails.get(view.skill);
+    if (!known) {
+      body.innerHTML = progressBar("indeterminate");
+      if (!this.skillDetailPending.has(view.skill)) {
+        this.skillDetailPending.add(view.skill);
+        send({ type: "get_skill_detail", name: view.skill });
+      }
+      this.refreshIcons(body);
+      return;
+    }
+    if (known.error) {
+      body.innerHTML = `<div class="market-file-quiet">${esc(t("market.skillEmpty"))}</div>`;
+      this.refreshIcons(body);
+      return;
+    }
+    const entryBody = known.body || "";
     if (!entryBody.trim()) {
       body.innerHTML = `<div class="market-file-quiet">${esc(t("market.skillEmpty"))}</div>`;
       this.refreshIcons(body);

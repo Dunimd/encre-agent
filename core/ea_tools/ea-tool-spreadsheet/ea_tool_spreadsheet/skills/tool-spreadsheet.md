@@ -1,7 +1,6 @@
 ---
 name: tool-spreadsheet
 description: "Read, write or list worksheets in CSV and Excel files, capping reads at the first 100 rows plus a total count."
-hidden: true
 context: inline
 ---
 

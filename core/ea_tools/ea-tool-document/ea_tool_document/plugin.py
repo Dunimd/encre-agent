@@ -81,7 +81,11 @@ class _DocumentPlugin(EncrePlugin):
         display_name="Document",
         icon="file-text",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: document.",
+        description=(
+            "Read, create, and edit Microsoft Word (.docx) documents with "
+            "python-docx: paragraphs, headings, tables, metadata, and "
+            "conversion to plain text or Markdown."
+        ),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -89,10 +93,19 @@ class _DocumentPlugin(EncrePlugin):
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "office"],
-        provides_tools=['document'],
-            danger_levels={"document": "high"},
-        provides_skills=["tool-document"],
+        tags=[
+            "system-default",
+            "tool",
+            "office",
+            "document",
+            "word",
+            "docx",
+            "python-docx",
+            "report",
+        ],
+        provides_tools=["document"],
+        danger_levels={"document": "high"},
+        provides_skills=["tool-document", "docx"],
         activation_events=[],
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.

@@ -186,7 +186,7 @@ Encre Agent Desktop 通过 `ws://127.0.0.1:7110/ws` 连接该网关。
 | 分类 | 工具 |
 |:------|:------|
 | **文件** | `glob`、`grep`、`apply-patch`、`diff`、`archive` |
-| **终端与环境** | `ssh`、`env-manager`、`docker`、`kubectl-skill`、`deploy`、`test-runner`、`lint-format` |
+| **终端与环境** | `ssh`、`env-manager`、`docker`、`kubectl`、`deploy`、`test-runner`、`lint-format` |
 | **网页、浏览器与集成** | `web-fetch`、`browser`、`rest-client`、`github`、`figma`、`feishu`、`slack`、`google-docs` |
 | **数据** | `database`、`spreadsheet`、`json-tool`、`hash-crypto`、`data-analysis` |
 | **文档与媒体** | `document`、`pdf`、`presentation`、`image`、`media`、`media-api`、`generate-image`、`chart`、`diagram`、`qr-code` |

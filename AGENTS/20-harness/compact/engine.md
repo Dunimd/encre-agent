@@ -58,11 +58,13 @@ Visibility: **PUBLIC** · Model-driven context compaction engine.
 | `should_precompute` | `def should_precompute(messages: list[dict[str, Any]], context_window: int, max_output_tokens: int=32768, *, extra_tokens: int=0) -> bool` | Return True when the context sits in the precompute band below the compaction trigger. | PUBLIC |
 | `_build_compact_request` | `def _build_compact_request(messages: list[dict[str, Any]], backend: Any, system_prompt: str='') -> tuple[list[dict[str, Any]], int, int]` | Build the exact summarisation request shared by `compact` and `precompute_summary`. | INTERNAL |
 | `_compact_fingerprint` | `@staticmethod def _compact_fingerprint(compact_msgs: list[dict[str, Any]]) -> str` | Hash the compact request so a cached summary can be validated. | INTERNAL |
-| `precompute_summary` | `async def precompute_summary(messages: list[dict[str, Any]], backend: Any, *, system_prompt: str='', enable_caching: bool=False, session_id: str='') -> bool` | Generate a summary ahead of the compaction trigger (best-effort). | PUBLIC |
+| `precompute_summary` | `async def precompute_summary(messages: list[dict[str, Any]], backend: Any, *, system_prompt: str='', enable_caching: bool=False, session_id: str='') -> bool` | Generate a summary ahead of the compaction trigger (best-effort); returns False immediately for native-compaction backends because summaries are not cached for them. | PUBLIC |
 | `_take_precomputed_summary` | `def _take_precomputed_summary(session_id: str, fingerprint: str) -> str \| None` | Return the cached summary only if it still matches *fingerprint*. | INTERNAL |
 | `reset_precomputed` | `def reset_precomputed(session_id: str \| None=None) -> None` | Drop cached summaries for one session, or all of them. | PUBLIC |
 | `microcompact` | `async def microcompact(messages: list[dict[str, Any]], _context_window: int, keep_recent_turns: int=MICROCOMPACT_KEEP_RECENT_TURNS, protected_texts: list[str] \| None=None) -> list[dict[str, Any]]` | Clear old tool results to free cache-able space. | PUBLIC |
-| `compact` | `async def compact(messages: list[dict[str, Any]], backend: Any, turn_count: int=0, system_prompt: str='', workspace_context: str='', session_id: str='', *, enable_caching: bool=False, force: bool=False) -> list[dict[str, Any]] \| None` | Run model-driven summarisation. | PUBLIC |
+| `compact` | `async def compact(messages: list[dict[str, Any]], backend: Any, turn_count: int=0, system_prompt: str='', workspace_context: str='', session_id: str='', *, enable_caching: bool=False, force: bool=False, tools: list[dict[str, Any]] \| None=None) -> list[dict[str, Any]] \| None` | Run provider-native compaction when supported (falling back to model-driven summarisation); `tools` mirrors the active model request prefix. | PUBLIC |
+| `_try_native_compaction` | `async def _try_native_compaction(messages: list[dict[str, Any]], backend: Any, *, window: int, summary_budget: int, workspace_context: str, tools: list[dict[str, Any]] \| None, turn_count: int) -> list[dict[str, Any]] \| None` | Run `backend.native_compact` on the older window, build the checkpoint view (system + native checkpoint + tail) and reject non-shrinking results. | INTERNAL |
+| `_record_compaction_result` | `def _record_compaction_result(before_tokens: int, after_tokens: int, window: int) -> None` | Update ineffective-compaction tracking for one installed view. | INTERNAL |
 | `get_archive` | `def get_archive(session_id: str) -> list[dict[str, Any]] \| None` | Retrieve pre-compact messages for *session_id* from the archive cache. | PUBLIC |
 
 ## Module-level functions
@@ -72,8 +74,17 @@ Visibility: **PUBLIC** · Model-driven context compaction engine.
 | `compact_trigger_tokens` | `def compact_trigger_tokens(context_window: int, max_output_tokens: int=32768) -> int` | Return the single authoritative compaction trigger, in tokens. | PUBLIC |
 | `is_over_compact_threshold` | `def is_over_compact_threshold(messages: list[dict[str, Any]], context_window: int, max_output_tokens: int=32768, extra_tokens: int=0) -> bool` | Return True when the request size exceeds the compaction trigger. | PUBLIC |
 
-## Native-first summary
+## Native-first compaction
 
-`_compaction._generate_summary` tries `backend.native_compact` first when the
-sanitised request is at least 50k tokens and no extra retry instruction is in
-play; any `None`/exception falls through to the existing streaming summary.
+`CompactEngine.compact` tries `_try_native_compaction` before the local
+request builder. For backends that support native compaction it sends the
+older window (at least one non-system message, with kept tail turns excluded)
+to `backend.native_compact(..., tools=tools)` and builds the compacted view as
+system messages + a single native checkpoint message (opaque record replayed
+only within the issuing scope; readable summary or truthful note otherwise +
+optional workspace context) + retained tail. Native results are only installed
+when the resulting view is actually smaller; failure or non-shrinking results
+fall back to the canonical local summary path. Both paths share
+`_record_compaction_result` for ineffective-compaction tracking; summary
+precompute is skipped for native-compaction backends. `_generate_summary`
+itself never calls `native_compact`.

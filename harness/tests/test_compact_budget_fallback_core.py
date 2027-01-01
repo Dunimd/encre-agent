@@ -22,7 +22,7 @@ from __future__ import annotations
 
 """Regression tests for the token-bounded ``_budget_fallback`` view."""
 
-from encre.compact._compaction_parts import (
+from encre.compact._compaction_builders import (
     _budget_fallback,
     _fallback_token_budget,
 )

@@ -107,20 +107,20 @@ from ._judgment_common import (
     logger as logger,
 )
 
-from ._judgment_part1 import (
+from ._judgment_signals import (
     Experience as Experience,
     MemoryCandidate as MemoryCandidate,
-    _SignificanceJudge_Part1 as _SignificanceJudge_Part1,
+    _SignificanceSignalsMixin as _SignificanceSignalsMixin,
     _canonical_content as _canonical_content,
     _df_prune as _df_prune,
     _df_update as _df_update,
     _fingerprint as _fingerprint,
 )
 
-from . import _judgment_part1 as _judgment_part1
+from . import _judgment_signals as _judgment_signals
 
-from ._judgment_part2 import (
-    _SignificanceJudge_Part2 as _SignificanceJudge_Part2,
+from ._judgment_publish import (
+    _SignificancePublishMixin as _SignificancePublishMixin,
     _extract_content as _extract_content,
     _matches as _matches,
     _unwrap_event_payload as _unwrap_event_payload,
@@ -289,7 +289,7 @@ def _lexicon_tokenize(text: str) -> list[str]:
     """
     return _MEMMATH_TOKENIZE(text, _LEXICON_LIST)
 
-class SignificanceJudge(_SignificanceJudge_Part1, _SignificanceJudge_Part2):
+class SignificanceJudge(_SignificanceSignalsMixin, _SignificancePublishMixin):
     """Decides which experiences are meaningful enough to become memory.
 
     The judge is the single gate into memory.  It is deliberately pure and
@@ -411,8 +411,8 @@ class SignificanceJudge(_SignificanceJudge_Part1, _SignificanceJudge_Part2):
 
     observe = attach
 
-_judgment_part1._lexicon_tokenize = _lexicon_tokenize
-_judgment_part1._matches = _matches
+_judgment_signals._lexicon_tokenize = _lexicon_tokenize
+_judgment_signals._matches = _matches
 
 
 _REEXPORTED_IMPORTS = (

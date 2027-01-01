@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ea-tool-pubmed-edirect"
 version = "0.5.1"
-description = "EA (Encre Agent) system-default tool: pubmed-edirect."
+description = "EA (Encre Agent) system-default tool: PubMed/NCBI EDirect CLI for literature search, citation links, sequence retrieval and XML/JSON extraction."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
@@ -19,6 +19,14 @@ keywords = [
     "agent",
     "tool",
     "pubmed-edirect",
+    "pubmed",
+    "edirect",
+    "ncbi",
+    "entrez",
+    "eutils",
+    "literature",
+    "biomedical",
+    "cli",
     "system-default",
 ]
 classifiers = [
@@ -61,5 +69,6 @@ include = [
 [tool.setuptools.package-data]
 ea_tool_pubmed_edirect = [
     "skills/**/*",
+    "scripts/*",
     "README.md",
 ]

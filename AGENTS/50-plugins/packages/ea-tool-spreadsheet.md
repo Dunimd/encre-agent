@@ -15,3 +15,8 @@
 - PUBLIC functions: `create_plugin`
 - INTERNAL symbols: `_SpreadsheetPlugin`
 - Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+
+## Skills
+
+- `tool-spreadsheet` -> `skills/tool-spreadsheet.md`
+- `xlsx` -> `skills/xlsx/SKILL.md`

@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ea-tool-data-analysis"
 version = "0.5.1"
-description = "EA (Encre Agent) system-default tool: data-analysis."
+description = "EA (Encre Agent) system-default skill plugin: data-analysis."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
@@ -31,8 +31,9 @@ classifiers = [
 ]
 dependencies = [
     "encre-harness>=0.5.1",
-    "duckdb>=1.0",
+    "duckdb>=1.0,<2.0",
     "openpyxl>=3.1",
+    "xlrd>=2.0",
 ]
 
 [project.license]

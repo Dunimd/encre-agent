@@ -123,7 +123,7 @@ def _memo_wrap(fn: Any, local_transport: LocalTransport, memo: dict[int, tuple[A
         memo[key] = (fn, fn)
         return fn
 
-    from encre.plugins._transport_part import _await_on_current_loop, _is_async_callable
+    from encre.plugins._transport_core import _await_on_current_loop, _is_async_callable
 
     if _is_async_callable(fn):
 
@@ -558,7 +558,7 @@ class PluginActivation:
             logger.info("Pending plugin '%s' confirmed; activating locally per host policy", name)
             return self.activate(name, host=host)
 
-        from encre.plugins._discovery_common_part import _ProcessLazyPlugin
+        from encre.plugins._discovery_common import _ProcessLazyPlugin
         from encre.plugins.sdk_guard import PluginRejected
 
         factory = str(getattr(manifest, "factory", "") or pending.get("factory") or "")
@@ -746,6 +746,21 @@ class PluginActivation:
                     break
         return sorted(out)
 
+    def sync_fetch_domain_policy(self, policy: Any) -> None:
+        """Push a changed fetch domain policy to every running plugin worker.
+
+        In-process plugins share the host's ``encre.ssrf`` global policy; only
+        process transports need the table shipped across the boundary.
+        """
+        for transport in list(getattr(self, "_transports", {}).values()):
+            sync = getattr(transport, "set_fetch_domain_policy", None)
+            if not callable(sync):
+                continue
+            try:
+                sync(policy)
+            except Exception as exc:  # noqa: BLE001 - never break configure
+                logger.debug("fetch domain policy sync failed for transport: %s", exc)
+
     def activate(self, name: str, host: dict[str, Any] | None = None) -> bool:
         """Activate a registered plugin, invoking its ``on_activate`` hook.
 
@@ -776,9 +791,25 @@ class PluginActivation:
         return activated
 
     def _schedule_requirement_bootstrap(self, name: str, manifest: Any) -> None:
-        """Resolve declared external requirements off the activation path."""
+        """Resolve declared external requirements off the activation path.
+
+        Covers both the legacy CLI/bootstrap declarations and the package's
+        own third-party dependency manifests (Python/Node/Rust).  The latter
+        is what provisions already-deployed packages (including bundled ones)
+        that predate the install-time dependency pass.
+        """
+        pkg_dir = str(getattr(manifest, "pkg_dir", "") or "")
+        has_package_deps = False
+        if pkg_dir:
+            try:
+                from encre.plugins.package_deps import scan_package_dependencies
+
+                has_package_deps = not scan_package_dependencies(pkg_dir).is_empty()
+            except Exception:
+                has_package_deps = False
         if not (
-            getattr(manifest, "requires_bins", None)
+            has_package_deps
+            or getattr(manifest, "requires_bins", None)
             or getattr(manifest, "binaries", None)
             or getattr(manifest, "bootstrap", None)
             or getattr(manifest, "auth", None)
@@ -794,20 +825,26 @@ class PluginActivation:
                 )
 
                 report = ensure_plugin_requirements(manifest)
+                dep_report = None
+                if pkg_dir:
+                    from encre.plugins.package_deps import install_package_dependencies
+
+                    dep_report = install_package_dependencies(pkg_dir, name)
                 auth_errors = materialize_stored_auth(manifest)
             except Exception as exc:  # noqa: BLE001 - never break activation
-                logger.debug("Requirement bootstrap failed for '%s': %s", name, exc)
+                logger.warning("Requirement bootstrap failed for '%s': %s", name, exc)
                 return
             if auth_errors:
                 with contextlib.suppress(Exception):
                     self._notify_plugins_changed()
-            if report.installed or report.ran:
+            if report.installed or report.ran or (dep_report is not None and (dep_report.python or dep_report.node or dep_report.rust)):
                 clear_bin_status_cache()
                 logger.info(
-                    "Plugin '%s' requirement bootstrap: installed=%s ran=%s",
+                    "Plugin '%s' requirement bootstrap: installed=%s ran=%s package_deps=%s",
                     name,
                     report.installed,
                     report.ran,
+                    dep_report,
                 )
                 with contextlib.suppress(Exception):
                     self._notify_plugins_changed()
@@ -875,7 +912,7 @@ class PluginActivation:
             self._states[name] = PluginState.FAILED
             return False
         from encre.plugins.manifest import DeclarativePlugin as _DeclarativePlugin
-        from encre.plugins._discovery_common_part import _ProcessLazyPlugin
+        from encre.plugins._discovery_common import _ProcessLazyPlugin
 
         trusted = is_trusted_manifest(manifest)
         local_allowed = trusted or effective_allow_local(manifest)
@@ -1416,7 +1453,7 @@ class PluginActivation:
                     declarative = _DeclarativePlugin(manifest, plugin_dir)
                     self.register(declarative)
                 else:
-                    from encre.plugins._discovery_common_part import (
+                    from encre.plugins._discovery_common import (
                         _ProcessLazyPlugin,
                         _static_plugin_meta,
                     )

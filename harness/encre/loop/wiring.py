@@ -704,9 +704,9 @@ class _LoopWiringMixin:
         key = str(getattr(self.session, "store_key", "") or "")
         if key:
             return key
-        from encre.storage.keys import storage_key
+        from encre.storage.session_store import session_storage_key
 
-        key = storage_key("sessions", self.session.id or "unknown")
+        key = session_storage_key(self.session.id or "unknown")
         self.session.store_key = key
         return key
 

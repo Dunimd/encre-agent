@@ -34,53 +34,52 @@ loader. It returns a fully configured plugin instance without requiring
 the caller to know about the internal ``_DockerPlugin`` class.
 
 The tool spawns the external ``docker`` CLI, so the manifest declares it in
-``requires_bins`` and installs it on activation through the platform
-``bootstrap`` steps when missing.
+``requires_bins``.  Installation is deliberately not automated: Docker Desktop
+is an interactive, optionally licensed installer and Docker Engine requires
+privileged repository setup, so the readiness gate reports ``docker`` as
+missing and the user installs it from Docker's official instructions.
 """
-
-from typing import Any
 
 from encre.pluginapi import EncrePlugin, PluginManifest, PluginSource
 from ea_tool_docker.tool import docker_tool
 
-_BOOTSTRAP: list[dict[str, Any]] = [
-    {
-        "when": "bin_missing:docker",
-        "platforms": ["win32"],
-        "command": [
-            "winget",
-            "install",
-            "--id",
-            "Docker.DockerDesktop",
-            "--exact",
-            "--silent",
-            "--accept-package-agreements",
-            "--accept-source-agreements",
-        ],
-        "timeout": 900,
-    },
-    {
-        "when": "bin_missing:docker",
-        "platforms": ["darwin"],
-        "command": ["brew", "install", "--cask", "docker"],
-        "timeout": 900,
-    },
-    {
-        "when": "bin_missing:docker",
-        "platforms": ["linux"],
-        "command": [
-            "sh",
-            "-c",
-            (
-                "if command -v apt-get >/dev/null 2>&1; then "
-                "sudo apt-get update -y && sudo apt-get install -y docker.io; "
-                "elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y docker; "
-                "elif command -v pacman >/dev/null 2>&1; then sudo pacman -S --noconfirm docker; "
-                "else echo 'no supported package manager for docker' >&2; exit 1; fi"
-            ),
-        ],
-        "timeout": 900,
-    },
+#: Official Docker CLI environment variables (interface + Compose configuration)
+#: plus the process basics needed to locate binaries and per-user config.
+_DOCKER_ENV = [
+    "DOCKER_API_VERSION",
+    "DOCKER_CERT_PATH",
+    "DOCKER_CONFIG",
+    "DOCKER_CONTEXT",
+    "DOCKER_CUSTOM_HEADERS",
+    "DOCKER_DEFAULT_PLATFORM",
+    "DOCKER_HIDE_LEGACY_COMMANDS",
+    "DOCKER_HOST",
+    "DOCKER_TLS",
+    "DOCKER_TLS_VERIFY",
+    "DOCKER_BUILDKIT",
+    "BUILDKIT_PROGRESS",
+    "NO_COLOR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "COMPOSE_PROJECT_NAME",
+    "COMPOSE_FILE",
+    "COMPOSE_PROFILES",
+    "COMPOSE_CONVERT_WINDOWS_PATHS",
+    "COMPOSE_PATH_SEPARATOR",
+    "COMPOSE_IGNORE_ORPHANS",
+    "COMPOSE_REMOVE_ORPHANS",
+    "COMPOSE_PARALLEL_LIMIT",
+    "COMPOSE_ANSI",
+    "COMPOSE_STATUS_STDOUT",
+    "COMPOSE_ENV_FILES",
+    "COMPOSE_DISABLE_ENV_FILE",
+    "COMPOSE_MENU",
+    "COMPOSE_EXPERIMENTAL",
+    "COMPOSE_PROGRESS",
+    "PATH",
+    "HOME",
+    "USERPROFILE",
 ]
 
 
@@ -122,18 +121,35 @@ class _DockerPlugin(EncrePlugin):
         display_name="Docker",
         icon="assets/icon.svg",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: docker.",
+        description=(
+            "Docker CLI (docker): build images, run and manage containers, Compose "
+            "stacks, networks, volumes, logs, debugging, and production hardening "
+            "through the docker tool or terminal."
+        ),
         author="Docker",
         co_authors=["Dunimd Team <dunimd@outlook.com>"],
         license="Apache-2.0",
-        homepage="https://github.com/mf2023/Encre",
+        homepage="https://www.docker.com/",
+        docs="https://docs.docker.com/get-started/get-docker/",
         source=PluginSource.BUNDLED,
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "cloud"],
-        provides_tools=['docker'],
-        provides_skills=["tool-docker"],
+        tags=[
+            "system-default",
+            "tool",
+            "cloud",
+            "docker",
+            "docker-cli",
+            "cli",
+            "containers",
+            "images",
+            "compose",
+            "devops",
+            "infrastructure",
+        ],
+        provides_tools=["docker"],
+        provides_skills=["docker"],
         activation_events=[],
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.
@@ -141,11 +157,21 @@ class _DockerPlugin(EncrePlugin):
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={
-            # ``tool.py`` spawns the ``docker`` CLI for every action.
-            "process_spawn": ["docker"],
+            # Docker CLI talks to the local daemon over the default socket or
+            # named pipe (or any user-selected DOCKER_HOST/context) and
+            # validates registry logins against user-selected registries, so
+            # outbound hosts cannot be narrowed to fixed vendor domains.
+            "network": ["*"],
+            # Official config directory: config.json (registry auth/configs),
+            # contexts/, cli-plugins/ and buildx state.
+            "file_read": ["~/.docker/**"],
+            "file_write": ["~/.docker/**"],
+            # CLI plugins and credential helpers follow Docker's official
+            # ``docker-*`` executable naming (compose, buildx, helpers).
+            "process_spawn": ["docker", "docker-*"],
+            "environment": _DOCKER_ENV,
         },
         requires_bins=["docker"],
-        bootstrap=_BOOTSTRAP,
     )
 
     def get_tools(self) -> list:

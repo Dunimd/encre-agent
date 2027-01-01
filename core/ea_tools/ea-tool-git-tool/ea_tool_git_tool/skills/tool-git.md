@@ -1,7 +1,6 @@
 ---
 name: tool-git
 description: "Run local git subcommands (status, diff, log, branch, add, commit, push, pull, stash, checkout, clone) against a repository from any working directory."
-hidden: true
 context: inline
 ---
 

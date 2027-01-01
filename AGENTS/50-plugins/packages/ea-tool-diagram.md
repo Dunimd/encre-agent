@@ -28,6 +28,7 @@
 ## Skills
 
 - `tool-diagram` -> `skills/tool-diagram.md`
+- `beautiful-mermaid` -> `skills/beautiful-mermaid/SKILL.md` (with `references/` and `scripts/`)
 
 ## Requirements
 

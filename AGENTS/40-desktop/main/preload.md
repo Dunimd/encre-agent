@@ -129,6 +129,7 @@ In addition to the `electronAPI` bridge, the preload exposes two read-only
 | `setAutoStart` |
 | `setDocRegion` |
 | `doc-region-changed` (via `onDocRegionChanged`) |
+| `setPreventSleep` |
 | `setWinKeyCapture` |
 | `statFile` |
 | `terminal:kill` |

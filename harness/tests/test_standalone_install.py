@@ -73,7 +73,17 @@ def test_standalone_tree_imports_and_exports_everything(tmp_path: Path) -> None:
     )
 
     env = os.environ.copy()
-    env["PYTHONPATH"] = str(target)
+    repo_root = Path(__file__).resolve().parents[2]
+    repo_paths = {
+        str((repo_root / "harness").resolve()).lower(),
+        str((repo_root / "core").resolve()).lower(),
+    }
+    inherited = [
+        entry
+        for entry in env.get("PYTHONPATH", "").split(os.pathsep)
+        if entry and str(Path(entry).resolve()).lower() not in repo_paths
+    ]
+    env["PYTHONPATH"] = os.pathsep.join([str(target), *inherited])
     # Do not let the developer's data directory leak into the probe.
     env["ENCRE_DATA_DIR"] = str(tmp_path / "data")
 

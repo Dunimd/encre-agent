@@ -146,3 +146,25 @@ def extract_json_object(text: str) -> dict[str, Any] | None:
         if isinstance(parsed, dict):
             return parsed
     return None
+
+
+#: Markers placed around a flagged tool result.  Any literal occurrence in the
+#: payload itself is stripped first so it cannot forge the closing marker.
+DATA_BEGIN_MARKER = "<<<UNTRUSTED_TOOL_OUTPUT>>>"
+DATA_END_MARKER = "<<<END_UNTRUSTED_TOOL_OUTPUT>>>"
+
+
+def unwrap_tool_output(output: str) -> str:
+    """Return the raw payload behind :func:`screen_tool_output`'s data fence.
+
+    Machine consumers inside the loop (verification evidence, result
+    summaries) need the original tool envelope; they must not parse the
+    human-facing trust header.  Non-fenced text is returned unchanged.
+    """
+    text = output or ""
+    begin = text.find(DATA_BEGIN_MARKER)
+    end = text.rfind(DATA_END_MARKER)
+    if begin == -1 or end == -1 or end <= begin:
+        return text
+    start = begin + len(DATA_BEGIN_MARKER)
+    return text[start:end].strip()

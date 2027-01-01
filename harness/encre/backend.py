@@ -144,19 +144,39 @@ def _apply_capability_overrides(backend: Any, capabilities: Any) -> None:
 
     ``capabilities is None`` keeps the unconfigured/legacy protocol defaults;
     a dict (including an empty one) is authoritative: only nodes explicitly
-    marked ``"supported"`` stay enabled.  Vision gating also empties the
-    declared multimodal input kinds so message builders stop attaching images.
+    marked ``"supported"`` stay enabled.  Multimodal input is intersected with
+    the model's own per-kind verdicts (``multimodal_input`` for images and the
+    derived ``multimodal_input_pdf/audio/video`` nodes) so one model's media
+    surface never leaks onto a sibling model sharing the provider profile.
+    Legacy rows that only carry the image verdict keep the provider profile's
+    declared kinds.
     """
     if capabilities is None or not isinstance(capabilities, dict):
         return
+    from encre.backends.multimodal import (
+        declared_multimodal_kinds,
+        multimodal_kinds_from_capabilities,
+    )
+
     for node, method in _CAPABILITY_METHODS.items():
         allowed = str(capabilities.get(node, "")).lower() == "supported"
         setattr(backend, method, lambda _allowed=allowed: _allowed)
-    vision = str(capabilities.get("multimodal_input", "")).lower() == "supported"
+    protocol_kinds = declared_multimodal_kinds(backend)
+    model_kinds = multimodal_kinds_from_capabilities(capabilities) or frozenset()
+    has_media_verdicts = any(
+        node in capabilities
+        for node in (
+            "multimodal_input_pdf",
+            "multimodal_input_audio",
+            "multimodal_input_video",
+        )
+    )
+    if "image" in model_kinds and not has_media_verdicts:
+        model_kinds = protocol_kinds
+    effective_kinds = protocol_kinds & model_kinds
+    backend.multimodal_input_kinds = effective_kinds
     if hasattr(backend, "supports_vision_input"):
-        setattr(backend, "supports_vision_input", lambda: vision)
-    if not vision:
-        backend.multimodal_input_kinds = frozenset()
+        setattr(backend, "supports_vision_input", lambda: "image" in effective_kinds)
 
 
 def create_backend(type: str, **kwargs: Any) -> BaseBackend | None:

@@ -66,8 +66,22 @@ export class ViewManager {
     this.showView("chat");
   }
 
-  /** Switches to the given view if it is registered. */
+  /** Switches to the given view if it is registered. Goes through the app's
+   *  leave-settings gate so a view switch never runs while settings (and a
+   *  panel editor) still owns the content slot. */
   switchTo(view: string): void {
+    if (!this.containers.has(view)) return;
+    const leave = (window as any).__appLeaveSettings as
+      | ((action: () => void) => void)
+      | undefined;
+    if (leave) {
+      leave(() => this.applySwitch(view));
+      return;
+    }
+    this.applySwitch(view);
+  }
+
+  private applySwitch(view: string): void {
     if (!this.containers.has(view)) return;
     this.currentView = view;
     this.showView(view);

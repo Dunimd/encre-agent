@@ -1,7 +1,6 @@
 ---
 name: tool-ssh
 description: "Run commands or multi-line scripts, transfer files/directories over SFTP, manage remote paths, and scan/test SSH hosts."
-hidden: true
 context: inline
 ---
 

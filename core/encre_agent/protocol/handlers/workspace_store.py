@@ -61,6 +61,7 @@ import os
 import time
 from typing import Any
 
+from encre.capabilities.process.sandbox import parse_sandbox_posture
 from encre_agent.paths import get_data_dir
 from encre.capabilities.fs import (
     add_root,
@@ -142,8 +143,8 @@ def _save_workspace_config(workspace_path: str, partial: dict[str, Any]) -> dict
     """
     known_keys = {
         "system_prompt", "permission_mode", "specialty", "max_turns",
-        "language", "models", "models_enabled", "active_model", "permissions",
-        "mcp",
+        "sandbox_posture", "language", "models", "models_enabled", "active_model",
+        "permissions", "mcp",
     }
     add_root(workspace_path)
     makedirs(os.path.join(workspace_path, ".encre"))
@@ -242,6 +243,16 @@ def _apply_workspace_config(config: Any, workspace_path: str) -> None:
             config.default_specialty = ws_config["specialty"]
         if "max_turns" in ws_config:
             config.max_turns = ws_config["max_turns"]
+        if "sandbox_posture" in ws_config:
+            try:
+                config.sandbox_posture = parse_sandbox_posture(
+                    str(ws_config["sandbox_posture"] or "")
+                ).value
+            except ValueError:
+                logger.warning(
+                    "Ignoring invalid sandbox_posture %r in workspace config",
+                    ws_config.get("sandbox_posture"),
+                )
         if "language" in ws_config:
             config.language = ws_config["language"]
         # Constrain which models may serve this workspace's sessions through
@@ -339,21 +350,6 @@ def _get_workspace_dir(ws_id: str) -> str:
         ``<data_dir>/workspaces/<ws_id>`` as a string.
     """
     return str(get_data_dir("workspaces", ws_id))
-
-
-def _find_workspace_path(ws_id: str) -> str | None:
-    """Look up the absolute filesystem path for a workspace id.
-
-    Args:
-        ws_id: Workspace id to look up.
-
-    Returns:
-        The folder path, or ``None`` when the workspace is not registered.
-    """
-    for ws in _load_workspaces():
-        if ws.get("id") == ws_id:
-            return ws.get("path", "")
-    return None
 
 
 def _remove_session_from_workspace_indices(session_id: str) -> None:

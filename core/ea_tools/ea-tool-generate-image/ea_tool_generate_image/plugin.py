@@ -66,7 +66,11 @@ class _GenerateImagePlugin(EncrePlugin):
         display_name="Generate Image",
         icon="image-plus",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: edit_image, generate_image, image_variation.",
+        description=(
+            "Generate, edit, and vary images through the active model "
+            "backend, including optional local scripts for OpenAI GPT Image "
+            "and Volcengine Seedream."
+        ),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -74,11 +78,31 @@ class _GenerateImagePlugin(EncrePlugin):
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "media"],
-        provides_tools=['edit_image', 'generate_image', 'image_variation'],
-        provides_skills=["tool-edit_image", "tool-generate_image", "tool-image_variation"],
+        tags=[
+            "system-default",
+            "tools",
+            "media",
+            "image",
+            "generate",
+            "edit",
+            "variation",
+            "gpt-image",
+            "seedream",
+        ],
+        provides_tools=["edit_image", "generate_image", "image_variation"],
+        provides_skills=[
+            "tool-edit-image",
+            "tool-generate-image",
+            "tool-image-variation",
+            "gpt-image-1-5",
+            "byted-seedream-image-generate",
+        ],
         activation_events=[],
         permissions=["tools:register", "skills:register"],
+        resources={
+            "network": ["*"],
+            "file_read": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

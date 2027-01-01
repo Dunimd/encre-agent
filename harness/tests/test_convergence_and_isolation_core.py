@@ -28,7 +28,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from encre.features import adapters as feature_adapters
-from encre.plugins._discovery_ea_part import _apply_ea_tool_manifest
+from encre.plugins._discovery_ea import _apply_ea_tool_manifest
 from encre.plugins.transport import create_transport
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

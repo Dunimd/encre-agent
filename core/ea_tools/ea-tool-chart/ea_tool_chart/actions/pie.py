@@ -68,8 +68,11 @@ def render(ctx: dict[str, Any]) -> str | None:
     if isinstance(palette, str):
         palette = [palette]
     wedges, _texts, autotexts = ax.pie(
-        values, labels=None, autopct=lambda pct: f"{pct:.1f}%" if pct >= 4 else "",
-        startangle=90, counterclock=False,
+        values,
+        labels=None,
+        autopct=lambda pct: f"{pct:.1f}%" if pct >= 4 else "",
+        startangle=90,
+        counterclock=False,
         wedgeprops={"edgecolor": "white", "linewidth": 1.5},
         colors=palette or None,
     )
@@ -81,12 +84,13 @@ def render(ctx: dict[str, Any]) -> str | None:
     # Legend: "name — value (pct%)" per category, anchored outside the pie
     # so it never overlaps the wedges.
     total = float(values.sum()) or 1.0
-    legend_labels = [
-        f"{lbl} — {format_num(v)} ({v / total * 100:.1f}%)"
-        for lbl, v in zip(x_data, values)
-    ]
+    legend_labels = [f"{lbl} — {format_num(v)} ({v / total * 100:.1f}%)" for lbl, v in zip(x_data, values)]
     ax.legend(
-        wedges, legend_labels, loc="center left",
-        bbox_to_anchor=(1.02, 0.5), frameon=False, fontsize=10,
+        wedges,
+        legend_labels,
+        loc="center left",
+        bbox_to_anchor=(1.02, 0.5),
+        frameon=False,
+        fontsize=10,
     )
     return None

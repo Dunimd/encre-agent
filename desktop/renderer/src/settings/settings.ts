@@ -36,6 +36,7 @@ import type {
   UsageStatsData,
   UsageStatsDailyEntry,
   UsageStatsSessionEntry,
+  PromptCacheReportEvent,
 } from "../core/types.js";
 import { defaultSearchFilter, isCustomProviderBackend } from "../core/types.js";
 import { Dialog } from "../ui/dialog.js";
@@ -43,7 +44,7 @@ import type { ConnectorAuthConfigStage } from "../ui/connector_auth.js";
 import { openConnectorAuth } from "../ui/connector_auth.js";
 import { registerSurface, unregisterSurface } from "../core/scope.js";
 import { findPluginByProvide, mcpServerEditable, pluginAgentsCatalog, pluginContributionReady, pluginSkillsCatalog } from "../core/plugin_info.js";
-import { createPanelEditorGuard, mountPanelEditor, serializePanelEditorControls, type PanelEditorOptions } from "../ui/panel_editor.js";
+import { createPanelEditorGuard, mountPanelEditor, registerPanelEditorSurface, serializePanelEditorControls, type PanelEditorOptions } from "../ui/panel_editor.js";
 import {
   showAdapterConfigDialogImpl,
   qrAreaHtmlImpl,
@@ -55,29 +56,6 @@ import {
 } from "./adapter-dialog.js";
 import { renderModelPoolSettingsDialogImpl } from "./pool-dialog.js";
 import {
-  _libIconImpl,
-  _libDisplayNameImpl,
-  _libFormatSizeImpl,
-  _libChildrenMapImpl,
-  _libTargetParentIdImpl,
-  renderLibraryImpl,
-  _libNewItemsImpl,
-  _renderLibTreeHtmlImpl,
-  _renderLibCrumbsImpl,
-  _renderLibCrumbActionsImpl,
-  _renderLibContentImpl,
-  _renderLibPaneImpl,
-  _libSelectImpl,
-  _libScheduleSaveImpl,
-  _libCollectSheetImpl,
-  _bindLibraryInteractionsImpl,
-  _libHandleNewImpl,
-  refreshLibraryTreeImpl,
-  refreshLibraryContentImpl,
-  _showDocNameDialogImpl,
-  _showDocUrlDialogImpl,
-} from "./library.js";
-import {
   renderFirmianaPanelImpl,
   _loadEvolutionConfigImpl,
   _saveEvolutionConfigImpl,
@@ -85,6 +63,7 @@ import {
   _renderEvolutionTraceImpl,
 } from "./firmiana.js";
 import { renderHooksPanelImpl, requestModeHooksImpl } from "./hooks-panel.js";
+import { renderLibraryImpl } from "./library.js";
 import { renderWorkspacePanelImpl } from "./workspace-panel.js";
 import {
   renderAssistPanelImpl,
@@ -113,6 +92,7 @@ import {
 import { renderAssistSurfaceImpl, _renderBrowserImportIntoImpl, _exportAllBrowserDataImpl } from "./browser-surface.js";
 import {
   _renderUsageSectionImpl,
+  _renderPromptCacheCardImpl,
   _metricHtmlImpl,
   _setMetricValueImpl,
   _computeUsageChartModelImpl,
@@ -142,6 +122,7 @@ import { renderModelImpl, renderGatewayImpl, connectorHeaderHtml, connectorCardH
 import {
   modeHintImpl,
   openDevicePermissionsEditorImpl,
+  openFetchDomainPolicyEditorImpl,
   openNetworkProxyEditorImpl,
   renderGeneralImpl,
   renderFlowImpl,
@@ -391,7 +372,7 @@ private _stopShortcutCountdown(): void {
     };
     this.searchInput = document.querySelector(".sidebar-settings-search-input") as HTMLInputElement;
     this.searchInput?.addEventListener("input", () => this.onSearchInput());
-    document.getElementById("btn-settings-back")?.addEventListener("click", () => this.close());
+    document.getElementById("btn-settings-back")?.addEventListener("click", () => { void this.close(); });
     this.bindVersionTapUnlock();
     this.loadVersions();
     // Plugin-contributed pages and rows reuse the view's own dropdown and
@@ -426,8 +407,19 @@ private _stopShortcutCountdown(): void {
   private updateSidebarNav(): void {
     updateSidebarNavImpl.call(this);
   }
-  close(): void {
-    void closeImpl.call(this);
+  /** True while the settings view owns the content slot. */
+  isOpen(): boolean {
+    return !!document.getElementById("app")?.classList.contains("settings-mode");
+  }
+  /**
+   * Leave settings. Synchronous when there is no dirty draft (returns `true`
+   * after the settings-mode class is already gone); returns `false` when the
+   * user cancels the discard prompt; returns a Promise only when a dirty
+   * discard confirmation has to be awaited. Callers that navigate must wait
+   * for the Promise and only proceed on `true`.
+   */
+  close(): boolean | Promise<boolean> {
+    return closeImpl.call(this);
   }
   private _cleanupTransientOverlays(): void {
     _cleanupTransientOverlaysImpl.call(this);
@@ -504,6 +496,9 @@ private _stopShortcutCountdown(): void {
   renderPlugins(): void {
     renderPluginPanelImpl.call(this);
   }
+  private renderLibrary(): void {
+    renderLibraryImpl.call(this);
+  }
   private renderDropdown(
     id: string, options: DropdownOption[], currentId: string, onChange: (val: string) => void,
     variant?: DropdownVariant,
@@ -513,8 +508,8 @@ private _stopShortcutCountdown(): void {
   private modeHint(modeKey: string): string {
     return modeHintImpl.call(this, modeKey);
   }
-  private bindDropdown(id: string, onChange: (val: string) => void): void {
-    bindDropdownImpl.call(this, id, onChange);
+  private bindDropdown(id: string, onChange: (val: string) => void, root?: ParentNode): void {
+    bindDropdownImpl.call(this, id, onChange, root);
   }
   private renderAccount(): void {
     renderAccountImpl.call(this);
@@ -551,6 +546,14 @@ private _stopShortcutCountdown(): void {
 
   private _openDevicePermissionsEditor(): void {
     openDevicePermissionsEditorImpl.call(this);
+  }
+  /**
+   * Domain-fetch-policy sub-page — the allow/deny rule table, hosted in the
+   * same inline panel editor as the proxy.
+   */
+
+  private _openFetchDomainPolicyEditor(): void {
+    openFetchDomainPolicyEditorImpl.call(this);
   }
   private renderShortcuts(): void {
     renderShortcutsImpl.call(this);
@@ -706,91 +709,6 @@ private _stopShortcutCountdown(): void {
   }
   private _renderModelPoolSettingsDialog(_idx: number): void {
     renderModelPoolSettingsDialogImpl.call(this, _idx);
-  } // ── Knowledge library (space →folder →typed leaves) ─────────────
-/**
-   * Library UI state: current selection, expanded branch ids, save timer.
-   */
-private _libSelectedId = "";
-  private _libExpanded: Set<string> | null = null;
-  private _libSaveTimer: ReturnType<typeof setTimeout> | null = null;
-/**
-   * Markdown leaf working buffer + view mode for the edit/preview toggle.
-   */
-private _libMdText = "";
-  private _libMdMode: "preview" | "edit" = "preview";
-  private _libIcon(type: string): string {
-    return _libIconImpl.call(this, type);
-  }
-  private _libDisplayName(n: import("../core/types.js").LibraryNode): string {
-    return _libDisplayNameImpl.call(this, n);
-  }
-  private _libFormatSize(size: number | undefined): string {
-    return _libFormatSizeImpl.call(this, size);
-  }
-  private _libChildrenMap(
-    nodes: import("../core/types.js").LibraryNode[],
-  ): Map<string, import("../core/types.js").LibraryNode[]> {
-    return _libChildrenMapImpl.call(this, nodes);
-  }
-  private _libTargetParentId(): string {
-    return _libTargetParentIdImpl.call(this);
-  }
-  private renderLibrary(): void {
-    renderLibraryImpl.call(this);
-  }
-  private _libNewItems(tFn: any): Array<{
-    action: string;
-    icon: string;
-    label: string;
-  }> {
-    return _libNewItemsImpl.call(this, tFn);
-  }
-  private _renderLibTreeHtml(
-    children: Map<string, import("../core/types.js").LibraryNode[]>, parentId: string, depth: number,
-  ): string {
-    return _renderLibTreeHtmlImpl.call(this, children, parentId, depth);
-  }
-  private _renderLibCrumbs(sel: import("../core/types.js").LibraryNode | null): string {
-    return _renderLibCrumbsImpl.call(this, sel);
-  }
-  private _renderLibCrumbActions(sel: import("../core/types.js").LibraryNode | null, tFn: any): string {
-    return _renderLibCrumbActionsImpl.call(this, sel, tFn);
-  }
-  private _renderLibContent(
-    sel: import("../core/types.js").LibraryNode | null,
-    children: Map<string, import("../core/types.js").LibraryNode[]>,
-  ): string {
-    return _renderLibContentImpl.call(this, sel, children);
-  }
-  private _renderLibPane(): void {
-    _renderLibPaneImpl.call(this);
-  }
-  private _libSelect(nodeId: string): void {
-    _libSelectImpl.call(this, nodeId);
-  }
-  private _libScheduleSave(nodeId: string, content: string): void {
-    _libScheduleSaveImpl.call(this, nodeId, content);
-  }
-  private _libCollectSheet(): string[][] {
-    return _libCollectSheetImpl.call(this);
-  }
-  private _bindLibraryInteractions(): void {
-    _bindLibraryInteractionsImpl.call(this);
-  }
-  private _libHandleNew(action: string): void {
-    _libHandleNewImpl.call(this, action);
-  }
-  public refreshLibraryTree(): void {
-    refreshLibraryTreeImpl.call(this);
-  }
-  public refreshLibraryContent(): void {
-    refreshLibraryContentImpl.call(this);
-  }
-  private _showDocNameDialog(defaultName: string, onConfirm: (name: string) => void, tFn: any): void {
-    _showDocNameDialogImpl.call(this, defaultName, onConfirm, tFn);
-  }
-  private _showDocUrlDialog(parentId: string): void {
-    _showDocUrlDialogImpl.call(this, parentId);
   }
   private _escapeHtml(str: string): string {
     const div = document.createElement("div");
@@ -812,7 +730,6 @@ private _libMdText = "";
     "skills",
     "hooks",
     "gateway",
-    "library",
     "firmiana",
     "assist",
     "workspace",
@@ -827,6 +744,17 @@ private _libMdText = "";
    * node (WeakMap) so a torn-down draft's snapshot is reclaimed with it.
    */
 private _editorBaselines = new WeakMap<HTMLElement, string>();
+/**
+ * Every settings form currently mounted — both inline `.panel-editor` cards
+ * and full-screen `.toast-overlay` forms — keyed by its root node. One map
+ * means dirty checks, discard-on-leave and `_panelEditorActive` never depend on
+ * which DOM flavour opened the form.
+ */
+private _formDialogs = new Map<HTMLElement, {
+  panelId: string;
+  modal: boolean;
+  dispose: (repaint?: boolean, immediate?: boolean) => void;
+}>();
 /**
    * The panel that should host an inline editor right now, or null when a
    * modal is still the right container (settings closed, or a panel that is
@@ -850,7 +778,10 @@ private _inlineEditorHost(): {
    */
 
   private _panelEditorActive(panelId: string): boolean {
-    return !!this._editorHost()?.querySelector(`:scope > .panel-editor[data-panel="${panelId}"]`);
+    for (const entry of this._formDialogs.values()) {
+      if (entry.panelId === panelId) return true;
+    }
+    return false;
   }
   /**
    * The stable, non-scrolling, positioned element the inline editors mount
@@ -901,14 +832,31 @@ private _inlineEditorHost(): {
       editor: HTMLElement;
     }> = [];
     const panels = this.panels as unknown as Record<string, HTMLElement>;
-    this._editorHost()?.querySelectorAll<HTMLElement>(":scope > .panel-editor").forEach((editor) => {
-      const id = editor.dataset.panel || "";
-      if (id && panels[id])
-        out.push({
-          id, panel: panels[id], editor
-        });
-    });
+    for (const [editor, entry] of this._formDialogs) {
+      const id = entry.panelId;
+      const panel = panels[id] || (document.getElementById(`panel-${id}`) as HTMLElement | null)
+        || editor.parentElement || editor;
+      out.push({ id, panel, editor });
+    }
     return out;
+  }
+
+  /** Open forms whose controls differ from their mount-time baseline. */
+  private _dirtyFormEditors(): Array<{
+    id: string;
+    panel: HTMLElement;
+    editor: HTMLElement;
+  }> {
+    return this._openPanelEditors().filter(({ editor }) => {
+      const baseline = this._editorBaselines.get(editor);
+      return baseline !== undefined && this._serializePanelEditor(editor) !== baseline;
+    });
+  }
+
+  /** Immediately discard every open settings form (after the dirty gate). */
+  private _disposeAllFormDialogs(): void {
+    for (const entry of [...this._formDialogs.values()]) entry.dispose(false, true);
+    this._formDialogs.clear();
   }
   /**
    * Re-paint a panel's list/landing content once its editor is gone.
@@ -962,9 +910,12 @@ private _inlineEditorHost(): {
    * animation), so the card never snaps away while its controls linger.
    */
 
-  private _disposePanelEditor(editor: HTMLElement, repaint: boolean): void {
+  private _disposePanelEditor(editor: HTMLElement, repaint: boolean, immediate = false): void {
     unregisterSurface(editor);
-    removeAnimated(editor, () => {
+    this._formDialogs.delete(editor);
+    const finish = () => {
+      if (editor.dataset.disposed === "1") return;
+      editor.dataset.disposed = "1";
       this._editorBaselines.delete(editor);
       // The memory editor owns live singletons (graph control, detail loader)
       // outside the editor node —tear them down with the card so a stale
@@ -974,34 +925,16 @@ private _inlineEditorHost(): {
         this._memoryGraphCtl = null;
         this._destroyMemoryDetailLoader();
       }
-      if (!repaint) return;
+      if (!repaint || !document.getElementById("app")?.classList.contains("settings-mode")) return;
       const id = editor.dataset.panel || "";
       if (id && (this.panels as unknown as Record<string, HTMLElement>)[id]) this._renderPanelBody(id);
-    }, "closing");
-  }
-  /**
-   * Leaving the settings view: if a panel still holds a modified draft, ask
-   * before discarding it. `false` means the user chose to stay.
-   */
-
-  private async _confirmDiscardEditors(): Promise<boolean> {
-    const open = this._openPanelEditors();
-    if (open.length === 0) return true;
-    const dirty = open.filter(({ editor }) => {
-      const baseline = this._editorBaselines.get(editor);
-      return baseline !== undefined && this._serializePanelEditor(editor) !== baseline;
-    });
-    if (dirty.length > 0) {
-      const name = dirty[0].editor.querySelector(".panel-editor-title-text")?.textContent || "";
-      const ok = await Dialog.confirm(t("sessionInner.closeUnsavedTitle"), t("sessionInner.closeUnsavedMessage", {
-        name
-      }), {
-        primary: t("sessionInner.discardChanges")
-      });
-      if (!ok) return false;
+    };
+    if (immediate) {
+      editor.remove();
+      finish();
+      return;
     }
-    open.forEach(({ editor }) => this._disposePanelEditor(editor, false));
-    return true;
+    removeAnimated(editor, finish, "closing");
   }
   /**
    * Chrome options shared by both dialog flavours —defined in the shared
@@ -1082,24 +1015,39 @@ private _inlineEditorHost(): {
       update();
     });
     // A settings form that has to use the full-screen flavour still belongs to
-    // the panel that opened it: the host shelves it while another panel is up,
-    // instead of leaving it floating over the chat once settings closes.
+    // the panel that opened it while settings is open; outside settings it is
+    // an ordinary app modal. Both flavours are tracked in `_formDialogs` so the
+    // leave-settings dirty gate and discard path cover them too.
+    const settingsOpen = !!document.getElementById("app")?.classList.contains("settings-mode");
     let closed = false;
-    const dispose = () => {
+    const dispose = (immediate = false) => {
       if (closed) return;
       closed = true;
+      if (settingsOpen) this._formDialogs.delete(overlay);
       unregisterSurface(overlay);
-      removeAnimated(overlay);
+      this._editorBaselines.delete(overlay);
+      if (immediate) overlay.remove();
+      else removeAnimated(overlay);
       opts?.onClose?.();
     };
     const guard = createPanelEditorGuard(overlay, {
       title,
       prompt: opts?.footer !== "none",
-      onClose: dispose,
+      baselines: this._editorBaselines,
+      onClose: () => dispose(),
     });
     registerSurface(overlay, {
-      scope: "panel", panelKey: this.currentPanel as string, onClose: () => dispose(),
+      scope: settingsOpen ? "panel" : "app",
+      ...(settingsOpen ? { panelKey: this.currentPanel as string, restore: true } : {}),
+      onClose: () => dispose(true),
     });
+    if (settingsOpen) {
+      this._formDialogs.set(overlay, {
+        panelId: this.currentPanel as string,
+        modal: true,
+        dispose: (_repaint?: boolean, immediate?: boolean) => dispose(!!immediate),
+      });
+    }
     overlay.querySelector("#dialog-form-cancel")?.addEventListener("click", () => {
       void guard.requestClose();
     });
@@ -1146,26 +1094,38 @@ private _inlineEditorHost(): {
     panelId: string, panel: HTMLElement, title: string, bodyHtml: string, wide: boolean, opts?: SettingsFormDialogOptions,
   ): SettingsFormDialogHandle {
     const host = this._editorHost() ?? panel;
-    // One editor per panel: mounting a second replaces the first, so a panel
-    // can never show two competing drafts.
-    host.querySelectorAll(`:scope > .panel-editor[data-panel="${panelId}"]`).forEach((el) => el.remove());
+    // One editor per panel: mounting a second disposes the first (including
+    // its surface registration and dirty baseline) so a panel can never show
+    // two competing drafts or leak an unregistered node.
+    for (const entry of [...this._formDialogs.values()]) {
+      if (entry.panelId === panelId && !entry.modal) entry.dispose(false, true);
+    }
     // The markup, chrome rules (arrow visibility / footer / exit guard), dirty
     // fingerprint and input auto-grow live in one shared implementation,
     // `ui/panel_editor.ts`.  Here we only tag the editor with its panel id and
     // wire the scope-host shelving lifecycle around it.
     let editor: HTMLElement | null = null;
-    const dispose = (repaint: boolean) => {
-      if (editor) this._disposePanelEditor(editor, repaint);
+    let notified = false;
+    const notifyClose = () => {
+      if (notified) return;
+      notified = true;
+      opts?.onClose?.();
+    };
+    const dispose = (repaint: boolean, immediate = false) => {
+      notifyClose();
+      if (editor) this._disposePanelEditor(editor, repaint, immediate);
     };
     const handle = mountPanelEditor(host, {
       title, bodyHtml, wide, chrome: opts, baselines: this._editorBaselines,
-      onClose: () => {
-        opts?.onClose?.();
-        dispose(true);
-      },
+      onClose: () => dispose(true),
     });
     editor = handle.editor;
     editor.dataset.panel = panelId;
+    this._formDialogs.set(editor, {
+      panelId,
+      modal: false,
+      dispose: (repaint = true, immediate = false) => dispose(repaint, immediate),
+    });
     // Only the current panel's editor is visible; every other panel's draft
     // stays mounted but shelved via `panel-editor-off` (display:none —the
     // subtree leaves rendering entirely, so no control can outlive the shell).
@@ -1174,16 +1134,9 @@ private _inlineEditorHost(): {
     // the DOM nodes are only taken out of rendering, not destroyed.
     //
     // The editor declares itself to the scope host as panel-owned and
-    // self-shelving: switching panels is the host's job, so no hand-written
-    // sweep of `#main-content` is left to remember this node.
-    registerSurface(editor, {
-      scope: "panel",
-      panelKey: panelId,
-      mode: "self",
-      onHide: () => editor!.classList.add("panel-editor-off"),
-      onShow: () => editor!.classList.remove("panel-editor-off"),
-      onClose: () => dispose(true),
-    });
+    // self-shelving through the shared helper, so settings, plugin_add and
+    // market all use the exact same contract.
+    registerPanelEditorSurface(editor, panelId, () => dispose(true));
     // `repaint` defaults to true (form dialogs repaint their panel list on
     // close); view-only dialogs (e.g. the memory detail reader) pass false --
     // repainting would rebuild the panel and reset the graph view, which
@@ -2280,6 +2233,9 @@ private _evolutionConfig: Record<string, any> = {};
   }
   private async _renderUsageSection(): Promise<void> {
     return _renderUsageSectionImpl.call(this);
+  }
+  private _renderPromptCacheCard(report: PromptCacheReportEvent | null): string {
+    return _renderPromptCacheCardImpl.call(this, report);
   }
   private _metricHtml(id: string, value: string | number, labelKey: string): string {
     return _metricHtmlImpl.call(this, id, value, labelKey);

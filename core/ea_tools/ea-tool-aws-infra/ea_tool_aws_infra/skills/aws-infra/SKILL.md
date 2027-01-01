@@ -1,6 +1,8 @@
 ---
 name: aws-infra
-description: Inspect and audit AWS with the AWS CLI — resource inventory across EC2/S3/IAM/Lambda/ECS/EKS/RDS, health and CloudWatch triage, cost and security checks. Read-only by default; writes are proposed and run only after explicit confirmation.
+description: "Inspect and audit AWS with the AWS CLI — resource inventory across EC2/S3/IAM/Lambda/ECS/EKS/RDS, health and CloudWatch triage, cost and security checks. Read-only by default; writes are proposed and run only after explicit confirmation."
+aliases: [aws, aws-cli, aws-infra]
+when_to_use: "Audit or inspect AWS resources, health, CloudWatch metrics/logs, costs, or security with the AWS CLI; propose and run AWS changes only after explicit confirmation"
 metadata:
   requires:
     bins:
@@ -25,11 +27,6 @@ Answer operational questions about an AWS account by driving the local AWS CLI: 
 - Provisioning infrastructure as code — write Terraform/CDK/CloudFormation files with the `file_write` tool instead; this skill only runs ad-hoc CLI calls.
 - Non-AWS clouds (GCP, Azure, Alibaba Cloud) — there is no equivalent skill; use `rest_client` against the provider API or the provider CLI through `terminal`.
 - Reading local files or parsing logs already on disk — use `file_read` / `grep`.
-
-## Prerequisites
-
-- Credentials resolvable from the environment, `AWS_PROFILE`, SSO cache, or `~/.aws/config`. Useful env vars: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION`, `AWS_DEFAULT_REGION`, `AWS_PROFILE`.
-- Confirm the effective identity and region before answering anything: `aws sts get-caller-identity` plus `aws configure list`. State both in the reply when results are region-scoped. Never fabricate CLI output.
 
 ## Workflow
 
@@ -78,7 +75,7 @@ aws ec2 stop-instances --instance-ids i-0123456789abcdef0 --dry-run
 
 ## Common Pitfalls
 
-- Running without credentials and interpreting an auth error as "no resources exist".
+- Interpreting an IAM permission error as "no resources exist".
 - Forgetting that most `describe-*` calls are region-scoped, then reporting a partial inventory as complete.
 - `aws s3 ls` and `aws s3api list-objects-v2` behave differently on permissions and pagination; choose deliberately.
 - CloudWatch metrics have a delay (1–5 minutes for basic metrics) — a spike "missing" from the last minute is normal.

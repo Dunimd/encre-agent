@@ -1,7 +1,6 @@
 ---
 name: tool-deploy
 description: "Build, deploy, roll back, or check status via docker/kubectl/gcloud/vercel/netlify CLIs for a named target."
-hidden: true
 context: inline
 ---
 

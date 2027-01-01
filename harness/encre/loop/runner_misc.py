@@ -261,21 +261,15 @@ class RunnerMiscMixin:
         )
         return None, msg[:1500], ""
 
-    async def _finalize_exit_turn(self, t: TurnContext) -> None:
-        """Converge bookkeeping when a phase ends a run with ``TurnExit``.
+    async def _finish_turn_bookkeeping(self) -> None:
+        """Record turn completion and the optional post-tools checkpoint.
 
-        ``PostStreamPhase`` raises ``TurnExit`` for the normal text-only
-        finish (and error/cancel stops) before the pipeline reaches
-        ``EndOfTurnPhase``; this runs the skipped turn tail exactly once,
-        records the phase journal / post-tools checkpoint, finalizes orphan
-        tools and attributes the session end.
+        Single canonical path shared by the normal pipeline finish and the
+        ``TurnExit`` convergence path.
         """
         from encre.events.lifecycle import CheckpointCreated
         from encre.loop.state import TURN_COMPLETED_EVENT_TYPE
 
-        if not getattr(t, "end_of_turn_done", False) and not self._cancelled():
-            await self._phase_end_of_turn(t, final_exit=True)
-            self._emit_plugin_event("turn_end")
         self._state_mgr.record(
             TURN_COMPLETED_EVENT_TYPE,
             {"turn": self.session.turn_count},
@@ -288,6 +282,35 @@ class RunnerMiscMixin:
             self.event_stream.publish(
                 CheckpointCreated(turn=self.session.turn_count, label=label)
             )
+
+    async def _finalize_exit_turn(self, t: TurnContext, turn_phases: list[Any]) -> None:
+        """Converge bookkeeping when a phase ends the run with ``TurnExit``.
+
+        A phase such as ``PostStreamPhase`` raises ``TurnExit`` for the normal
+        text-only finish (and error/cancel stops) before the pipeline reaches
+        its registered turn-tail phase.  This runs that phase from the
+        run-start pipeline snapshot exactly once, records the phase journal /
+        post-tools checkpoint, finalizes orphan tools and attributes the
+        session end.  Dispatching through the registry keeps replaced tail
+        phases live and makes an unregistered tail stay absent on every path.
+        """
+        tail = next(
+            (
+                phase
+                for phase in reversed(turn_phases)
+                if getattr(phase, "name", "") == "end_of_turn"
+                or getattr(phase, "finalizes_turn_exit", False)
+            ),
+            None,
+        )
+        if (
+            tail is not None
+            and not getattr(t, "end_of_turn_done", False)
+            and not self._cancelled()
+        ):
+            t.final_exit = True
+            await tail.run(PhaseContext(_loop=self, turn=t, sink=None))
+        await self._finish_turn_bookkeeping()
         self._finalize_cancelled_turn()
         exit_hint = (
             "error"
@@ -417,56 +440,14 @@ class RunnerMiscMixin:
         if errors:
             raise errors[0]
 
-    async def delegate(
-        self,
-        prompt: str,
-        system_prompt: str = "",
-        max_turns: int = 0,
-        max_tokens: int = 0,
-        model: str = "",
-        api_key: str = "",
-        base_url: str = "",
-        tool_policy: str = "all",
-        progress_callback: Any = None,
-        event_callback: Any = None,
-        session_id: str | None = None,
-        resume_session_id: str | None = None,
-        cache_context: Any = None,
-        permission_mode: str = "",
-        model_index: int | None = None,
-        mode: Any = None,
-        isolated: bool = False,
-        origin_metadata: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """Delegate one unit of work to a child agent (public entry).
+    async def submit_delegation(self, request: DelegationRequest) -> Any:
+        """Run one :class:`DelegationRequest` through the loop's delegation engine.
 
-        Every delegation in the harness -- tool dispatch, workflow nodes, DAG
-        nodes, tracked tasks, autonomy self-runs -- goes through this method,
-        which submits a :class:`DelegationRequest` to the single delegation
-        engine.  The returned mapping keeps the historical sub-agent result
-        shape (``content`` / ``messages`` / ``session_id`` / ``references`` /
-        ``handoff``), so consumers need no result-shape changes.
+        This is the single request-based delegation entry on the loop.  SDK
+        callers, tool dispatch, schedulers, team orchestration and autonomy
+        runs all submit requests here instead of reaching into
+        ``self.delegation`` or rebuilding the prompt-to-request mapping.
         """
-        result = await self.delegation.delegate(
-            DelegationRequest(
-                prompt=prompt,
-                system_prompt=system_prompt,
-                max_turns=max_turns,
-                max_tokens=max_tokens,
-                model=model,
-                api_key=api_key,
-                base_url=base_url,
-                tool_policy=tool_policy,
-                progress_callback=progress_callback,
-                event_callback=event_callback,
-                session_id=session_id,
-                resume_session_id=resume_session_id,
-                cache_context=cache_context,
-                permission_mode=permission_mode,
-                model_index=model_index,
-                mode=mode,
-                isolated=isolated,
-                origin_metadata=origin_metadata,
-            )
-        )
-        return result.as_mapping()
+        if not isinstance(request, DelegationRequest):
+            raise TypeError("submit_delegation expects a DelegationRequest")
+        return await self.delegation.delegate(request)

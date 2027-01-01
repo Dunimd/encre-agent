@@ -300,7 +300,7 @@ class TestPluginRegistry:
         class BackendPlugin(EncrePlugin):
             """Plugin advertising one custom backend for the aggregation test."""
 
-            manifest = PluginManifest(name="be-plugin", version="1.0.0")
+            manifest = PluginManifest(name="be-plugin", version="1.0.0", provides_backends=["custom"], permissions=["backends:register"])
 
             def get_backends(self):
                 """Return the backends provided by this plugin."""

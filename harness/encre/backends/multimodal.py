@@ -133,7 +133,7 @@ from ._multimodal_common import (
     logger as logger,
 )
 
-from ._multimodal_part1 import (
+from ._multimodal_media import (
     ProbeTimeoutError as ProbeTimeoutError,
     _HEIF_REGISTERED as _HEIF_REGISTERED,
     _ProbeTimeoutError as _ProbeTimeoutError,
@@ -152,14 +152,15 @@ from ._multimodal_part1 import (
     image_mime_for_path as image_mime_for_path,
     media_kind_of as media_kind_of,
     media_mime_for_attachment as media_mime_for_attachment,
+    multimodal_kinds_from_capabilities as multimodal_kinds_from_capabilities,
     normalize_image_payload as normalize_image_payload,
     read_attachment_payload as read_attachment_payload,
     sniff_image_mime as sniff_image_mime,
 )
 
-from . import _multimodal_part1 as _multimodal_part1
+from . import _multimodal_media as _multimodal_media
 
-from ._multimodal_part2 import (
+from ._multimodal_content import (
     _PROBE_PNG_CACHE as _PROBE_PNG_CACHE,
     _VISION_PROBE_CACHE as _VISION_PROBE_CACHE,
     _anthropic_headers as _anthropic_headers,
@@ -177,9 +178,9 @@ from ._multimodal_part2 import (
     hydrate_image_paths as hydrate_image_paths,
 )
 
-from . import _multimodal_part2 as _multimodal_part2
+from . import _multimodal_content as _multimodal_content
 
-from ._multimodal_part3 import (
+from ._multimodal_probe import (
     _capability_probe as _capability_probe,
     _consume_chat_with_data as _consume_chat_with_data,
     _node_supported as _node_supported,
@@ -197,23 +198,23 @@ from ._multimodal_part3 import (
     probe_multimodal_support as probe_multimodal_support,
 )
 
-from . import _multimodal_part3 as _multimodal_part3
+from . import _multimodal_probe as _multimodal_probe
 
-from ._multimodal_part4 import (
-    _MultimodalMixin_Part4 as _MultimodalMixin_Part4,
+from ._multimodal_generation import (
+    _MultimodalGenerationMixin as _MultimodalGenerationMixin,
     _backend_honors_level as _backend_honors_level,
     _probe_common_nodes as _probe_common_nodes,
     probe_reasoning_levels as probe_reasoning_levels,
 )
 
-from . import _multimodal_part4 as _multimodal_part4
+from . import _multimodal_generation as _multimodal_generation
 
-from ._multimodal_part5 import _MultimodalMixin_Part5 as _MultimodalMixin_Part5, validate_chat as validate_chat
+from ._multimodal_services import _MultimodalServicesMixin as _MultimodalServicesMixin, validate_chat as validate_chat
 
-from . import _multimodal_part5 as _multimodal_part5
+from . import _multimodal_services as _multimodal_services
 
-from ._multimodal_part6 import (
-    _MultimodalMixin_Part6 as _MultimodalMixin_Part6,
+from ._multimodal_parsers import (
+    _MultimodalParsersMixin as _MultimodalParsersMixin,
     _parse_batch_object as _parse_batch_object,
     _parse_file_object as _parse_file_object,
     _parse_fine_tune_job as _parse_fine_tune_job,
@@ -277,7 +278,7 @@ _parse_batch_object.__module__ = 'encre.backends.multimodal'
 _parse_fine_tune_job.__module__ = 'encre.backends.multimodal'
 _parse_response_object.__module__ = 'encre.backends.multimodal'
 
-class MultimodalMixin(_MultimodalMixin_Part4, _MultimodalMixin_Part5, _MultimodalMixin_Part6):
+class MultimodalMixin(_MultimodalGenerationMixin, _MultimodalServicesMixin, _MultimodalParsersMixin):
     """Mixin providing multimodal implementations for OpenAI-protocol backends.
 
     Subclasses must expose:
@@ -293,15 +294,15 @@ class MultimodalMixin(_MultimodalMixin_Part4, _MultimodalMixin_Part5, _Multimoda
     with other mixins (e.g. failover, retry) without further changes.
     """
 
-_multimodal_part1._cached_image_data_url = _cached_image_data_url
-_multimodal_part2._probe_error_verdict = _probe_error_verdict
-_multimodal_part3._probe_common_nodes = _probe_common_nodes
-_multimodal_part4._parse_file_object = _parse_file_object
-_multimodal_part4._parse_image_response = _parse_image_response
-_multimodal_part5._parse_batch_object = _parse_batch_object
-_multimodal_part5._parse_file_object = _parse_file_object
-_multimodal_part5._parse_fine_tune_job = _parse_fine_tune_job
-_multimodal_part5._parse_response_object = _parse_response_object
+_multimodal_media._cached_image_data_url = _cached_image_data_url
+_multimodal_content._probe_error_verdict = _probe_error_verdict
+_multimodal_probe._probe_common_nodes = _probe_common_nodes
+_multimodal_generation._parse_file_object = _parse_file_object
+_multimodal_generation._parse_image_response = _parse_image_response
+_multimodal_services._parse_batch_object = _parse_batch_object
+_multimodal_services._parse_file_object = _parse_file_object
+_multimodal_services._parse_fine_tune_job = _parse_fine_tune_job
+_multimodal_services._parse_response_object = _parse_response_object
 
 
 _REEXPORTED_IMPORTS = (

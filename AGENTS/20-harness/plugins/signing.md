@@ -37,7 +37,7 @@ Do not import these across components: `_TRUST_FILE`, `_CHUNK`, `_is_excluded`
 
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `_is_excluded` | `def _is_excluded(parts: tuple[str, ...]) -> bool` | True when a package-relative path must stay out of the digest (signature sidecar, ``__pycache__``, ``dist/``, ``*.egg-info/``). | INTERNAL |
+| `_is_excluded` | `def _is_excluded(parts: tuple[str, ...]) -> bool` | True when a package-relative path must stay out of the digest (signature sidecar, ``__pycache__``, ``node_modules/``, ``dist/``, ``*.egg-info/``). | INTERNAL |
 | `iter_package_files` | `def iter_package_files(pkg_dir: Path) -> list[tuple[str, Path]]` | One sorted ``(posix_relpath, path)`` pair per file, identical ordering on every platform. | PUBLIC |
 | `package_digest` | `def package_digest(pkg_dir: Path) -> str` | SHA-256 over each file's POSIX relative path, a NUL separator, then its raw bytes, in sorted path order. | PUBLIC |
 | `sign_package` | `def sign_package(pkg_dir: Path, private_key_pem: bytes, key_id: str) -> dict` | Write ``{"alg", "key_id", "digest", "signature"}`` (Ed25519 over the UTF-8 digest, base64) and return the payload. | PUBLIC |

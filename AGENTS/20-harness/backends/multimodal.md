@@ -30,7 +30,8 @@
 | `extract_media_source` | function | `def extract_media_source(part: dict[str, Any]) -> tuple[str, bytes] \| None` | Decode a provider-agnostic `media` part (PDF/audio/video). | PUBLIC |
 | `media_mime_for_attachment` | function | `def media_mime_for_attachment(att: dict[str, Any], declared: str, payload: tuple[str \| None, bytes] \| None) -> str \| None` | Resolve the PDF/audio/video MIME type of an attachment; SVG is excluded. | PUBLIC |
 | `media_kind_of` | function | `def media_kind_of(media_type: str) -> str \| None` | Map a MIME type to the capability kind (`pdf`/`audio`/`video`). | PUBLIC |
-| `declared_multimodal_kinds` | function | `def declared_multimodal_kinds(backend: Any) -> frozenset[str]` | Read the provider's `multimodal_input_kinds` declaration (image/pdf/audio/video). | PUBLIC |
+| `declared_multimodal_kinds` | function | `def declared_multimodal_kinds(backend: Any) -> frozenset[str]` | Read the provider's `multimodal_input_kinds` declaration (image/pdf/audio/video); an explicit empty declaration stays empty. | PUBLIC |
+| `multimodal_kinds_from_capabilities` | function | `def multimodal_kinds_from_capabilities(capabilities: Any) -> frozenset[str] \| None` | Resolve one model's declared input media kinds from its capability map. | PUBLIC |
 | `dehydrate_image_paths` | function | `def dehydrate_image_paths(messages: list[dict[str, Any]]) -> list[dict[str, Any]]` | Replace inline base64 bodies with `file://` references before writing session JSON. | PUBLIC |
 | `hydrate_image_paths` | function | `def hydrate_image_paths(messages: list[dict[str, Any]]) -> list[dict[str, Any]]` | Expand `file://` references back into data URLs and strip the internal `_path` key before a request. | PUBLIC |
 
@@ -80,9 +81,12 @@ tell whether a model was really multimodal.
 
 **Capability keys** — `probe_backend_capabilities(..., include_multimodal=True)`
 records `multimodal_input` (live image verdict) plus `multimodal_input_pdf`,
-`multimodal_input_audio` and `multimodal_input_video` from the provider
-declaration. `ModelConfig.multimodal_support` stores the image verdict;
-the granular keys live in `ModelConfig.capabilities`.
+`multimodal_input_audio` and `multimodal_input_video` derived from the provider
+declaration only when the image probe itself returned `supported` (a text-only
+or inconclusive model never inherits its provider's extra media kinds). The
+granular keys live in `ModelConfig.capabilities` per model, and
+`declared_multimodal_kinds(backend)` returns the model's accepted kinds
+intersected with the protocol surface.
 
 ## Internal-only symbols
 

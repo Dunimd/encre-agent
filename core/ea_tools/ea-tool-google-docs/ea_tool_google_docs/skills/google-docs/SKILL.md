@@ -4,7 +4,6 @@ description: "Google Docs API integration with managed OAuth. Create documents, 
 aliases: [google-docs, google-docs-api]
 argument_hint: "What you want to do with Google Docs"
 user_invocable: true
-hidden: true
 ---
 
 # google-docs

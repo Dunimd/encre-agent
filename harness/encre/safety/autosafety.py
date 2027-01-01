@@ -59,8 +59,8 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Any
 
-from encre.backend import create_backend
 from encre.backends.base import BaseBackend
+from encre.backend import create_backend
 from encre.logging_config import get_logger
 from encre.model_gateway import ModelGateway
 from encre.prompts.loader import PromptLoader
@@ -97,6 +97,15 @@ _STATIC_TIER_DECISION: dict[str, AutoDecision] = {
     "block": AutoDecision.BLOCK,
     "unknown": AutoDecision.ASK_USER,
 }
+
+#: Tools treated as read-only even when no tool object is supplied.
+_READONLY_SAFE_TOOLS = frozenset({
+    "file_read",
+    "grep",
+    "glob",
+    "web_search",
+    "device",
+})
 
 
 @dataclass
@@ -298,6 +307,88 @@ class EncreAutoSafetyClassifier:
             "approval_rate": approved / len(relevant) if relevant else 0,
         }
 
+    def _is_provably_safe_tool(self, tool_name: str, tool_args: dict[str, Any], tool: Any) -> bool:
+        return bool(
+            (tool is not None and tool.is_readonly(tool_args))
+            or tool_name in _READONLY_SAFE_TOOLS
+        )
+
+    def _preclassify(
+        self,
+        tool_name: str,
+        tool_args: dict[str, Any],
+        tool: Any,
+    ) -> tuple[ClassificationResult | None, str]:
+        """Run the shared static/cache/read-only tiers before any LLM call."""
+        pattern_result = self._pattern_classify(tool_name, tool_args)
+        if pattern_result.confidence >= 0.95:
+            self._cache_hits += 1
+            return pattern_result, ""
+        cache_key = self._make_cache_key(tool_name, tool_args)
+        if cache_key in self._cache:
+            self._cache_hits += 1
+            return self._cache[cache_key], cache_key
+        if self._is_provably_safe_tool(tool_name, tool_args, tool):
+            result = ClassificationResult(
+                decision=AutoDecision.SAFE,
+                confidence=0.99,
+                reasoning="Read-only tool, always safe",
+                tool_name=tool_name,
+                tool_args=tool_args,
+            )
+            self._cache_result(cache_key, result)
+            return result, cache_key
+        if pattern_result.decision == AutoDecision.BLOCK:
+            return pattern_result, cache_key
+        return None, cache_key
+
+    async def _classify_via_llm(
+        self,
+        tool_name: str,
+        tool_args: dict[str, Any],
+        cache_key: str,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        unavailable_reason: str,
+    ) -> ClassificationResult:
+        """Call the classifier model and fail closed on transport errors."""
+        start = time.time()
+        try:
+            backend = self._get_backend()
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ]
+            full_response = ""
+            gateway = ModelGateway(backend)
+            async for event in gateway.stream(
+                messages=messages, max_tokens=512, temperature=0.0, enable_caching=False,
+            ):
+                if isinstance(event, BackendText):
+                    full_response += event.text
+
+            verdict = self._parse_response(full_response)
+            verdict.tool_name = tool_name
+            verdict.tool_args = tool_args
+            verdict.latency_ms = (time.time() - start) * 1000
+            self._cache_result(cache_key, verdict)
+            return verdict
+        except Exception:
+            try:
+                static = self._pattern_classify(tool_name, tool_args)
+                if static.confidence >= 0.95:
+                    return static
+            except Exception:
+                logger.debug("exception suppressed", exc_info=True)
+            return ClassificationResult(
+                decision=AutoDecision.ASK_USER,
+                confidence=0.0,
+                reasoning=unavailable_reason,
+                tool_name=tool_name,
+                tool_args=tool_args,
+            )
+
     async def classify(
         self,
         tool_name: str,
@@ -315,87 +406,18 @@ class EncreAutoSafetyClassifier:
         LLM call.
         """
         self._total_classifications += 1
-
-        # Fast path: pattern-based pre-filtering.  ``>= 0.95`` so a static
-        # HIGH_RISK verdict (confidence exactly 0.95) bypasses the LLM and
-        # the cache instead of being re-classified and cached.
-        pattern_result = self._pattern_classify(tool_name, tool_args)
-        if pattern_result.confidence >= 0.95:
-            self._cache_hits += 1
-            return pattern_result
-
-        # Cache lookup
-        cache_key = self._make_cache_key(tool_name, tool_args)
-        if cache_key in self._cache:
-            self._cache_hits += 1
-            return self._cache[cache_key]
-
-        # Check user history
+        fast, cache_key = self._preclassify(tool_name, tool_args, tool)
+        if fast is not None:
+            return fast
         user_pattern = self.get_user_pattern(tool_name)
-
-        # For clearly safe tools, skip LLM call
-        if (tool is not None and tool.is_readonly(tool_args)) or tool_name in (
-            "file_read", "grep", "glob", "web_search", "device",
-        ):
-            result = ClassificationResult(
-                decision=AutoDecision.SAFE,
-                confidence=0.99,
-                reasoning="Read-only tool, always safe",
-                tool_name=tool_name,
-                tool_args=tool_args,
-            )
-            self._cache_result(cache_key, result)
-            return result
-
-        # For clearly dangerous patterns, skip LLM call
-        if pattern_result.decision == AutoDecision.BLOCK:
-            return pattern_result
-
-        # LLM-based classification
-        start = time.time()
-        try:
-            backend = self._get_backend()
-            eval_prompt = self._build_eval_prompt(tool_name, tool_args, user_pattern)
-            messages = [
-                {"role": "system", "content": self.SYSTEM_PROMPT},
-                {"role": "user", "content": eval_prompt},
-            ]
-
-            full_response = ""
-            gateway = ModelGateway(backend)
-            async for event in gateway.stream(
-                messages=messages, max_tokens=512, temperature=0.0, enable_caching=False,
-            ):
-                if isinstance(event, BackendText):
-                    full_response += event.text
-
-            llm_decision = self._parse_response(full_response)
-            llm_decision.tool_name = tool_name
-            llm_decision.tool_args = tool_args
-            llm_decision.latency_ms = (time.time() - start) * 1000
-
-            self._cache_result(cache_key, llm_decision)
-            return llm_decision
-
-        except Exception:
-            # Fail closed: with the classifier unreachable, fall back to the
-            # static engine verdict.  Only provably-safe static verdicts are
-            # returned; anything else keeps the ASK_USER sentinel
-            # (confidence 0.0) so auto mode can run the native engine check
-            # and prefer denial instead of silently allowing.
-            try:
-                static = self._pattern_classify(tool_name, tool_args)
-                if static.confidence >= 0.95:
-                    return static
-            except Exception:
-                logger.debug("exception suppressed", exc_info=True)
-            return ClassificationResult(
-                decision=AutoDecision.ASK_USER,
-                confidence=0.0,
-                reasoning="Classifier unavailable -- defaulting to ask user",
-                tool_name=tool_name,
-                tool_args=tool_args,
-            )
+        return await self._classify_via_llm(
+            tool_name,
+            tool_args,
+            cache_key,
+            system_prompt=self.SYSTEM_PROMPT,
+            user_prompt=self._build_eval_prompt(tool_name, tool_args, user_pattern),
+            unavailable_reason="Classifier unavailable -- defaulting to ask user",
+        )
 
     async def classify_with_context(
         self,
@@ -419,39 +441,9 @@ class EncreAutoSafetyClassifier:
         cache even if its args are huge.
         """
         self._total_classifications += 1
-
-        # Fast path: the static pre-filter always wins for clear-cut cases.
-        # ``>= 0.95`` mirrors :meth:`classify` so static HIGH_RISK verdicts
-        # bypass the LLM and the cache.
-        pattern_result = self._pattern_classify(tool_name, tool_args)
-        if pattern_result.confidence >= 0.95:
-            self._cache_hits += 1
-            return pattern_result
-
-        # Cache lookup: the verdict only depends on the tool call, not on the
-        # surrounding conversation, so cached decisions stay valid.
-        cache_key = self._make_cache_key(tool_name, tool_args)
-        if cache_key in self._cache:
-            self._cache_hits += 1
-            return self._cache[cache_key]
-
-        # Read-only tools never need the model.
-        if (tool is not None and tool.is_readonly(tool_args)) or tool_name in (
-            "file_read", "grep", "glob", "web_search", "device",
-        ):
-            result = ClassificationResult(
-                decision=AutoDecision.SAFE,
-                confidence=0.99,
-                reasoning="Read-only tool, always safe",
-                tool_name=tool_name,
-                tool_args=tool_args,
-            )
-            self._cache_result(cache_key, result)
-            return result
-
-        # Clearly malicious patterns never reach the model.
-        if pattern_result.decision == AutoDecision.BLOCK:
-            return pattern_result
+        fast, cache_key = self._preclassify(tool_name, tool_args, tool)
+        if fast is not None:
+            return fast
 
         args_str = json.dumps(tool_args or {}, indent=2, ensure_ascii=False)
         if len(args_str) > 2000:
@@ -469,49 +461,14 @@ class EncreAutoSafetyClassifier:
             "Is this action consistent with the user's intent? Reply with JSON only."
         )
 
-        start = time.time()
-        try:
-            backend = self._get_backend()
-            messages = [
-                {"role": "system", "content": self.CONTEXT_SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ]
-
-            full_response = ""
-            gateway = ModelGateway(backend)
-            async for event in gateway.stream(
-                messages=messages, max_tokens=512, temperature=0.0, enable_caching=False,
-            ):
-                if isinstance(event, BackendText):
-                    full_response += event.text
-
-            verdict = self._parse_response(full_response)
-            verdict.tool_name = tool_name
-            verdict.tool_args = tool_args
-            verdict.latency_ms = (time.time() - start) * 1000
-
-            self._cache_result(cache_key, verdict)
-            return verdict
-
-        except Exception:
-            # Fail closed: an unreachable classifier must never silently
-            # grant access.  Fall back to the static engine verdict; only
-            # provably-safe static results are returned, anything else keeps
-            # the ASK_USER sentinel (confidence 0.0) so the auto-approval
-            # path can deny instead of allow.
-            try:
-                static = self._pattern_classify(tool_name, tool_args)
-                if static.confidence >= 0.95:
-                    return static
-            except Exception:
-                logger.debug("exception suppressed", exc_info=True)
-            return ClassificationResult(
-                decision=AutoDecision.ASK_USER,
-                confidence=0.0,
-                reasoning="Context classifier unavailable -- defaulting to ask user",
-                tool_name=tool_name,
-                tool_args=tool_args,
-            )
+        return await self._classify_via_llm(
+            tool_name,
+            tool_args,
+            cache_key,
+            system_prompt=self.CONTEXT_SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            unavailable_reason="Context classifier unavailable -- defaulting to ask user",
+        )
 
     def _pattern_classify(
         self, tool_name: str, tool_args: dict[str, Any]

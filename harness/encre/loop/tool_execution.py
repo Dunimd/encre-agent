@@ -47,6 +47,8 @@ execution, or background pre-execution).
 
 
 import inspect
+import json
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -57,6 +59,7 @@ from encre.contracts.decisions import (
     PermissionDeny,
     PolicyDecision,
 )
+from encre.contracts.evolution import EvolutionSignal, EvolutionSignalKind
 from encre.contracts.ports import PolicyPort
 from encre.logging_config import get_logger
 from encre.recovery import RecoveryEngine
@@ -65,11 +68,29 @@ from encre.tools.validation import (
     _is_untrusted_source,
     _wrap_untrusted_result,
     unpack_tool_result,
+    validate_tool_args,
 )
-from encre.utils.loop_helpers import _permission_reason, _tool_retry_allowed, _apply_result_budget
+from encre.utils.loop_helpers import (
+    _WRITE_TOOL_NAMES,
+    _apply_result_budget,
+    _args_summary,
+    _ensure_plan_items,
+    _extract_apply_patch_paths,
+    _extract_diff_text,
+    _extract_file_path,
+    _extract_ref_summary,
+    _infer_tool_semantics,
+    _is_reference_tool,
+    _permission_reason,
+    _tool_retry_allowed,
+)
 from encre.utils.types import (
+    Artifact,
+    PlanUpdate,
+    Reference,
     create_permission_request,
     create_tool_call_end,
+    create_tool_call_start,
     create_tool_progress,
     create_tool_result,
 )
@@ -79,11 +100,18 @@ logger = get_logger(__name__)
 __all__ = [
     "GateOutcome",
     "ToolExecutionOutcome",
+    "complete_tool_call",
     "gate_tool_call",
+    "handle_goal_complete",
     "non_interactive_ask",
     "normalize_policy_decision",
     "normalize_tool_result",
     "policy_port_for",
+    "prepare_tool_buffer",
+    "record_tool_execution_effects",
+    "record_tool_outputs",
+    "reject_tool_call",
+    "spec_write_block_reason",
 ]
 
 
@@ -127,6 +155,484 @@ def non_interactive_ask(loop: Any, permission: PolicyDecision) -> PolicyDecision
         policy_id="permission.autonomy_no_human",
         rule=decision.rule,
     )
+
+
+_SPEC_ARTIFACT_WRITE_TOOLS = frozenset(
+    {"file_write", "write_file", "writeFile", "file_edit"}
+)
+_SPEC_BLOCKED_WRITE_MESSAGE = (
+    "Blocked: Spec mode is active and the specification has not been "
+    "approved yet. Write tools are disabled. Present the specification "
+    "for user review first."
+)
+_GOAL_COMPLETE_OK_MESSAGE = (
+    "Goal marked complete. The active drive is paused; give a short final report."
+)
+_GOAL_COMPLETE_INVALID_MESSAGE = (
+    "Error: goal_complete is only available while goal or spec mode has an "
+    "approved objective in progress."
+)
+_GOAL_COMPLETE_SPEC_REVIEW_PENDING_MESSAGE = (
+    "Error: goal_complete is blocked while the specification is awaiting review. "
+    "Finish the specification and call submit_review first; after approval, "
+    "call goal_complete once every task is verified."
+)
+
+
+def spec_write_block_reason(
+    loop: Any,
+    tool_name: str,
+    args: dict[str, Any] | None,
+    *,
+    turn: Any | None = None,
+) -> str | None:
+    """Return the spec-mode refusal for a pre-approval write, else ``None``.
+
+    Single gate shared by primary preparation, intra-turn secondary tools and
+    streaming pre-execution. Markdown artifacts stay writable before approval
+    (``submit_review`` presents them), and ``bash``/``terminal`` are never
+    gated. When *turn* is supplied the resolved approval state is mirrored on
+    ``turn.spec_approved`` exactly as the primary path expects.
+    """
+    run_mode = (
+        getattr(turn, "run_mode", None)
+        if turn is not None
+        else getattr(getattr(loop, "_mode_mgr", None), "run_mode", None)
+    )
+    if getattr(run_mode, "wire", "") != "spec":
+        return None
+    spec_engine = getattr(loop, "spec_engine", None)
+    if spec_engine is None:
+        return None
+    if tool_name not in _WRITE_TOOL_NAMES or tool_name in ("bash", "terminal"):
+        return None
+    if (
+        tool_name in _SPEC_ARTIFACT_WRITE_TOOLS
+        and isinstance(args, dict)
+        and str(args.get("file_path", "") or "").lower().endswith(".md")
+    ):
+        return None
+    allowed = bool(loop._mode_mgr.spec_write_allowed(spec_engine))
+    if turn is not None:
+        turn.spec_approved = allowed
+    return None if allowed else _SPEC_BLOCKED_WRITE_MESSAGE
+
+
+def record_tool_execution_effects(
+    loop: Any,
+    t: Any,
+    p: dict[str, Any],
+    result: str,
+    *,
+    is_error: bool,
+    latency_ms: float,
+    undo_pending: dict[str, Any] | None,
+    correction: str = "",
+) -> None:
+    """Commit/discard undo captures, evolution signals and optimizer outcome.
+
+    Single path shared by parallel primary execution, sequential primary
+    execution and secondary tools. Errors go only to the experience channel;
+    successes push undo captures and can attach a correction summary.
+    """
+    name = p["name"]
+    if is_error:
+        loop._undo_discard_for_tool(name, p["args"], undo_pending)
+        loop._error_tool_names.add(name)
+        evo = getattr(loop, "evolution_port", None)
+        if evo is not None:
+            loop._emit_evolution(
+                EvolutionSignal(
+                    kind=EvolutionSignalKind.TOOL_ERROR,
+                    tool_name=name,
+                    intent=t.prompt[:300],
+                    error_type="execution_error",
+                    context=p["args_summary"],
+                    outcome=result,
+                    latency_ms=latency_ms,
+                    session_id=loop.session.id or "",
+                    turn=loop.session.turn_count,
+                )
+            )
+    else:
+        loop._undo_commit_for_tool(name, p["args"], undo_pending)
+        loop._error_tool_names.discard(name)
+        evo = getattr(loop, "evolution_port", None)
+        if evo is not None:
+            loop._emit_evolution(
+                EvolutionSignal(
+                    kind=EvolutionSignalKind.TOOL_SUCCESS,
+                    tool_name=name,
+                    intent=t.prompt[:300],
+                    params=p["args"],
+                    outcome=result,
+                    latency_ms=latency_ms,
+                    context=p["args_summary"],
+                    correction=correction,
+                    session_id=loop.session.id or "",
+                    turn=loop.session.turn_count,
+                )
+            )
+    loop.optimizer.record_outcome(
+        tool_name=name,
+        params=p["args"],
+        success=not is_error,
+        latency_ms=latency_ms,
+    )
+
+
+async def record_tool_outputs(
+    loop: Any,
+    t: Any,
+    p: dict[str, Any],
+    result: str,
+    *,
+    is_error: bool = False,
+    sub_agent_references: list[dict[str, Any]] | None = None,
+) -> AsyncGenerator[Any, None]:
+    """Record artifacts, references and plan updates for a finished tool call.
+
+    Single output-recording path shared by parallel primary execution,
+    sequential primary execution, secondary tools and streaming pre-executed
+    results. Errors record nothing; successful calls extract artifact paths
+    (including multi-path ``apply_patch``), references (including forwarded
+    sub-agent references) and plan items, then mirror plan items onto the
+    session.
+    """
+    if is_error:
+        return
+    name = p["name"]
+    args = p.get("args", {})
+    fp = _extract_file_path(name, result)
+    if fp:
+        if name == "apply_patch":
+            for ap_path in _extract_apply_patch_paths(result):
+                entry = loop.session.add_artifact(ap_path, name, diff_text="")
+                if entry:
+                    yield Artifact(artifact=entry)
+        else:
+            entry = loop.session.add_artifact(
+                fp, name, diff_text=_extract_diff_text(name, result)
+            )
+            if entry:
+                yield Artifact(artifact=entry)
+    else:
+        if _is_reference_tool(name):
+            summary = _extract_ref_summary(name, args, result)
+            if summary is not None:
+                entry = loop.session.add_reference(name, summary)
+                yield Reference(reference=entry)
+        refs = (
+            sub_agent_references
+            if sub_agent_references is not None
+            else p.get("sub_agent_references") or []
+        )
+        for sub_ref in refs:
+            if isinstance(sub_ref, dict) and _is_reference_tool(
+                sub_ref.get("tool", "")
+            ):
+                ref_entry = loop.session.add_reference(
+                    sub_ref.get("tool", ""),
+                    sub_ref.get("summary", ""),
+                    icon=sub_ref.get("icon", ""),
+                )
+                yield Reference(reference=ref_entry)
+    plan_items = _ensure_plan_items(name, args)
+    if plan_items:
+        yield PlanUpdate(plan_items=plan_items)
+        loop.session.plan_items = plan_items
+
+
+def _record_tool_result(
+    loop: Any,
+    t: Any,
+    *,
+    tool_name: str,
+    call_id: str,
+    client_id: str,
+    result: str,
+    is_error: bool,
+    latency_ms: float = 0,
+    images: list[dict[str, str]] | None = None,
+    sub_agent_messages: list[dict[str, Any]] | None = None,
+    sub_agent_session_id: str | None = None,
+) -> None:
+    """Record one terminal tool result in the transcript and telemetry."""
+    loop.session.add_tool_result(
+        call_id,
+        result,
+        is_error=is_error,
+        sub_agent_messages=sub_agent_messages,
+        sub_agent_session_id=sub_agent_session_id,
+        client_id=client_id,
+        images=images or None,
+    )
+    if t is not None:
+        t.turn_events += 1
+    emit_call = getattr(loop, "_emit_tool_call", None)
+    if callable(emit_call):
+        emit_call(
+            tool_name=tool_name,
+            latency_ms=latency_ms,
+            success=not is_error,
+            error_message=result if is_error else "",
+        )
+
+
+async def complete_tool_call(
+    loop: Any,
+    t: Any = None,
+    *,
+    tool_name: str,
+    call_id: str,
+    client_id: str,
+    result: str,
+    is_error: bool = False,
+    latency_ms: float = 0,
+    images: list[dict[str, str]] | None = None,
+    sub_agent_messages: list[dict[str, Any]] | None = None,
+    sub_agent_session_id: str | None = None,
+) -> AsyncGenerator[Any, None]:
+    """Emit the terminal result/end events and transcript entry for a tool call.
+
+    Shared by synthetic tool outcomes (goal_complete, submit_review, question),
+    rejected pre-execution calls, cancelled/crashed tool tombstones, HITL
+    resume settlement and streaming pre-executed results. Callers that need
+    custom audit/undo/evolution ordering keep their own middle steps. When
+    *t* is omitted (e.g. HITL resume outside a live turn), only the event and
+    transcript bookkeeping runs.
+    """
+    yield create_tool_result(
+        id=client_id,
+        content=result,
+        is_error=is_error,
+        sub_agent_messages=sub_agent_messages,
+        sub_agent_session_id=sub_agent_session_id,
+    )
+    _record_tool_result(
+        loop,
+        t,
+        tool_name=tool_name,
+        call_id=call_id,
+        client_id=client_id,
+        result=result,
+        is_error=is_error,
+        latency_ms=latency_ms,
+        images=images,
+        sub_agent_messages=sub_agent_messages,
+        sub_agent_session_id=sub_agent_session_id,
+    )
+    yield create_tool_call_end(id=client_id)
+    if t is not None:
+        t.turn_events += 1
+
+
+async def reject_tool_call(
+    loop: Any,
+    t: Any,
+    *,
+    tool_name: str,
+    call_id: str,
+    client_id: str,
+    error: str,
+    latency_ms: float = 0,
+) -> AsyncGenerator[Any, None]:
+    """Emit a terminal error result for a pre-execution rejected tool call.
+
+    Single event/transcript bookkeeping shared by primary and secondary
+    preparation (invalid JSON, unknown/unavailable tool, schema failure,
+    spec-mode write block, review gate). The caller remains responsible for
+    its own prepared-list bookkeeping and for continuing the loop.
+    """
+    async for _ev in complete_tool_call(
+        loop,
+        t,
+        tool_name=tool_name,
+        call_id=call_id,
+        client_id=client_id,
+        result=error,
+        is_error=True,
+        latency_ms=latency_ms,
+    ):
+        yield _ev
+
+
+async def prepare_tool_buffer(
+    loop: Any,
+    t: Any,
+    buffers: dict[int, dict[str, Any]],
+    prepared: list[dict[str, Any]],
+    *,
+    client_prefix: str,
+    record_rejections: bool,
+) -> AsyncGenerator[Any, None]:
+    """Parse, validate and admit one streamed tool-call buffer.
+
+    Single preparation pipeline shared by primary and secondary tool calls:
+    emits ``tool_call_start``, rejects malformed JSON / unknown or unavailable
+    tools / invalid schema / spec-mode writes through :func:`reject_tool_call`,
+    then appends executable entries to *prepared* (and records rejected
+    entries there too when *record_rejections* is true).
+    """
+    for idx in sorted(buffers.keys()):
+        tc = buffers[idx]
+        client_id = f"{client_prefix}{idx}"
+        yield create_tool_call_start(name=tc["name"], id=client_id)
+        t.turn_events += 1
+
+        raw_args = tc["arguments"]
+        args: dict[str, Any] = {}
+        err_msg = ""
+        tool: Any = None
+        if isinstance(raw_args, dict):
+            args = raw_args
+        elif isinstance(raw_args, str) and raw_args.strip():
+            try:
+                parsed_args = json.loads(raw_args)
+            except json.JSONDecodeError:
+                err_msg = f"Error: Invalid JSON arguments: {raw_args[:200]}"
+            else:
+                if isinstance(parsed_args, dict):
+                    args = parsed_args
+                else:
+                    err_msg = (
+                        f"Error: invalid arguments for tool '{tc['name']}': "
+                        "arguments must be a JSON object"
+                    )
+        else:
+            args = {}
+
+        if not err_msg:
+            tool = loop.tool_registry.get(tc["name"])
+            if tool is None:
+                err_msg = f"Error: Unknown tool: {tc['name']}"
+                if loop._model_profile().is_light:
+                    # Weak models keep re-emitting the invented call; spell
+                    # out the single allowed next action in one short line.
+                    err_msg += (
+                        ". STOP calling this tool -- it does not exist. Choose "
+                        "one tool from the tool payload, or answer in text."
+                    )
+            elif not loop.discovery.is_tool_callable(tc["name"]):
+                err_msg = (
+                    f"Error: Tool '{tc['name']}' is not available. "
+                    "Enable its plugin or use manage(action='discover', query=...) to find an active capability."
+                )
+            else:
+                _schema_err = validate_tool_args(
+                    getattr(tool, "input_schema", None), args
+                )
+                if _schema_err:
+                    err_msg = (
+                        f"Error: invalid arguments for tool '{tc['name']}': "
+                        f"{_schema_err}"
+                    )
+                    if loop._model_profile().is_light:
+                        err_msg += (
+                            f". Fix the arguments for `{tc['name']}` and call it again "
+                            "with ONLY the fields shown in its schema."
+                        )
+                else:
+                    _spec_msg = spec_write_block_reason(loop, tc["name"], args, turn=t)
+                    if _spec_msg:
+                        err_msg = _spec_msg
+
+        if err_msg:
+            async for _rej_ev in reject_tool_call(
+                loop,
+                t,
+                tool_name=tc["name"],
+                call_id=tc["id"],
+                client_id=client_id,
+                error=err_msg,
+            ):
+                yield _rej_ev
+            if record_rejections:
+                prepared.append(
+                    {
+                        "id": tc["id"],
+                        "client_id": client_id,
+                        "name": tc["name"],
+                        "args": args,
+                        "tool": tool,
+                        "skip": True,
+                        "error": err_msg,
+                    }
+                )
+            continue
+
+        _safety = getattr(tool, "is_concurrency_safe", None)
+        # Third-party plugin tools may not implement the full protocol;
+        # default to NOT concurrency-safe (serial execution) so a missing
+        # method can never produce a data race.
+        is_safe = _safety(args) if callable(_safety) else False
+        semantics = _infer_tool_semantics(tc["name"], tool)
+        _ts = dict(loop._state_mgr.tool_semantics)
+        _ts[tc["name"]] = semantics
+        loop._state_mgr.tool_semantics = _ts
+        prepared.append(
+            {
+                "id": tc["id"],
+                "client_id": client_id,
+                "name": tc["name"],
+                "args": args,
+                "tool": tool,
+                "skip": False,
+                "safe": is_safe,
+                "args_summary": _args_summary(args),
+                "semantics": semantics,
+            }
+        )
+
+
+async def handle_goal_complete(
+    loop: Any,
+    t: Any,
+    p: dict[str, Any],
+) -> AsyncGenerator[Any, None]:
+    """Handle a ``goal_complete`` call emitted by the model.
+
+    Single implementation shared by primary and secondary tool execution:
+    finishes the active goal/spec drive through the same mode-manager path.
+    Rejected outside goal/spec mode, and rejected in spec Phase 1 until the
+    specification review has been approved. Yields the tool result/end events
+    for the streaming caller.
+    """
+    client_id = p["client_id"]
+    wire = t.run_mode.wire
+    message = ""
+    if wire not in ("goal", "spec"):
+        message = _GOAL_COMPLETE_INVALID_MESSAGE
+    elif wire == "spec" and not loop._mode_mgr.spec_write_allowed(
+        getattr(loop, "spec_engine", None)
+    ):
+        message = _GOAL_COMPLETE_SPEC_REVIEW_PENDING_MESSAGE
+    if message:
+        async for _ev in reject_tool_call(
+            loop,
+            t,
+            tool_name=p["name"],
+            call_id=p["id"],
+            client_id=client_id,
+            error=message,
+        ):
+            yield _ev
+        p["skip"] = True
+        p["error"] = message
+        return
+    loop._mode_mgr.complete_goal_mode()
+    message = _GOAL_COMPLETE_OK_MESSAGE
+    async for _ev in complete_tool_call(
+        loop,
+        t,
+        tool_name=p["name"],
+        call_id=p["id"],
+        client_id=client_id,
+        result=message,
+    ):
+        yield _ev
+    p["skip"] = True
+    p["result"] = message
 
 
 @dataclass
@@ -173,17 +679,15 @@ def _emit_block(
             create_tool_progress(id=p["client_id"], tool_name=p["name"], status=status)
         )
     events.append(create_tool_result(id=p["client_id"], content=message, is_error=True))
-    loop.session.add_tool_result(
-        p["id"], message, is_error=True, client_id=p.get("client_id", "")
+    _record_tool_result(
+        loop,
+        None,
+        tool_name=p["name"],
+        call_id=p["id"],
+        client_id=p.get("client_id", ""),
+        result=message,
+        is_error=True,
     )
-    emit_call = getattr(loop, "_emit_tool_call", None)
-    if callable(emit_call):
-        emit_call(
-            tool_name=p["name"],
-            latency_ms=0,
-            success=False,
-            error_message=message,
-        )
     events.append(create_tool_call_end(id=p["client_id"]))
     p["skip"] = True
     p["error"] = message
@@ -319,11 +823,7 @@ async def gate_tool_call(
             rule=permission.rule,
         )
 
-    ni = getattr(loop, "_non_interactive_ask", None)
-    if callable(ni):
-        permission = ni(permission)
-    else:
-        permission = non_interactive_ask(loop, permission)
+    permission = non_interactive_ask(loop, permission)
 
     perm_source = "hitl_resume" if pre_decided is not None else "engine"
     perm_matched = permission.rule
@@ -385,7 +885,12 @@ async def gate_tool_call(
             )
         await loop.hook_system.emit_permission_request(p["name"], permission_reason)
         events.append(
-            create_permission_request(tool_name=p["name"], reason=permission_reason)
+            create_permission_request(
+                tool_name=p["name"],
+                reason=permission_reason,
+                escalation=escalation_value is not None,
+                justification=escalation_reason if escalation_value is not None else "",
+            )
         )
         _batch = (
             list(getattr(t, "prepared", None) or [])

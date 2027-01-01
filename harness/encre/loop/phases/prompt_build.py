@@ -280,9 +280,13 @@ class PromptBuildMixin:
         _t0 = time.time()
         # 当前模型的行为画像: 驱动工具可见性裁剪与 system prompt 减负。
         _model_profile = self._model_profile()
-        tools = None
+        # Keep the computed payload on the turn context so compaction can send
+        # the same tool prefix as the model request (Anthropic on-demand
+        # compaction requires matching system/tools to keep kept-turn thinking
+        # valid, and provider compaction otherwise sees a different prefix).
+        tools = t.tools = None
         if self.backend.supports_tool_calling():
-            tools = self.discovery.get_default_tools_payload(
+            tools = t.tools = self.discovery.get_default_tools_payload(
                 fmt="openai", profile=_model_profile
             )
 
@@ -1145,14 +1149,10 @@ class PromptBuildMixin:
         except Exception:
             _reg = None
         if _reg is not None:
+            from encre.plugins.host import plugin_hosts_for
+
             _sections: list[str] = []
-            _hosts: list = []
-            _agent_host = getattr(_reg, "agent_host", None)
-            if _agent_host is not None:
-                _hosts.append(_agent_host)
-            _shared_host = getattr(_reg, "host", None)
-            if _shared_host is not None and _shared_host not in _hosts:
-                _hosts.append(_shared_host)
+            _hosts = plugin_hosts_for(_reg)
             for _h in _hosts:
                 try:
                     _sections.extend(_h.collect_system_prompt_sections())

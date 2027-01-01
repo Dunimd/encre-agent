@@ -3235,13 +3235,6 @@ function createWindow(opts?: { immediate?: boolean }): void {
   // otherwise overlap and recolour with the OS appearance / focus state.
   if (process.platform === "darwin") mainWindow.setWindowButtonVisibility(false);
 
-  // Hold an execution request for the app's lifetime. Windows throttles
-  // (EcoQoS) processes whose windows are hidden, and a throttled renderer is
-  // what turns a tray click into a multi-second wait for the shell to redraw.
-  // This is a resident tray client that must come back instantly, so keep it
-  // unthrottled even while hidden. Electron cleans the request up on quit.
-  powerSaveBlocker.start("prevent-app-suspension");
-
   // Reveal only on the first paint, which is what carries the pre-painted
   // splash logo in index.html (see the splash markup there). Showing the window
   // any earlier puts an empty window on screen — just the raw
@@ -3435,7 +3428,7 @@ function createWindow(opts?: { immediate?: boolean }): void {
   // fires too late).  See the shutdown-interception block above for the cache.
   if (process.platform === "win32") {
     mainWindow.on("query-session-end", (event) => {
-      if (runningTasksForShutdown) {
+      if (shouldHoldShutdown()) {
         event.preventDefault();
       }
     });
@@ -4630,44 +4623,58 @@ ipcMain.handle("setAutoStart", async (_event, enabled: boolean) => {
 });
 
 /* ── Prevent computer sleep ─────────────────────────────────────────
-   A user-facing setting (Settings · Flow · System) that keeps the machine
-   running through a long agent run or monitored task — so the OS never
-   suspends the process (or sleeps the system) mid-run.
-
-   This holds a `prevent-app-suspension` blocker: it keeps the system/CPU
-   active so tasks keep running, while still ALLOWING the display to turn
-   off or lock.  That matches "even with the screen locked/asleep, the task
-   keeps going" — we do NOT want to force the screen on (the old
+   User-facing setting (`prevent_sleep`, Settings · General · Service). While
+   ON the main process holds a `prevent-app-suspension` powerSaveBlocker: it
+   keeps the system/CPU active so tasks keep running, while still ALLOWING the
+   display to turn off or lock (we do not force the screen on — the old
    `prevent-display-sleep` type did that and burned power for nothing).
 
-   This is deliberately a SEPARATE blocker from the resident
-   `powerSaveBlocker.start("prevent-app-suspension")` above: that one stops
-   the OS from throttling (Windows EcoQoS) the hidden-tray renderer for the
-   app's whole lifetime, whereas this one is tied to the user toggle and can
-   be released again.  They answer different questions and must be
-   independently startable/stoppable.  We track the blocker id so the toggle
-   can stop exactly the request it started (starting the same type twice
-   would leak a second OS-level wake lock). */
+   This is the ONLY wake lock the app holds. There is deliberately no resident
+   blocker: the Chromium switches above already keep the hidden tray renderer
+   responsive, and a resident `prevent-app-suspension` lock would stop the OS
+   from ever sleeping even when the user turns this switch OFF. The same
+   switch also arms the OS shutdown/restart veto below (see
+   `shouldHoldShutdown`). We track the blocker id so the toggle can stop
+   exactly the request it started (starting the same type twice would leak a
+   second OS-level wake lock). */
+let preventSleepEnabled = false;
 let sleepBlockerId: number | null = null;
 
-ipcMain.handle("setPreventSleep", (_event, enabled: boolean) => {
+function stopSleepBlocker(): void {
+  if (sleepBlockerId === null) return;
+  try {
+    if (powerSaveBlocker.isStarted(sleepBlockerId)) powerSaveBlocker.stop(sleepBlockerId);
+  } catch (err) {
+    console.error("Failed to stop prevent-sleep blocker:", err);
+  }
+  sleepBlockerId = null;
+}
+
+function applyPreventSleep(enabled: boolean): { success: boolean; active: boolean; error?: string } {
+  preventSleepEnabled = enabled;
   try {
     if (enabled) {
-      // Only start if we don't already hold one — a duplicate start leaks an
-      // extra wake lock the toggle's "off" would never release.
-      if (sleepBlockerId === null) {
+      // Only start if we don't already hold a live blocker — a duplicate
+      // start leaks an extra OS wake lock the "off" branch would never stop.
+      if (sleepBlockerId === null || !powerSaveBlocker.isStarted(sleepBlockerId)) {
         sleepBlockerId = powerSaveBlocker.start("prevent-app-suspension");
       }
-    } else if (sleepBlockerId !== null) {
-      powerSaveBlocker.stop(sleepBlockerId);
-      sleepBlockerId = null;
+      const active = sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId);
+      if (!active) {
+        sleepBlockerId = null;
+        return { success: false, active: false, error: "powerSaveBlocker did not start" };
+      }
+      return { success: true, active: true };
     }
-    return { success: true };
+    stopSleepBlocker();
+    return { success: true, active: false };
   } catch (err: any) {
     console.error("Failed to set prevent-sleep:", err);
-    return { success: false, error: err.message };
+    return { success: false, active: false, error: err?.message ?? String(err) };
   }
-});
+}
+
+ipcMain.handle("setPreventSleep", (_event, enabled: boolean) => applyPreventSleep(Boolean(enabled)));
 
 /* IPC channel for the system-tray popup menu (show/hide window, open panel, quit). */
 
@@ -6904,14 +6911,17 @@ function startShutdownTaskPolling(): void {
 
 // macOS/Linux: `powerMonitor` "shutdown" fires when the system is about to
 // reboot or shut down.  `preventDefault()` asks the OS to delay so the app can
-// exit cleanly while a task is still running.  NOTE: Electron's `.d.ts` types
-// this listener as `() => void` with no event arg, yet the documented behaviour
-// (and runtime) passes an event carrying `preventDefault()` — hence the cast.
-powerMonitor.on("shutdown", ((event: { preventDefault: () => void }) => {
-  if (runningTasksForShutdown) {
-    event.preventDefault();
-  }
-}) as unknown as () => void);
+// exit cleanly while a task is still running (or the prevent-sleep switch is
+// ON).  `powerMonitor` may only be used after `app` is ready, so the listener
+// is registered in `whenReady()` below, and only on platforms that emit this
+// event (Windows uses `query-session-end` above).  NOTE: Electron's `.d.ts`
+// types this listener as `() => void` with no event arg, yet the documented
+// behaviour (and runtime) passes an event carrying `preventDefault()` — hence
+// the cast.
+
+function shouldHoldShutdown(): boolean {
+  return preventSleepEnabled || runningTasksForShutdown;
+}
 
 // --- Application identity ------------------------------------------------
 // Electron derives `app.name` (and with it the menu titles, the Windows
@@ -7299,6 +7309,16 @@ app.whenReady().then(async () => {
   // shutdown/restart veto cache fresh (see the interception block above).
   startShutdownTaskPolling();
 
+  // macOS/Linux OS shutdown/restart veto. Windows is handled by the main
+  // window's `query-session-end` listener in `createWindow()`.
+  if (process.platform !== "win32") {
+    powerMonitor.on("shutdown", ((event?: { preventDefault?: () => void }) => {
+      if (shouldHoldShutdown()) {
+        event?.preventDefault?.();
+      }
+    }) as unknown as () => void);
+  }
+
   // Main-process event-loop stall watchdog: a frameless window's dragging
   // and input go through the browser process, so any main-thread block shows
   // up as "the window cannot be dragged / not responding" -- and the queued
@@ -7534,6 +7554,8 @@ app.on("activate", () => {
 // Tear down everything (terminals, backend, port) on quit.
 function cleanupOnQuit(): void {
   console.log("[app] before-quit …cleaning up all child processes");
+  // Release the prevent-sleep wake lock before the process exits.
+  stopSleepBlocker();
   // Kill all terminal sessions
   for (const [, t] of terminals) {
     try { t.pty.kill(); } catch {}

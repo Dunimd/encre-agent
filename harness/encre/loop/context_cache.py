@@ -33,6 +33,7 @@ header prepended to non-empty recall bodies.
 
 import hashlib
 import json
+import re
 import threading
 import time
 from typing import Any
@@ -166,12 +167,147 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+_PROMPT_CACHE_BOUNDARY = "__PROMPT_CACHE_BOUNDARY__"
+_HEADING_RE = re.compile(r"(?m)^(#{1,3})\s+(.+?)\s*$")
+
+
+def _message_content_text(message: Any) -> str:
+    """Extract plain text from a canonical message payload."""
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type", "text") == "text":
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "\n".join(parts)
+    return ""
+
+
+def _prompt_blocks(text: str) -> list[tuple[str, str, int]]:
+    """Split a system prompt into heading/boundary-labelled blocks with offsets."""
+    if not text:
+        return []
+    cuts = sorted(
+        {match.start() for match in _HEADING_RE.finditer(text)}
+        | {match.start() for match in re.finditer(r"(?m)^__PROMPT_CACHE_BOUNDARY__\s*$", text)}
+    )
+    if not cuts:
+        return [("(body)", text, 0)]
+    blocks: list[tuple[str, str, int]] = []
+    if cuts[0] > 0:
+        preamble = text[: cuts[0]]
+        if preamble.strip():
+            blocks.append(("(preamble)", preamble, 0))
+    for idx, start in enumerate(cuts):
+        end = cuts[idx + 1] if idx + 1 < len(cuts) else len(text)
+        chunk = text[start:end]
+        first_line = chunk.splitlines()[0].strip() if chunk.strip() else ""
+        if first_line == _PROMPT_CACHE_BOUNDARY:
+            label = _PROMPT_CACHE_BOUNDARY
+        elif first_line.startswith("#"):
+            label = first_line[:120]
+        else:
+            label = first_line[:120] or "(body)"
+        blocks.append((label, chunk, start))
+    return blocks
+
+
+def _first_changed_system_section(
+    previous: str,
+    current: str,
+) -> tuple[str, int, bool]:
+    """Locate the first changed system-prompt block and whether it broke the cache boundary."""
+    previous_blocks = _prompt_blocks(previous)
+    current_blocks = _prompt_blocks(current)
+    boundary = current.find(_PROMPT_CACHE_BOUNDARY)
+    for idx in range(max(len(previous_blocks), len(current_blocks))):
+        prev_block = previous_blocks[idx] if idx < len(previous_blocks) else None
+        cur_block = current_blocks[idx] if idx < len(current_blocks) else None
+        if prev_block is None or cur_block is None or prev_block[1] != cur_block[1]:
+            label = cur_block[0] if cur_block is not None else (prev_block[0] if prev_block else "")
+            offset = cur_block[2] if cur_block is not None else 0
+            breached = boundary >= 0 and cur_block is not None and offset < boundary
+            return label, idx, breached
+    return "", -1, False
+
+
+def _as_positive_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _usage_cache_sources(raw: dict[str, Any]) -> tuple[str, str]:
+    """Return the provider field names that supplied cache read/write counts."""
+    if not isinstance(raw, dict):
+        return "", ""
+
+    read_source = ""
+    for key in (
+        "cache_read_input_tokens",
+        "prompt_cache_hit_tokens",
+        "cached_tokens",
+        "cache_read_tokens",
+        "cacheReadInputTokens",
+        "cachedContentTokenCount",
+    ):
+        if _as_positive_int(raw.get(key)) > 0:
+            read_source = key
+            break
+    if not read_source:
+        for detail_key in ("prompt_tokens_details", "input_tokens_details"):
+            detail = raw.get(detail_key)
+            if isinstance(detail, dict) and _as_positive_int(detail.get("cached_tokens")) > 0:
+                read_source = f"{detail_key}.cached_tokens"
+                break
+    if not read_source:
+        timings = raw.get("timings")
+        if isinstance(timings, dict) and _as_positive_int(timings.get("cache_n")) > 0:
+            read_source = "timings.cache_n"
+
+    write_source = ""
+    for key in ("cache_creation_input_tokens", "cache_write_tokens", "cacheWriteInputTokens"):
+        if _as_positive_int(raw.get(key)) > 0:
+            write_source = key
+            break
+    if not write_source:
+        for detail_key in ("prompt_tokens_details", "input_tokens_details"):
+            detail = raw.get(detail_key)
+            if not isinstance(detail, dict):
+                continue
+            for sub_key in ("cache_write_tokens", "cache_creation_input_tokens"):
+                if _as_positive_int(detail.get(sub_key)) > 0:
+                    write_source = f"{detail_key}.{sub_key}"
+                    break
+            if write_source:
+                break
+            creation = detail.get("cache_creation")
+            if isinstance(creation, dict) and any(_as_positive_int(v) > 0 for v in creation.values()):
+                write_source = f"{detail_key}.cache_creation"
+                break
+    if not write_source:
+        creation = raw.get("cache_creation")
+        if isinstance(creation, dict) and any(_as_positive_int(v) > 0 for v in creation.values()):
+            write_source = "cache_creation"
+    return read_source, write_source
+
+
 class PromptPrefixDiagnostics:
     """Track byte-level prompt prefixes and provider cache-hit accounting."""
 
     def __init__(self) -> None:
         self._segments: list[tuple[str, str]] = []
         self._segment_hashes: list[str] = []
+        self._system_texts: dict[int, str] = {}
         self._last_diff: dict[str, Any] = {}
         self.requests: int = 0
         self.prompt_tokens_total: int = 0
@@ -228,8 +364,37 @@ class PromptPrefixDiagnostics:
         full_hash = _sha256("\n".join(hashes))
         stable_hash = _sha256("\n".join(stable_hashes)) if stable_hashes else ""
         total_bytes = sum(len(payload.encode("utf-8")) for _, payload in segments)
+
+        current_system_texts = {
+            idx: _message_content_text(message)
+            for idx, message in enumerate(messages or [])
+            if isinstance(message, dict) and message.get("role") == "system"
+        }
+        first_changed_section = ""
+        first_changed_block_index = -1
+        cache_boundary_breached = False
+        if changed_kind in ("message", "added") and first_changed >= 1:
+            message_idx = first_changed - 1
+            current_text = current_system_texts.get(message_idx)
+            if current_text is not None:
+                previous_text = self._system_texts.get(message_idx)
+                if previous_text is not None:
+                    (
+                        first_changed_section,
+                        first_changed_block_index,
+                        cache_boundary_breached,
+                    ) = _first_changed_system_section(previous_text, current_text)
+                else:
+                    blocks = _prompt_blocks(current_text)
+                    if blocks:
+                        first_changed_section = blocks[0][0]
+                        first_changed_block_index = 0
+                        boundary = current_text.find(_PROMPT_CACHE_BOUNDARY)
+                        cache_boundary_breached = boundary >= 0 and blocks[0][2] < boundary
+
         self._segments = segments
         self._segment_hashes = hashes
+        self._system_texts = current_system_texts
         diff = {
             "segment_count": len(segments),
             "total_bytes": total_bytes,
@@ -243,6 +408,9 @@ class PromptPrefixDiagnostics:
             "first_changed_label": (
                 segments[first_changed][0] if first_changed < len(segments) else ""
             ),
+            "first_changed_section": first_changed_section,
+            "first_changed_block_index": first_changed_block_index,
+            "cache_boundary_breached": cache_boundary_breached,
         }
         self._last_diff = diff
         return dict(diff)
@@ -255,6 +423,8 @@ class PromptPrefixDiagnostics:
         turn: int = 0,
     ) -> dict[str, Any]:
         """Account one model response's canonical usage and compute hit rate."""
+        raw_usage = usage if isinstance(usage, dict) else {}
+        cache_read_source, cache_write_source = _usage_cache_sources(raw_usage)
         canonical: dict[str, Any] = {}
         if isinstance(usage, dict) and usage:
             try:
@@ -312,6 +482,8 @@ class PromptPrefixDiagnostics:
             "cache_creation_tokens": max(0, cache_creation),
             "hit_rate": round(hit_rate, 6),
             "source_fields": source_fields,
+            "cache_read_source": cache_read_source,
+            "cache_write_source": cache_write_source,
             "prefix": dict(self._last_diff),
             "cumulative": {
                 "requests": self.requests,
@@ -326,6 +498,7 @@ class PromptPrefixDiagnostics:
         """Clear prefix history and accumulated usage totals."""
         self._segments = []
         self._segment_hashes = []
+        self._system_texts = {}
         self._last_diff = {}
         self.requests = 0
         self.prompt_tokens_total = 0

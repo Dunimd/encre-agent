@@ -1,7 +1,6 @@
 ---
 name: tool-email
 description: "Send mail over SMTP and read/search folders over IMAP: compose, fetch recent messages, or run IMAP criteria."
-hidden: true
 context: inline
 ---
 

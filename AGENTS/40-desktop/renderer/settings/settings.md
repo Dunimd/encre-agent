@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 2676 lines |
+| Size | 2681 lines |
 | Source | [settings.ts](../../../../desktop/renderer/src/settings/settings.ts) |
 
 ## Exports
@@ -19,6 +19,11 @@
 ## INTERNAL — non-exported functions
 
 `isDevModeEnabled`
+
+## Form dialog lifecycle
+
+- `isOpen()` reports `#app.settings-mode`; `close()` returns `boolean | Promise<boolean>` (`true` when closed synchronously, `false` when the unsaved-changes prompt is canceled, a shared promise while the prompt is pending). When no open editor is dirty the close path is synchronous; when one is dirty it awaits the shared discard prompt before tearing down.
+- `_formDialogs` is the single tracker for both inline `.panel-editor` editors and modal `.toast-overlay` settings forms: dirty checks, same-panel replacement, `_panelEditorActive`, and `_disposeAllFormDialogs` all read this map, so a modal form is guarded and closed exactly like an inline editor. Inline editors register through `registerPanelEditorSurface`; modal forms register as `panel` surfaces while settings is open (and `app` otherwise) with `restore: true`.
 
 ## Settings navigation
 

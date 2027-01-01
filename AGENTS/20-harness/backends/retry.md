@@ -20,7 +20,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_walk_cause_chain`, `_CONTEXT_OVERFLOW_PATTERN`, `_OVERLOADED_PATTERN`, `_is_context_overflow`, `_parse_context_overflow`, `_is_overloaded_error`, `_try_read_body`, `_is_connection_error`, `_is_stale_connection`, `_529_STATUS`, `_CONTEXT_OVERFLOW_SAFETY_BUFFER`, `_CONTEXT_OVERFLOW_FLOOR_TOKENS`, `_get_retry_after`, `_get_rate_limit_reset`, `_is_retryable_status`, `_compute_delay`, `_RetryState`, `_notify_on_retry`, `_spend_transport_budget`, `_notify_fallback`, `_notify_auth_required`, `_sleep_with_heartbeat`, `_wrap_async_gen`
+Do not import these across components: `_CONTEXT_OVERFLOW_PATTERN`, `_OVERLOADED_PATTERN`, `_parse_context_overflow`, `_is_overloaded_error`, `_try_read_body`, `_529_STATUS`, `_CONTEXT_OVERFLOW_SAFETY_BUFFER`, `_CONTEXT_OVERFLOW_FLOOR_TOKENS`, `_get_retry_after`, `_get_rate_limit_reset`, `_is_retryable_status`, `_compute_delay`, `_RetryState`, `_notify_on_retry`, `_spend_transport_budget`, `_notify_auth_required`, `_sleep_with_heartbeat`, `_wrap_async_gen`
 
 ## Module constants
 

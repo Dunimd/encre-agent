@@ -7,7 +7,7 @@
 | Module dir | `ea_tool_chart` |
 | Source | [ea-tool-chart/](../../../core/ea_tools/ea-tool-chart) |
 | Tools | `chart` (matplotlib static renderer: line, bar, scatter, pie, histogram, area, heatmap) |
-| Skills | `tool-chart` (flat tool guide `skills/tool-chart.md`) |
+| Skills | `tool-chart` -> `skills/tool-chart.md`; `chart-visualization` -> `skills/chart-visualization/SKILL.md` |
 
 ## Files and symbols
 

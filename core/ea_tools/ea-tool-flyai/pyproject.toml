@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ea-tool-flyai"
 version = "0.5.1"
-description = "EA (Encre Agent) system-default tool: flyai."
+description = "EA (Encre Agent) system-default FlyAI CLI (flyai) tool and skill for Fliggy flight, train, hotel, attraction and Marriott travel search."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
@@ -19,6 +19,15 @@ keywords = [
     "agent",
     "tool",
     "flyai",
+    "flyai-cli",
+    "fliggy",
+    "travel",
+    "flights",
+    "hotels",
+    "trains",
+    "attractions",
+    "marriott",
+    "cli",
     "system-default",
 ]
 classifiers = [

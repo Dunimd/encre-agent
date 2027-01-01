@@ -187,8 +187,13 @@ def get_session_files_dir(session_id: str = "") -> Path:
     The host store resolves the logical key to a prepared local directory.
     """
     from encre.storage.keys import storage_key
+    from encre.storage.session_store import session_storage_key
 
-    key = storage_key("sessions", session_id, "files") if session_id else storage_key("sessions", "files")
+    key = (
+        session_storage_key(session_id, "files")
+        if session_id
+        else storage_key("sessions", "files")
+    )
     return _host_local_dir(key)
 
 
@@ -222,11 +227,9 @@ def loop_files_session_id(loop: Any) -> str:
     directory (``loop.files_session_id``), so relative writes, shell
     confinement and the files panel all point at the same session folder.
     """
-    return str(
-        getattr(loop, "files_session_id", "")
-        or getattr(getattr(loop, "session", None), "id", "")
-        or ""
-    )
+    from encre.utils.loop_helpers import loop_session_id
+
+    return str(getattr(loop, "files_session_id", "") or loop_session_id(loop))
 
 
 def loop_session_files_dir(loop: Any) -> Path:
@@ -250,9 +253,11 @@ def confinement_workspace(loop: Any) -> str:
             # Host store without a local filesystem (ephemeral MemoryStore):
             # no confinement root can be derived.  Return empty so plain model
             # turns still run; shell tools fail closed on the missing root.
+            from encre.utils.loop_helpers import loop_session_id
+
             logger.debug(
                 "confinement_workspace: host store has no local files directory for session %s",
-                getattr(getattr(loop, "session", None), "id", ""),
+                loop_session_id(loop),
             )
             return ""
     ws = str(getattr(getattr(loop, "config", None), "workspace", "") or "").strip()
@@ -459,15 +464,16 @@ class _NativeConfined(ConfinedProcess):
     async def close_stdin(self) -> None:
         await asyncio.to_thread(self._session.close_stdin)
 
-    async def drain_stdout(self, max_bytes: int, timeout_ms: int) -> bytes:
+    async def _drain(self, method: str, max_bytes: int, timeout_ms: int) -> bytes:
         return await asyncio.to_thread(
-            self._session.drain_stdout, max_bytes, timeout_ms,
+            getattr(self._session, method), max_bytes, timeout_ms,
         )
 
+    async def drain_stdout(self, max_bytes: int, timeout_ms: int) -> bytes:
+        return await self._drain("drain_stdout", max_bytes, timeout_ms)
+
     async def drain_stderr(self, max_bytes: int, timeout_ms: int) -> bytes:
-        return await asyncio.to_thread(
-            self._session.drain_stderr, max_bytes, timeout_ms,
-        )
+        return await self._drain("drain_stderr", max_bytes, timeout_ms)
 
     async def wait(self, timeout_ms: int) -> int | None:
         return await asyncio.to_thread(self._session.wait, timeout_ms)
@@ -508,25 +514,19 @@ class _PlainConfined(ConfinedProcess):
         if self._proc.stdin is not None:
             self._proc.stdin.close()
 
-    async def drain_stdout(self, max_bytes: int, timeout_ms: int) -> bytes:
-        if self._proc.stdout is None:
+    async def _drain(self, stream: Any, max_bytes: int, timeout_ms: int) -> bytes:
+        if stream is None:
             return b""
         try:
-            return await asyncio.wait_for(
-                self._proc.stdout.read(max_bytes), timeout_ms / 1000,
-            )
+            return await asyncio.wait_for(stream.read(max_bytes), timeout_ms / 1000)
         except TimeoutError:
             return b""
 
+    async def drain_stdout(self, max_bytes: int, timeout_ms: int) -> bytes:
+        return await self._drain(self._proc.stdout, max_bytes, timeout_ms)
+
     async def drain_stderr(self, max_bytes: int, timeout_ms: int) -> bytes:
-        if self._proc.stderr is None:
-            return b""
-        try:
-            return await asyncio.wait_for(
-                self._proc.stderr.read(max_bytes), timeout_ms / 1000,
-            )
-        except TimeoutError:
-            return b""
+        return await self._drain(self._proc.stderr, max_bytes, timeout_ms)
 
     async def wait(self, timeout_ms: int) -> int | None:
         try:
@@ -553,6 +553,37 @@ class _PlainConfined(ConfinedProcess):
             if pipe is not None:
                 with contextlib.suppress(Exception):
                     pipe.close()
+
+
+def _runtime_read_paths() -> list[str]:
+    """Read-only roots of the running Python runtime and installed packages.
+
+    Confined tool shells inherit PATH/PYTHONPATH, so commands such as
+    ``python -m pytest`` must be able to read and execute the interpreter,
+    its standard library and installed site-packages without exposing the
+    rest of the user's filesystem.  Missing optional locations are skipped.
+    """
+    import site
+    import sysconfig
+
+    roots: list[str] = [sys.prefix, sys.base_prefix, os.path.dirname(sys.executable)]
+    for key in ("stdlib", "platstdlib"):
+        with contextlib.suppress(Exception):
+            value = sysconfig.get_path(key)
+            if value:
+                roots.append(value)
+    with contextlib.suppress(Exception):
+        roots.extend(str(item) for item in site.getsitepackages())
+    with contextlib.suppress(Exception):
+        user_root = site.getusersitepackages()
+        if user_root:
+            roots.append(str(user_root))
+    result: list[str] = []
+    for root in roots:
+        with contextlib.suppress(OSError):
+            if root and os.path.isdir(root):
+                result.append(os.path.realpath(root))
+    return list(dict.fromkeys(result))
 
 
 async def spawn_confined(
@@ -611,6 +642,15 @@ async def spawn_confined(
         if grants is not None:
             raise ValueError("danger-full-access sandbox posture cannot be combined with plugin grants")
         policy_workspace = None
+    elif policy_workspace:
+        # The sandbox must let tool commands execute this Python runtime.
+        # AppContainer/Landlock only expose the workspace plus declared read
+        # roots; the interpreter lives outside system paths on many hosts
+        # (e.g. C:\Python314 or a virtualenv), so grant its read-only roots.
+        runtime_read = _runtime_read_paths()
+        if runtime_read:
+            read_paths = runtime_read
+            write_paths = [policy_workspace]
     if getattr(_native, "_HAS_NATIVE", False):
         session, level = await asyncio.to_thread(
             _native.SandboxSession.spawn_confined,
@@ -698,7 +738,7 @@ _SECRET_ENV_RE = re.compile(
 )
 
 
-def _scrubbed_child_env() -> dict[str, str]:
+def scrubbed_child_env() -> dict[str, str]:
     """Copy the parent environment without credential-like variables."""
     return {
         key: value
@@ -727,7 +767,7 @@ async def spawn_plain(
     """
     from encre.capabilities.process.spawn import hidden_subprocess_kwargs
 
-    base_env = _scrubbed_child_env()
+    base_env = scrubbed_child_env()
     # Prefer UTF-8 output from external tools so the accumulated buffer is
     # decodable regardless of the ANSI code page (mirrors the Rust path).
     base_env.setdefault("PYTHONUTF8", "1")

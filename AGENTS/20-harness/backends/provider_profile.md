@@ -94,6 +94,7 @@ configuration.  Fields a vendor does not document stay at their empty default.
 | `supports_fine_tuning` | `def supports_fine_tuning(self) -> bool` | — |
 | `supports_realtime` | `def supports_realtime(self) -> bool` | — |
 | `supports_responses_api` | `def supports_responses_api(self) -> bool` | — |
+| `supports_native_compaction` | `def supports_native_compaction(self) -> bool` | True only when the profile declares `supports_native_compaction`, the active protocol is `openai-responses`, and the endpoint has not returned 404/405/501 from `/responses/compact`. |
 
 ## `ProfileAdapter` members
 

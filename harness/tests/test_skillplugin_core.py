@@ -220,12 +220,12 @@ def test_activate_and_deactivate_lifecycle(tmp_path: Path, file_store):
 
 def test_representative_ea_skill_subclasses(monkeypatch: pytest.MonkeyPatch, file_store):
     cases = [
-        ("ea-skill-pdf", "pdf", "PDF", "assets/icon.svg", ["system-default", "skill", "office"]),
-        ("ea-tool-agentmail", "agentmail", None, "inbox", None),  # lucide icon override
-        ("ea-tool-ezbookkeeping", "ezbookkeeping", None, "calculator", None),  # no display_name + lucide icon
-        ("ea-tool-clawsignal", "clawsignal", None, "signal", ["system-default", "tool"]),  # 2 tags + lucide icon
+        ("ea-skill-bootstrap", "bootstrap", "Bootstrap", "assets/icon.svg", ["system-default", "skill", "web"], None),
+        ("ea-tool-pubmed-edirect", "pubmed-edirect", "PubMed EDirect", "assets/icon.svg", None, "PubMed / NCBI EDirect CLI"),
+        ("ea-tool-ezbookkeeping", "ezbookkeeping", None, "calculator", None, None),  # no display_name + lucide icon
+        ("ea-tool-clawsignal", "clawsignal", None, "signal", ["system-default", "tool"], None),  # 2 tags + lucide icon
     ]
-    for folder, sid, expected_dn, expected_icon, expected_tags in cases:
+    for folder, sid, expected_dn, expected_icon, expected_tags, expected_desc in cases:
         mod = _import_skill_plugin(monkeypatch, folder)
         plugin = mod.create_plugin()
         assert isinstance(plugin, SkillPlugin)
@@ -233,7 +233,10 @@ def test_representative_ea_skill_subclasses(monkeypatch: pytest.MonkeyPatch, fil
         assert plugin.manifest.name == folder
         assert plugin.manifest.provides_skills == [sid]
         kind = "tool" if folder.startswith("ea-tool-") else "skill"
-        assert plugin.manifest.description == f"EA (Encre Agent) system-default {kind}: {sid}."
+        if expected_desc is not None:
+            assert expected_desc in plugin.manifest.description
+        else:
+            assert plugin.manifest.description == f"EA (Encre Agent) system-default {kind}: {sid}."
         assert plugin.manifest.icon == expected_icon
         if expected_dn is not None:
             assert plugin.manifest.display_name == expected_dn

@@ -30,7 +30,10 @@ reasoning levels.
   of nodes supported by at least one model (plus manual Save Only declarations).
   Each model also persists its own `capabilities` verdict map (`supported` /
   `unsupported`) and `multimodal` / `multimodal_support` derived from that
-  model's own verdicts, never stamped from the provider summary.
+  model's own verdicts, never stamped from the provider summary. When the
+  `multimodal_input` node is selected, `_storedCapabilityNodes` also keeps the
+  probe's derived per-model `multimodal_input_pdf/audio/video` verdicts;
+  unchecking `multimodal_input` drops them together with the node.
 * **Selective probing (Save & Test)**: diffs the edited provider against the
   saved config and probes only changed items. Connection-level changes
   (`backend_type`, `base_url`, `api_key`, `protocol`, `headers`) invalidate

@@ -34,13 +34,22 @@ none of it; the two meet only at generic host hooks
 Importing this package installs those hooks.
 """
 
-from encre_agent.firmiana.constants import FIRMIANA_DISPLAY_NAME, FIRMIANA_SESSION_ID
+from encre_agent.firmiana.constants import (
+    AUTONOMY_SESSION_PREFIX,
+    FIRMIANA_DISPLAY_NAME,
+    FIRMIANA_SESSION_ID,
+    FIRMIANA_STORE_NAME,
+    FIRMIANA_TASK_SESSION_PREFIX,
+)
 from encre_agent.firmiana.registration import install_host_hooks
 
 install_host_hooks()
 
 __all__ = [
+    "AUTONOMY_SESSION_PREFIX",
     "FIRMIANA_DISPLAY_NAME",
     "FIRMIANA_SESSION_ID",
+    "FIRMIANA_STORE_NAME",
+    "FIRMIANA_TASK_SESSION_PREFIX",
     "install_host_hooks",
 ]

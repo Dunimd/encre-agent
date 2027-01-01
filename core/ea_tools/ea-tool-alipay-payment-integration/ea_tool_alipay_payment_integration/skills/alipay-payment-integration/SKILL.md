@@ -1,7 +1,6 @@
 ---
 name: alipay-payment-integration
 description: Best practice guide for integrating Alipay payment products, covering online and offline payment scenarios.
-hidden: true
 context: inline
 ---
 

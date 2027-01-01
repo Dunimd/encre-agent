@@ -48,11 +48,9 @@ from encre_agent.gateway.session import build_session_key
 from encre_agent.host_tools import slash_confirm as _slash_confirm_mod
 from encre_agent.host_tools.approval import (
     has_blocking_approval as _has_blocking_approval,
-)
-from encre.logging_config import get_logger
-from encre_agent.host_tools.approval import (
     resolve_gateway_approval as _resolve_gateway_approval,
 )
+from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
 

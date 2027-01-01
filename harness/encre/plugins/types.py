@@ -460,7 +460,7 @@ class PluginManifest:
             file_write.extend([own_dir, f"{own_dir}/**"])
         try:
             from encre.capabilities.fs import is_safe_plugin_write_root
-            from encre.plugins._transport_part import _write_root_from_pattern
+            from encre.plugins._transport_core import _write_root_from_pattern
 
             for pattern in _strings("file_write"):
                 text = pattern.strip()

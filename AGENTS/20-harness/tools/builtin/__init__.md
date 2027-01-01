@@ -3,8 +3,11 @@
 **Purpose** — Loop control tools that belong to the harness itself.
 Capability tools (file read/write/edit, terminal, web search, plugin
 management, memory) are built-in plugins under `encre.builtin_plugins`,
-loaded through the normal discovery/activation pipeline. Only the tools the
-loop itself drives stay here: `goal_complete` and `submit_review`.
+loaded through the normal discovery/activation pipeline. Only the tool the
+loop itself drives for goal/spec completion stays here: `goal_complete`.
+`submit_review` is an installable EA plugin (`ea-tool-submit-review`); the
+review card, persistence, spec gate and wake-up handling stay in the harness
+loop.
 
 | Field | Value |
 |---|---|

@@ -173,7 +173,7 @@ class TestPermissionGate:
         assert "ws_handlers" in SURFACE_PERMISSIONS
 
     def test_trusted_tier_skips_gate(self):
-        """``system-default`` tier is exempt, so register reaches the host."""
+        """``mandatory`` tier is exempt, so register reaches the host."""
         calls = []
 
         class Host:
@@ -181,7 +181,7 @@ class TestPermissionGate:
                 calls.append(tool)
                 return lambda: None
 
-        manifest = PluginManifest(name="trusted", version="1", tier="system-default")
+        manifest = PluginManifest(name="trusted", version="1", tier="mandatory")
         ctx = build_context("trusted", host={"tools": Host()}, manifest=manifest)
         ctx.tools.register("a-tool")
         assert calls == ["a-tool"]

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 2434 lines |
+| Size | 2467 lines |
 | Source | [market.ts](../../../../desktop/renderer/src/features/market.ts) |
 
 ## Exports
@@ -52,11 +52,12 @@ page; their `ephemeral` scope registration still handles panel/view switch
 cleanup through the shared scope system, with no bespoke close calls in market
 navigation methods.
 
-The skill reader is registered with the scope host: embedded in settings →
-Plugins it is a `panel` surface keyed to `"plugins"` with `mode: "self"`
-(shelved via `.panel-editor-off` on panel hops, restored on return), and
-`ephemeral` on the standalone view. `closeSkillReader` unregisters before
-removing the node.
+The skill reader and system-settings editor register with the scope host:
+embedded in settings → Plugins they use the shared
+`registerPanelEditorSurface` helper (`panel` scope keyed to `"plugins"`,
+`mode: "self"`, `restore: true`, `.panel-editor-off` shelving on panel hops,
+restored on return), and `ephemeral` on the standalone view.
+`closeSkillReader` unregisters before removing the node.
 
 The discover hero (`renderHero`) is a full-bleed themed band: flush with the
 top bar and both edges, no frame, fading into the list at the bottom. Its
@@ -93,15 +94,17 @@ Every package's detail page renders the `tools` section (store and embedded sett
 it is no longer hidden for `ea-tool-*` packages. A CLI-driven tool package ships only
 `SKILL.md` instructions; the executables it drives ARE its tools, so the registry snapshot
 exposes `requires_bins` and `bin_status` (see `AGENTS/20-harness/plugins/bootstrap.md`) and
-`MarketItem.requiresBins` / `MarketItem.binStatus` feed `cliOffer(a, name)` rows into the
-same section ahead of callable tool functions. CLI rows are shared by every CLI-backed
-package: the package's own `pluginIconHtml` icon replaces the terminal glyph, the title is
-the executable name with no description line, and the far-right slot holds only the state
-dot (green `--success` when resolved, red `--error` when missing). The probed version is
-not printed inline: it rides the dot's `data-tooltip` (CLI name + version, or
-`pluginAuth.cliMissing` when missing). This row style applies only to CLI rows; callable
-tool rows keep `toolOffer` / `settingRow`. The obsolete `market.cliAutoInstall` /
-`market.cliManualInstall` locale keys are removed.
+`MarketItem.requiresBins` / `MarketItem.binStatus` render CLI status on the tool
+section. A `requiresBins` entry whose name matches a callable tool is merged into
+that tool row (same icon/title, state dot in the far-right slot, `market-cli-row`
+padding) instead of producing a duplicate row; only non-matching executables get a
+standalone `cliOffer(a, name)` row. The package's own `pluginIconHtml` icon replaces
+the terminal glyph, the title is the executable name with no description line, and
+the far-right slot holds only the state dot (green `--success` when resolved, red
+`--error` when missing). The probed version is not printed inline: it rides the
+dot's `data-tooltip` (CLI name + version, or `pluginAuth.cliMissing` when missing).
+Callable tool rows keep `toolOffer` / `settingRow`. The obsolete
+`market.cliAutoInstall` / `market.cliManualInstall` locale keys are removed.
 
 ## Unified contribution sections (sync)
 
@@ -116,7 +119,7 @@ corner `arrow-up-right` `.btn-icon` (`data-action="plugin-auth"`, tooltip `Login
 `Manage`) — no description line and no text button. Delegated auth renders the dot only.
 Clicking the arrow calls `openPluginAuthCard()` from `features/plugin_auth.ts`, which
 opens the shared connector-auth card in single-page mode. It renders every surface
-the package declares, in one order: skills (`skillOffer` ↗ SKILL.md reader; store adds
+the package declares, in one order: skills (`skillOffer` ↗ SKILL.md reader; every skill row always renders the corner arrow and `openSkillReader` requests `get_skill_detail` on demand while the reader shows the loading state until the reply lands; store adds
 `skillFileOffers`), tools + CLI executables (`cliOffer` / `toolOffer` / non-toggling
 `settingRow`), connectors (unified `provides.connectors` descriptors, split by subtype:
 `kind: "im"` → `gatewayOffer` / `settingRow(..., "connector", ...)`; `kind: "mcp"` →
@@ -126,7 +129,8 @@ switches kind `agent|rule|hook|backend|context|ui_provider|memory` in settings, 
 cards in the store), then permission layers (`surface` tokens, `resource`, `ui` grants).
 `MarketItem.connectorRefs` holds the normalized `ConnectorDescriptor[]`; `normalizeProvides`
 keeps the other surfaces as string lists. `settingRow` takes an optional trailing HTML slot
-used for the MCP corner arrow. Permission metadata (`PERM_META`, `GRANT_LABELS`,
+used for the MCP corner arrow (and the merged CLI state dot) plus an optional extra row
+class (`market-cli-row` for merged CLI-backed tools). Permission metadata (`PERM_META`, `GRANT_LABELS`,
 `permMeta`, `grantMeta`, `canonicalResourceKey`, `isResourceToken`,
 `permIconHtml`) now lives in `ui/plugin_permissions.ts` so connector previews
 share the exact same names/icons/locale keys; `market.ts` imports them from

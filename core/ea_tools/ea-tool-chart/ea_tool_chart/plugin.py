@@ -69,7 +69,11 @@ class _ChartPlugin(EncrePlugin):
         # Icon name resolved against the frontend's icon font.
         icon="bar-chart-3",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: chart.",
+        description=(
+            "Render data charts as PNG/SVG or base64 previews with "
+            "matplotlib: line, bar, scatter, pie, histogram, area, and "
+            "heatmap charts with CJK font support."
+        ),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -80,9 +84,18 @@ class _ChartPlugin(EncrePlugin):
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "data"],
-        provides_tools=['chart'],
-        provides_skills=["tool-chart"],
+        tags=[
+            "system-default",
+            "tool",
+            "data",
+            "chart",
+            "visualization",
+            "matplotlib",
+            "plot",
+            "graph",
+        ],
+        provides_tools=["chart"],
+        provides_skills=["tool-chart", "chart-visualization"],
         activation_events=[],
         # Saving to ``output_path`` writes a file to disk, so the plugin
         # declares filesystem:write. Inline base64 output touches nothing
@@ -94,6 +107,7 @@ class _ChartPlugin(EncrePlugin):
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={
+            "file_read": ["**"],
             "file_write": ["**"],
         },
     )

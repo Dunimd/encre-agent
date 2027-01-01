@@ -37,7 +37,6 @@ disabled with ``ENCRE_INTEGRITY_CHECK=0``.
 """
 
 
-import atexit
 import hashlib
 import json
 import os
@@ -65,11 +64,9 @@ def _cache_paths() -> tuple[str, str]:
     )
 
 
-#: In-process memos (loaded once, flushed on write; skipped at interpreter exit).
+#: In-process memos loaded lazily once per process.
 _BASELINE_MEM: dict[str, str] | None = None
 _HASH_MEM: dict[str, dict[str, str]] | None = None
-_HASH_DIRTY = False
-_SHUTTING_DOWN = False
 
 
 def _load_json_cache(path: str) -> dict[str, Any]:
@@ -81,36 +78,6 @@ def _load_json_cache(path: str) -> dict[str, Any]:
     except Exception:
         logger.debug("Failed to load cache %s", path, exc_info=True)
     return {}
-
-
-def _guard_scope_active() -> bool:
-    import sys
-
-    guard = sys.modules.get("encre.sandbox.guard")
-    is_active = getattr(guard, "is_active", None) if guard is not None else None
-    return bool(is_active()) if callable(is_active) else False
-
-
-def _flush_hash_cache() -> None:
-    """Persist the computed-hash memo through the store when it has new entries."""
-    global _HASH_DIRTY
-    if _SHUTTING_DOWN or _guard_scope_active() or not _HASH_DIRTY or _HASH_MEM is None:
-        return
-    try:
-        _baseline_file, hash_file = _cache_paths()
-        write_text(hash_file, json.dumps(_HASH_MEM))
-        _HASH_DIRTY = False
-    except Exception:
-        logger.debug("Failed to save integrity hash cache", exc_info=True)
-
-
-def _on_atexit() -> None:
-    """Mark interpreter shutdown so caches never flush during exit."""
-    global _SHUTTING_DOWN
-    _SHUTTING_DOWN = True
-
-
-atexit.register(_on_atexit)
 
 
 def _hash_fingerprint(files: list[tuple[str, Path]]) -> str:
@@ -130,12 +97,12 @@ def compute_package_hash(pkg_dir: Path) -> str:
 
     The digest itself is produced by
     :func:`encre.plugins.signing.package_digest` — the single implementation
-    shared with signing — and memoised per process and on disk, keyed by a
+    shared with signing — and memoised per process, keyed by a
     fingerprint over each file's (relpath, mtime_ns, size): stat-ing the
     package is orders of magnitude cheaper than streaming every byte, so
     unchanged packages skip the read entirely.
     """
-    global _HASH_DIRTY, _HASH_MEM
+    global _HASH_MEM
     key = str(pkg_dir)
     files = signing.iter_package_files(pkg_dir)
     fp = _hash_fingerprint(files)
@@ -147,7 +114,6 @@ def compute_package_hash(pkg_dir: Path) -> str:
         return str(entry["hash"])
     digest = signing.package_digest(pkg_dir)
     _HASH_MEM[key] = {"fp": fp, "hash": digest}
-    _HASH_DIRTY = True
     return digest
 
 

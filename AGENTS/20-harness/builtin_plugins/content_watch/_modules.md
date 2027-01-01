@@ -3,6 +3,7 @@
 | File | Purpose |
 |---|---|
 | [__init__.md](__init__.md) | 0 classes, 0 functions |
-| [engine.md](engine.md) | Content-watch subscriptions: let Firmiana (or any embedder) watch an |
+| [engine.md](engine.md) | Generic watch engine: provider-driven scheduling, persistence, change detection and events. |
 | [plugin.md](plugin.md) | Builtin content-watch plugin (mandatory tier). |
-| [tool.md](tool.md) | ``content_watch`` tool: subscribe to an external content source. |
+| [providers.md](providers.md) | Builtin `url_diff` / `rss` watch providers. |
+| [tool.md](tool.md) | ``content_watch`` tool: discover providers and manage subscriptions. |

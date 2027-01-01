@@ -102,13 +102,17 @@ def canonical_logger_name(name: str) -> str:
     """Return the canonical component name for *name*.
 
     Harness loggers stay under ``encre.*``; any already namespaced package
-    keeps its own dotted namespace; bare names (plugins, loose modules) are
+    keeps its own dotted namespace; bare names and plugin ``ea_*`` loggers are
     namespaced under ``encre.plugin.*`` so the owning component is always
     visible in the record.
     """
     if not name:
         return "encre"
-    if name == "encre" or "." in name:
+    if (
+        name == "encre"
+        or name.startswith("third_party.")
+        or ("." in name and not name.startswith("ea_"))
+    ):
         return name
     return f"encre.plugin.{name}"
 

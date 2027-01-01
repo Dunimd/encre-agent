@@ -32,7 +32,7 @@
  */
 import { getState } from "../core/state.js";
 import { send } from "../core/ws.js";
-import type { UsageStatsDailyEntry, UsageStatsData, UsageStatsSessionEntry } from "../core/types.js";
+import type { PromptCacheReportEvent, UsageStatsDailyEntry, UsageStatsData, UsageStatsSessionEntry } from "../core/types.js";
 import { t, getLocale, getIntlLocale } from "../features/i18n.js";
 import { isDemoMode, demoModelName } from "../features/demo_mode.js";
 import { lucideIcon, emptyState, spinnerHtml } from "../ui/primitives.js";
@@ -124,6 +124,92 @@ function usageDailyEntries(stats: UsageStatsData): UsageStatsDailyEntry[] {
     return derived;
 }
 
+function formatUsagePercent(rate: number): string {
+    const clamped = Math.max(0, Math.min(1, Number(rate) || 0));
+    const pct = clamped * 100;
+    return `${pct > 0 && pct < 1 ? pct.toFixed(2) : pct.toFixed(1)}%`;
+}
+
+function promptCacheKindLabel(kind: string): string {
+    const normalized = String(kind || "").trim();
+    if (!normalized) return t("settings.promptCacheKindUnknown");
+    const key = `settings.promptCacheKind${normalized.charAt(0).toUpperCase()}${normalized.slice(1)}`;
+    const translated = t(key);
+    return translated === key ? normalized : translated;
+}
+
+export function _renderPromptCacheCardImpl(
+    this: any,
+    report: PromptCacheReportEvent | null,
+): string {
+    const header = (meta: string): string => `
+      <div class="prompt-cache-header">
+        <span class="prompt-cache-title">
+          ${lucideIcon("gauge", "lucide section-title-icon")}
+          <span class="section-title-text">${this.esc(t("settings.promptCacheTitle"))}</span>
+        </span>
+        ${meta ? `<span class="prompt-cache-meta">${this.esc(meta)}</span>` : ""}
+      </div>`;
+    if (!report) {
+      return `
+      <div class="usage-chart-box prompt-cache-card">
+        ${header("")}
+        <div class="prompt-cache-empty-text">${this.esc(t("settings.promptCacheEmpty"))}</div>
+      </div>`;
+    }
+    const metaParts: string[] = [];
+    if (report.model) metaParts.push(report.model);
+    if (report.turn > 0) metaParts.push(t("settings.promptCacheTurn", { turn: report.turn }));
+    if (report.prefix_hash) metaParts.push(report.prefix_hash.slice(0, 12));
+    const stable = report.changed_kind === "none";
+    const sectionText = report.first_changed_section
+      || report.first_changed_label
+      || t("settings.promptCacheNoSection");
+    const breakLine = stable
+      ? t("settings.promptCacheNoDrift")
+      : t("settings.promptCacheFirstBreak", { section: sectionText });
+    const chips = [
+      `<span class="prompt-cache-chip${stable ? "" : " is-warn"}">${this.esc(promptCacheKindLabel(report.changed_kind))}</span>`,
+      report.tools_changed
+        ? `<span class="prompt-cache-chip is-warn">${this.esc(t("settings.promptCacheToolsChanged"))}</span>`
+        : "",
+      report.cache_boundary_breached
+        ? `<span class="prompt-cache-chip is-danger">${this.esc(t("settings.promptCacheBoundaryBreached"))}</span>`
+        : "",
+    ].filter(Boolean).join("");
+    const stat = (value: string | number, labelKey: string): string => `
+      <div class="prompt-cache-stat">
+        <div class="prompt-cache-stat-value">${this.esc(String(value))}</div>
+        <div class="prompt-cache-stat-label">${this.esc(t(labelKey))}</div>
+      </div>`;
+    const sourceLine = [report.cache_read_source, report.cache_write_source].filter(Boolean).join(" / ");
+    const segmentsLine = report.segment_count > 0
+      ? t("settings.promptCacheSegments", {
+          stable: report.stable_segments,
+          total: report.segment_count,
+          kb: (report.total_bytes / 1024).toFixed(1),
+        })
+      : "";
+    return `
+      <div class="usage-chart-box prompt-cache-card">
+        ${header(metaParts.join(" · "))}
+        <div class="prompt-cache-grid">
+          ${stat(formatUsagePercent(report.hit_rate), "settings.promptCacheHitRate")}
+          ${stat(formatUsagePercent(report.cumulative_hit_rate), "settings.promptCacheCumulativeHitRate")}
+          ${stat(this._formatNumber(report.prompt_tokens_total), "settings.promptCachePromptTokens")}
+          ${stat(this._formatNumber(report.cache_read_tokens), "settings.promptCacheCacheRead")}
+          ${stat(this._formatNumber(report.cache_creation_tokens), "settings.promptCacheCacheWrite")}
+          ${stat(report.cumulative_requests, "settings.promptCacheRequests")}
+        </div>
+        <div class="prompt-cache-diagnosis">
+          <div class="prompt-cache-row">${chips}</div>
+          <div class="prompt-cache-break">${this.esc(breakLine)}</div>
+          ${segmentsLine ? `<div class="prompt-cache-source">${this.esc(segmentsLine)}</div>` : ""}
+          ${sourceLine ? `<div class="prompt-cache-source">${this.esc(t("settings.promptCacheSourceMapping", { fields: sourceLine }))}</div>` : ""}
+        </div>
+      </div>`;
+}
+
 export async function _renderUsageSectionImpl(this: any): Promise<void> {
     // Reentrancy guard: _renderUsageSection awaits `import("chart.js")`, so
     // overlapping triggers (refresh callback + tab switch + autorun on
@@ -137,6 +223,7 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
       const el = this.panels.usage;
       if (!el) return;
       const stats = getState().usageStats;
+      const promptCache = getState().promptCacheReport || null;
       const muted = getComputedStyle(document.documentElement).getPropertyValue("--text-muted").trim() || "#666";
       const locale = getLocale();
       const localeChanged = locale !== this._lastUsageLocaleRendered;
@@ -151,6 +238,7 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
       if (
         renderedMarker &&
         stats === this._lastUsageStatsRendered &&
+        promptCache === this._lastUsagePromptCacheRendered &&
         muted === this._lastUsageMutedRendered &&
         this._usageGroupBy === this._lastUsageGroupByRendered &&
         locale === this._lastUsageLocaleRendered
@@ -202,15 +290,23 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
             <div class="usage-empty" id="usage-empty">
               <div class="usage-empty-icon">${lucideIcon("chart-column")}</div>
               <div class="usage-empty-text">${t("settings.noUsageData")}</div>
-            </div>`;
+            </div>
+            <section class="usage-section" id="usage-prompt-cache-section"></section>`;
           document.getElementById("btn-refresh-usage-empty")?.addEventListener("click", () => {
             send({ type: "get_usage_stats" });
           });
+        }
+        const emptyCacheSection = el.querySelector("#usage-prompt-cache-section") as HTMLElement | null;
+        if (emptyCacheSection) {
+          emptyCacheSection.innerHTML = this._renderPromptCacheCard(promptCache);
           if (typeof (window as any).lucide !== "undefined") {
-            (window as any).lucide.createIcons({ root: el });
+            (window as any).lucide.createIcons({ root: emptyCacheSection });
           }
+        } else if (typeof (window as any).lucide !== "undefined") {
+          (window as any).lucide.createIcons({ root: el });
         }
         this._lastUsageStatsRendered = stats;
+        this._lastUsagePromptCacheRendered = promptCache;
         this._lastUsageMutedRendered = muted;
         this._lastUsageGroupByRendered = this._usageGroupBy;
         this._lastUsageLocaleRendered = locale;
@@ -251,7 +347,13 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
               ${this._metricHtml("usage-metric-output", this._formatNumber(stats.total_output_tokens), "settings.totalOutputTokens")}
               <div class="usage-metric-vr"></div>
               ${this._metricHtml("usage-metric-tools", stats.total_tool_calls, "settings.totalToolCalls")}
+              <div class="usage-metric-vr"></div>
+              ${this._metricHtml("usage-metric-cache-hit", formatUsagePercent(stats.cache_hit_rate || 0), "summary.cacheHitRate")}
             </div>
+
+            <section class="usage-section" id="usage-prompt-cache-section">
+              ${this._renderPromptCacheCard(promptCache)}
+            </section>
 
             <section class="usage-section" id="usage-heatmap-section">
               ${heatmap}
@@ -322,6 +424,15 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
       this._setMetricValue(el, "usage-metric-input", this._formatNumber(stats.total_input_tokens));
       this._setMetricValue(el, "usage-metric-output", this._formatNumber(stats.total_output_tokens));
       this._setMetricValue(el, "usage-metric-tools", String(stats.total_tool_calls));
+      this._setMetricValue(el, "usage-metric-cache-hit", formatUsagePercent(stats.cache_hit_rate || 0));
+
+      const promptCacheSection = el.querySelector("#usage-prompt-cache-section") as HTMLElement | null;
+      if (!needsShell && promptCacheSection) {
+        promptCacheSection.innerHTML = this._renderPromptCacheCard(promptCache);
+        if (typeof (window as any).lucide !== "undefined") {
+          (window as any).lucide.createIcons({ root: promptCacheSection });
+        }
+      }
 
       // Refresh the heatmap on subsequent data pushes so it never goes stale
       // behind the updated KPI grid and daily chart.
@@ -444,6 +555,7 @@ export async function _renderUsageSectionImpl(this: any): Promise<void> {
       metricsEl?.classList.remove("is-loading");
       requestAnimationFrame(() => chartWrap?.classList.add("is-ready"));
       this._lastUsageStatsRendered = stats;
+      this._lastUsagePromptCacheRendered = promptCache;
       this._lastUsageMutedRendered = muted;
       this._lastUsageGroupByRendered = this._usageGroupBy;
       this._lastUsageLocaleRendered = locale;

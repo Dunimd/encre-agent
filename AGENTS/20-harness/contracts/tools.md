@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.contracts` |
-| Size | 165 lines |
+| Size | 212 lines |
 | Tag | — |
-| `__all__` | ToolSpec |
+| `__all__` | ToolSpec, anthropic_tool_schema, openai_tool_schema, tool_discovery_card |
 | Source | [tools.py](../../../harness/encre/contracts/tools.py) |
 
 ## Exposed / public API
@@ -15,6 +15,9 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `ToolSpec` | class | `class ToolSpec` | The contract every registrable tool must satisfy. | EXPOSED |
+| `openai_tool_schema` | function | `def openai_tool_schema(name: str, description: str, parameters: dict[str, Any]) -> dict[str, Any]` | Return the canonical OpenAI function-tool schema for a tool. | PUBLIC |
+| `anthropic_tool_schema` | function | `def anthropic_tool_schema(name: str, description: str, parameters: dict[str, Any]) -> dict[str, Any]` | Return the canonical Anthropic tool schema for a tool. | PUBLIC |
+| `tool_discovery_card` | function | `def tool_discovery_card(*, name: str, category: str, description: str, parameters: dict[str, Any], semantic_type: str, cost_level: str, retryability: str, safe_fallback: str) -> dict[str, Any]` | Return the canonical discovery-card payload for a tool. | PUBLIC |
 
 ## Module constants
 

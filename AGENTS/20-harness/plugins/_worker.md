@@ -30,10 +30,21 @@ Visibility: **INTERNAL** · Minimal ``on_activate`` context for subprocess plugi
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `__init__` | `def __init__() -> None` |  | PUBLIC |
+| `__init__` | `def __init__(plugin_name: str='') -> None` |  | PUBLIC |
+| `plugin_config_get` | `def plugin_config_get(key: str) -> Any` | Read a value from this plugin's own config namespace. | PUBLIC |
+| `plugin_config_set` | `def plugin_config_set(key: str, value: Any) -> None` | Write a value into this plugin's own config namespace (persists through `config_store.set_plugin_config`; keeps the in-worker snapshot consistent when the sandbox forbids the write). | PUBLIC |
+| `_check_grant` | `def _check_grant(kind: str, target: str) -> None` |  | INTERNAL |
+| `config_get` | `def config_get(key: str) -> Any` | Engine-gated host configuration read (`config_read` key glob) against the activate-time snapshot. | PUBLIC |
+| `config_set` | `def config_set(key: str, value: Any) -> None` | Engine-gated host configuration write (`config_write = true`). | PUBLIC |
 | `_collector` | `def _collector(bucket: list[Any] \| None=None, unsupported: str='')` |  | INTERNAL |
 | `_init_surfaces` | `def _init_surfaces() -> None` |  | INTERNAL |
 | `collected_tools` | `@property def collected_tools() -> list[Any]` |  | PUBLIC |
+
+`_build_worker_context(plugin_name, *, plugin_config=None, config=None)` seeds the two
+snapshots the host sends in the `activate` RPC (`plugin_config`: this plugin's own
+`plugin_config/<name>/<field>` namespace; `config`: host keys the plugin holds a
+`config_read` grant for). The same `activate` RPC also carries `fetch_domain_policy`,
+which is installed process-wide via `encre.ssrf.set_fetch_domain_policy`.
 
 ## Module-level functions
 
@@ -68,8 +79,10 @@ engine with their real casing, because the engine compares globs literally.
 Not auditable in CPython: `os.environ` / `os.getenv` (no audit event) — `environment` grants
 are therefore only enforced for `context.resources.env()`.
 
-`_handle_method`'s `activate` branch re-deploys the grants and re-points `_ACTIVE_PLUGIN` when
-the host supplies a plugin name mid-flight.
+`_handle_method`'s `activate` branch re-deploys the grants, re-points `_ACTIVE_PLUGIN` when
+the host supplies a plugin name mid-flight, and installs the host's `fetch_domain_policy`
+into the worker's process-wide `encre.ssrf` guard before the plugin can run. A later
+`set_fetch_domain_policy` RPC updates that policy while the worker stays alive.
 
 ## Core hardening (2026-12-27)
 

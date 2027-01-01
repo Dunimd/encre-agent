@@ -35,11 +35,18 @@ import json
 from collections.abc import AsyncGenerator
 from typing import Any
 from encre.loop.state import LoopState as LoopRunState
-from encre.loop.tool_execution import gate_tool_call
+from encre.loop.tool_execution import (
+    complete_tool_call,
+    gate_tool_call,
+    handle_goal_complete,
+    prepare_tool_buffer,
+    record_tool_outputs,
+    reject_tool_call,
+)
 from encre.loop.turn_ctx import TurnContext
-from encre.tools.validation import _is_untrusted_source, _wrap_untrusted_result, validate_tool_args
-from encre.utils.loop_helpers import _WRITE_TOOL_NAMES, _apply_result_budget, _args_summary, _ensure_plan_items, _extract_diff_text, _extract_file_path, _extract_ref_summary, _infer_tool_semantics, _is_reference_tool, tool_call_name
-from encre.utils.types import Artifact, PlanUpdate, Reference, create_question_request, create_system_message, create_tool_call_end, create_tool_call_start, create_tool_progress, create_tool_result
+from encre.tools.validation import _is_untrusted_source, _wrap_untrusted_result
+from encre.utils.loop_helpers import _apply_result_budget
+from encre.utils.types import create_question_request, create_system_message, create_tool_progress
 
 logger = get_logger(__name__)
 
@@ -88,230 +95,15 @@ class PrepareToolsMixin:
                     kind="spec",
                 )
         t.prepared = []
-        for idx in sorted(t.tool_call_buffers.keys()):
-            tc = t.tool_call_buffers[idx]
-            client_id = f"call_{t.tool_id_token}_{idx}"
-            yield create_tool_call_start(name=tc["name"], id=client_id)
-            t.turn_events += 1
-
-            raw_args = tc["arguments"]
-            if isinstance(raw_args, dict):
-                args = raw_args
-            elif isinstance(raw_args, str) and raw_args.strip():
-                try:
-                    args = json.loads(raw_args)
-                except json.JSONDecodeError:
-                    args = {}
-                    err_msg = f"Error: Invalid JSON arguments: {raw_args[:200]}"
-                    yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                    self.session.add_tool_result(
-                        tc["id"], err_msg, is_error=True, client_id=client_id
-                    )
-                    t.turn_events += 1
-                    self._emit_tool_call(
-                        tool_name=tc["name"],
-                        latency_ms=0,
-                        success=False,
-                        error_message=err_msg,
-                    )
-                    yield create_tool_call_end(id=client_id)
-                    t.turn_events += 1
-                    t.prepared.append(
-                        {
-                            "id": tc["id"],
-                            "client_id": client_id,
-                            "name": tc["name"],
-                            "args": args,
-                            "tool": None,
-                            "skip": True,
-                            "error": err_msg,
-                        }
-                    )
-                    continue
-            else:
-                args = {}
-
-            tool = self.tool_registry.get(tc["name"])
-            if tool is None:
-                err_msg = f"Error: Unknown tool: {tc['name']}"
-                if self._model_profile().is_light:
-                    # Weak models keep re-emitting the invented call; spell
-                    # out the single allowed next action in one short line.
-                    err_msg += (
-                        ". STOP calling this tool -- it does not exist. Choose "
-                        "one tool from the tool payload, or answer in text."
-                    )
-                yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                self.session.add_tool_result(tc["id"], err_msg, is_error=True, client_id=client_id)
-                t.turn_events += 1
-                self._emit_tool_call(
-                    tool_name=tc["name"],
-                    latency_ms=0,
-                    success=False,
-                    error_message=err_msg,
-                )
-                yield create_tool_call_end(id=client_id)
-                t.turn_events += 1
-                t.prepared.append(
-                    {
-                        "id": tc["id"],
-                        "client_id": client_id,
-                        "name": tc["name"],
-                        "args": args,
-                        "tool": None,
-                        "skip": True,
-                        "error": err_msg,
-                    }
-                )
-                continue
-
-            if not self.discovery.is_tool_callable(tc["name"]):
-                err_msg = (
-                    f"Error: Tool '{tc['name']}' is not available. "
-                    "Enable its plugin or use manage(action='discover', query=...) to find an active capability."
-                )
-                yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                self.session.add_tool_result(tc["id"], err_msg, is_error=True, client_id=client_id)
-                t.turn_events += 1
-                self._emit_tool_call(
-                    tool_name=tc["name"],
-                    latency_ms=0,
-                    success=False,
-                    error_message=err_msg,
-                )
-                yield create_tool_call_end(id=client_id)
-                t.turn_events += 1
-                t.prepared.append(
-                    {
-                        "id": tc["id"],
-                        "client_id": client_id,
-                        "name": tc["name"],
-                        "args": args,
-                        "tool": tool,
-                        "skip": True,
-                        "error": err_msg,
-                    }
-                )
-                continue
-
-            # --- Argument schema validation (pre-execution) -----------------
-            # Validate the model-emitted arguments against the registry's
-            # JSON Schema before gating/execution.  Failures return a
-            # structured error immediately -- no LLM repair, no retry.
-            _schema_err = validate_tool_args(getattr(tool, "input_schema", None), args)
-            if _schema_err:
-                err_msg = f"Error: invalid arguments for tool '{tc['name']}': {_schema_err}"
-                if self._model_profile().is_light:
-                    err_msg += (
-                        f". Fix the arguments for `{tc['name']}` and call it again "
-                        "with ONLY the fields shown in its schema."
-                    )
-                yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                self.session.add_tool_result(tc["id"], err_msg, is_error=True, client_id=client_id)
-                t.turn_events += 1
-                self._emit_tool_call(
-                    tool_name=tc["name"],
-                    latency_ms=0,
-                    success=False,
-                    error_message=err_msg,
-                )
-                yield create_tool_call_end(id=client_id)
-                t.turn_events += 1
-                t.prepared.append(
-                    {
-                        "id": tc["id"],
-                        "client_id": client_id,
-                        "name": tc["name"],
-                        "args": args,
-                        "tool": tool,
-                        "skip": True,
-                        "error": err_msg,
-                    }
-                )
-                continue
-
-            # ── Spec approval gate: block write tools ───────────
-            # In spec mode, if the spec hasn't been approved yet,
-            # block file-writing tools (file_write, file_edit,
-            # apply_patch).  Commands (bash/terminal) are NEVER gated:
-            # the model must be able to run them to produce results,
-            # exactly like normal mode.  Read-only tools are always
-            # allowed so the model can still gather context.
-            _spec_block = False
-            if (
-                t.run_mode.wire == "spec"
-                and self.spec_engine is not None
-                and tc["name"] in _WRITE_TOOL_NAMES
-                and tc["name"] not in ("bash", "terminal")
-            ):
-                # Markdown artifacts are the spec phase's deliverable: writing
-                # them stays allowed pre-approval (submit_review presents them).
-                _md_artifact = tc["name"] in (
-                    "file_write",
-                    "write_file",
-                    "writeFile",
-                    "file_edit",
-                ) and str(args.get("file_path", "") or "").lower().endswith(".md")
-                if not _md_artifact:
-                    # An approved standing spec goal also opens the gate: the
-                    # spec engine's status is in-memory and is lost on reload,
-                    # so without it a resumed objective would block itself.
-                    t.spec_approved = self._mode_mgr.spec_write_allowed(self.spec_engine)
-                    _spec_block = not t.spec_approved
-            if _spec_block:
-                _spec_msg = (
-                    "Blocked: Spec mode is active and the specification has not been "
-                    "approved yet. Write tools are disabled. Present the specification "
-                    "for user review first."
-                )
-                yield create_tool_result(id=client_id, content=_spec_msg, is_error=True)
-                self.session.add_tool_result(
-                    tc["id"], _spec_msg, is_error=True, client_id=client_id
-                )
-                t.turn_events += 1
-                self._emit_tool_call(
-                    tool_name=tc["name"],
-                    latency_ms=0,
-                    success=False,
-                    error_message=_spec_msg,
-                )
-                yield create_tool_call_end(id=client_id)
-                t.turn_events += 1
-                t.prepared.append(
-                    {
-                        "id": tc["id"],
-                        "client_id": client_id,
-                        "name": tc["name"],
-                        "args": args,
-                        "tool": tool,
-                        "skip": True,
-                        "error": _spec_msg,
-                    }
-                )
-                continue
-
-            _safety = getattr(tool, "is_concurrency_safe", None)
-            # Third-party plugin tools may not implement the full protocol;
-            # default to NOT concurrency-safe (serial execution) so a
-            # missing method can never produce a data race.
-            is_safe = _safety(args) if callable(_safety) else False
-            semantics = _infer_tool_semantics(tc["name"], tool)
-            _ts = dict(self._state_mgr.tool_semantics)
-            _ts[tc["name"]] = semantics
-            self._state_mgr.tool_semantics = _ts
-            t.prepared.append(
-                {
-                    "id": tc["id"],
-                    "client_id": client_id,
-                    "name": tc["name"],
-                    "args": args,
-                    "tool": tool,
-                    "skip": False,
-                    "safe": is_safe,
-                    "args_summary": _args_summary(args),
-                    "semantics": semantics,
-                }
-            )
+        async for _prep_ev in prepare_tool_buffer(
+            self,
+            t,
+            t.tool_call_buffers,
+            t.prepared,
+            client_prefix=f"call_{t.tool_id_token}_",
+            record_rejections=True,
+        ):
+            yield _prep_ev
 
         # A tool pre-executed during streaming is consumed below and never
         # reaches the execute phase, so it would otherwise never receive a
@@ -387,86 +179,18 @@ class PrepareToolsMixin:
 
             # ── goal_complete: the model's explicit end of goal mode ──
             if p["name"] == "goal_complete":
-                if t.run_mode.wire != "goal":
-                    _gc_err = (
-                        "Error: goal_complete is only available in goal mode. "
-                        "In spec mode the review decides when implementation may proceed."
-                    )
-                    yield create_tool_result(id=p["client_id"], content=_gc_err, is_error=True)
-                    self.session.add_tool_result(
-                        p["id"], _gc_err, is_error=True, client_id=p["client_id"]
-                    )
-                    t.turn_events += 1
-                    self._emit_tool_call(
-                        tool_name=p["name"],
-                        latency_ms=0,
-                        success=False,
-                        error_message=_gc_err,
-                    )
-                    yield create_tool_call_end(id=p["client_id"])
-                    t.turn_events += 1
-                    p["skip"] = True
-                    p["error"] = _gc_err
-                    continue
-                self._mode_mgr.complete_goal_mode()
-                _gc_ok = "Goal marked complete. Goal mode has ended; give a short final report."
-                yield create_tool_result(id=p["client_id"], content=_gc_ok)
-                self.session.add_tool_result(p["id"], _gc_ok, client_id=p["client_id"])
-                t.turn_events += 1
-                self._emit_tool_call(
-                    tool_name=p["name"],
-                    latency_ms=0,
-                    success=True,
-                )
-                yield create_tool_call_end(id=p["client_id"])
-                t.turn_events += 1
-                p["skip"] = True
-                p["result"] = _gc_ok
+                async for _gc_ev in handle_goal_complete(self, t, p):
+                    yield _gc_ev
                 continue
 
             # ── submit_review: block until the user decides on a review ──
             if p["name"] == "submit_review":
                 mode_now = t.run_mode.wire
-                # Review-first guard: a review card presents work product
-                # (research results + artifact files).  When not a single
-                # other tool call exists in the session, the model is
-                # demanding approval before doing any work -- reject it and
-                # send it back to the tools, exactly like normal mode.
-                if not _session_has_tool_work(self.session.messages):
-                    result = (
-                        "Error: submit_review was called before any tool work. "
-                        "A review presents research results and artifact files, "
-                        "and none exist yet. Use your tools exactly like normal "
-                        "mode first (file_read / glob / grep / read-only bash / "
-                        "web_search) to gather context, write the artifact files "
-                        "with file_write, then call submit_review again with "
-                        "their real paths."
-                    )
-                    logger.warning(
-                        "submit_review rejected: no tool work in session (mode=%s)",
-                        mode_now,
-                    )
-                    yield create_tool_result(id=p["client_id"], content=result, is_error=True)
-                    self.session.add_tool_result(
-                        p["id"], result, is_error=True, client_id=p["client_id"]
-                    )
-                    t.turn_events += 1
-                    self._emit_tool_call(
-                        tool_name=p["name"],
-                        latency_ms=0,
-                        success=False,
-                        error_message=result,
-                    )
-                    yield create_tool_call_end(id=p["client_id"])
-                    t.turn_events += 1
-                    p["skip"] = True
-                    p["error"] = result
-                    continue
-                # Any mode may submit work for review.  Spec mode additionally
-                # registers the package with the spec engine (see
+                # Any mode may submit work for review at any time.  Spec mode
+                # additionally registers the package with the spec engine (see
                 # _build_review_from_args); normal and goal modes just show the
-                # card so the user can approve or redirect the finished work
-                # without first entering spec mode.
+                # card so the user can approve or redirect artifacts without
+                # first entering spec mode.
                 review = self._build_review_from_args(p["args"], mode_now, p["client_id"])
                 if review is None:
                     logger.warning(
@@ -480,19 +204,15 @@ class PrepareToolsMixin:
                         "artifact files first with file_write, then call "
                         "submit_review again with their real paths."
                     )
-                    yield create_tool_result(id=p["client_id"], content=result, is_error=True)
-                    self.session.add_tool_result(
-                        p["id"], result, is_error=True, client_id=p["client_id"]
-                    )
-                    t.turn_events += 1
-                    self._emit_tool_call(
+                    async for _rej_ev in reject_tool_call(
+                        self,
+                        t,
                         tool_name=p["name"],
-                        latency_ms=0,
-                        success=False,
-                        error_message=result,
-                    )
-                    yield create_tool_call_end(id=p["client_id"])
-                    t.turn_events += 1
+                        call_id=p["id"],
+                        client_id=p["client_id"],
+                        error=result,
+                    ):
+                        yield _rej_ev
                     p["skip"] = True
                     p["error"] = result
                     continue
@@ -545,28 +265,28 @@ class PrepareToolsMixin:
                         "implementation exactly as specified in the reviewed files."
                     )
                 else:
-                    # The card's 取消 carries no free text: the model is told
-                    # the review was rejected and must go ask the user what has
-                    # to change, so the follow-up lands in the transcript as
-                    # a question instead of a silent guess-and-resubmit.
-                    result = (
-                        "Review rejected by the user."
-                        + (f" Feedback: {feedback}" if feedback else "")
-                        + " Do NOT revise the artifacts on your own: ask the "
-                        "user what must change so the work matches their "
-                        "requirements (the question tool), then update the "
-                        "files and call submit_review again."
-                    )
-                yield create_tool_result(id=p["client_id"], content=result)
-                self.session.add_tool_result(p["id"], result, client_id=p["client_id"])
-                t.turn_events += 1
-                self._emit_tool_call(
+                    if feedback:
+                        result = (
+                            "Review rejected by the user. Feedback: "
+                            f"{feedback} Revise the reviewed files yourself to "
+                            "address this feedback, then call submit_review "
+                            "again with the updated paths."
+                        )
+                    else:
+                        result = (
+                            "Review rejected by the user without feedback. Ask "
+                            "the user what must change (the question tool), "
+                            "revise the files, then call submit_review again."
+                        )
+                async for _done_ev in complete_tool_call(
+                    self,
+                    t,
                     tool_name=p["name"],
-                    latency_ms=0,
-                    success=True,
-                )
-                yield create_tool_call_end(id=p["client_id"])
-                t.turn_events += 1
+                    call_id=p["id"],
+                    client_id=p["client_id"],
+                    result=result,
+                ):
+                    yield _done_ev
                 p["skip"] = True
                 p["result"] = result
                 continue
@@ -639,16 +359,15 @@ class PrepareToolsMixin:
                     result = f"Q1: {questions_list[0].get('question', '')}\n    {_qa}"
                 else:
                     result = _qa
-                yield create_tool_result(id=p["client_id"], content=result)
-                self.session.add_tool_result(p["id"], result, client_id=p["client_id"])
-                t.turn_events += 1
-                self._emit_tool_call(
+                async for _done_ev in complete_tool_call(
+                    self,
+                    t,
                     tool_name=p["name"],
-                    latency_ms=0,
-                    success=True,
-                )
-                yield create_tool_call_end(id=p["client_id"])
-                t.turn_events += 1
+                    call_id=p["id"],
+                    client_id=p["client_id"],
+                    result=result,
+                ):
+                    yield _done_ev
                 p["skip"] = True
                 p["result"] = result
                 continue
@@ -668,62 +387,23 @@ class PrepareToolsMixin:
             # (web, MCP family, plugins, ...) in delimiters on the live path.
             if not pr["is_error"] and _is_untrusted_source(p["name"]):
                 _pre_result = _wrap_untrusted_result(p["name"], _pre_result)
-            yield create_tool_result(
-                id=p["client_id"],
-                content=_pre_result,
-                is_error=pr["is_error"],
-            )
-            self.session.add_tool_result(
-                p["id"],
-                _pre_result,
-                is_error=pr["is_error"],
-                client_id=p["client_id"],
-            )
-            t.turn_events += 1
-            self._emit_tool_call(
+            async for _pre_ev in complete_tool_call(
+                self,
+                t,
                 tool_name=p["name"],
+                call_id=p["id"],
+                client_id=p["client_id"],
+                result=_pre_result,
+                is_error=pr["is_error"],
                 latency_ms=pr["latency_ms"],
-                success=not pr["is_error"],
-            )
+            ):
+                yield _pre_ev
             if pr["is_error"]:
                 self._error_tool_names.add(p["name"])
             else:
                 self._error_tool_names.discard(p["name"])
-            yield create_tool_call_end(id=p["client_id"])
-            t.turn_events += 1
-            if not pr["is_error"]:
-                _fp = _extract_file_path(p["name"], _pre_result)
-                if _fp:
-                    _dt = _extract_diff_text(p["name"], _pre_result)
-                    _entry = self.session.add_artifact(_fp, p["name"], diff_text=_dt)
-                    if _entry:
-                        yield Artifact(artifact=_entry)
-                elif _is_reference_tool(p["name"]):
-                    _summary = _extract_ref_summary(p["name"], p.get("args", {}), _pre_result)
-                    if _summary is not None:
-                        _entry = self.session.add_reference(p["name"], _summary)
-                        yield Reference(reference=_entry)
-                _plan_items = _ensure_plan_items(p["name"], p["args"])
-                if _plan_items:
-                    yield PlanUpdate(plan_items=_plan_items)
+            async for _out_ev in record_tool_outputs(
+                self, t, p, _pre_result, is_error=pr["is_error"]
+            ):
+                yield _out_ev
             t.prepared.remove(p)
-
-def _session_has_tool_work(messages: list[dict[str, Any]]) -> bool:
-    """True when the transcript holds at least one non-``submit_review`` tool call.
-
-    Review presents work product -- research results and artifact
-    files produced with tools.  A ``submit_review`` call from a session that
-    never executed any other tool call is a review-first demand: the model
-    asks the user to approve work that does not exist yet.  The current
-    turn's assistant message (carrying this batch's ``tool_calls``) is
-    persisted by the post-stream phase before tools execute, so artifact
-    writes batched in the same turn count as tool work.
-    """
-    for msg in messages:
-        if msg.get("role") != "assistant":
-            continue
-        for tc in msg.get("tool_calls") or []:
-            name = tool_call_name(tc)
-            if name and name != "submit_review":
-                return True
-    return False

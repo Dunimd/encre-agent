@@ -35,7 +35,7 @@ from typing import Any
 import pytest
 
 from encre.pluginapi import EncrePlugin, PluginManifest
-from encre.plugins._transport_part import CallResult, ToolMetadata
+from encre.plugins._transport_core import CallResult, ToolMetadata
 from encre.plugins.transport import RemoteToolProxy
 from encre.plugins.activation import (
     _GuardedHostSurface,

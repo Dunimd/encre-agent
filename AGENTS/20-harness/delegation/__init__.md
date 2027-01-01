@@ -14,5 +14,5 @@
 
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
-| `DelegationEngine` | class | `class DelegationEngine` | Spawn, track and collect delegated work through two mechanisms. | EXPOSED |
-| `delegate` | function | `async def delegate(agent: Any, prompt: str, **options: Any) -> dict[str, Any]` | Delegate one unit of work from ``agent`` to a child agent. | EXPOSED |
+| `DelegationEngine` | class | `class DelegationEngine` | Spawn, track and collect delegated work through every delegation mechanism. | EXPOSED |
+| `delegate` | function | `async def delegate(agent: Any, prompt: str, **options: Any) -> dict[str, Any]` | Delegate one unit of work from ``agent`` to a child agent (adapter over the loop's single ``submit_delegation`` entry). | EXPOSED |

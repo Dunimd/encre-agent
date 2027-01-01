@@ -171,6 +171,7 @@ class TestScannerAcceptsCentralInstalls:
         monkeypatch.setattr(ea_scan, "_bundled_source", lambda: None)
         pkg = Path(str(data_dir)) / "plugins" / "ea-plugin-demo"
         (pkg / "ea_plugin_demo").mkdir(parents=True)
+        (pkg / "ea_plugin_demo" / "__init__.py").write_text("", encoding="utf-8")
         (pkg / "ea_plugin_demo" / "plugin.py").write_text(
             "def create_plugin():\n    return None\n", encoding="utf-8")
         (pkg / "pyproject.toml").write_text(market_catalog._gen_pyproject(

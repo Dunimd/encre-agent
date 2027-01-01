@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent` |
-| Size | 1294 lines |
+| Size | 75 lines |
 | Tag | — |
 | `__all__` | CryptoSecretCodec, FileStore, install_storage |
 | Source | [file_store.py](../../core/encre_agent/file_store.py) |

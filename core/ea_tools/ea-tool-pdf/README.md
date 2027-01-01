@@ -1,10 +1,10 @@
 # PDF
 
-Extracts text and metadata from PDF documents using pdfplumber (preferred) or PyPDF2 as a fallback.
+Extracts text and metadata from PDF documents using pdfplumber (preferred) or pypdf as a fallback.
 
 ## What it does
 
-A PDF reading tool with three actions. Two third-party libraries are supported, tried in order — `pdfplumber` first, `PyPDF2` as fallback:
+A PDF reading tool with three actions. Two third-party libraries are supported, tried in order — `pdfplumber` first, `pypdf` as fallback:
 
 - **read** — extract text per page, optionally constrained to a page range.
 - **extract_text** — extract text from the whole document or a page range.
@@ -18,8 +18,8 @@ Call `pdf` with an `action`, a `file_path`, and optionally a `page` range. For `
 
 ## Configuration
 
-Optional dependency group `all`: `pdfplumber>=0.10` (preferred), `pypdf>=4` (fallback).
+Python dependencies declared in `pyproject.toml`: `pdfplumber>=0.10` (preferred), `pypdf>=4.0` (fallback). Both are installed automatically with the plugin package.
 
 ## Requirements
 
-Bundled with Encre Agent; `pdfplumber` (or `pypdf`) must be installed.
+Bundled with Encre Agent; the Python dependencies are installed automatically with the package.

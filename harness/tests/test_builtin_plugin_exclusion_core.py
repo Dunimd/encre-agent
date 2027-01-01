@@ -63,9 +63,10 @@ def test_builtin_plugins_are_hidden_mandatory_and_own_no_mcp_plugin() -> None:
         "ea-tool-manage",
         "ea-tool-plugin-api",
         "ea-tool-memory",
+        "ea-tool-content-watch",
     }
     assert "ea-plugin-mcp-exa" not in names
-    assert set(BUILTIN_PLUGIN_NAMES) == names | {"ea-tool-content-watch"}
+    assert set(BUILTIN_PLUGIN_NAMES) == names
     for plugin in plugins:
         manifest = plugin.manifest
         assert manifest.hidden is True
@@ -79,6 +80,14 @@ def test_builtin_plugins_are_hidden_mandatory_and_own_no_mcp_plugin() -> None:
     assert INTERNAL_MCP_SERVER_NAMES == frozenset({"exa"})
     assert is_internal_mcp_server_name("exa") is True
     assert is_internal_mcp_server_name("my-search") is False
+
+
+def test_content_watch_builtin_exposes_its_tool() -> None:
+    plugins = {plugin.manifest.name: plugin for plugin in iter_builtin_plugins()}
+    plugin = plugins["ea-tool-content-watch"]
+    names = [tool.name for tool in plugin.get_tools()]
+    assert names == ["content_watch"]
+    assert plugin.manifest.provides_tools == ["content_watch"]
 
 
 def test_registry_never_lists_or_manages_builtin_plugins(tmp_path, monkeypatch) -> None:

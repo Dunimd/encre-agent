@@ -1,7 +1,6 @@
 ---
 name: tool-rerank
 description: "Rerank candidate documents by relevance to a query using the active backend's rerank endpoint (llama.cpp /v1/rerank)."
-hidden: true
 context: inline
 ---
 

@@ -282,7 +282,7 @@ def _walk_files(root: Path) -> list[tuple[str, int, int]]:
             for entry in iterator:
                 try:
                     if entry.is_dir(follow_symlinks=False):
-                        if entry.name in ("__pycache__", "dist") or entry.name.endswith(".egg-info"):
+                        if entry.name in ("__pycache__", "dist", "node_modules") or entry.name.endswith(".egg-info"):
                             continue
                         stack.append(entry.path)
                         continue
@@ -344,7 +344,7 @@ def _deploy_one_package(pkg: Path, target: Path) -> bool:
         copy_tree(
             pkg,
             target,
-            ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"),
+            ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "node_modules"),
         )
         return True
     except Exception as exc:

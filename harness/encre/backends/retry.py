@@ -93,26 +93,10 @@ F = TypeVar("F", bound=Callable[..., Any])
 # ---------------------------------------------------------------------------
 
 
-def _walk_cause_chain(exc: Exception, depth: int = 5) -> Exception | None:
-    """Walk the ``__cause__`` / ``__context__`` chain up to *depth* levels."""
-    current: Exception | None = exc
-    for _ in range(depth):
-        if not current:
-            return None
-        if hasattr(current, "code") and isinstance(current.code, str):
-            return current
-        current = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
-    return None
-
-
 _CONTEXT_OVERFLOW_PATTERN = re.compile(
     r"input length and `max_tokens` exceed context limit:\s*(\d+)\s*\+\s*(\d+)\s*>\s*(\d+)"
 )
 _OVERLOADED_PATTERN = re.compile(r'"type"\s*:\s*"overloaded_error"')
-
-
-def _is_context_overflow(body: str) -> bool:
-    return bool(_CONTEXT_OVERFLOW_PATTERN.search(body))
 
 
 def _parse_context_overflow(body: str) -> tuple[int, int, int] | None:
@@ -132,17 +116,6 @@ def _try_read_body(response: httpx.Response) -> str | None:
         return response.text
     except Exception:
         return None
-
-
-def _is_connection_error(exc: Exception) -> bool:
-    return isinstance(exc, (httpx.ConnectError, httpx.RemoteProtocolError, httpx.TransportError))
-
-
-def _is_stale_connection(exc: Exception) -> bool:
-    if not _is_connection_error(exc):
-        return False
-    cause = _walk_cause_chain(exc)
-    return bool(cause and hasattr(cause, "code") and cause.code in ("ECONNRESET", "EPIPE"))
 
 
 # ---------------------------------------------------------------------------
@@ -495,18 +468,6 @@ def _spend_transport_budget() -> bool:
     except Exception:
         logger.exception("retry budget sink failed")
         return True
-
-
-async def _notify_fallback(config: RetryConfig, original: str, fallback: str) -> None:
-    """Invoke the fallback callback if registered."""
-    if config.on_fallback_triggered is None:
-        return
-    try:
-        result = config.on_fallback_triggered(original, fallback)
-        if result is not None:
-            await result
-    except Exception:
-        logger.exception("on_fallback_triggered callback failed")
 
 
 async def _notify_auth_required(config: RetryConfig) -> None:

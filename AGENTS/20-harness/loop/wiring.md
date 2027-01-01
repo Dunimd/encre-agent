@@ -69,7 +69,7 @@ Visibility: **INTERNAL** · Builds and wires every collaborator of the agent loo
 
 | Autonomy wiring (inline in `__init__`) | sets `session.proactive_governor = engine.proactive` | Bind the loop to the engine-owned proactive math; the periodic heartbeat itself is the harness-owned `improve.autonomy.governor.AutonomyGovernor`, started by `SelfEvolutionEngine.start()`. | INTERNAL |
 
-| `delegation` | attribute | Single delegation engine (`DelegationEngine`) driving `SubAgentRunner` and `SubAgentBundle`; exposed to callers as `EncreLoop.delegate`. | PUBLIC |
+| `delegation` | attribute | Single delegation engine (`DelegationEngine`) driving `SubAgentRunner` and `SubAgentBundle`; submitted to through `EncreLoop.submit_delegation`. | PUBLIC |
 | `execution_kernel` | attribute | Process-wide `ExecutionKernel` bound to the active `StorePort`; owns durable cross-process run claims. | PUBLIC |
 
 | `_build_degraded_evolution_port` | `def _build_degraded_evolution_port() -> Any` | Build the one evolution port when the shared engine is unavailable. | INTERNAL |

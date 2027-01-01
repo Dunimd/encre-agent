@@ -30,7 +30,19 @@
  * with `bindPermissionPicker(root, id, current, options)`.
  */
 
-import { PERMISSION_MODES, permissionModeIcon, permissionModeTone, guardPermissionMode, dialogPermissionConfirm } from "../core/permission_mode.js";
+import {
+  PERMISSION_MODES,
+  SANDBOX_POSTURES,
+  permissionModeIcon,
+  permissionModeTone,
+  sandboxPostureIcon,
+  sandboxPostureTone,
+  guardPermissionMode,
+  dialogPermissionConfirm,
+  guardSandboxPosture,
+  dialogSandboxPostureConfirm,
+} from "../core/permission_mode.js";
+import type { PermissionModeTone } from "../core/permission_mode.js";
 import { t } from "../features/i18n.js";
 import { escapeHtml } from "../core/text.js";
 import { lucideIcon } from "./primitives.js";
@@ -41,9 +53,18 @@ import { lucideIcon } from "./primitives.js";
  * Keeping the class + tone wiring here is what keeps the icons identical
  * everywhere — including the yellow, theme-adaptive "full access" glyph.
  */
+function postureIconHtml(icon: string, tone: PermissionModeTone): string {
+  const toneClass = tone === "warning" ? " permission-mode-icon--warning" : "";
+  return lucideIcon(icon, `lucide permission-mode-icon${toneClass}`);
+}
+
 export function permissionModeIconHtml(mode: string): string {
-  const tone = permissionModeTone(mode) === "warning" ? " permission-mode-icon--warning" : "";
-  return lucideIcon(permissionModeIcon(mode), `lucide permission-mode-icon${tone}`);
+  return postureIconHtml(permissionModeIcon(mode), permissionModeTone(mode));
+}
+
+/** Shared glyph markup for sandbox confinement postures. */
+export function sandboxPostureIconHtml(posture: string): string {
+  return postureIconHtml(sandboxPostureIcon(posture), sandboxPostureTone(posture));
 }
 
 /** An extra selectable entry beside the shared modes (e.g. "inherit global"). */
@@ -55,6 +76,8 @@ export interface PermissionPickerExtra {
 
 export interface PermissionPickerOptions {
   extra?: PermissionPickerExtra[];
+  /** Which shared posture catalogue fills the option list. */
+  kind?: "permission" | "sandbox";
   /** Fired with the applied value: a shared mode id or an extra entry id. */
   onChange?: (value: string) => void;
 }
@@ -86,13 +109,18 @@ export function bindPermissionPicker(
   const dropdown = root.querySelector<HTMLElement>(`#${id}-dropdown`);
   if (!trigger || !dropdown) return;
   const extra = options.extra ?? [];
+  const kind = options.kind ?? "permission";
+  const catalogEntries = kind === "sandbox"
+    ? SANDBOX_POSTURES.map((m) => ({ id: m.id as string, label: t(m.labelKey), iconHtml: sandboxPostureIconHtml(m.id) }))
+    : PERMISSION_MODES.map((m) => ({ id: m.id as string, label: t(m.labelKey), iconHtml: permissionModeIconHtml(m.id) }));
   const entries = [
     ...extra.map((e) => ({ id: e.id, label: t(e.labelKey), iconHtml: lucideIcon(e.icon, "lucide permission-mode-icon") })),
-    ...PERMISSION_MODES.map((m) => ({ id: m.id, label: t(m.labelKey), iconHtml: permissionModeIconHtml(m.id) })),
+    ...catalogEntries,
   ];
   const isExtra = (value: string): boolean => extra.some((e) => e.id === value);
   const wanted = initial || trigger.dataset.value || "";
-  let selected = entries.some((e) => e.id === wanted) ? wanted : "auto";
+  const fallback = kind === "sandbox" ? "workspace-write" : "auto";
+  let selected = entries.some((e) => e.id === wanted) ? wanted : fallback;
 
   const labelEl = trigger.querySelector<HTMLElement>(".auto-perm-mode-label");
   const iconEl = trigger.querySelector<HTMLElement>(".auto-perm-mode-icon");
@@ -116,10 +144,14 @@ export function bindPermissionPicker(
         e.stopPropagation();
         const value = item.getAttribute("data-value") || "";
         void (async () => {
-          // Shared guarded path: "bypass" asks for confirmation only when it
-          // is a real switch; extra entries, non-dangerous modes and the mode
-          // already in effect apply immediately.
-          const applied = isExtra(value) ? value : await guardPermissionMode(value, dialogPermissionConfirm, selected);
+          // Shared guarded path: dangerous permission modes / sandbox
+          // postures ask for confirmation only when it is a real switch;
+          // extra entries, safe values and the current value apply immediately.
+          const applied = isExtra(value)
+            ? value
+            : kind === "sandbox"
+              ? await guardSandboxPosture(value, dialogSandboxPostureConfirm, selected)
+              : await guardPermissionMode(value, dialogPermissionConfirm, selected);
           dropdown.classList.remove("open");
           if (applied === null) return;
           selected = applied;

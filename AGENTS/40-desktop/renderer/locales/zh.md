@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 3202 lines |
+| Size | 3246 lines |
 | Source | [zh.ts](../../../../desktop/renderer/src/locales/zh.ts) |
 
 ## Exports

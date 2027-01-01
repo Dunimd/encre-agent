@@ -27,7 +27,7 @@ import time
 
 import pytest
 
-from encre.plugins._transport_part import PluginToolCancelled
+from encre.plugins._transport_core import PluginToolCancelled
 from encre.plugins.transport import ProcessTransport
 
 

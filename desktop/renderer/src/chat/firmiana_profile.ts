@@ -34,7 +34,9 @@ import { getLocale } from "../features/i18n.js";
 import {
   formatConfiguredDate,
   formatConfiguredTime,
+  formatConfiguredWeekday,
   getTimeDisplaySettings,
+  localDateParts,
   localDayKey,
 } from "../core/format.js";
 
@@ -44,8 +46,25 @@ import {
  *  sites. */
 export const FIRMIANA_SESSION_ID = "firmiana-main";
 
-/** The label the session bar shows while the Firmiana conversation is open. */
+/** The default brand label for the Firmiana conversation and its UI action bar. */
 export const FIRMIANA_DISPLAY_NAME = "Firmiana";
+
+/** Live display name; defaults to the product name and follows the user's
+ *  profile choice from `firmiana_status` / `firmiana_profile` replies. */
+let firmianaDisplayName = FIRMIANA_DISPLAY_NAME;
+
+/** The name Firmiana currently introduces herself with in the UI. */
+export function getFirmianaDisplayName(): string {
+  return firmianaDisplayName;
+}
+
+/** Apply a profile-provided display name and notify mounted Firmiana surfaces. */
+export function setFirmianaDisplayName(name: string | null | undefined): void {
+  const next = String(name || "").trim() || FIRMIANA_DISPLAY_NAME;
+  if (next === firmianaDisplayName) return;
+  firmianaDisplayName = next;
+  window.dispatchEvent(new CustomEvent("firmiana-display-name", { detail: next }));
+}
 
 /** True when *sessionId* is the persistent Firmiana conversation. */
 export function isFirmianaSession(sessionId: string | null | undefined): boolean {
@@ -72,6 +91,25 @@ export function isFirmianaMode(): boolean {
   return document.body.classList.contains("firmiana-mode");
 }
 
+/** Sessions whose time labels are currently shown in their expanded (full) form.
+ *  The toggle is session-scoped: one click flips every time label in the
+ *  session's transcript, and the state survives re-renders and navigation. */
+const expandedTimeSessions = new Set<string>();
+
+/** True when *sessionId*'s time labels are expanded. */
+export function isTimeExpanded(sessionId: string | null | undefined): boolean {
+  return !!sessionId && expandedTimeSessions.has(sessionId);
+}
+
+/** Flip the expanded time state for *sessionId*; returns the new state. */
+export function toggleTimeExpanded(sessionId: string | null | undefined): boolean {
+  if (!sessionId) return false;
+  const next = !expandedTimeSessions.has(sessionId);
+  if (next) expandedTimeSessions.add(sessionId);
+  else expandedTimeSessions.delete(sessionId);
+  return next;
+}
+
 /** Gaps longer than this get a WeChat-style time separator. */
 const TIME_GAP_MS = 5 * 60 * 1000;
 
@@ -82,7 +120,6 @@ const TIME_GAP_MS = 5 * 60 * 1000;
  * its own wording without extra translation keys.
  */
 export function formatFirmianaTime(timestamp: number): string {
-  const d = new Date(timestamp);
   const locale = getLocale();
   const time = formatConfiguredTime(timestamp);
   const dayKey = localDayKey(timestamp);
@@ -91,16 +128,13 @@ export function formatFirmianaTime(timestamp: number): string {
   if (dayKey === localDayKey(Date.now() - 86_400_000)) {
     return `${new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(-1, "day")} ${time}`;
   }
-  const tz = getTimeDisplaySettings().timezone;
-  const timeZone = !tz || tz === "system" ? undefined : tz;
-  const option: Intl.DateTimeFormatOptions = timeZone ? { weekday: "long", timeZone } : { weekday: "long" };
   const days = Math.floor(
     (Date.UTC(...(nowKey.split("-").map(Number) as [number, number, number])) -
       Date.UTC(...(dayKey.split("-").map(Number) as [number, number, number]))) /
       86_400_000,
   );
   if (days >= 0 && days < 7) {
-    return `${new Intl.DateTimeFormat(locale, option).format(d)} ${time}`;
+    return `${formatConfiguredWeekday(timestamp)} ${time}`;
   }
   return `${formatConfiguredDate(timestamp)} ${time}`;
 }
@@ -111,19 +145,33 @@ export function needsTimeSeparator(timestamp: number, previousTimestamp: number)
   return !previousTimestamp || timestamp - previousTimestamp >= TIME_GAP_MS;
 }
 
+/** CJK calendar-date wording (`2026年12月6日`) in the configured timezone. */
+function formatCjkDate(timestamp: number, locale: string): string {
+  const p = localDateParts(timestamp);
+  const year = `${p.year}${locale === "ko" ? "년" : "年"}`;
+  const month = `${p.month}${locale === "ko" ? "월" : "月"}`;
+  const day = `${p.day}${locale === "ko" ? "일" : "日"}`;
+  const order = getTimeDisplaySettings().dateFormat;
+  if (order === "MM/DD/YYYY") return `${month}${day}${year}`;
+  if (order === "DD/MM/YYYY" || order === "DD.MM.YYYY") return `${day}${month}${year}`;
+  return `${year}${month}${day}`;
+}
+
 /**
- * The expanded form of a time divider: calendar date, weekday and clock time,
- * ordered and worded by the active locale's own rules (zh-CN: 2026年12月6日
- * 星期日 21:17 · en: Saturday, December 6, 2026 at 9:17 PM).
+ * The expanded form of a time divider: weekday, calendar date and clock time.
+ *
+ * The date follows the Settings `date_format` field order and `timezone`, the
+ * clock follows `time_format` (24h/12h), and the weekday is the active
+ * locale's long name for that same zoned calendar day. zh/ja/ko lead with the
+ * date in their own units (2026年12月6日 星期日 21:17, 年月日星期时间); the
+ * others lead with the weekday (Saturday, 12/06/2026 9:17 PM).
  */
 export function formatFirmianaTimeFull(timestamp: number): string {
-  const d = new Date(timestamp);
   const locale = getLocale();
-  const tz = getTimeDisplaySettings().timezone;
-  const timeZone = !tz || tz === "system" ? undefined : tz;
-  const weekOption: Intl.DateTimeFormatOptions = timeZone ? { weekday: "long", timeZone } : { weekday: "long" };
-  const weekPart = new Intl.DateTimeFormat(locale, weekOption).format(d);
-  const datePart = formatConfiguredDate(timestamp);
   const timePart = formatConfiguredTime(timestamp);
-  return `${datePart}\u2003${weekPart}\u2003${timePart}`;
+  const weekPart = formatConfiguredWeekday(timestamp);
+  if (/^(zh|ja|ko)(-|$)/.test(locale)) {
+    return `${formatCjkDate(timestamp, locale)} ${weekPart} ${timePart}`;
+  }
+  return `${weekPart}, ${formatConfiguredDate(timestamp)} ${timePart}`;
 }

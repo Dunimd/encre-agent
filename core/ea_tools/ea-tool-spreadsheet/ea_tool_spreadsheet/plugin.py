@@ -90,7 +90,11 @@ class _SpreadsheetPlugin(EncrePlugin):
         display_name="Spreadsheet",
         icon="table",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: spreadsheet.",
+        description=(
+            "Read, write, and inspect Excel workbooks (.xlsx/.xls) and CSV "
+            "files with openpyxl: cells, worksheets, header rows, and "
+            "row counts for tabular deliverables."
+        ),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -98,10 +102,20 @@ class _SpreadsheetPlugin(EncrePlugin):
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "office"],
-        provides_tools=['spreadsheet'],
-            danger_levels={"spreadsheet": "high"},
-        provides_skills=["tool-spreadsheet"],
+        tags=[
+            "system-default",
+            "tool",
+            "office",
+            "spreadsheet",
+            "excel",
+            "xlsx",
+            "csv",
+            "openpyxl",
+            "table",
+        ],
+        provides_tools=["spreadsheet"],
+        danger_levels={"spreadsheet": "high"},
+        provides_skills=["tool-spreadsheet", "xlsx"],
         activation_events=[],
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.

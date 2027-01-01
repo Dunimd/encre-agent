@@ -242,8 +242,8 @@ class SubAgentRunner:
 
     :class:`~encre.delegation.DelegationEngine` drives this runner for
     ``DelegationKind.AGENT`` requests.  Callers reach it through
-    ``EncreLoop.delegate`` (and the orchestration layers above it) rather
-    than instantiating a second runner.
+    ``EncreLoop.submit_delegation`` (and the orchestration layers above it)
+    rather than instantiating a second runner.
     """
 
     def __init__(
@@ -877,15 +877,24 @@ class SubAgentRunner:
         def _save():
             try:
                 from encre.storage.keys import storage_key
+                from encre.storage.session_store import session_storage_key
 
                 # The injected store creates the directory on first write,
                 # and the in-memory default writes nothing.
-                # Autonomous runs are first-class session records, so
-                # they persist under ``sessions/`` (same store as user chats);
-                # other sub-agents stay under ``sub_agents/``.
-                is_autonomy = str((origin_metadata or {}).get("origin") or "") == "autonomy"
-                store_name = "sessions" if is_autonomy else "sub_agents"
-                _dir = storage_key(store_name, saved_session_id)
+                # Sessions that opt into first-class record storage through
+                # ``origin_metadata`` (autonomous runs and jobs whose metadata
+                # sets ``session_record``) follow the host session storage
+                # route; other sub-agents stay under ``sub_agents/``.
+                _origin = origin_metadata or {}
+                as_session_record = (
+                    str(_origin.get("origin") or "") == "autonomy"
+                    or bool(_origin.get("session_record"))
+                )
+                _dir = (
+                    session_storage_key(saved_session_id)
+                    if as_session_record
+                    else storage_key("sub_agents", saved_session_id)
+                )
                 sub_agent.session.save_to_dir(_dir)
             except Exception:
                 logger.warning("failed to persist session", exc_info=True)

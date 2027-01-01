@@ -4,7 +4,6 @@ description: "Feishu deep integration: messages, approvals, meetings, bitables, 
 aliases: [feishu-integration, lark]
 argument_hint: What you want to do in Feishu
 user_invocable: true
-hidden: true
 ---
 
 ## Feishu

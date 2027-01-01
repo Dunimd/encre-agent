@@ -91,19 +91,19 @@ from encre.utils.types import (
 
 from ._anthropic_common import logger as logger
 
-from ._anthropic_part1 import _AnthropicBackend_Part1 as _AnthropicBackend_Part1
+from ._anthropic_core import _AnthropicCoreMixin as _AnthropicCoreMixin
 
-from . import _anthropic_part1 as _anthropic_part1
+from . import _anthropic_core as _anthropic_core
 
-from ._anthropic_part2 import _AnthropicBackend_Part2 as _AnthropicBackend_Part2
+from ._anthropic_models import _AnthropicModelsMixin as _AnthropicModelsMixin
 
-from . import _anthropic_part2 as _anthropic_part2
+from . import _anthropic_models as _anthropic_models
 
-from ._anthropic_part3 import _parse_anthropic_batch as _parse_anthropic_batch
+from ._anthropic_batch import _parse_anthropic_batch as _parse_anthropic_batch
 
 _parse_anthropic_batch.__module__ = 'encre.backends.anthropic'
 
-class AnthropicBackend(_AnthropicBackend_Part1, _AnthropicBackend_Part2, BaseBackend):
+class AnthropicBackend(_AnthropicCoreMixin, _AnthropicModelsMixin, BaseBackend):
     """Anthropic backend implementing the native Messages API.
 
     The backend is model-agnostic: ``model`` defaults to an empty string and
@@ -125,8 +125,8 @@ class AnthropicBackend(_AnthropicBackend_Part1, _AnthropicBackend_Part2, BaseBac
 
     multimodal_input_kinds = frozenset({"image", "pdf"})
 
-_anthropic_part1._parse_anthropic_batch = _parse_anthropic_batch
-_anthropic_part2._parse_anthropic_batch = _parse_anthropic_batch
+_anthropic_core._parse_anthropic_batch = _parse_anthropic_batch
+_anthropic_models._parse_anthropic_batch = _parse_anthropic_batch
 
 
 _REEXPORTED_IMPORTS = (

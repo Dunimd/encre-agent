@@ -167,7 +167,7 @@ function densityAt(x: number, y: number, w: number, h: number): number {
   const veil = 0.09 * veilWave * clamp01((v - 0.48) / 0.16);
   d = Math.max(d, veil);
 
-  return Math.min(1, d) * clamp01((v - 0.0233) / 0.0465);
+  return Math.min(1, d);
 }
 
 /**

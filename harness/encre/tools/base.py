@@ -48,6 +48,12 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from typing import Any, ClassVar
 
+from encre.contracts.tools import (
+    anthropic_tool_schema,
+    openai_tool_schema,
+    tool_discovery_card,
+)
+
 # --- Defaults for optional fields --------------------------------------------
 
 _TOOL_DEFAULTS = {
@@ -164,35 +170,32 @@ class EncreTool(ABC):
 
     def to_openai_format(self) -> dict[str, Any]:
         """Convert this tool definition to the OpenAI tool format."""
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self._minified_schema or _minify_schema(self.input_schema),
-            },
-        }
+        return openai_tool_schema(
+            self.name,
+            self.description,
+            self._minified_schema or _minify_schema(self.input_schema),
+        )
 
     def to_anthropic_format(self) -> dict[str, Any]:
         """Convert this tool definition to the Anthropic tool format."""
-        return {
-            "name": self.name,
-            "description": self.description,
-            "input_schema": self._minified_schema or _minify_schema(self.input_schema),
-        }
+        return anthropic_tool_schema(
+            self.name,
+            self.description,
+            self._minified_schema or _minify_schema(self.input_schema),
+        )
 
     def discovery_card(self) -> dict[str, Any]:
         """Return a discovery card for this tool, used by the discovery system."""
-        return {
-            "name": self.name,
-            "category": self.category,
-            "description": self.description,
-            "parameters": self.input_schema,
-            "semantic_type": self.semantic_type,
-            "cost_level": self.cost_level,
-            "retryability": self.retryability,
-            "safe_fallback": self.safe_fallback,
-        }
+        return tool_discovery_card(
+            name=self.name,
+            category=self.category,
+            description=self.description,
+            parameters=self.input_schema,
+            semantic_type=self.semantic_type,
+            cost_level=self.cost_level,
+            retryability=self.retryability,
+            safe_fallback=self.safe_fallback,
+        )
 
 
 # --- build_tool -- the recommended way ----------------------------------------

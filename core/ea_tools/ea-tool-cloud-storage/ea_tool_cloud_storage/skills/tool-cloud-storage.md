@@ -1,7 +1,6 @@
 ---
 name: tool-cloud-storage
 description: "One interface for S3, GCS, and Azure Blob: list, upload, download, delete, inspect objects, sync directories."
-hidden: true
 context: inline
 ---
 

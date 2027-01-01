@@ -72,7 +72,11 @@ class _MediaPlugin(EncrePlugin):
         display_name="Media",
         icon="film",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: media.",
+        description=(
+            "Process audio and video files with ffmpeg: inspect metadata, "
+            "convert, trim, compress, extract audio or frames, take "
+            "screenshots, and transcribe speech with Whisper."
+        ),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -80,10 +84,20 @@ class _MediaPlugin(EncrePlugin):
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "media"],
-        provides_tools=['media'],
-            danger_levels={"media": "high"},
-        provides_skills=["tool-media"],
+        tags=[
+            "system-default",
+            "tool",
+            "media",
+            "video",
+            "audio",
+            "ffmpeg",
+            "whisper",
+            "transcribe",
+            "convert",
+        ],
+        provides_tools=["media"],
+        danger_levels={"media": "high"},
+        provides_skills=["tool-media", "audio", "video"],
         activation_events=[],
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.
@@ -94,7 +108,7 @@ class _MediaPlugin(EncrePlugin):
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={
-            "network": ["github.com"],
+            "network": ["github.com", "*.githubusercontent.com"],
             "file_read": ["**"],
             "file_write": ["**"],
             "process_spawn": ["ffmpeg", "ffprobe"],

@@ -88,8 +88,9 @@ body.firmiana-mode [data-page="slash"] {
 }
 
 /* Its own row above the bubble, like the WeChat time divider.  Clicking it
-   swaps the clock for the full date/weekday and back.  The row keeps one fixed
-   line height so the longer expanded form can never grow the row and shift the
+   toggles the whole session between the clock and the full date/weekday form
+   (shared session-level state with `.ai-time`).  The row keeps one fixed line
+   height so the longer expanded form can never grow the row and shift the
    transcript while toggling. */
 .firmiana-time-sep {
   text-align: center;
@@ -145,12 +146,18 @@ body.firmiana-mode .assistant-text:hover .firmiana-msg-actions {
 /* Let the themed scene bleed across the whole settings main column, touching
    the top and side edges of the content surface (no top/inline padding).
    Other Firmiana rows keep the standard 720px reading width and 32px gutters. */
-#settings-view:has(#panel-firmiana.active) {
-  padding: 0 0 40px;
+#app #settings-view:has(#panel-firmiana.active) {
+  padding: 0 0 40px !important;
 }
 
 #settings-content-wrap:has(#panel-firmiana.active) {
   max-width: none;
+  padding-top: 0;
+  margin-top: 0;
+}
+
+#panel-firmiana {
+  margin-top: 0;
 }
 
 #panel-firmiana > :not(.firmiana-settings-scene) {
@@ -160,9 +167,10 @@ body.firmiana-mode .assistant-text:hover .firmiana-msg-actions {
 
 .firmiana-settings-scene {
   position: relative;
+  top: 0;
   width: 100%;
   height: 172px;
-  margin: 0;
+  margin: 0 !important;
   overflow: hidden;
   /* Clean paper background only: no glass backing sheet and no tinted halo,
      so the dot-matrix texture reads directly on the settings paper. */
@@ -202,6 +210,13 @@ body.firmiana-mode .assistant-text:hover .firmiana-msg-actions {
   position: relative;
   z-index: 2;
   margin: -46px 20px 0;
+}
+
+/* Keep the identity card overlapping the scene despite the generic panel
+   spacing rule; without the id-scoped selector it wins and pushes the card
+   below the scene. */
+#panel-firmiana > .firmiana-id-card {
+  margin-top: -46px;
 }
 
 .firmiana-id-main {
@@ -264,11 +279,6 @@ body.firmiana-mode .assistant-text:hover .firmiana-msg-actions {
   opacity: 0.45;
 }
 
-.firmiana-authority-body {
-  display: flex;
-  flex-direction: column;
-}
-
 .firmiana-id-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -312,6 +322,203 @@ body.firmiana-mode .assistant-text:hover .firmiana-msg-actions {
 
 .firmiana-group-title {
   margin-top: 24px;
+}
+
+.firmiana-profile-select-slot {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.firmiana-profile-select-slot .settings-dropdown-wrap {
+  width: auto;
+}
+
+/* Authority sub-page: excludes editor reuses the stacked settings-row form. */
+.firmiana-excludes-input {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12.5px;
+}
+
+.firmiana-excludes-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.firmiana-goal-add,
+.firmiana-inline-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.firmiana-goal-add {
+  padding: 14px 18px;
+}
+
+.firmiana-inline-add {
+  width: 100%;
+  padding: 0;
+}
+
+.firmiana-goal-add .btn-add-model-top,
+.firmiana-inline-add .btn-add-model-top {
+  flex: 0 0 auto;
+}
+
+.firmiana-goal-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.firmiana-goals-body,
+.firmiana-activity-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.firmiana-goals-body > .firmiana-muted,
+.firmiana-activity-body > .firmiana-muted {
+  padding: 14px 18px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.firmiana-goal-done {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.firmiana-workbench {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  min-width: 0;
+}
+
+.firmiana-wb-sidebar {
+  flex: 0 0 148px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  position: sticky;
+  top: 0;
+}
+
+.firmiana-wb-nav {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: var(--transition-control);
+}
+
+.firmiana-wb-nav .lucide {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  opacity: 0.7;
+}
+
+.firmiana-wb-nav:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.firmiana-wb-nav.active {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.firmiana-wb-nav.active .lucide {
+  opacity: 1;
+  color: var(--accent);
+}
+
+.firmiana-wb-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.firmiana-wb-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.firmiana-wb-pane[hidden] {
+  display: none !important;
+}
+
+.firmiana-wb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.firmiana-wb-head .settings-section-title {
+  margin: 0;
+}
+
+/* Flat settings rows inside the workbench cards (no nested table boxes). */
+.firmiana-workbench .model-table {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.firmiana-workbench .model-table-header {
+  display: none;
+}
+
+.firmiana-workbench .model-table-row {
+  padding: 12px 18px;
+}
+
+.firmiana-workbench .model-table-row + .model-table-row {
+  border-top: 1px solid var(--border);
+}
+
+.firmiana-workbench .firmiana-goal-add {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.firmiana-workbench .firmiana-goals-body > .firmiana-muted {
+  padding: 12px 18px;
+}
+
+@media (max-width: 720px) {
+  .firmiana-workbench {
+    flex-direction: column;
+  }
+  .firmiana-wb-sidebar {
+    flex: 0 0 auto;
+    width: 100%;
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .firmiana-wb-nav {
+    width: auto;
+    white-space: nowrap;
+  }
 }
 
 /* ── Evolution graph: growth overview, work log, trace and transcript ─────
@@ -991,10 +1198,19 @@ body.firmiana-mode .assistant-text:hover .firmiana-msg-actions {
   }
 }
 
-.firmiana-time-range {
+.firmiana-time-range,
+.firmiana-time-pickers {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.firmiana-time-picker .settings-dropdown {
+  min-width: 76px;
+}
+
+.firmiana-time-picker .time-picker-grid {
+  grid-template-columns: 1fr;
 }
 
 .firmiana-range-separator {

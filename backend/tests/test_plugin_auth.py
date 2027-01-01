@@ -239,7 +239,7 @@ def test_auth_env_injected_into_cli_process_only_when_granted(tmp_path: Path, mo
             return False
 
     monkeypatch.setattr(
-        "encre.plugins.registry.get_shared_plugin_registry_raw",
+        "encre.plugins.registry.get_shared_plugin_registry",
         lambda: _FakeRegistry(),
     )
     decision = cli_grants.resolve_cli_grants("demo status")
@@ -415,6 +415,47 @@ def test_device_login_session_streams_code_url_and_persists_options(tmp_path: Pa
         marker.unlink(missing_ok=True)
 
 
+def test_device_login_session_suppresses_cli_auto_browser(tmp_path: Path) -> None:
+    import asyncio
+
+    marker = tmp_path / "device-browser-env.txt"
+    script = (
+        "import os,pathlib,sys;"
+        "pathlib.Path(sys.argv[1]).write_text("
+        "repr((os.environ.get('BROWSER'), os.environ.get('GH_BROWSER'), os.environ.get('CUSTOM'))));"
+        "print('https://example.test/device', flush=True);"
+        "print('signed in')"
+    )
+    manifest = _device_auth_manifest(script, marker)
+    manifest.auth["methods"][0]["env"] = {
+        "BROWSER": "https://example.test/should-not-open",
+        "CUSTOM": "kept",
+    }
+
+    async def _run():
+        session = await plugin_auth.start_login_session(manifest, "browser", {})
+        for _ in range(100):
+            snapshot = plugin_auth.poll_login_session(manifest.name, session["session_id"])
+            assert snapshot is not None
+            if snapshot["state"] in {"success", "failed", "cancelled"}:
+                return snapshot
+            await asyncio.sleep(0.05)
+        raise AssertionError("device login session did not finish")
+
+    try:
+        final = asyncio.run(_run())
+        assert final["state"] == "success", final
+        browser_env, gh_browser_env, custom = eval(marker.read_text(encoding="utf-8"), {"__builtins__": {}})
+        assert browser_env and gh_browser_env
+        assert browser_env != "https://example.test/should-not-open"
+        assert Path(browser_env).is_file()
+        assert Path(gh_browser_env).is_file()
+        assert Path(browser_env).name == Path(gh_browser_env).name
+        assert custom == "kept"
+    finally:
+        marker.unlink(missing_ok=True)
+
+
 def test_device_login_session_can_be_cancelled() -> None:
     import asyncio
 
@@ -579,3 +620,149 @@ def test_status_local_credential_takes_precedence_over_command(tmp_path: Path) -
     assert status["authenticated"] is True
     assert status["account"] == "mf2023"
     assert not marker.exists()
+
+
+def test_aws_plugin_declares_official_auth_env_and_resources() -> None:
+    import importlib.util
+    import re
+
+    plugin_path = (
+        Path(__file__).resolve().parents[2]
+        / "core"
+        / "ea_tools"
+        / "ea-tool-aws-infra"
+        / "ea_tool_aws_infra"
+        / "plugin.py"
+    )
+    spec = importlib.util.spec_from_file_location("_aws_infra_plugin_test", plugin_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    manifest = module.create_plugin().manifest
+
+    decl = plugin_auth.auth_declaration(manifest)
+    assert decl is not None
+    assert decl["kind"] == "cli"
+    methods = plugin_auth.auth_methods(decl)
+    assert [method["id"] for method in methods] == ["browser", "access_key"]
+    browser = methods[0]
+    assert browser["kind"] == "device"
+    assert browser["command"] == [
+        "aws",
+        "login",
+        "--profile",
+        "{profile}",
+        "--region",
+        "{region}",
+        "--no-cli-pager",
+    ]
+    assert [option["key"] for option in browser["options"]] == ["profile", "region"]
+    fields = plugin_auth.auth_fields(decl)
+    assert [field["key"] for field in fields] == [
+        "access_key_id",
+        "secret_access_key",
+        "session_token",
+        "region",
+    ]
+    fields_by_key = {field["key"]: field for field in fields}
+    assert fields_by_key["access_key_id"]["placeholder"] == "AKIA..."
+    assert fields_by_key["secret_access_key"]["placeholder"] == "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+    assert fields_by_key["session_token"]["placeholder_key"] == "pluginAuth.awsSessionTokenPlaceholder"
+    assert fields_by_key["region"]["placeholder"] == "us-east-1"
+    env = plugin_auth.declared_auth_env(
+        decl,
+        {
+            "access_key_id": "AKIA1234567890",
+            "secret_access_key": "secret",
+            "session_token": "token",
+            "region": "us-east-1",
+        },
+    )
+    assert env == {
+        "AWS_ACCESS_KEY_ID": "AKIA1234567890",
+        "AWS_SECRET_ACCESS_KEY": "secret",
+        "AWS_SESSION_TOKEN": "token",
+        "AWS_DEFAULT_REGION": "us-east-1",
+        "AWS_REGION": "us-east-1",
+    }
+    allowed = set(manifest.resources["environment"])
+    assert set(env) <= allowed
+    assert manifest.resources["process_spawn"] == ["aws"]
+    assert manifest.resources["network_listen"] == ["127.0.0.1:*"]
+    assert manifest.docs == "https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html"
+    logout = decl["logout"][0]
+    assert logout["command"] == ["aws", "logout", "--profile", "{profile}", "--no-cli-pager"]
+
+    pattern = decl["status"]["local_account_pattern"]
+    match = re.search(
+        pattern,
+        "[default]\naws_access_key_id = AKIA1234567890ABCD\naws_secret_access_key = x\n",
+        re.MULTILINE,
+    )
+    assert match is not None and match.group(1) == "ABCD"
+
+
+def test_auth_manifest_waits_for_discovered_registry_and_rescans_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Opening the login card during startup warmup must not read an empty raw
+    registry: the handler resolves through the populated shared registry and
+    rescans once for packages deployed after that discovery pass."""
+    from encre_agent.protocol.handlers.plugins import PluginHandlers
+
+    manifest = SimpleNamespace(name="ea-tool-aws-infra")
+    calls: list[bool] = []
+
+    class _LateRegistry:
+        def __init__(self) -> None:
+            self.available = False
+
+        def get_manifest(self, name: str):
+            if not self.available:
+                return None
+            return manifest if name == "ea-tool-aws-infra" else None
+
+        def discover_all(self, *, wait: bool = True) -> None:
+            calls.append(wait)
+            self.available = True
+
+    registry = _LateRegistry()
+    monkeypatch.setattr(
+        "encre.plugins.registry.get_shared_plugin_registry",
+        lambda: registry,
+    )
+    found = PluginHandlers._plugin_auth_manifest("ea-tool-aws-infra")
+    assert found is manifest
+    assert calls == [False]
+
+
+def test_cli_readiness_lookup_uses_shared_registry_and_rescans_late_package(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from encre.plugins import cli_readiness
+
+    manifest = SimpleNamespace(name="ea-tool-late")
+    calls: list[bool] = []
+
+    class _LateRegistry:
+        def __init__(self) -> None:
+            self.available = False
+
+        def get_manifest(self, name: str):
+            if not self.available:
+                return None
+            return manifest if name == "ea-tool-late" else None
+
+        def list_all(self):
+            return [manifest] if self.available else []
+
+        def discover_all(self, *, wait: bool = True) -> None:
+            calls.append(wait)
+            self.available = True
+
+    monkeypatch.setattr(
+        "encre.plugins.registry.get_shared_plugin_registry",
+        lambda: _LateRegistry(),
+    )
+    assert cli_readiness.manifest_for_plugin("ea-tool-late") is manifest
+    assert calls == [False]

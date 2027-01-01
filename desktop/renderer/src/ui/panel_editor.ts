@@ -49,7 +49,7 @@
  */
 
 import { Dialog } from "./dialog.js";
-import type { SurfaceScope } from "../core/scope.js";
+import { registerSurface, type SurfaceScope } from "../core/scope.js";
 import { t } from "../features/i18n.js";
 import { attachInputExpand } from "./input-expand.js";
 import { escapeHtml } from "../core/text.js";
@@ -186,6 +186,32 @@ export function createPanelEditorGuard(root: HTMLElement, opts: PanelEditorGuard
 }
 
 
+
+/**
+ * Register a mounted `.panel-editor` as a panel-owned surface.
+ *
+ * This is the ONE place the panel-editor self-shelving contract lives:
+ * hopping to another settings panel hides the editor with
+ * `.panel-editor-off` (draft intact), returning re-shows it, and leaving
+ * settings discards it through the scope host. `restore: true` marks the
+ * editor as a draft surface; transient panel dialogs stay `restore: false`
+ * and are discarded on a panel hop.
+ */
+export function registerPanelEditorSurface(
+  editor: HTMLElement,
+  panelKey: string,
+  onClose: () => void,
+): void {
+  registerSurface(editor, {
+    scope: "panel",
+    panelKey,
+    mode: "self",
+    restore: true,
+    onHide: () => editor.classList.add("panel-editor-off"),
+    onShow: () => editor.classList.remove("panel-editor-off"),
+    onClose,
+  });
+}
 
 /** Everything the mount gives back: the pieces callers still resolve by
  *  hand (`querySelector`) plus the shared dirty state and exit. */

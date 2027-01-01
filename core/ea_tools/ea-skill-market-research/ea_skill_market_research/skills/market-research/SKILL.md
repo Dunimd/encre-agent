@@ -3,7 +3,6 @@ name: market-research
 description: Research markets with sizing, segmentation, competitor mapping, pricing checks, and demand validation that turn fuzzy ideas into decision-ready evidence.
 argument_hint: "[decision, market, or question to investigate]"
 user_invocable: true
-hidden: true
 context: inline
 ---
 

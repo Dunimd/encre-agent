@@ -22,6 +22,13 @@ Firmiana is an ordinary conversation, but it is not a run monitor: when
 `isFirmianaMode()` is true `_updateStatusBarImpl()` forces the "not running" branch,
 so the randomized "code bubbling" status line is never mounted or shown there.
 
+## Session-level time toggle
+
+Clicking `.ai-time` (agent header) or `.firmiana-time-sep` (Firmiana divider)
+calls `toggleTimeExpanded(getState().sessionId)` and patches every matching time
+label in the transcript scope (`#message-list, .chat-view`), so one click flips
+all time labels in the session — never a single element in isolation.
+
 ## Status bar positioning
 
 `syncStatusBarPositionImpl` re-pins the bar to the content bottom using the shared

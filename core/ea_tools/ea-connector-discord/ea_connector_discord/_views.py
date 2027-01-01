@@ -32,7 +32,7 @@ import asyncio
 import discord
 import os
 from encre.pluginapi.fs import write_text
-from encre.pluginapi.gateway import prefix_within_utf16_limit, resolve_slash_confirm, utf16_len
+from encre.pluginapi.gateway import prefix_within_utf16_limit, resolve_gateway_approval, resolve_slash_confirm, utf16_len
 from typing import List, Optional, Tuple
 from ._common import (
     _DISCORD_BUTTON_LABEL_LIMIT,
@@ -166,8 +166,9 @@ class ExecApprovalView(discord.ui.View):
     Interactive button view for exec approval of dangerous commands.
 
     Shows four buttons: Allow Once, Allow Session, Always Allow, Deny.
-    Clicking a button calls ``resolve_gateway_approval()`` to unblock the
-    waiting agent thread — the same mechanism as the text ``/approve`` flow.
+    Clicking a button calls ``resolve_gateway_approval()`` to resolve the
+    pending permission on the conversation's live agent loop — the same
+    mechanism as the text ``/approve`` flow.
     Only users in the allowed list can click.  Times out after 5 minutes.
     """
 
@@ -275,18 +276,8 @@ class ExecApprovalView(discord.ui.View):
 
         await interaction.response.edit_message(embed=embed, view=self)
 
-        # Unblock the waiting agent thread via the gateway approval queue
+        # Unblock the waiting live agent loop through the single gateway approval path
         try:
-
-            async def resolve_gateway_approval(*a, **kw):
-                """No-op stand-in for the gateway approval primitive.
-
-                The button still records the decision in the view's
-                embed and state; it simply does not hand the choice to
-                the gateway runner.
-                """
-                return None
-
             count = resolve_gateway_approval(self.session_key, choice)
             logger.info(
                 "Discord button resolved %d approval(s) for session %s (choice=%s, user=%s)",

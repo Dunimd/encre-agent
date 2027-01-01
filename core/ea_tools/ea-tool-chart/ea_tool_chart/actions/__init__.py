@@ -65,8 +65,5 @@ def dispatch(chart_type: str, ctx: dict[str, Any]) -> str | None:
     """
     renderer = _CHARTS.get(chart_type)
     if renderer is None:
-        return (
-            f"Error: Unknown chart_type '{chart_type}'. "
-            "Choose: line, bar, scatter, pie, histogram, area, heatmap."
-        )
+        return f"Error: Unknown chart_type '{chart_type}'. Choose: line, bar, scatter, pie, histogram, area, heatmap."
     return renderer(ctx)

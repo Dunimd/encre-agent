@@ -31,20 +31,26 @@ state and never exposes configuration values.
 `/evolution/session` are served by `handle_admin`. `/evolution/config` GET
 reads the harness defaults merged with the persisted config; query parameters
 merge-write recognized boolean/hour/integer/float/model/enum keys with range
-validation.
+validation. String model keys are `decision_model` and `execution_model` (the
+legacy single `evolution_model` is migrated on load, not accepted as a write
+key). `autonomy_watch_interval` (goal/session watch cadence) is accepted
+as a float in `[300, 86400]` seconds. `env_file_exclude_paths` is a list key
+(JSON array or newline/comma separated string, max 64 unique entries of 500
+chars) controlling which directories file-awareness must not inspect.
 
 * `/evolution/snapshot` and `/evolution/tree` resolve the **live substrate** from
   `get_shared_evolution_engine()` (`memory_layers` + `arbitration_queue`) and pass it
   through. `/evolution/tree` also carries the persisted Firmiana work-log `runs`
   (with `has_session` flags, newest first), `today` / `autonomy_runs_today`, and the
   `growth` belief-flow buckets so one response feeds the unified work log. When
-  `<data>/sessions/firmiana-main` has turn files, a synthetic `conversation` run
+  `<data>/firmiana/firmiana-main` has turn files, a synthetic `conversation` run
   (`session_id="firmiana-main"`, `turns=<turn file count>`, `at` = latest turn mtime)
   is merged into `runs` so user-facing Firmiana conversations appear beside autonomous
   work records. Session traces are read through the Data Center
   `datacenter_session` WebSocket message (`datacenter.session_trace`), which
-  resolves `<data>/sessions/`, `<data>/sub_agents/` and workspace sessions via
-  `_find_session_dir`.
+  resolves `<data>/firmiana/`, `<data>/sessions/`, `<data>/sub_agents/` and
+  workspace sessions via `_find_session_dir`; `has_session` for governor runs
+  checks the same Firmiana namespace first.
 
 ## Git routes
 

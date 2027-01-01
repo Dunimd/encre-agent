@@ -1048,9 +1048,11 @@ def _session_message_host_io():
 
 
 def session_messages_path(session_id: str) -> str:
-    """Return the store key ``sessions/<session_id>/messages.json``."""
+    """Return the store key ``<session root>/<session_id>/messages.json``."""
+    from encre.storage.session_store import session_storage_key
+
     key = _valid_session_key(session_id)
-    return storage_key("sessions", key, "messages.json")
+    return session_storage_key(key, "messages.json")
 
 
 def _load_session_messages(session_id: str) -> list[dict[str, Any]]:
@@ -1170,24 +1172,31 @@ def list_session_targets(current_session_id: str = "") -> list[dict[str, Any]]:
     with _session_message_host_io():
         from encre.kernel.services import get_store
         from encre.storage.io import read_text
+        from encre.storage.session_store import (
+            iter_session_store_roots,
+            session_storage_key,
+        )
 
         store = get_store()
         candidates = []
-        for entry in store.list(storage_key("sessions")):
-            if not entry.is_dir or entry.name.startswith("."):
-                continue
-            if entry.name == current:
-                continue
-            if not (
-                store.exists(storage_key("sessions", entry.name, "meta.json"))
-                or store.exists(storage_key("sessions", entry.name, "team.json"))
-            ):
-                continue
-            candidates.append((entry.mtime, entry.name))
+        seen_ids: set[str] = set()
+        for root in iter_session_store_roots():
+            for entry in store.list(root):
+                if not entry.is_dir or entry.name.startswith("."):
+                    continue
+                if entry.name == current or entry.name in seen_ids:
+                    continue
+                if not (
+                    store.exists(storage_key(entry.key, "meta.json"))
+                    or store.exists(storage_key(entry.key, "team.json"))
+                ):
+                    continue
+                seen_ids.add(entry.name)
+                candidates.append((entry.mtime, entry.name))
         for updated, session_id in sorted(candidates, key=lambda item: item[0], reverse=True):
             title = ""
             try:
-                raw = read_text(storage_key("sessions", session_id, "meta.json"))
+                raw = read_text(session_storage_key(session_id, "meta.json"))
                 if raw:
                     meta = json.loads(raw)
                     if isinstance(meta, dict):

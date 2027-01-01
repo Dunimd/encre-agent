@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 1131 lines |
+| Size | 1243 lines |
 | Source | [usage.ts](../../../../desktop/renderer/src/settings/usage.ts) |
 
 ## Exports
@@ -10,6 +10,7 @@
 | Symbol | Kind | Declaration | Visibility |
 |---|---|---|---|
 | `_renderUsageSectionImpl` | function | `export async function _renderUsageSectionImpl(this: any): Promise<void> {` | PUBLIC |
+| `_renderPromptCacheCardImpl` | function | `export function _renderPromptCacheCardImpl(this: any, report: PromptCacheReportEvent): string {` | PUBLIC |
 | `_metricHtmlImpl` | function | `export function _metricHtmlImpl(this: any, id: string, value: string \| number, labelKey: string): string {` | PUBLIC |
 | `_setMetricValueImpl` | function | `export function _setMetricValueImpl(this: any, root: HTMLElement, id: string, value: string): void {` | PUBLIC |
 | `_computeUsageChartModelImpl` | function | `export function _computeUsageChartModelImpl(this: any, daily: UsageStatsDailyEntry[], groupBy: "model" \| "channel",): {` | PUBLIC |
@@ -26,3 +27,5 @@
 | `_formatNumberImpl` | function | `export function _formatNumberImpl(this: any, n: number): string {` | PUBLIC |
 
 The daily-usage legend shows at most 6 cards per page; when there are more groups (both By model and By mode), the remaining entries are reached through the shared sidebar pager dots (`.si-grid-dots` / `.si-grid-dot`, `usage-legend-dot`) below the grid, switching on click or wheel. Page state lives on `_usageLegendPage` and resets to 0 when the grouping changes.
+
+The usage panel also renders the `#usage-prompt-cache-section` diagnostic card (`_renderPromptCacheCardImpl`) from `state.promptCacheReport`: model/turn/prefix meta, per-turn and cumulative hit rates, prompt/cache-read/cache-write tokens, cumulative requests, first changed section/block, cache-boundary/changed-kind chips, stable segment KB counts and provider source fields; the KPI row includes a cache-hit metric (`usage-metric-cache-hit`).

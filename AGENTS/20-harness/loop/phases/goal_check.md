@@ -30,7 +30,7 @@ The nudge is injected as a synthetic **user** message, never a mid-conversation 
 
 ## Outcomes
 
-- **Complete**: checklist finished → close the goal (`_goal_drive_sigs` / `_goal_drive_done` reset), pause the drive, emit `stop`, raise `TurnExit`.
+- **Complete**: checklist finished → reset the drive fingerprints, finish through `pm.complete_goal_mode()` (shared goal/spec completion: closes the objective, pauses the drive, keeps the mode), emit `stop`, raise `TurnExit`.
 - **Push**: items remain, the push budget allows another round and the round made progress → inject the next-item nudge as a synthetic user turn (`t.do_continue = True`), return `(goal, True)`.
 - **Stalled**: items remain and the round repeated the previous round's **action** fingerprint — the same tool call (`drive_signature` / `normalize_drive_signature`, from `encre.loop.stability`) — with no checklist progress → pause the drive with `pm.set_run_state(True)` and emit a `goal_incomplete` blocked finish, raise `TurnExit`. Repeated prose alone is not fused: it is bounded by the push budget, because restating a finished answer once is normal. Without this fuse an unlimited turn cap spun forever on a model that believed it was already done.
 - **Empty checklist**: nothing to gate on → return `(goal, False)` and let the normal turn tail run (`PhaseRecoveryMixin` uses the returned goal to suppress Plan-Do-Review push).

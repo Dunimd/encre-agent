@@ -30,11 +30,10 @@ are supported, tried in order:
 
 1. ``pdfplumber`` -- preferred because it has the better text-extraction
    heuristics for multi-column and table-heavy documents.
-2. ``PyPDF2`` -- used only if ``pdfplumber`` is unavailable. Both
-   libraries are optional dependencies; the tool degrades gracefully to
-   an ``"Error: No PDF library available..."`` string when neither can
-   be imported, so the plugin module itself still imports cleanly on a
-   minimal Encre Agent installation.
+2. ``pypdf`` -- used only if ``pdfplumber`` is unavailable. Both
+   libraries are installed as package dependencies; the tool still degrades
+   gracefully to an ``"Error: No PDF library available..."`` string so the
+   plugin module imports cleanly in minimal environments.
 
 Design notes
 ------------
@@ -52,8 +51,10 @@ callers do not need to know which library was selected underneath.
 
 
 import contextlib
+import io
 from typing import Any
 
+from encre.pluginapi.fs import read_bytes
 from encre.pluginapi.tools import build_tool
 
 
@@ -87,16 +88,13 @@ async def _pdf_execute(**kwargs: Any) -> str:
 
         if pdfplumber is None:
             with contextlib.suppress(ImportError):
-                from PyPDF2 import PdfReader
+                from pypdf import PdfReader
 
         if pdfplumber is None and PdfReader is None:
-            return (
-                "Error: No PDF library available. "
-                "Install one with: pip install pdfplumber or pip install PyPDF2"
-            )
+            return "Error: No PDF library available. Install one with: pip install pdfplumber or pip install pypdf"
 
         if pdfplumber is not None:
-            with pdfplumber.open(file_path) as pdf:
+            with pdfplumber.open(io.BytesIO(read_bytes(file_path))) as pdf:
                 if action == "metadata":
                     return str({"metadata": pdf.metadata, "total_pages": len(pdf.pages)})
                 page_nums = _parse_pages(pages, len(pdf.pages))
@@ -109,11 +107,11 @@ async def _pdf_execute(**kwargs: Any) -> str:
                 return "\n\n".join(texts) if texts else "(no text extracted)"
 
         else:
-            reader = PdfReader(file_path)
+            reader = PdfReader(io.BytesIO(read_bytes(file_path)))
             num_pages = len(reader.pages)
 
             if action == "metadata":
-                # PyPDF2 stores metadata as a dict of FieldInfo objects;
+                # pypdf stores metadata as a dict of FieldInfo objects;
                 # stringify each value so the output is a plain JSON-able
                 # dict instead of a repr of ``FieldInfo`` wrappers.
                 info = reader.metadata
@@ -176,7 +174,7 @@ pdf_tool = build_tool(
     name="pdf",
     description=(
         "Extract text or metadata from PDF files using pdfplumber (preferred) or "
-        "PyPDF2 as a fallback. "
+        "pypdf as a fallback. "
         "Use this to read document content, search text across pages, or inspect "
         "page count and metadata; prefer it over OCR when the source is a real text "
         "PDF. "

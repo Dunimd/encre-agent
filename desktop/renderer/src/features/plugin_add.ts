@@ -50,7 +50,7 @@ import { safeCreateIcons } from "../core/ui_boundary.js";
 import { renderDropdownImpl, bindDropdownImpl, type DropdownOption } from "../ui/dropdown.js";
 import { activeContentRoot, registerSurface, unregisterSurface } from "../core/scope.js";
 import { removeAnimated } from "../ui/animate.js";
-import { mountPanelEditor } from "../ui/panel_editor.js";
+import { mountPanelEditor, registerPanelEditorSurface } from "../ui/panel_editor.js";
 import { iconButton } from "../ui/icon-button.js";
 
 export type PluginAddType = "agent" | "mcp" | "skill" | "tool" | "core";
@@ -246,15 +246,12 @@ export function openPluginAddEditor(opts: PluginAddEditorOptions = {}): void {
   // `panelKey` is given (shelved on panel hops, restored on return), else an
   // ephemeral surface closed by every view switch.
   const panelKey = opts.panelKey || "";
-  if (panelKey) editor.dataset.panel = panelKey;
-  registerSurface(editor, {
-    scope: panelKey ? "panel" : "ephemeral",
-    panelKey: panelKey || undefined,
-    mode: panelKey ? "self" : undefined,
-    onHide: panelKey ? () => editor.classList.add("panel-editor-off") : undefined,
-    onShow: panelKey ? () => editor.classList.remove("panel-editor-off") : undefined,
-    onClose: () => closeEditor(),
-  });
+  if (panelKey) {
+    editor.dataset.panel = panelKey;
+    registerPanelEditorSurface(editor, panelKey, () => closeEditor());
+  } else {
+    registerSurface(editor, { scope: "ephemeral", onClose: () => closeEditor() });
+  }
 
   const body = editor.querySelector(".dialog-body") as HTMLElement;
   const okBtn = editor.querySelector("[data-add-ok]") as HTMLButtonElement;

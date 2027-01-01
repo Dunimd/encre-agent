@@ -21,10 +21,14 @@ and a terminal event for the caller.
 """
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
+from encre.config import PermissionRule
 from encre.recovery import RecoveryAction, RecoveryEngine
+from encre.sdk import EncreSDK
+from encre.session import EncreSession
 from encre.tools.base import build_tool
 from encre.tools.registry import ToolRegistry
 from encre.utils.types import (
@@ -35,6 +39,7 @@ from encre.utils.types import (
 
 from backend.tests.test_sdk_headless import (
     _ScriptedBackend,
+    _config,
     _sdk,
 )
 
@@ -82,6 +87,21 @@ class _FaultThenAnswerBackend(_ScriptedBackend):
         self.chat_calls += 1
         if self.chat_calls == 1:
             raise self.exc
+        yield BackendText(text=self.text)
+        yield BackendFinish(reason="stop", usage={"input_tokens": 3, "output_tokens": 4})
+
+
+class _MidStreamDisconnectBackend(_ScriptedBackend):
+    """Emits a partial chunk then drops the stream once, recovering next call."""
+
+    def __init__(self, text: str = "recovered stream") -> None:
+        super().__init__(text=text)
+
+    async def chat(self, *args: Any, **kwargs: Any):
+        self.chat_calls += 1
+        if self.chat_calls == 1:
+            yield BackendText(text="partial ")
+            raise ConnectionError("connection reset by peer")
         yield BackendText(text=self.text)
         yield BackendFinish(reason="stop", usage={"input_tokens": 3, "output_tokens": 4})
 
@@ -149,12 +169,23 @@ async def test_single_transient_failure_recovers_cleanly(data_root):
     await sdk.aclose()
 
 
-async def test_tool_exception_is_returned_to_model_not_raised_to_caller(data_root):
+@pytest.mark.parametrize(
+    ("exc", "fault_id"),
+    [
+        (RuntimeError("disk exploded"), "runtime-error"),
+        (OSError("No space left on device"), "disk-full"),
+        (PermissionError("sandbox denied write outside workspace"), "sandbox-denied"),
+    ],
+    ids=["runtime-error", "disk-full", "sandbox-denied"],
+)
+async def test_tool_exception_is_returned_to_model_not_raised_to_caller(
+    data_root, exc: BaseException, fault_id: str
+):
     executed = {"count": 0}
 
     async def _boom(**kwargs: Any) -> str:
         executed["count"] += 1
-        raise RuntimeError("disk exploded")
+        raise exc
 
     registry = ToolRegistry()
     registry.register(
@@ -187,6 +218,51 @@ async def test_tool_exception_is_returned_to_model_not_raised_to_caller(data_roo
     assert result.finish_reason == "stop"
     assert result.text == "recovered after tool error"
     assert backend.chat_calls == 2, "tool failure must be fed back, not abort the turn"
+    await sdk.aclose()
+
+
+async def test_explicit_permission_deny_blocks_tool_even_in_bypass(data_root):
+    executed = {"count": 0}
+
+    async def _protected(**kwargs: Any) -> str:
+        executed["count"] += 1
+        return "must not execute"
+
+    registry = ToolRegistry()
+    registry.register(
+        build_tool(
+            name="protected_tool",
+            description="Blocked by explicit permission rule.",
+            input_schema={"type": "object", "properties": {}, "required": []},
+            execute=_protected,
+        )
+    )
+
+    class _ProtectedBackend(_ScriptedBackend):
+        async def chat(self, *args: Any, **kwargs: Any):
+            self.chat_calls += 1
+            if self.chat_calls == 1:
+                yield BackendToolCall(id="c-protected", name="protected_tool", arguments="{}")
+                yield BackendFinish(reason="tool_calls", usage={"input_tokens": 5, "output_tokens": 2})
+            else:
+                yield BackendText(text="recovered after permission denial")
+                yield BackendFinish(reason="stop", usage={"input_tokens": 5, "output_tokens": 2})
+
+    backend = _ProtectedBackend()
+    cfg = _config()
+    cfg.permissions.rules = [
+        PermissionRule(tool="protected_tool", pattern="*", effect="deny")
+    ]
+    with patch("encre.loop.create_backend", return_value=backend):
+        sdk = EncreSDK(EncreSession(cfg), registry)
+    assert sdk.config.permission_mode == "bypass"
+
+    result = await sdk.collect("run the protected tool")
+
+    assert executed["count"] == 0, "explicit deny must survive bypass mode"
+    assert backend.chat_calls == 2
+    assert result.finish_reason == "stop"
+    assert result.text == "recovered after permission denial"
     await sdk.aclose()
 
 
@@ -230,4 +306,45 @@ async def test_malformed_tool_arguments_are_rejected_before_execution(data_root)
     assert result.finish_reason == "stop"
     assert result.text == "recovered after bad arguments"
     assert backend.chat_calls == 2
+    await sdk.aclose()
+
+
+async def test_timeout_fault_recovers_with_bounded_retry(data_root):
+    backend = _FaultThenAnswerBackend(TimeoutError("request timed out"))
+    sdk, _ = _sdk(data_root, backend)
+
+    result = await sdk.collect("hello")
+
+    assert backend.chat_calls == 2
+    assert result.finish_reason == "stop"
+    assert result.text == "recovered answer"
+    await sdk.aclose()
+
+
+async def test_mid_stream_disconnect_recovers_without_crashing(data_root):
+    backend = _MidStreamDisconnectBackend()
+    sdk, _ = _sdk(data_root, backend)
+
+    result = await sdk.collect("hello")
+
+    assert backend.chat_calls == 2
+    assert result.finish_reason == "stop"
+    assert result.text == "partial recovered stream"
+    await sdk.aclose()
+
+
+async def test_context_overflow_is_bounded_and_classified(data_root):
+    backend = _AlwaysFailBackend(
+        RuntimeError(
+            "Error code: 400 - context_length_exceeded: "
+            "This model's maximum context length is 4096 tokens."
+        )
+    )
+    sdk, _ = _sdk(data_root, backend)
+
+    result = await sdk.collect("hello")
+
+    assert result.finish_reason == "error"
+    assert "maximum context length" in (result.error or "")
+    assert backend.chat_calls <= 8, "overflow compaction/retry must be bounded"
     await sdk.aclose()

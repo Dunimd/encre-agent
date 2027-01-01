@@ -1060,6 +1060,13 @@ input.model-form-input--reveal {
 .prov-model-row .prov-model-remove {
   flex-shrink: 0;
 }
+/* Domain fetch policy rows: grip, wide pattern input, verdict, remove, toggle. */
+.domain-rule-main {
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 150px) auto auto;
+}
+.domain-rule-verdict .settings-dropdown-wrap {
+  width: 100%;
+}
 .prov-header-row:last-child {
   margin-bottom: 0;
 }

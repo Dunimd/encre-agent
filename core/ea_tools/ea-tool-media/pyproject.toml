@@ -27,6 +27,8 @@ classifiers = [
 ]
 dependencies = [
     "encre-harness>=0.5.1",
+    "static-ffmpeg>=2.5",
+    "openai-whisper>=20231117",
 ]
 
 [project.license]
@@ -34,14 +36,6 @@ text = "Apache-2.0"
 
 [project.entry-points."ea.plugins"]
 media = "ea_tool_media.plugin:create_plugin"
-
-[project.optional-dependencies]
-whisper = [
-    "openai-whisper>=20231117",
-]
-all = [
-    "static-ffmpeg>=2.5",
-]
 
 [tool.ea]
 danger_levels = {media = "high"}

@@ -804,7 +804,7 @@ def deploy_plugins():
         if pkg.is_dir():
             shutil.copytree(
                 pkg, PLUGIN_INSTALL_DIR / pkg.name, dirs_exist_ok=True,
-                ignore=shutil.ignore_patterns("__pycache__", "*.egg-info"),
+                ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "node_modules"),
             )
             count += 1
     print(f"  [OK] {count} plugin package(s) available at {PLUGIN_INSTALL_DIR}")

@@ -7,7 +7,6 @@ aliases:
   - "ui verification"
 argument_hint: What to verify in the app
 user_invocable: true
-hidden: true
 ---
 
 # Web Application Testing

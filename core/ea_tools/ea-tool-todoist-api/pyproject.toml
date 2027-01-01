@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ea-tool-todoist-api"
 version = "0.5.1"
-description = "EA (Encre Agent) system-default tool: todoist-api."
+description = "EA (Encre Agent) — system-default Todoist CLI (td) task management tool and skill."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
@@ -19,7 +19,13 @@ keywords = [
     "ea",
     "agent",
     "tool",
+    "todoist",
     "todoist-api",
+    "todoist-cli",
+    "td",
+    "cli",
+    "tasks",
+    "productivity",
     "system-default",
 ]
 classifiers = [

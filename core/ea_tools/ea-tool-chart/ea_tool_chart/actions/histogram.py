@@ -56,6 +56,11 @@ def render(ctx: dict[str, Any]) -> None:
         bins = series.get("bins", kwargs.get("bins", 20))
         color = series.get("color", None)
         ax.hist(
-            vals, bins=bins, alpha=0.55, label=lbl or None,
-            color=color, edgecolor="white", linewidth=0.8,
+            vals,
+            bins=bins,
+            alpha=0.55,
+            label=lbl or None,
+            color=color,
+            edgecolor="white",
+            linewidth=0.8,
         )

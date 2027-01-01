@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 455 lines |
+| Size | 514 lines |
 | Tag | — |
 | `__all__` | EncreSDK, SDKRunResult |
 | Source | [sdk.py](../../harness/encre/sdk.py) |
@@ -46,6 +46,7 @@ Visibility: **EXPOSED** · A fully wired agent runtime with a minimal embedding 
 | `__init__` | `def __init__(session: EncreSession, tools: ToolRegistry \| Iterable[EncreTool] \| None=None, *, mode: AgentMode \| str \| None=None, register_builtins: bool=True, hook_system: Any=None, safety: Any=None, memory_system: Any=None, profile_system: Any=None, soul_system: Any=None, skill_registry: Any=None, telemetry: Any=None, evolution: Any=None, recovery: Any=None, feedback: Any=None) -> None` | Assemble the runtime around ``session``. | PUBLIC |
 | `from_config` | `@classmethod def from_config(config: EncreConfig \| None=None, tools: ToolRegistry \| Iterable[EncreTool] \| None=None, **kwargs: Any) -> EncreSDK` | Build an SDK around a fresh session for ``config``. | PUBLIC |
 | `event_bus` | `@property def event_bus() -> EventSourcedBus` | The loop's single append-only event backbone. | PUBLIC |
+| `submit_delegation` | `async def submit_delegation(request: DelegationRequest) -> DelegationResult` | Forward one `DelegationRequest` to `EncreLoop.submit_delegation` (the loop's single request entry, supporting built-in `a2a`/`acp` and registered providers). | PUBLIC |
 | `run` | `def run(prompt: str, system_prompt: str \| None=None, *, custom_instructions: str='', slash_command_mode: str \| None=None, slash_commands: list[dict[str, Any]] \| None=None, output_schema: dict \| type \| None=None) -> AsyncGenerator[AgentEvent]` | Stream one agent turn. | PUBLIC |
 | `collect` | `async def collect(prompt: str, system_prompt: str \| None=None, *, custom_instructions: str='', slash_command_mode: str \| None=None, slash_commands: list[dict[str, Any]] \| None=None, output_schema: dict \| type \| None=None) -> SDKRunResult` | Drain one turn into a :class:`SDKRunResult`. | PUBLIC |
 | `cancel` | `def cancel() -> None` | Ask the running turn to stop at its next checkpoint. | PUBLIC |

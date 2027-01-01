@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.transport` |
-| Size | 1859 lines |
+| Size | 1836 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [ws.py](../../../core/encre_agent/transport/ws.py) |
@@ -57,7 +57,7 @@ Visibility: **PUBLIC** · Per-connection handler for the Encre WebSocket protoco
 | `_send_plugin_pending` | `async def _send_plugin_pending(ws) -> None` | Send the pending-plugin confirmation list to one client. | INTERNAL |
 | `broadcast_plugin_confirm_request` | `async def broadcast_plugin_confirm_request() -> None` | Broadcast the pending-plugin confirmation list to every client. | PUBLIC |
 | `broadcast_plugin_ui_sync` | `async def broadcast_plugin_ui_sync() -> None` | Re-send the plugin UI manifest and tool metadata to every client. | PUBLIC |
-| `broadcast_event` | `async def broadcast_event(event_type: str, payload: dict[str, Any]) -> None` | Broadcast a custom event frame to every connected client. | PUBLIC |
+| `broadcast_event` | `async def broadcast_event(event_type: str, payload: dict[str, Any]) -> None` | Broadcast a custom event frame to every connected client; the shared payload is encoded once and fanned out through each connection's outbox. | PUBLIC |
 | `_provider_attr` | `@staticmethod def _provider_attr(provider: Any, key: str, default: Any='') -> Any` | Read one field from a provider entry, tolerant of both shapes. | INTERNAL |
 | `_truncate_name` | `@staticmethod def _truncate_name(text: str) -> str` | Clamp a generated or manual title proportionally to its script. | INTERNAL |
 | `_auto_name_session` | `async def _auto_name_session(session: Any, first_user_msg: str) -> str` | Generate a concise session title from the user's first message. | INTERNAL |
@@ -76,3 +76,7 @@ Plugin change pushes coalesce UI/tool sync (250ms quiet window) separately from 
 ## Agent task-center route
 
 `ClientGetAgentTasks` is mapped to `TeamHandlers._h_get_agent_tasks` alongside `ClientGetTeam`.
+
+## Firmiana watch route
+
+`ClientFirmianaWatch` is mapped in `_DISPATCH` to `FirmianaHandlers._h_firmiana_watch`; the server reply type `firmiana_watch` carries the watch result or error.

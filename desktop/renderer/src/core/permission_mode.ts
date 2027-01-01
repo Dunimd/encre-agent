@@ -21,7 +21,8 @@
  */
 
 /**
- * Shared permission-mode catalogue and the one guarded switch path.
+ * Shared permission-mode and sandbox-posture catalogues and guarded switch
+ * paths.
  *
  * Every surface that lets the user pick a permission mode (model switcher,
  * automation job dialog, plugin UI, adapter configuration) renders its own
@@ -29,6 +30,8 @@
  * so the dangerous-mode gate behaves identically everywhere: safe modes
  * apply immediately, while "bypass" (full access) needs an explicit danger
  * confirmation — anything else rejects the switch and keeps the old mode.
+ * Sandbox confinement levels follow the same rule through
+ * `guardSandboxPosture`; "danger-full-access" needs its own danger gate.
  *
  * The confirmer is injected, which keeps this module usable from any layer:
  * the desktop renderer passes `dialogPermissionConfirm` (shared Dialog), a
@@ -138,4 +141,86 @@ export async function guardPermissionMode(
   if (current && permissionModeGroup(current) === mode) return mode;
   if (!isDangerousMode(mode)) return mode;
   return (await confirm(bypassConfirmInfo(mode))) ? mode : null;
+}
+
+/** The three sandbox confinement levels exposed by the product layer. */
+export type SandboxPostureId = "read-only" | "workspace-write" | "danger-full-access";
+
+export interface SandboxPostureDef {
+  id: SandboxPostureId;
+  labelKey: string;
+  icon: string;
+  tone: PermissionModeTone;
+}
+
+export const SANDBOX_POSTURES: readonly SandboxPostureDef[] = [
+  { id: "read-only", labelKey: "permissions.sandboxModes.readOnly", icon: "lock", tone: "default" },
+  { id: "workspace-write", labelKey: "permissions.sandboxModes.workspaceWrite", icon: "shield-check", tone: "default" },
+  { id: "danger-full-access", labelKey: "permissions.sandboxModes.unrestricted", icon: "shield-off", tone: "warning" },
+];
+
+/** Normalise any stored value onto a valid posture; unknown values fall back
+ *  to the safe default instead of leaking an arbitrary string to the backend. */
+export function sandboxPostureId(p: string): SandboxPostureId {
+  return p === "read-only" || p === "danger-full-access" ? p : "workspace-write";
+}
+
+/** Localized display name of a sandbox posture. */
+export function sandboxPostureLabel(p: string): string {
+  const found = SANDBOX_POSTURES.find((x) => x.id === sandboxPostureId(p));
+  return found ? t(found.labelKey) : "workspace-write";
+}
+
+/** Lucide icon of a sandbox posture. */
+export function sandboxPostureIcon(p: string): string {
+  const found = SANDBOX_POSTURES.find((x) => x.id === sandboxPostureId(p));
+  return found ? found.icon : "shield-check";
+}
+
+/** Semantic icon tone of a sandbox posture. */
+export function sandboxPostureTone(p: string): PermissionModeTone {
+  const found = SANDBOX_POSTURES.find((x) => x.id === sandboxPostureId(p));
+  return found ? found.tone : "default";
+}
+
+/** True for the posture that lifts OS-level confinement. */
+export function isDangerousSandboxPosture(p: string): boolean {
+  return sandboxPostureId(p) === "danger-full-access";
+}
+
+export interface SandboxPostureSwitchConfirm {
+  posture: SandboxPostureId;
+  title: string;
+  body: string;
+  primary: string;
+}
+
+function dangerousSandboxConfirmInfo(posture: SandboxPostureId): SandboxPostureSwitchConfirm {
+  return {
+    posture,
+    title: t("permissions.sandboxConfirmTitle"),
+    body: t("permissions.sandboxConfirmBody"),
+    primary: t("permissions.sandboxConfirmPrimary"),
+  };
+}
+
+/** Front-end confirmer for the sandbox posture gate. */
+export async function dialogSandboxPostureConfirm(info: SandboxPostureSwitchConfirm): Promise<boolean> {
+  return Dialog.confirm(info.title, info.body, { primary: info.primary });
+}
+
+/**
+ * Guarded sandbox-posture switch. Safe postures apply immediately; switching
+ * into "danger-full-access" requires explicit danger confirmation. Re-picking
+ * the already active posture never re-prompts.
+ */
+export async function guardSandboxPosture(
+  next: string,
+  confirm: (info: SandboxPostureSwitchConfirm) => Promise<boolean>,
+  current = "",
+): Promise<SandboxPostureId | null> {
+  const posture = sandboxPostureId(next);
+  if (current && sandboxPostureId(current) === posture) return posture;
+  if (!isDangerousSandboxPosture(posture)) return posture;
+  return (await confirm(dangerousSandboxConfirmInfo(posture))) ? posture : null;
 }

@@ -1,7 +1,6 @@
 ---
 name: tool-image
 description: "Inspect image metadata/EXIF, OCR printed text out of an image, or re-encode to another format using Pillow and pytesseract."
-hidden: true
 context: inline
 ---
 

@@ -16,33 +16,47 @@
 - INTERNAL symbols: `_SkillPlugin`
 - Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
 
-### `skills/skill-creator/eval-viewer/generate_review.py`
+### `skills/skill-creator/scripts/quick_validate.py`
 
-- PUBLIC classes: `ReviewHandler`
-- PUBLIC functions: `get_mime_type`, `find_runs`, `build_run`, `embed_file`, `load_previous_iteration`, `generate_html`, `main`
-- INTERNAL symbols: `_find_runs_recursive`, `_kill_port`
-- Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+- PUBLIC classes: —
+- PUBLIC functions: `validate_skill`
+- INTERNAL symbols: —
+- Visibility: **INTERNAL** to the bundled skill; checks baseline and Encre skill frontmatter keys.
+
+### `skills/skill-creator/scripts/package_skill.py`
+
+- PUBLIC classes: —
+- PUBLIC functions: `should_exclude`, `package_skill`, `main`
+- INTERNAL symbols: —
+- Visibility: **INTERNAL** to the bundled skill; validates then creates a `.skill` zip archive.
+
+### `skills/skill-creator/scripts/utils.py`
+
+- PUBLIC classes: —
+- PUBLIC functions: `parse_skill_md`
+- INTERNAL symbols: —
+- Visibility: **INTERNAL** to the bundled skill.
 
 ### `skills/skill-creator/scripts/aggregate_benchmark.py`
 
 - PUBLIC classes: —
 - PUBLIC functions: `calculate_stats`, `load_run_results`, `aggregate_results`, `generate_benchmark`, `generate_markdown`, `main`
 - INTERNAL symbols: —
-- Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+- Visibility: **INTERNAL** to the bundled skill.
 
 ### `skills/skill-creator/scripts/generate_report.py`
 
 - PUBLIC classes: —
 - PUBLIC functions: `generate_html`, `main`
 - INTERNAL symbols: —
-- Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+- Visibility: **INTERNAL** to the bundled skill.
 
-### `skills/skill-creator/scripts/improve_description.py`
+### `skills/skill-creator/eval-viewer/generate_review.py`
 
-- PUBLIC classes: —
-- PUBLIC functions: `improve_description`, `main`
-- INTERNAL symbols: `_call_claude`
-- Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+- PUBLIC classes: `ReviewHandler`
+- PUBLIC functions: `get_mime_type`, `find_runs`, `build_run`, `embed_file`, `load_previous_iteration`, `generate_html`, `main`
+- INTERNAL symbols: `_find_runs_recursive`
+- Visibility: **INTERNAL** to the bundled skill.
 
 ## Skills
 

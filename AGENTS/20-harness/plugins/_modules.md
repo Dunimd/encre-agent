@@ -24,6 +24,7 @@
 | [cli_readiness.md](cli_readiness.md) | CLI plugin install + login readiness gate (bootstrap, auth prompt, resume). |
 | [options.md](options.md) | Persisted per-plugin capability switches. |
 | [packaging.md](packaging.md) | Unified install pipeline: convert anything into a standard EA plugin package. |
+| [package_deps.md](package_deps.md) | Automatic third-party dependency installation for plugin packages (Python / Node / Rust). |
 | [registry.md](registry.md) | 1 classes, 2 functions |
 | [resources.md](resources.md) | Tool / resource aggregation collaborator for :class:`PluginRegistry`. |
 | [signing.md](signing.md) | Ed25519 signing for plugin packages. |
@@ -31,17 +32,17 @@
 | [tool_meta.md](tool_meta.md) | Authoritative tool UI metadata: built-in catalog + plugins, one list out. |
 | [transport.md](transport.md) | Distributed plugin transport layer. |
 | [types.md](types.md) | 4 classes, 0 functions |
-| [_context_part.md](_context_part.md) | 19 classes, 2 functions |
-| [_discovery_common_part.md](_discovery_common_part.md) | 3 classes, 3 functions |
-| [_discovery_ea_part.md](_discovery_ea_part.md) | 1 classes, 0 functions |
-| [_discovery_loader_part.md](_discovery_loader_part.md) | 1 classes, 0 functions |
+| [_context_api.md](_context_api.md) | 19 classes, 2 functions |
+| [_discovery_common.md](_discovery_common.md) | 3 classes, 3 functions |
+| [_discovery_ea.md](_discovery_ea.md) | 1 classes, 0 functions |
+| [_discovery_loader.md](_discovery_loader.md) | 1 classes, 0 functions |
 | [_ea_loader.md](_ea_loader.md) | Explicit, ``sys.path``-free loader for EA plugin packages. |
-| [_packaging_spec_part.md](_packaging_spec_part.md) | 1 classes, 6 functions |
-| [_packaging_write_part.md](_packaging_write_part.md) | 1 classes, 13 functions |
-| [_packaging_zip_part.md](_packaging_zip_part.md) | 0 classes, 18 functions |
+| [_packaging_spec.md](_packaging_spec.md) | 1 classes, 6 functions |
+| [_packaging_write.md](_packaging_write.md) | 1 classes, 13 functions |
+| [_packaging_zip.md](_packaging_zip.md) | 0 classes, 18 functions |
 | [_sdk_guard_analyzer.md](_sdk_guard_analyzer.md) | Stateful AST visitor implementing the plugin SDK source rules. |
 | [_sdk_guard_ast.md](_sdk_guard_ast.md) | Pure rule tables, data types and helpers for :mod:`encre.plugins.sdk_guard`. |
-| [_transport_part.md](_transport_part.md) | 8 classes, 15 functions |
+| [_transport_core.md](_transport_core.md) | 8 classes, 15 functions |
 | [_transport_native.md](_transport_native.md) | Native-sandbox child process helpers for `encre.plugins.transport`. |
 | [_trust_store.md](_trust_store.md) | HMAC-authenticated host trust ledger for deployed bundled EA packages. |
 | [_worker_io_policy.md](_worker_io_policy.md) | Filesystem policy helpers for the subprocess worker audit hook. |

@@ -6,12 +6,12 @@
 | [adapter-dialog.md](adapter-dialog.md) | 7 exports |
 | [assist.md](assist.md) | 22 exports |
 | [browser-surface.md](browser-surface.md) | 3 exports |
-| [firmiana.md](firmiana.md) | 6 exports |
+| [firmiana.md](firmiana.md) | 5 exports |
 | [firmiana-scene.md](firmiana-scene.md) | 1 exports |
 | [events_bind.md](events_bind.md) | 1 exports |
 | [general.md](general.md) | 14 exports |
 | [hooks-panel.md](hooks-panel.md) | 2 exports |
-| [library.md](library.md) | 21 exports |
+| [library.md](library.md) | 1 exports |
 | [lifecycle.md](lifecycle.md) | 27 exports |
 | [meta-panels.md](meta-panels.md) | 3 exports |
 | [model-panels.md](model-panels.md) | 2 exports |

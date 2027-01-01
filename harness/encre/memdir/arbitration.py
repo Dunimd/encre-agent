@@ -103,21 +103,21 @@ from ._arbitration_common import (
     logger as logger,
 )
 
-from ._arbitration_part1 import (
+from ._arbitration_queue import (
     ArbitrationTask as ArbitrationTask,
-    _ArbitrationExecutor_Part1 as _ArbitrationExecutor_Part1,
-    _ArbitrationQueue_Part1 as _ArbitrationQueue_Part1,
+    _ArbitrationVerdictsMixin as _ArbitrationVerdictsMixin,
+    _ArbitrationQueue as _ArbitrationQueue,
     _arbitration_path as _arbitration_path,
     _has_distill_key as _has_distill_key,
     _subject_fingerprint as _subject_fingerprint,
 )
 
-from . import _arbitration_part1 as _arbitration_part1
+from . import _arbitration_queue as _arbitration_queue
 
-from ._arbitration_part2 import _ArbitrationExecutor_Part2 as _ArbitrationExecutor_Part2
+from ._arbitration_writeback import _ArbitrationWritebackMixin as _ArbitrationWritebackMixin
 
-from ._arbitration_part3 import (
-    _ArbitrationExecutor_Part3 as _ArbitrationExecutor_Part3,
+from ._arbitration_drain import (
+    _ArbitrationDrainMixin as _ArbitrationDrainMixin,
     make_arbitration_scorer as make_arbitration_scorer,
 )
 
@@ -142,7 +142,7 @@ __all__ = [
     "make_arbitration_scorer",
 ]
 
-class ArbitrationQueue(_ArbitrationQueue_Part1):
+class ArbitrationQueue(_ArbitrationQueue):
     """Durable, deduplicated, budget-capped arbitration task list.
 
     Append-only JSONL persistence: every enqueue and every completion
@@ -159,9 +159,9 @@ class ArbitrationQueue(_ArbitrationQueue_Part1):
     """
 
 class ArbitrationExecutor(
-    _ArbitrationExecutor_Part1,
-    _ArbitrationExecutor_Part2,
-    _ArbitrationExecutor_Part3,
+    _ArbitrationVerdictsMixin,
+    _ArbitrationWritebackMixin,
+    _ArbitrationDrainMixin,
 ):
     """The single executor: drain the queue through the math gate.
 
@@ -244,7 +244,7 @@ class ArbitrationExecutor(
         "invent facts. No markdown, no commentary, JSON only."
     )
 
-_arbitration_part1.ArbitrationQueue = ArbitrationQueue
+_arbitration_queue.ArbitrationQueue = ArbitrationQueue
 
 
 _REEXPORTED_IMPORTS = (

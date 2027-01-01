@@ -115,6 +115,7 @@ _PROBED_SURFACES = (
     "http_routes",
     "lifecycle",
     "llm",
+    "watch_providers",
 )
 
 #: Soft switch: ``ENCRE_PLUGIN_LAZY=0`` restores import-at-discovery.
@@ -454,33 +455,28 @@ class LazyTool:
 
     # -- prompt/format surface (no import) -------------------------------
     def to_openai_format(self) -> dict[str, Any]:
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self._minified_schema,
-            },
-        }
+        from encre.contracts.tools import openai_tool_schema
+
+        return openai_tool_schema(self.name, self.description, self._minified_schema)
 
     def to_anthropic_format(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "description": self.description,
-            "input_schema": self._minified_schema,
-        }
+        from encre.contracts.tools import anthropic_tool_schema
+
+        return anthropic_tool_schema(self.name, self.description, self._minified_schema)
 
     def discovery_card(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "category": self.category,
-            "description": self.description,
-            "parameters": self.input_schema,
-            "semantic_type": self.semantic_type,
-            "cost_level": self.cost_level,
-            "retryability": self.retryability,
-            "safe_fallback": self.safe_fallback,
-        }
+        from encre.contracts.tools import tool_discovery_card
+
+        return tool_discovery_card(
+            name=self.name,
+            category=self.category,
+            description=self.description,
+            parameters=self.input_schema,
+            semantic_type=self.semantic_type,
+            cost_level=self.cost_level,
+            retryability=self.retryability,
+            safe_fallback=self.safe_fallback,
+        )
 
     # -- execution / argument-dependent predicates -----------------------
     async def execute(self, **kwargs: Any) -> Any:

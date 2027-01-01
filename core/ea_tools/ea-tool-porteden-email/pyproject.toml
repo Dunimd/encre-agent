@@ -8,17 +8,27 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ea-tool-porteden-email"
 version = "0.5.1"
-description = "EA (Encre Agent) system-default tool: porteden-email."
+description = "EA (Encre Agent) — system-default PortEden Email CLI (porteden) tool and skill."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
+    { name = "PortEden" },
     { name = "Dunimd Team", email = "dunimd@outlook.com" },
 ]
 keywords = [
     "ea",
     "agent",
     "tool",
+    "porteden",
     "porteden-email",
+    "porteden-cli",
+    "email",
+    "mail",
+    "gmail",
+    "outlook",
+    "exchange",
+    "cli",
+    "inbox",
     "system-default",
 ]
 classifiers = [

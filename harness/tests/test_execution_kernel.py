@@ -27,7 +27,7 @@ from types import SimpleNamespace
 import pytest
 
 from encre.config import EncreConfig
-from encre.contracts.delegation import DelegationRequest
+from encre.contracts.delegation import DelegationRequest, DelegationResult
 from encre.dag.executor import DagExecutor
 from encre.delegation import DelegationEngine
 from encre.execution import (
@@ -302,16 +302,16 @@ async def test_two_schedulers_cannot_execute_one_job() -> None:
     calls: list[str] = []
 
     class FirstLoop:
-        async def delegate(self, **_kwargs):
+        async def submit_delegation(self, request):
             calls.append("first")
             started.set()
             await release.wait()
-            return {"content": "first owner", "session_id": "first"}
+            return DelegationResult(content="first owner", session_id="first")
 
     class SecondLoop:
-        async def delegate(self, **_kwargs):
+        async def submit_delegation(self, request):
             calls.append("second")
-            return {"content": "second owner", "session_id": "second"}
+            return DelegationResult(content="second owner", session_id="second")
 
     first = EncreScheduler(
         durable_path="/scheduler/jobs.json",

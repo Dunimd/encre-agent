@@ -402,13 +402,14 @@ async def _make_interrupted_persisted_run(
     # Parallel sibling is either already completed (in snapshot/completed list) or
     # conservatively still listed in pending_tool_calls so resume settles it once.
     assert "call_prior" in (completed_ids | snap_tool_ids | pending_ids)
-    assert tool1.calls and all(c["tag"] != "refuse" for c in tool1.calls)
+    # Sequential gating may leave the allowed sibling pending when an earlier
+    # sibling prompts; nothing disallowed may have run before the interrupt.
+    assert all(c["tag"] != "refuse" for c in tool1.calls)
     prior_run_count = len(tool1.calls)
 
     # Fresh SDK (new process-equivalent state): brand-new empty session on disk root.
     assert rs.session_id == sdk1.loop.session.id
     assert key_exists(rs_path)
-    assert prior_run_count >= 1
     return rs, rs_path
 
 

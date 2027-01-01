@@ -1,7 +1,6 @@
 ---
 name: tool-qr-code
 description: "Generate QR codes as PNG/JPG/BMP or SVG, or decode QR codes and barcodes from an existing image."
-hidden: true
 context: inline
 ---
 

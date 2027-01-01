@@ -33,6 +33,13 @@ import { Dialog } from "./dialog.js";
  * that appears when a tool invocation needs explicit user consent, recording
  * the decision back into the backend policy table so later calls are silent.
  */
+export interface PermissionShowOptions {
+  /** True when the tool asked for a one-shot sandbox escalation. */
+  escalation?: boolean;
+  /** The model's stated reason for the escalation, shown verbatim. */
+  justification?: string;
+}
+
 export class Permissions {
   private active = false;
 
@@ -43,6 +50,8 @@ export class Permissions {
    * @param reason   - Human-readable justification shown to the user.
    * @param cb       - Callback invoked with `"allow"` (one-off),
    *                   `"allow_session"` (remember for this session) or `"deny"`.
+   * @param container - Optional mount container for the dialog.
+   * @param options  - Escalation metadata (sandbox justification).
    *
    * Reuses the standard Dialog.tripleConfirm shell (same overlay/card/buttons
    * as the right-click "Delete" confirmation), keeping a single design language
@@ -53,6 +62,7 @@ export class Permissions {
     reason: string,
     cb: (decision: "allow" | "allow_session" | "deny") => void,
     container?: HTMLElement,
+    options?: PermissionShowOptions,
   ): void {
     if (this.active) {
       cb("deny");
@@ -62,10 +72,13 @@ export class Permissions {
     setPendingPermission({ tool: toolName, reason });
 
     const title = t("permissions.title", { name: toolName });
+    const justification = (options?.justification || "").trim();
     const descKey = `permissions.settings.desc.${toolName}`;
     const translatedDesc = t(descKey as any);
     const description = translatedDesc === descKey ? reason : translatedDesc;
-    const body = t("permissions.body", { name: toolName, description });
+    const body = options?.escalation === true && justification
+      ? t("permissions.sandboxEscalationBody", { name: toolName, justification })
+      : t("permissions.body", { name: toolName, description });
 
     Dialog.tripleConfirm(
       title,

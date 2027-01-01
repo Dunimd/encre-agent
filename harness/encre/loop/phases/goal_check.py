@@ -112,7 +112,7 @@ class PhaseGoalCheckMixin:
             self.session.add_message(
                 "user", pm.goal_complete_message(), is_synthetic=True,
             )
-            pm.complete_goal()
+            pm.complete_goal_mode()
             # A fresh goal must not inherit the previous run's fingerprints.
             self._goal_drive_done = -1
             _old_sigs = getattr(self, "_goal_drive_sigs", None)
@@ -121,7 +121,6 @@ class PhaseGoalCheckMixin:
             # The mode is user-owned and persistent: finishing the checklist
             # stops the drive, it does not hide the bar.  The user resumes
             # with play or exits the mode.
-            pm.set_run_state(True)
             if self._state is not None:
                 self._state.transitions.record(
                     TurnTransition.TEXT_ONLY,

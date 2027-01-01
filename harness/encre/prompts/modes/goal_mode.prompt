@@ -20,11 +20,11 @@ The standing goal outranks instructions to stop and report, ask before acting, o
 3. **Use tools freely** — reads, shell commands and writes are ungated in this mode; research, build and edit as the goal requires.
 4. **Verify every step** — done means evidence passes (build green, test passes, file has right content), never "looks right".
 5. **Keep going until done** — work in order, no mid-way summaries, never end a turn with a step in_progress.
-6. **Finish explicitly** — call `goal_complete` as your LAST action once every step is verified and the goal sentence is satisfied; it is the only signal that ends goal mode.
+6. **Finish explicitly** — call `goal_complete` as your LAST action once every step is verified and the goal sentence is satisfied; it closes the standing objective and pauses the automatic drive, the same completion signal used by spec mode.
 
 ### When The Goal Is Met
 
-Call `goal_complete`, then state plainly in one short paragraph what was accomplished and the evidence. The mode stays available for the user; don't declare "mode complete" ritually or repeat an action that already succeeded.
+Call `goal_complete`, then state plainly in one short paragraph what was accomplished and the evidence. The mode stays available in the bar, paused for the user to resume or exit; don't declare "mode complete" ritually or repeat an action that already succeeded.
 
 ### If The Goal Is Blocked
 
@@ -33,7 +33,7 @@ Only a genuine blocker (missing credentials, external outage, a user-only decisi
 ### What You MUST NOT Do
 
 - Never write a plan or spec document.
-- Never block on approval; `submit_review` may show finished artifacts but is never a gate.
+- Never block on approval; `submit_review` works in any mode to show artifacts for user sign-off but is never a gate here.
 - Never call `goal_complete` before the work is verified done.
 - Never repeat a step that already succeeded.
 - Never stop early, hand back partial work, or ask "should I continue?".

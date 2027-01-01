@@ -118,20 +118,20 @@ def test_path_guard_extra_roots_policy(monkeypatch: pytest.MonkeyPatch, tmp_path
         path_guard.set_extra_path_roots_policy(authority.firmiana_extra_path_roots)
 
         path_guard.guard_tool_path("notes.txt", tool="file_read", for_write=False)
-        sessions_root = str(tmp_path / "sessions")
-        assert sessions_root in captured[-1]
+        firmiana_root = str(tmp_path / "firmiana")
+        assert firmiana_root in captured[-1]
         assert str(Path.home()) not in captured[-1]
         assert str(workspace) in captured[-1]
 
         granted = True
         path_guard.guard_tool_path("notes.txt", tool="file_read", for_write=False)
-        assert sessions_root in captured[-1]
+        assert firmiana_root in captured[-1]
         assert str(Path.home()) in captured[-1]
 
         # Fail-closed default when no policy provider is registered.
         path_guard.set_extra_path_roots_policy(None)
         path_guard.guard_tool_path("notes.txt", tool="file_read", for_write=False)
-        assert sessions_root not in captured[-1]
+        assert firmiana_root not in captured[-1]
         assert str(Path.home()) not in captured[-1]
 
         # Non-Firmiana sessions never receive Firmiana roots from the policy.

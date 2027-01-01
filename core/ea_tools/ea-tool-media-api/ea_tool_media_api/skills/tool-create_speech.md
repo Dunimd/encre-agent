@@ -1,7 +1,6 @@
 ---
 name: tool-create-speech
 description: "Synthesise speech audio from text using the active backend's text-to-speech endpoint (OpenAI /audio/speech, Google Gemini TTS, Ollama)."
-hidden: true
 context: inline
 ---
 

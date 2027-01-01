@@ -1,7 +1,6 @@
 ---
 name: douyinpay-payment-integration
 description: End-to-end DouyinPay payment integration assistant. Provides product selection, preparation guidance, server SDK integration (Go/Java/PHP), signing/verification, code generation, and integration quality validation.
-hidden: true
 context: inline
 ---
 

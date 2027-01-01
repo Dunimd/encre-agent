@@ -63,7 +63,7 @@ _EXPORTS = {
     'get_scheduler': 'encre.tools.runtime',
     'get_search_manager': 'encre.tools.runtime',
     'get_session_id': 'encre.tools.runtime',
-    'get_workspace': ('encre.pluginapi.runtime', 'get_workspace'),
+    'get_workspace': 'encre.tools.runtime',
     'pop_pending_tool_images': 'encre.tools.runtime',
     'record_permission_decision': ('encre.pluginapi.runtime', 'record_permission_decision'),
     'reset_current_tool_call_id': 'encre.tools.runtime',
@@ -88,15 +88,10 @@ _EXPORTS = {
 __all__ = sorted(_EXPORTS)
 
 
-def get_workspace() -> str | None:
-    """Return the current sandbox workspace path, if one is set."""
-    import importlib
-
-    return importlib.import_module("encre.tools.runtime")._get_workspace()
-
-
 def current_workspace() -> str | None:
     """Return the current sandbox workspace path (read-only public accessor)."""
+    from encre.tools.runtime import get_workspace
+
     return get_workspace()
 
 

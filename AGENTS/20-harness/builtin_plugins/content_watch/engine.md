@@ -1,11 +1,11 @@
 # `harness/encre/builtin_plugins/content_watch/engine.py`
 
-**Purpose** — Content-watch subscriptions: let Firmiana (or any embedder) watch an
+**Purpose** — Generic content-watch engine: schedules and persists watchers keyed by a shared watch-provider `kind`, validates/polls the registered provider, records recent changes (last 20) and publishes `content_changed` events through the shared trigger registry. The engine no longer hardcodes webpage/RSS logic; builtin and plugin providers supply observations.
 
 | Field | Value |
 |---|---|
 | Package | `harness.encre.builtin_plugins.content_watch` |
-| Size | 323 lines |
+| Size | 388 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [engine.py](../../../../harness/encre/builtin_plugins/content_watch/engine.py) |
@@ -15,23 +15,11 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `ContentWatchEngine` | class | `class ContentWatchEngine` | Registry-backed poller for external content subscriptions. | PUBLIC |
-| `get_engine` | function | `def get_engine() -> ContentWatchEngine` | Process-wide engine; store lives under the harness data dir. | PUBLIC |
+| `get_engine` | function | `def get_engine() -> ContentWatchEngine` | Process-wide engine; registers builtin providers and the process-wide watch service. | PUBLIC |
 
 ## Internal-only symbols
 
-Do not import these across components: `_MAX_SNIPPET`, `_TAG_RE`, `_WS_RE`, `_normalise`, `_Watcher`
-
-## Module constants
-
-| Name | Value |
-|---|---|
-| `logger` | `get_logger(__name__)` |
-| `DEFAULT_INTERVAL` | `300.0` |
-| `MIN_INTERVAL` | `30.0` |
-| `_MAX_SNIPPET` | `600` |
-| `_TAG_RE` | `re.compile('<[^>]+>')` |
-| `_WS_RE` | `re.compile('\\s+')` |
-| `_ENGINE` | `None` |
+Do not import these across components: `_MAX_SNIPPET`, `_Watcher`
 
 ## Classes
 
@@ -41,21 +29,24 @@ Visibility: **INTERNAL** · One content subscription, persisted across restarts.
 
 | Field | Type | Default |
 |---|---|---|
-| `id` | `str` | ```` |
-| `kind` | `str` | ```` |
-| `url` | `str` | ```` |
-| `interval` | `float` | ```` |
-| `notify_policy` | `str` | ```` |
-| `name` | `str` | ```` |
-| `last_hash` | `str` | `''` |
+| `id` | `str` | |
+| `kind` | `str` | |
+| `template_id` | `str` | `''` |
+| `target` | `str` | |
+| `interval` | `float` | |
+| `notify_policy` | `str` | |
+| `name` | `str` | |
+| `params` | `dict[str, Any]` | `field(default_factory=dict)` |
+| `provider_state` | `dict[str, Any]` | `field(default_factory=dict)` |
 | `last_poll` | `float` | `0.0` |
-| `last_seen_ids` | `list[str]` | `field(default_factory=list)` |
+| `last_success` | `float` | `0.0` |
+| `last_error` | `str` | `''` |
+| `failures` | `int` | `0` |
+| `changes` | `list[dict[str, Any]]` | `field(default_factory=list)` |
 | `created_at` | `float` | `field(default_factory=time.time)` |
 
-| Member | Signature | Purpose | Visibility |
-|---|---|---|---|
-| `to_dict` | `def to_dict() -> dict[str, Any]` |  | PUBLIC |
-| `from_dict` | `@classmethod def from_dict(data: dict[str, Any]) -> '_Watcher'` |  | PUBLIC |
+`from_dict` migrates legacy `url` / `last_hash` / `last_seen_ids` records in place to
+`target` and `provider_state`.
 
 ### `ContentWatchEngine`
 
@@ -63,23 +54,16 @@ Visibility: **PUBLIC** · Registry-backed poller for external content subscripti
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `__init__` | `def __init__(store_path: str \| Path \| None=None) -> None` |  | INTERNAL |
-| `_load` | `def _load() -> None` |  | INTERNAL |
-| `_save` | `def _save() -> None` |  | INTERNAL |
-| `add` | `async def add(kind: str, url: str, *, name: str='', interval: float=DEFAULT_INTERVAL, notify_policy: str='on_change') -> dict[str, Any]` |  | PUBLIC |
-| `remove` | `async def remove(watcher_id: str) -> dict[str, Any]` |  | PUBLIC |
-| `list` | `def list() -> list[dict[str, Any]]` |  | PUBLIC |
-| `_register_subscription` | `def _register_subscription(w: _Watcher) -> None` |  | INTERNAL |
-| `_ensure_loop` | `def _ensure_loop() -> None` |  | INTERNAL |
-| `_run` | `async def _run() -> None` |  | INTERNAL |
-| `_poll` | `async def _poll(w: _Watcher) -> None` |  | INTERNAL |
-| `_poll_url_diff` | `async def _poll_url_diff(w: _Watcher, body: str) -> None` |  | INTERNAL |
-| `_poll_rss` | `async def _poll_rss(w: _Watcher, body: str) -> None` |  | INTERNAL |
-| `_emit_changed` | `def _emit_changed(w: _Watcher, summary: str) -> None` |  | INTERNAL |
-| `aclose` | `async def aclose() -> None` |  | PUBLIC |
+| `providers` | `def providers() -> list[dict[str, Any]]` | List registered watch providers (builtin + plugin-contributed). | PUBLIC |
+| `templates` | `def templates() -> list[dict[str, Any]]` | List ready-made subscription templates from all providers (registry-aggregated, JSON-safe). | PUBLIC |
+| `add` | `async def add(kind: str='', target: str='', params: dict[str, Any] \| None=None, *, template_id: str='', name: str='', interval: float \| None=None, notify_policy: str='') -> dict[str, Any]` | Resolve an optional `template_id` (unknown template raises `ValueError`; template fills kind/target/params/interval/policy, explicit params override template params), validate through the provider, clamp interval ≥30s, validate policy and persist a watcher. Returned `added`/`exists` rows include `template_id`, `notify_policy` and `interval`. | PUBLIC |
+| `remove` | `async def remove(watcher_id: str) -> dict[str, Any]` | Remove a watcher. | PUBLIC |
+| `list` | `def list() -> list[dict[str, Any]]` | List watchers with provider availability/source, fingerprint and health. | PUBLIC |
+| `updates` | `def updates(watcher_id: str='', limit: int=20) -> list[dict[str, Any]]` | Recent detected changes, newest first. | PUBLIC |
+| `resume` | `def resume() -> None` | Start polling persisted watchers when an event loop is running. | PUBLIC |
+| `check` | `async def check(watcher_id: str='') -> list[dict[str, Any]]` | Poll one watcher (or all) immediately; returns per-watcher status. | PUBLIC |
+| `_poll` | `async def _poll(w: _Watcher) -> dict[str, Any]` | Resolve provider, record failures, compare fingerprint, emit changes. | INTERNAL |
+| `aclose` | `async def aclose() -> None` | Stop the poller task. | PUBLIC |
 
-## Module-level functions
-
-| Function | Signature | Purpose | Visibility |
-|---|---|---|---|
-| `get_engine` | `def get_engine() -> ContentWatchEngine` | Process-wide engine; store lives under the harness data dir. | PUBLIC |
+`content_changed` payload: `{watcher_id, kind, target, name, source, summary, notify_policy}`
+where `source` is the provider owner (`builtin` for builtins, plugin name for plugin providers).

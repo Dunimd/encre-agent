@@ -61,6 +61,11 @@ def _is_excluded(parts: tuple[str, ...]) -> bool:
         return True
     if "__pycache__" in parts:
         return True
+    # Installed Node dependencies are generated artefacts (like build output)
+    # and live beside package.json; they are not part of the package trust
+    # boundary or the signed source digest.
+    if "node_modules" in parts:
+        return True
     # Build output is never part of the trust boundary: ``dist/`` at any
     # level and ``*.egg-info/`` directories are generated artifacts.
     if "dist" in parts:
@@ -72,8 +77,8 @@ def iter_package_files(pkg_dir: Path) -> list[tuple[str, Path]]:
     """Return the digest file list as sorted ``(posix_relpath, path)`` pairs.
 
     Ordering is by POSIX relative path so the digest is identical on every
-    platform.  ``encre-plugin.sig``, ``__pycache__``, ``dist/`` and
-    ``*.egg-info/`` are excluded.
+    platform.  ``encre-plugin.sig``, ``__pycache__``, ``node_modules/``,
+    ``dist/`` and ``*.egg-info/`` are excluded.
     """
     root = Path(pkg_dir)
     entries: list[tuple[str, Path]] = []

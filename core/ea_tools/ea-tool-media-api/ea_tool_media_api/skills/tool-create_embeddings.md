@@ -1,7 +1,6 @@
 ---
 name: tool-create-embeddings
 description: "Produce vector embeddings for one string or a batch of strings via the active backend's embeddings model, for semantic search and clustering."
-hidden: true
 context: inline
 ---
 

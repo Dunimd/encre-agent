@@ -62,11 +62,11 @@ from encre import create_backend_error, create_backend_finish, create_backend_te
 
 from ._bedrock_common import logger as logger
 
-from ._bedrock_part1 import _BedrockBackend_Part1 as _BedrockBackend_Part1
+from ._bedrock_transport import _BedrockTransportMixin as _BedrockTransportMixin
 
-from ._bedrock_part2 import _BedrockBackend_Part2 as _BedrockBackend_Part2
+from ._bedrock_chat import _BedrockChatMixin as _BedrockChatMixin
 
-class BedrockBackend(_BedrockBackend_Part1, _BedrockBackend_Part2, BaseBackend):
+class BedrockBackend(_BedrockTransportMixin, _BedrockChatMixin, BaseBackend):
     """AWS Bedrock backend built on the unified Converse API.
 
     Presents a single request shape for foundation models from Anthropic,

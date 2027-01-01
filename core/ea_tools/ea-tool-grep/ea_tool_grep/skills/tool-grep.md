@@ -1,7 +1,6 @@
 ---
 name: tool-grep
 description: "Regex content search with ripgrep-compatible flags (context lines, type/glob filters, literal and whole-word modes, paging, three output modes)."
-hidden: true
 context: inline
 ---
 

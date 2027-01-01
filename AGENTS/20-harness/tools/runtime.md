@@ -22,15 +22,16 @@
 | `is_team_leader` | `def is_team_leader() -> bool` | Return True when the active loop is a persistent Team Leader. | PUBLIC |
 | `get_sub_agent_depth` | function | `def get_sub_agent_depth() -> int` | Return the active loop's delegation depth (0 for a top-level agent). | PUBLIC |
 | `get_parent_cache_context` | function | `def get_parent_cache_context() -> Any \| None` | Build the parent prompt-cache context for an inline sub-agent run. | PUBLIC |
-| `submit_delegation` | function | `async def submit_delegation(request: Any) -> Any` | Run *request* through the active loop's single delegation engine. When a plugin guard policy is active, plugin-supplied `progress_callback` / `event_callback` are wrapped with `guard.wrap_scoped_callback` to re-enter that policy while the delegated run itself executes host-side. | PUBLIC |
+| `submit_delegation` | function | `async def submit_delegation(request: Any) -> Any` | Run *request* through the active loop's `submit_delegation` (the single delegation entry). When a plugin guard policy is active, plugin-supplied `progress_callback` / `event_callback` are wrapped with `guard.wrap_scoped_callback` to re-enter that policy while the delegated run itself executes host-side. | PUBLIC |
 | `spawn_background_sub_agent` | function | `def spawn_background_sub_agent(prompt: str, *, system_prompt: str='', tool_policy: str='all', agent_name: str='', session_id: str \| None=None, resume_session_id: str \| None=None, cache_context: Any=None, isolated: bool=False, timeout_seconds: float \| None=None, permission_mode: str='', model_index: int \| None=None, origin_metadata: dict[str, Any] \| None=None) -> Any \| None` | Start one detached sub-agent on the active loop's background manager. | PUBLIC |
 | `get_loop_cancel_event` | function | `def get_loop_cancel_event() -> Any` | Return the active loop's cancel event, or ``None`` when unset. | PUBLIC |
-| `get_session_id` | function | `def get_session_id() -> str` |  | PUBLIC |
+| `get_session_id` | function | `def get_session_id() -> str` | Return the active loop's session id, or `""` when unavailable. | PUBLIC |
 | `get_bash_abort_event` | function | `def get_bash_abort_event(session_id: str) -> asyncio.Event \| None` |  | PUBLIC |
 | `set_bash_abort_event` | function | `def set_bash_abort_event(session_id: str, event: asyncio.Event) -> None` |  | PUBLIC |
 | `clear_bash_abort_event` | function | `def clear_bash_abort_event(session_id: str) -> None` |  | PUBLIC |
 | `set_workspace` | function | `def set_workspace(ws: str \| None) -> contextvars.Token` | Set the sandbox workspace path for the current turn; returns a token. | PUBLIC |
 | `reset_workspace` | function | `def reset_workspace(token: contextvars.Token) -> None` | Restore the workspace path to its previous value using *token*. | PUBLIC |
+| `get_workspace` | function | `def get_workspace() -> str \| None` | Return the current sandbox workspace path (set by the loop per turn). | PUBLIC |
 | `set_progress_emitter` | function | `def set_progress_emitter(emitter: Any) -> contextvars.Token` | Bind *emitter* (``str -> None``) as this turn's tool-progress emitter. | PUBLIC |
 | `reset_progress_emitter` | function | `def reset_progress_emitter(token: contextvars.Token) -> None` | Restore the previous progress emitter using *token*. | PUBLIC |
 | `set_scheduler` | function | `def set_scheduler(scheduler: Any) -> None` | Set the cron scheduler used by the cron tools. | PUBLIC |
@@ -58,7 +59,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_get_loop_cancel_event`, `_get_workspace`, `_get_progress_emitter`, `_tool_images_key`, `_enforce_tool_policy`
+Do not import these across components: `_get_progress_emitter`, `_tool_images_key`, `_enforce_tool_policy`
 
 ## Module constants
 
@@ -79,17 +80,16 @@ Do not import these across components: `_get_loop_cancel_event`, `_get_workspace
 | `is_team_leader` | `def is_team_leader() -> bool` | Return True when the active loop is a persistent Team Leader. | PUBLIC |
 | `get_sub_agent_depth` | `def get_sub_agent_depth() -> int` | Return the active loop's delegation depth (0 for a top-level agent). | PUBLIC |
 | `get_parent_cache_context` | `def get_parent_cache_context() -> Any \| None` | Build the parent prompt-cache context for an inline sub-agent run. | PUBLIC |
-| `submit_delegation` | `async def submit_delegation(request: Any) -> Any` | Run *request* through the active loop's single delegation engine. | PUBLIC |
+| `submit_delegation` | `async def submit_delegation(request: Any) -> Any` | Run *request* through the active loop's `submit_delegation` (single delegation entry). | PUBLIC |
 | `spawn_background_sub_agent` | `def spawn_background_sub_agent(prompt: str, *, system_prompt: str='', tool_policy: str='all', agent_name: str='', session_id: str \| None=None, resume_session_id: str \| None=None, cache_context: Any=None, isolated: bool=False, timeout_seconds: float \| None=None, permission_mode: str='', model_index: int \| None=None, origin_metadata: dict[str, Any] \| None=None) -> Any \| None` | Start one detached sub-agent on the active loop's background manager. | PUBLIC |
 | `get_loop_cancel_event` | `def get_loop_cancel_event() -> Any` | Return the active loop's cancel event, or ``None`` when unset. | PUBLIC |
-| `_get_loop_cancel_event` | `def _get_loop_cancel_event() -> Any` | Alias kept for symmetry with ``_get_progress_emitter``. | INTERNAL |
-| `get_session_id` | `def get_session_id() -> str` |  | PUBLIC |
+| `get_session_id` | `def get_session_id() -> str` | Return the active loop's session id, or `""` when unavailable. | PUBLIC |
 | `get_bash_abort_event` | `def get_bash_abort_event(session_id: str) -> asyncio.Event \| None` |  | PUBLIC |
 | `set_bash_abort_event` | `def set_bash_abort_event(session_id: str, event: asyncio.Event) -> None` |  | PUBLIC |
 | `clear_bash_abort_event` | `def clear_bash_abort_event(session_id: str) -> None` |  | PUBLIC |
 | `set_workspace` | `def set_workspace(ws: str \| None) -> contextvars.Token` | Set the sandbox workspace path for the current turn; returns a token. | PUBLIC |
 | `reset_workspace` | `def reset_workspace(token: contextvars.Token) -> None` | Restore the workspace path to its previous value using *token*. | PUBLIC |
-| `_get_workspace` | `def _get_workspace() -> str \| None` | Return the current sandbox workspace path (set by the loop per turn). | INTERNAL |
+| `get_workspace` | `def get_workspace() -> str \| None` | Return the current sandbox workspace path (set by the loop per turn). | PUBLIC |
 | `set_progress_emitter` | `def set_progress_emitter(emitter: Any) -> contextvars.Token` | Bind *emitter* (``str -> None``) as this turn's tool-progress emitter. | PUBLIC |
 | `reset_progress_emitter` | `def reset_progress_emitter(token: contextvars.Token) -> None` | Restore the previous progress emitter using *token*. | PUBLIC |
 | `_get_progress_emitter` | `def _get_progress_emitter() -> Any` | Return the active tool-progress emitter, or ``None`` when unset. | INTERNAL |

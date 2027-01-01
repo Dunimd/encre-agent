@@ -15,3 +15,8 @@
 - PUBLIC functions: `create_plugin`
 - INTERNAL symbols: `_DocumentPlugin`
 - Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+
+## Skills
+
+- `tool-document` -> `skills/tool-document.md`
+- `docx` -> `skills/docx/SKILL.md`

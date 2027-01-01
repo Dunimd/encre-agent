@@ -68,7 +68,7 @@ Public API:
 import asyncio
 import contextlib
 import threading
-from typing import Any
+from typing import Any, Callable
 
 from encre_agent.server.protocol import (
     ClientGetMemoryDetail,
@@ -79,11 +79,15 @@ from encre_agent.server.protocol import (
     ClientLibraryAddFile,
     ClientLibraryCreateNode,
     ClientLibraryDeleteNode,
+    ClientLibraryEmptyTrash,
     ClientLibraryGetContent,
     ClientLibraryList,
     ClientLibraryMoveNode,
+    ClientLibraryPurgeNode,
     ClientLibraryRenameNode,
+    ClientLibraryRestoreNode,
     ClientLibrarySaveContent,
+    ClientLibrarySetFavorite,
     ClientListGlobalRules,
 )
 
@@ -120,65 +124,6 @@ class ProfileHandlers:
         handler.
     """
 
-    @staticmethod
-    def _parse_memory_frontmatter(content: str) -> dict[str, Any] | None:
-        """Extract the YAML frontmatter block of a memory markdown file.
-
-        Memory files carry metadata as a ``---`` fenced block before the body.
-        Only the small subset of YAML that this project writes is understood:
-        scalar ``key: value`` pairs and simple ``- item`` lists under a key.
-
-        Args:
-            content: The complete file text.
-
-        Returns:
-            The parsed fields, or ``None`` when there is no frontmatter block.
-
-        Note:
-            This is a deliberately tiny hand-rolled parser rather than a YAML
-            import, because memory files are an internal format that Encre
-            writes itself and pulling in a parser dependency for it is not
-            worth the cost. Quotes around scalar values are stripped, and a
-            comment-only line is ignored. List values are only emitted when the
-            key has at least one item, so an empty list is omitted rather than
-            reported as ``[]``.
-        """
-        import re
-
-        pattern = r"^---\s*\n(.*?)\n---"
-        match = re.search(pattern, content, re.DOTALL)
-        if not match:
-            return None
-        yaml_block = match.group(1)
-        result: dict[str, Any] = {}
-        current_key: str | None = None
-        current_list: list[str] = []
-        for line in yaml_block.split("\n"):
-            stripped = line.rstrip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            list_match = re.match(r"^\s+-\s+(.+)$", stripped)
-            if list_match and current_key:
-                current_list.append(list_match.group(1).strip().strip("\"'"))
-                continue
-            if current_key is not None and current_list:
-                result[current_key] = current_list
-                current_list = []
-                current_key = None
-            kv_match = re.match(r"^(\w[\w_-]*)\s*:\s*(.*)$", stripped)
-            if kv_match:
-                key = kv_match.group(1)
-                value = kv_match.group(2).strip()
-                if not value:
-                    current_key = key
-                    current_list = []
-                else:
-                    val = value.strip("\"'")
-                    result[key] = val
-        if current_key is not None and current_list:
-            result[current_key] = current_list
-        return result
-
     def _build_global_rules_list(self) -> list[dict[str, Any]]:
         """Enumerate rules contributed by activated plugins as settings rows.
 
@@ -193,9 +138,9 @@ class ProfileHandlers:
             by the full-data snapshot push.
         """
         try:
-            from encre.agent import _get_shared_plugin_registry_raw
+            from encre.kernel.services import shared_plugin_registry_raw
 
-            raw_rules = _get_shared_plugin_registry_raw().get_all_rules()
+            raw_rules = shared_plugin_registry_raw().get_all_rules()
         except Exception:
             raw_rules = []
         rules_list: list[dict[str, Any]] = []
@@ -737,6 +682,15 @@ class ProfileHandlers:
         except Exception as e:
             await self._send(ws, "library_error", message=str(e))
 
+    async def _library_apply(self, ws: Any, action: Callable[[Any], Any]) -> None:
+        """Apply one library mutation and push the refreshed tree."""
+        try:
+            mgr = self._library_manager()
+            action(mgr)
+            await self._send(ws, "library_tree", nodes=self._build_library_tree())
+        except Exception as e:
+            await self._send(ws, "library_error", message=str(e))
+
     async def _h_library_create_node(self, ws: Any, msg: ClientLibraryCreateNode) -> None:
         """Create a structural or self-contained library-tree node.
 
@@ -748,12 +702,9 @@ class ProfileHandlers:
         Returns:
             None. Sends ``library_tree`` on success, or ``library_error``.
         """
-        try:
-            mgr = self._library_manager()
-            mgr.create_node(msg.parent_id, msg.node_type, msg.name)
-            await self._send(ws, "library_tree", nodes=self._build_library_tree())
-        except Exception as e:
-            await self._send(ws, "library_error", message=str(e))
+        await self._library_apply(
+            ws, lambda mgr: mgr.create_node(msg.parent_id, msg.node_type, msg.name)
+        )
 
     async def _h_library_add_file(self, ws: Any, msg: ClientLibraryAddFile) -> None:
         """Import a local file into the library as a leaf (markdown/attachment).
@@ -766,12 +717,9 @@ class ProfileHandlers:
         Returns:
             None. Sends ``library_tree`` on success, or ``library_error``.
         """
-        try:
-            mgr = self._library_manager()
-            mgr.add_file(msg.parent_id, msg.name, msg.file_path)
-            await self._send(ws, "library_tree", nodes=self._build_library_tree())
-        except Exception as e:
-            await self._send(ws, "library_error", message=str(e))
+        await self._library_apply(
+            ws, lambda mgr: mgr.add_file(msg.parent_id, msg.name, msg.file_path)
+        )
 
     async def _h_library_add_clip(self, ws: Any, msg: ClientLibraryAddClip) -> None:
         """Add a web clip (a URL) to the library.
@@ -812,12 +760,9 @@ class ProfileHandlers:
         Returns:
             None. Sends ``library_tree`` on success, or ``library_error``.
         """
-        try:
-            mgr = self._library_manager()
-            mgr.move(msg.id, msg.parent_id, msg.index)
-            await self._send(ws, "library_tree", nodes=self._build_library_tree())
-        except Exception as e:
-            await self._send(ws, "library_error", message=str(e))
+        await self._library_apply(
+            ws, lambda mgr: mgr.move(msg.id, msg.parent_id, msg.index)
+        )
 
     async def _h_library_rename_node(self, ws: Any, msg: ClientLibraryRenameNode) -> None:
         """Rename a node in the library tree.
@@ -829,15 +774,10 @@ class ProfileHandlers:
         Returns:
             None. Sends ``library_tree`` on success, or ``library_error``.
         """
-        try:
-            mgr = self._library_manager()
-            mgr.rename(msg.id, msg.name)
-            await self._send(ws, "library_tree", nodes=self._build_library_tree())
-        except Exception as e:
-            await self._send(ws, "library_error", message=str(e))
+        await self._library_apply(ws, lambda mgr: mgr.rename(msg.id, msg.name))
 
     async def _h_library_delete_node(self, ws: Any, msg: ClientLibraryDeleteNode) -> None:
-        """Delete a library node along with its entire subtree.
+        """Move a library node and its subtree into the recycle bin.
 
         Args:
             ws: The connection to answer.
@@ -851,6 +791,51 @@ class ProfileHandlers:
             mgr = self._library_manager()
             removed = mgr.delete(msg.id)
             if removed:
+                await self._send(ws, "library_tree", nodes=self._build_library_tree())
+            else:
+                await self._send(ws, "library_error", message="Node not found")
+        except Exception as e:
+            await self._send(ws, "library_error", message=str(e))
+
+    async def _h_library_restore_node(self, ws: Any, msg: ClientLibraryRestoreNode) -> None:
+        """Restore a recycled library node and its subtree."""
+        try:
+            mgr = self._library_manager()
+            restored = mgr.restore(msg.id)
+            if restored:
+                await self._send(ws, "library_tree", nodes=self._build_library_tree())
+            else:
+                await self._send(ws, "library_error", message="Node not found")
+        except Exception as e:
+            await self._send(ws, "library_error", message=str(e))
+
+    async def _h_library_purge_node(self, ws: Any, msg: ClientLibraryPurgeNode) -> None:
+        """Permanently delete one recycled library node and its subtree."""
+        try:
+            mgr = self._library_manager()
+            removed = mgr.purge(msg.id)
+            if removed:
+                await self._send(ws, "library_tree", nodes=self._build_library_tree())
+            else:
+                await self._send(ws, "library_error", message="Node not found")
+        except Exception as e:
+            await self._send(ws, "library_error", message=str(e))
+
+    async def _h_library_empty_trash(self, ws: Any, msg: ClientLibraryEmptyTrash) -> None:
+        """Permanently delete every recycled library node."""
+        try:
+            mgr = self._library_manager()
+            mgr.empty_trash()
+            await self._send(ws, "library_tree", nodes=self._build_library_tree())
+        except Exception as e:
+            await self._send(ws, "library_error", message=str(e))
+
+    async def _h_library_set_favorite(self, ws: Any, msg: ClientLibrarySetFavorite) -> None:
+        """Mark or unmark a library node as a favorite."""
+        try:
+            mgr = self._library_manager()
+            updated = mgr.set_favorite(msg.id, msg.favorite)
+            if updated:
                 await self._send(ws, "library_tree", nodes=self._build_library_tree())
             else:
                 await self._send(ws, "library_error", message="Node not found")
@@ -887,12 +872,7 @@ class ProfileHandlers:
             None. Sends ``library_tree`` (size/status changed) on success,
             or ``library_error``.
         """
-        try:
-            mgr = self._library_manager()
-            mgr.write_content(msg.id, msg.content)
-            await self._send(ws, "library_tree", nodes=self._build_library_tree())
-        except Exception as e:
-            await self._send(ws, "library_error", message=str(e))
+        await self._library_apply(ws, lambda mgr: mgr.write_content(msg.id, msg.content))
 
     async def _crawl_clip(self, ws: Any, mgr: Any, node_id: str, name: str, url: str) -> None:
         """Crawl a URL in the background into a pending web-clip leaf.
@@ -929,7 +909,7 @@ class ProfileHandlers:
                 await self._send(ws, "library_tree", nodes=self._build_library_tree())
         except Exception as e:
             try:
-                mgr.delete(node_id)
+                mgr._hard_delete(node_id)
             except Exception:
                 pass
             await self._send(ws, "library_error", message=f"Crawl failed: {e}")

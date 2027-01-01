@@ -761,3 +761,12 @@ body {
 
 }
 
+/* Plugin package SVG icons ship their own prefers-color-scheme palette, but
+   the app theme is driven by [data-theme]. Flatten the source pixels to black
+   and tint from the active theme so the two switches can never disagree. */
+img.plugin-icon[src$=".svg" i] {
+  filter: brightness(0);
+}
+[data-theme="dark"] img.plugin-icon[src$=".svg" i] {
+  filter: brightness(0) invert(1);
+}

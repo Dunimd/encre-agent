@@ -1,7 +1,6 @@
 ---
 name: crypto
 description: Query cryptocurrency market data (tickers, OHLCV candles, order books, cross-exchange prices) with Python and the CCXT library. Use for price lookups and market analysis, not for order execution.
-hidden: true
 context: inline
 ---
 

@@ -1,7 +1,6 @@
 ---
 name: xquik-x-twitter-scraper
 description: Safety-reviewed guide for @xquik/tweetclaw, the Xquik Encre plugin for structured X/Twitter workflows.
-hidden: true
 context: inline
 ---
 

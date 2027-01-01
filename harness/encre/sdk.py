@@ -66,6 +66,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from encre.config import EncreConfig
+from encre.contracts.delegation import DelegationRequest, DelegationResult
 from encre.events import EventSourcedBus
 from encre.logging_config import get_logger
 from encre.loop import EncreLoop
@@ -310,6 +311,25 @@ class EncreSDK:
             The :class:`~encre.events.EventSourcedBus` the loop publishes to.
         """
         return self.loop.event_bus
+
+    async def submit_delegation(self, request: DelegationRequest) -> DelegationResult:
+        """Run one delegation request through the loop's single engine.
+
+        Exposes the same ``DelegationPort`` path used by tool dispatch and
+        workflow nodes to embedding callers, including the built-in ``a2a``
+        and ``acp`` providers and any provider registered on
+        ``loop.delegation``.
+
+        Args:
+            request: The delegation request (kind, prompt, provider options...).
+
+        Returns:
+            The normalised :class:`~encre.contracts.delegation.DelegationResult`.
+
+        Raises:
+            TypeError: If ``request`` is not a ``DelegationRequest``.
+        """
+        return await self.loop.submit_delegation(request)
 
     # ------------------------------------------------------------------
     # Running

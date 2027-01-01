@@ -31,8 +31,9 @@ from typing import Any
 
 from encre.kernel.services import get_store
 from encre.logging_config import get_logger
-from encre.memdir.age import memory_age_text, memory_freshness_text
+from encre.memdir.age import memory_age_text
 from encre.memdir.entrypoint import load_entrypoint_raw
+from encre.storage.io import read_text, write_text
 from encre.storage.keys import join_storage_path
 
 logger = get_logger(__name__)
@@ -133,7 +134,7 @@ class EncreMemorySystem:
                 file_path=entry.key,
                 mtime_ms=entry.mtime * 1000.0,
             )
-            text = self._read_decrypted(entry.key)
+            text = read_text(entry.key, default=None)
             if text is None:
                 memories.append(header)
                 continue
@@ -238,15 +239,7 @@ class EncreMemorySystem:
     def write_entrypoint(self, content: str) -> None:
         """Persist the MEMORY.md entrypoint through the active store."""
         file_path = join_storage_path(self.auto_memory_path, ENTRYPOINT_NAME)
-        get_store().write(file_path, content.encode("utf-8"))
-
-    def _get_file_age(self, mtime_ms: float) -> str:
-        """Return the human-readable age string for a timestamp."""
-        return memory_age_text(mtime_ms)
-
-    def _get_freshness_text(self, mtime_ms: float) -> str:
-        """Return the staleness reminder snippet for a timestamp."""
-        return memory_freshness_text(mtime_ms)
+        write_text(file_path, content)
 
     def get_memory_path(self) -> str:
         """Return the underlying memory directory path."""
@@ -263,26 +256,6 @@ class EncreMemorySystem:
         if not slug:
             slug = "memory"
         return join_storage_path(self.auto_memory_path, f"{slug}.md")
-
-    def _read_decrypted(self, file_path: str) -> str | None:
-        """Read one memory file through the store.
-
-        The store decrypts ciphertext and keeps legacy plaintext as-is, so
-        this returns the text directly; ``""`` for an empty document and
-        ``None`` when the key does not exist.
-        """
-        data = get_store().read(file_path)
-        if data is None:
-            return None
-        try:
-            return data.decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-
-    def _write_encrypted_file(self, filename: str, content: str) -> None:
-        """Persist a single memory file through the store (no branching here)."""
-        file_path = join_storage_path(self.auto_memory_path, filename)
-        get_store().write(file_path, content.encode("utf-8"))
 
     def _list_branches(self, base: str) -> list[tuple[int, str]]:
         """List continuation branch files of ``base`` (stem, no ``.md``).
@@ -344,7 +317,7 @@ class EncreMemorySystem:
                 stamp=stamp,
             )
         if len(content) <= MAX_MEMORY_FILE_CHARS:
-            self._write_encrypted_file(base_file, content)
+            write_text(join_storage_path(self.auto_memory_path, base_file), content)
             return [base_file]
         written: list[str] = []
         remainder = content
@@ -360,7 +333,7 @@ class EncreMemorySystem:
             if not chunk.strip():
                 break  # never write an empty chunk
             if index == 1:
-                self._write_encrypted_file(base_file, chunk)
+                write_text(join_storage_path(self.auto_memory_path, base_file), chunk)
                 written.append(base_file)
             else:
                 branch_file = f"{base}__{index}.md"
@@ -368,7 +341,10 @@ class EncreMemorySystem:
                     f"---\nbranch_of: {base_file}\nbranch_index: {index}\n"
                     f"description: Branch {index} of {base_file}\n---\n"
                 )
-                self._write_encrypted_file(branch_file, frontmatter + chunk)
+                write_text(
+                    join_storage_path(self.auto_memory_path, branch_file),
+                    frontmatter + chunk,
+                )
                 written.append(branch_file)
             index += 1
         return written
@@ -421,11 +397,11 @@ class EncreMemorySystem:
         if not get_store().exists(file_path):
             raise FileNotFoundError(f"memory file '{os.path.basename(file_path)}' does not exist")
         parts: list[str] = []
-        base = self._read_decrypted(file_path)
+        base = read_text(file_path, default=None)
         if base:
             parts.append(base)
         for _idx, branch_name in self._list_branches(os.path.basename(file_path)[:-3]):
-            branch = self._read_decrypted(join_storage_path(self.auto_memory_path, branch_name))
+            branch = read_text(join_storage_path(self.auto_memory_path, branch_name), default=None)
             if branch:
                 parts.append(self._strip_branch_frontmatter(branch))
         return "\n\n".join(parts)

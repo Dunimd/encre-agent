@@ -50,15 +50,9 @@ import os
 import sys
 import argparse
 import datetime
-import importlib.util
 import traceback
 
-# Load the generate_tests module (the pytest generator).
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-GEN_PATH = os.path.join(SCRIPT_DIR, "generate_tests.py")
-_spec = importlib.util.spec_from_file_location("utg_generate", GEN_PATH)
-gen = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(gen)
+import generate_tests as gen
 
 SPECIAL_DUNDERS = {"__str__", "__len__", "__repr__", "__eq__", "__getitem__"}
 
@@ -132,9 +126,14 @@ def find_test_files(tests_path):
         return [tests_path]
     if os.path.isdir(tests_path):
         files = []
-        for fn in sorted(os.listdir(tests_path)):
-            if fn.startswith("test_") and fn.endswith(".py"):
-                files.append(os.path.join(tests_path, fn))
+        for root, dirs, names in os.walk(tests_path):
+            dirs[:] = sorted(
+                d for d in dirs
+                if d not in ("__pycache__", ".git", ".venv", "node_modules")
+            )
+            for fn in sorted(names):
+                if fn.startswith("test_") and fn.endswith(".py"):
+                    files.append(os.path.join(root, fn))
         return files
     return []
 
@@ -151,7 +150,7 @@ def read_test_source(files):
     return "\n".join(chunks)
 
 
-def coverage_run(src_abs, tests_path, out_dir):
+def coverage_run(src_abs, tests_path):
     """Measure real line coverage of a single source file with coverage.py.
 
     Key points:
@@ -164,15 +163,16 @@ def coverage_run(src_abs, tests_path, out_dir):
     """
     try:
         import coverage
-        cov = coverage.Coverage(include=[src_abs])
-        cov.start()
         try:
             import pytest
         except ImportError:
-            cov.stop()
             return None
-        pytest.main([tests_path, "-q", "-p", "no:cacheprovider"])
-        cov.stop()
+        cov = coverage.Coverage(include=[src_abs])
+        cov.start()
+        try:
+            pytest.main([tests_path, "-q", "-p", "no:cacheprovider"])
+        finally:
+            cov.stop()
         data = cov.get_data()
         # normcase normalization (Windows is case-insensitive)
         key = None
@@ -201,13 +201,15 @@ def classify(units, mode, src_abs, tests_path, test_src, out_dir):
     """
     cov_result = None
     mode_used = mode
-    if mode in ("auto", "coverage"):
-        cov_result = coverage_run(src_abs, tests_path, out_dir)
+    if mode in ("auto", "coverage") and tests_path:
+        cov_result = coverage_run(src_abs, tests_path)
         if cov_result is not None:
             mode_used = "coverage"
         elif mode == "coverage":
             # coverage failed -> flag mode (everything is a blind spot)
             mode_used = "coverage(失败→全盲区)"
+    elif mode == "coverage" and not tests_path:
+        mode_used = "coverage(失败→全盲区)"
 
     if cov_result is not None:
         executed, _ = cov_result
@@ -306,8 +308,6 @@ def write_report(path, stats, units, covered_map, ratio_map, blind_sorted,
     L = []
     L.append("# Test Coverage Blind-Spot Analysis Report (pytest-forge)")
     L.append("")
-    L.append("> Placeholder: coverage analysis summary follows.")
-    L.append("")
     L.append("## 概述")
     L.append("")
     L.append("- **源码文件**：`%s`" % stats["input"])
@@ -318,7 +318,7 @@ def write_report(path, stats, units, covered_map, ratio_map, blind_sorted,
     cov_n = sum(1 for u in units if covered_map[u["qual"]])
     L.append("- **已覆盖**：%d、**未覆盖（盲区）**：%d、**单元覆盖率**：%.0f%%"
              % (cov_n, len(units) - cov_n, (cov_n / max(1, len(units)) * 100)))
-    L.append("- **Truncated**: %s"""
+    L.append("- **Truncated**: %s"
              % ("yes (over %d units, took first %d)" % (gen.MAX_FUNCS, gen.MAX_FUNCS) if stats["truncated"] else "no"))
     L.append("")
 

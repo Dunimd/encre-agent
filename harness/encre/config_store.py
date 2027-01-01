@@ -61,7 +61,6 @@ __all__ = [
     "PANEL_SETTING_KEYS",
     "SSH_SETTING_DEFAULTS",
     "SSH_SETTING_KEYS",
-    "SSH_SETTING_TYPES",
     "UI_SETTING_KEYS",
     "adapter_flat_view",
     "config_dir",
@@ -155,9 +154,10 @@ _AGENT_FIELDS = frozenset({
     "max_turns",
 })
 
-#: Canonical SSH settings: defaults, types and key set live here once.  The
-#: typed EncreConfig model, the settings panel/WS protocol and the harness SSH
-#: service all derive from these tables instead of keeping private copies.
+#: Canonical SSH settings: defaults and key set live here once.  The typed
+#: EncreConfig model, the settings panel/WS protocol and the harness SSH
+#: service all derive from this table instead of keeping private copies; the
+#: coercion types come from the EncreConfig fields themselves.
 SSH_SETTING_DEFAULTS: dict[str, Any] = {
     "ssh_default_user": "root",
     "ssh_default_port": 22,
@@ -168,18 +168,6 @@ SSH_SETTING_DEFAULTS: dict[str, Any] = {
     "ssh_known_hosts_path": "",
     "ssh_default_key_path": "",
     "ssh_hosts": {},
-}
-
-SSH_SETTING_TYPES: dict[str, type] = {
-    "ssh_default_user": str,
-    "ssh_default_port": int,
-    "ssh_connect_timeout": int,
-    "ssh_command_timeout": int,
-    "ssh_transfer_timeout": int,
-    "ssh_host_key_policy": str,
-    "ssh_known_hosts_path": str,
-    "ssh_default_key_path": str,
-    "ssh_hosts": dict,
 }
 
 SSH_SETTING_KEYS: frozenset[str] = frozenset(SSH_SETTING_DEFAULTS)
@@ -243,7 +231,6 @@ UI_SETTING_KEYS = frozenset({
 #: to survive a restart.
 PANEL_SETTING_KEYS = UI_SETTING_KEYS | frozenset({
     "fetch_domain_policy",
-    "fetch_domain_default",
 })
 
 #: Adapter fields are stored/transported flattened as ``adapter_<id>_<field>``
@@ -256,81 +243,49 @@ _BORROWED_KEYS = frozenset({"permission_settings"})
 
 #: Guard against the legacy overlay having written ``str(True) == "True"``
 #: for a boolean field: coerce known keys back to their real type on both
-#: read and write.  Keys absent from this map are passed through untouched.
-_UI_KEY_TYPES: dict[str, type] = {
-    "auto_expand": bool,
-    "tool_timeline_mode": str,
-    "timezone": str,
-    "date_format": str,
-    "time_format": str,
-    "task_complete_notify": bool,
-    "prevent_sleep": bool,
-    "branch_prefix": str,
-    "force_push": bool,
-    "commit_message_instruction": str,
-    "worktree_isolation": bool,
-    "account_display_name": str,
-    "goal_mode_max_turns": int,
-    "spec_mode_max_turns": int,
-    "sub_agent_auto_open_view": bool,
-    "automation_auto_open_view": bool,
-    "model_pool_enabled": bool,
-    "model_pool_fallback_enabled": bool,
-    "model_pool_order_sequential": bool,
-    "model_pool_cooldown_ms": int,
-    "model_pool_recycle_wait_ms": int,
-    "model_pool_max_fallbacks": int,
-    "esd_sidebar_launcher": bool,
-    "browser_autosave_credentials": bool,
-    "terminal_font_size": int,
-    "terminal_cursor_blink": bool,
-    "terminal_scrollback": int,
-    "terminal_line_height": float,
-    "terminal_cursor_width": int,
-    "terminal_letter_spacing": int,
-    "terminal_min_contrast": float,
-    "terminal_convert_eol": bool,
-    "terminal_bold_bright": bool,
-    "terminal_copy_on_select": bool,
-    "editor_font_size": int,
-    "editor_word_wrap": bool,
-    "editor_minimap": bool,
-    "editor_line_numbers": bool,
-    "editor_tab_size": int,
-    "editor_detect_indentation": bool,
-    "editor_cursor_blink": bool,
-    "editor_font_ligatures": bool,
-    "editor_sticky_scroll": bool,
-    "editor_auto_save": bool,
-    "editor_use_spaces": bool,
-    "editor_folding": bool,
-    "editor_glyph_margin": bool,
-    "editor_format_on_paste": bool,
-    "editor_rulers": bool,
-    "editor_word_wrap_column": int,
-    "review_split_view": bool,
-    "review_collapse_unified": bool,
-    "review_wrap": bool,
-    "review_word_diff": bool,
-    "review_hide_whitespace": bool,
-    "review_full_file": bool,
-    "review_max_lines": int,
-    "browser_record_history": bool,
-    "browser_do_not_track": bool,
-    "browser_deny_site_permissions": bool,
-    "browser_block_popups": bool,
-    "browser_zoom_percent": int,
-    "browser_ask_before_download": bool,
-    "browser_block_third_party_cookies": bool,
-    "browser_fresh_session": bool,
-    "browser_force_light_page": bool,
-    "browser_history_limit": int,
-    "compact_mode": str,
-    "device_context_enabled": bool,
-    "device_permissions": dict,
-    "network_proxy_port": int,
-    **SSH_SETTING_TYPES,
-}
+#: read and write.  The map is derived from :class:`EncreConfig` field
+#: defaults (see :func:`_ui_key_types`) so a settings-panel key added to the
+#: dataclass is coerced without a second hand-maintained table.
+_UI_KEY_TYPES_CACHE: dict[str, type] | None = None
+
+
+def _ui_key_types() -> dict[str, type]:
+    """Return the UI-setting coercion map derived from ``EncreConfig``.
+
+    Only presentation keys in :data:`UI_SETTING_KEYS` with a scalar or
+    container field default are included; a key that is not an ``EncreConfig``
+    field has no declared type and passes through untouched.
+    """
+    global _UI_KEY_TYPES_CACHE
+    if _UI_KEY_TYPES_CACHE is None:
+        import dataclasses
+
+        from encre.config import EncreConfig
+
+        types: dict[str, type] = {}
+        for field in dataclasses.fields(EncreConfig):
+            if field.name not in UI_SETTING_KEYS:
+                continue
+            default = field.default
+            if default is dataclasses.MISSING and field.default_factory is not dataclasses.MISSING:
+                try:
+                    default = field.default_factory()
+                except Exception:
+                    default = None
+            if isinstance(default, bool):
+                types[field.name] = bool
+            elif isinstance(default, int):
+                types[field.name] = int
+            elif isinstance(default, float):
+                types[field.name] = float
+            elif isinstance(default, str):
+                types[field.name] = str
+            elif isinstance(default, dict):
+                types[field.name] = dict
+            elif isinstance(default, list):
+                types[field.name] = list
+        _UI_KEY_TYPES_CACHE = types
+    return _UI_KEY_TYPES_CACHE
 
 _GROUP_FIELDS: dict[str, frozenset[str]] = {
     "models": _MODEL_FIELDS,
@@ -427,7 +382,7 @@ def _write_encrypted_json(path: str | Path, data: dict[str, Any]) -> None:
 
 def _coerce_ui(key: str, value: Any) -> Any:
     """Coerce a UI setting to its declared type when one is known."""
-    want = _UI_KEY_TYPES.get(key)
+    want = _ui_key_types().get(key)
     if want is None or isinstance(value, want):
         return value
     if want is bool:
@@ -593,6 +548,9 @@ def load_config() -> dict[str, Any]:
     # the strings "true"/"false"; a bare merge would make ``bool("false")``
     # truthy on bool fields such as force_push / worktree_isolation).
     merged.update({k: _coerce_ui(k, v) for k, v in ui.items() if k in UI_SETTING_KEYS})
+    # The global default verdict was removed in favour of per-domain rules;
+    # drop any legacy key so it cannot resurface through a flat config view.
+    merged.pop("fetch_domain_default", None)
     return merged
 
 

@@ -378,30 +378,6 @@ def truncate_text(text: str, max_length: int, suffix: str = "...") -> str:
     return text[: max_length - len(suffix)] + suffix
 
 
-def _redact_phone_free_text(text: str) -> str:
-    """Mask internationally-formatted phone numbers found inside free text.
-
-    Used before logging or echoing user-supplied content that may contain contact
-    details, so that full numbers never reach logs or transcripts.
-
-    Args:
-        text: Arbitrary content, possibly containing numbers in ``+``
-            international format with ten to fifteen digits.
-
-    Returns:
-        The input with each matched number reduced to its first four characters,
-        four asterisks, and its final four characters.  Values outside the
-        matched range are returned verbatim.
-
-    Note:
-        The argument is coerced with :func:`str`, so non-string callers are
-        tolerated rather than raising.
-    """
-    import re
-
-    return re.sub(r"\+\d{10,15}", lambda m: m.group(0)[:4] + "****" + m.group(0)[-4:], str(text))
-
-
 # --- Media cache helpers ---
 # Agent output and inbound attachments are exchanged as bytes or URLs, but native
 # delivery requires a real file on disk that the adapter can upload.  These
@@ -570,11 +546,6 @@ def redact_phone(phone: str) -> str:
     Returns:
         An ellipsis followed by the final four digits when the cleaned value is
         longer than four characters, otherwise the cleaned value unchanged.
-
-    Note:
-        This module-level definition intentionally shadows the free-text variant
-        :func:`_redact_phone_free_text` earlier in the file, so code importing
-        :func:`redact_phone` receives this single-number form.
     """
     cleaned = re.sub(r"[^\d+]", "", phone)
     if len(cleaned) > 4:

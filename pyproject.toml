@@ -46,6 +46,16 @@ exclude = ["crates", "_native.pyi"]
 select = ["E4", "E7", "E9", "F", "W605"]
 ignore = ["E402", "E731"]
 
+# Complexity thresholds used by the dedicated G4 ratchet gate
+# (`harness/tools/complexity_check.py`), which runs Ruff with
+# `--select C901,PLR0912,PLR0915` against the frozen baseline.
+[tool.ruff.lint.mccabe]
+max-complexity = 25
+
+[tool.ruff.lint.pylint]
+max-branches = 25
+max-statements = 120
+
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "E402"]
 "tests/*" = ["SIM", "ARG", "RUF"]

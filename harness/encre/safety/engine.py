@@ -69,19 +69,19 @@ from encre.utils.types import PermissionAllow, PermissionAsk, PermissionDeny
 from encre.utils.types import PermissionDecision  # noqa: F401
 
 
-from ._safety_rules_part import derive_permission_rule as derive_permission_rule, match_permission_rule as match_permission_rule, DangerLevel as DangerLevel, BashAnalysis as BashAnalysis, _DANGER_CATEGORY_LABEL as _DANGER_CATEGORY_LABEL, _BASH_FLAG_SUBSTITUTION as _BASH_FLAG_SUBSTITUTION, _BASH_FLAG_REDIRECT as _BASH_FLAG_REDIRECT, _BASH_FLAG_PIPE as _BASH_FLAG_PIPE, _BASH_FLAG_CHAINED as _BASH_FLAG_CHAINED, _BASH_FLAG_NETWORK as _BASH_FLAG_NETWORK, _BASH_FLAG_FILE_WRITE as _BASH_FLAG_FILE_WRITE, _BASH_FLAG_SYS_MOD as _BASH_FLAG_SYS_MOD, _BASH_FLAG_PRIV_ESC as _BASH_FLAG_PRIV_ESC, _BASH_FLAG_ENCODED as _BASH_FLAG_ENCODED, _BASH_FLAG_HOMOGLYPH as _BASH_FLAG_HOMOGLYPH, _BASH_SIGNAL_PATH_VAR_MANIP as _BASH_SIGNAL_PATH_VAR_MANIP, _BASH_SIGNAL_IFS_MANIP as _BASH_SIGNAL_IFS_MANIP, _BASH_SIGNAL_IFS_REFERENCE as _BASH_SIGNAL_IFS_REFERENCE, _BASH_SIGNAL_BACKSLASH_FRAGMENT as _BASH_SIGNAL_BACKSLASH_FRAGMENT, _BASH_SIGNAL_BRACE_EXPANSION as _BASH_SIGNAL_BRACE_EXPANSION, _BASH_SHLEX_OK as _BASH_SHLEX_OK, _BASH_SHLEX_UNBALANCED_QUOTE as _BASH_SHLEX_UNBALANCED_QUOTE, _BASH_SHLEX_INJECTION as _BASH_SHLEX_INJECTION, _BASH_DANGER_LEVELS as _BASH_DANGER_LEVELS, _runtime_guard_policy_for as _runtime_guard_policy_for
-from ._safety_rules_part import _BASH_RULE_TOOLS as _BASH_RULE_TOOLS  # noqa: F401
-from ._safety_rules_part import _primary_arg_text as _primary_arg_text  # noqa: F401
-from ._safety_rules_part import _DANGER_SEVERITY_LEVEL as _DANGER_SEVERITY_LEVEL  # noqa: F401
-from ._safety_rules_part import _DANGER_SEVERITY_ORDER as _DANGER_SEVERITY_ORDER  # noqa: F401
-from ._safety_rules_part import _CAPABILITY_KEYS as _CAPABILITY_KEYS  # noqa: F401
-from ._safety_rules_part import analyze_shell_command as analyze_shell_command  # noqa: F401
-from ._safety_rules_part import contains_secret as contains_secret  # noqa: F401
-from ._safety_rules_part import host_allowed as host_allowed  # noqa: F401
-from ._safety_rules_part import mask_secrets as mask_secrets  # noqa: F401
-from ._safety_rules_part import redact_text as redact_text  # noqa: F401
+from ._rules import derive_permission_rule as derive_permission_rule, match_permission_rule as match_permission_rule, DangerLevel as DangerLevel, BashAnalysis as BashAnalysis, _DANGER_CATEGORY_LABEL as _DANGER_CATEGORY_LABEL, _BASH_FLAG_SUBSTITUTION as _BASH_FLAG_SUBSTITUTION, _BASH_FLAG_REDIRECT as _BASH_FLAG_REDIRECT, _BASH_FLAG_PIPE as _BASH_FLAG_PIPE, _BASH_FLAG_CHAINED as _BASH_FLAG_CHAINED, _BASH_FLAG_NETWORK as _BASH_FLAG_NETWORK, _BASH_FLAG_FILE_WRITE as _BASH_FLAG_FILE_WRITE, _BASH_FLAG_SYS_MOD as _BASH_FLAG_SYS_MOD, _BASH_FLAG_PRIV_ESC as _BASH_FLAG_PRIV_ESC, _BASH_FLAG_ENCODED as _BASH_FLAG_ENCODED, _BASH_FLAG_HOMOGLYPH as _BASH_FLAG_HOMOGLYPH, _BASH_SIGNAL_PATH_VAR_MANIP as _BASH_SIGNAL_PATH_VAR_MANIP, _BASH_SIGNAL_IFS_MANIP as _BASH_SIGNAL_IFS_MANIP, _BASH_SIGNAL_IFS_REFERENCE as _BASH_SIGNAL_IFS_REFERENCE, _BASH_SIGNAL_BACKSLASH_FRAGMENT as _BASH_SIGNAL_BACKSLASH_FRAGMENT, _BASH_SIGNAL_BRACE_EXPANSION as _BASH_SIGNAL_BRACE_EXPANSION, _BASH_SHLEX_OK as _BASH_SHLEX_OK, _BASH_SHLEX_UNBALANCED_QUOTE as _BASH_SHLEX_UNBALANCED_QUOTE, _BASH_SHLEX_INJECTION as _BASH_SHLEX_INJECTION, _BASH_DANGER_LEVELS as _BASH_DANGER_LEVELS, _runtime_guard_policy_for as _runtime_guard_policy_for
+from ._rules import _BASH_RULE_TOOLS as _BASH_RULE_TOOLS  # noqa: F401
+from ._rules import _primary_arg_text as _primary_arg_text  # noqa: F401
+from ._rules import _DANGER_SEVERITY_LEVEL as _DANGER_SEVERITY_LEVEL  # noqa: F401
+from ._rules import _DANGER_SEVERITY_ORDER as _DANGER_SEVERITY_ORDER  # noqa: F401
+from ._rules import _CAPABILITY_KEYS as _CAPABILITY_KEYS  # noqa: F401
+from ._rules import analyze_shell_command as analyze_shell_command  # noqa: F401
+from ._rules import contains_secret as contains_secret  # noqa: F401
+from ._rules import host_allowed as host_allowed  # noqa: F401
+from ._rules import mask_secrets as mask_secrets  # noqa: F401
+from ._rules import redact_text as redact_text  # noqa: F401
 
-from ._safety_methods_part import _EncreSafetyMethodsMixin as _EncreSafetyMethodsMixin, _EncreSafetyOutputMixin as _EncreSafetyOutputMixin
+from ._methods import _EncreSafetyMethodsMixin as _EncreSafetyMethodsMixin, _EncreSafetyOutputMixin as _EncreSafetyOutputMixin
 from encre.logging_config import get_logger
 
 

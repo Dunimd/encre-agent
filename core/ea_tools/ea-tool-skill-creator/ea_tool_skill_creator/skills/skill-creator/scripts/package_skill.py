@@ -38,6 +38,9 @@ import fnmatch
 import sys
 import zipfile
 from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scripts.quick_validate import validate_skill
 
 # Patterns to exclude when packaging skills.
@@ -144,10 +147,10 @@ def package_skill(skill_path, output_dir=None):
 
 def main():
     if len(sys.argv) < 2:
-        print("Usage: python utils/package_skill.py <path/to/skill-folder> [output-directory]")
+        print("Usage: python scripts/package_skill.py <path/to/skill-folder> [output-directory]")
         print("\nExample:")
-        print("  python utils/package_skill.py skills/public/my-skill")
-        print("  python utils/package_skill.py skills/public/my-skill ./dist")
+        print("  python scripts/package_skill.py skills/my-skill")
+        print("  python scripts/package_skill.py skills/my-skill ./dist")
         sys.exit(1)
 
     skill_path = sys.argv[1]

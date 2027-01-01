@@ -1,7 +1,6 @@
 ---
 name: tool-json-tool
 description: "Validate, format, minify, flatten, schema-infer or dot-path query a JSON document from an inline string or a file."
-hidden: true
 context: inline
 ---
 

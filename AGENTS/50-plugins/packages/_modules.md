@@ -1,4 +1,4 @@
-﻿# packages — module index
+# packages — module index
 
 | File | Purpose |
 |---|---|
@@ -28,7 +28,6 @@
 | [ea-connector-whatsapp.md](ea-connector-whatsapp.md) | ea_connector_whatsapp.plugin:create_plugin |
 | [ea-skill-academic-paper-review.md](ea-skill-academic-paper-review.md) | ea_skill_academic_paper_review.plugin:create_plugin |
 | [ea-skill-algorithmic-art.md](ea-skill-algorithmic-art.md) | ea_skill_algorithmic_art.plugin:create_plugin |
-| [ea-skill-audio.md](ea-skill-audio.md) | ea_skill_audio.plugin:create_plugin |
 | [ea-skill-bilibili.md](ea-skill-bilibili.md) | ea_skill_bilibili.plugin:create_plugin |
 | [ea-skill-bootstrap.md](ea-skill-bootstrap.md) | ea_skill_bootstrap.plugin:create_plugin |
 | [ea-skill-canvas-design.md](ea-skill-canvas-design.md) | ea_skill_canvas_design.plugin:create_plugin |
@@ -42,7 +41,6 @@
 | [ea-skill-debug.md](ea-skill-debug.md) | ea_skill_debug.plugin:create_plugin |
 | [ea-skill-deep-research.md](ea-skill-deep-research.md) | ea_skill_deep_research.plugin:create_plugin |
 | [ea-skill-doc-coauthoring.md](ea-skill-doc-coauthoring.md) | ea_skill_doc_coauthoring.plugin:create_plugin |
-| [ea-skill-docx.md](ea-skill-docx.md) | ea_skill_docx.plugin:create_plugin |
 | [ea-skill-frontend-design.md](ea-skill-frontend-design.md) | ea_skill_frontend_design.plugin:create_plugin |
 | [ea-skill-gen-test.md](ea-skill-gen-test.md) | ea_skill_gen_test.plugin:create_plugin |
 | [ea-skill-git-commit.md](ea-skill-git-commit.md) | ea_skill_git_commit.plugin:create_plugin |
@@ -54,7 +52,6 @@
 | [ea-skill-gsap-scrolltrigger.md](ea-skill-gsap-scrolltrigger.md) | ea_skill_gsap_scrolltrigger.plugin:create_plugin |
 | [ea-skill-gsap-timeline.md](ea-skill-gsap-timeline.md) | ea_skill_gsap_timeline.plugin:create_plugin |
 | [ea-skill-gsap-utils.md](ea-skill-gsap-utils.md) | ea_skill_gsap_utils.plugin:create_plugin |
-| [ea-skill-images.md](ea-skill-images.md) | ea_skill_images.plugin:create_plugin |
 | [ea-skill-internal-comms.md](ea-skill-internal-comms.md) | ea_skill_internal_comms.plugin:create_plugin |
 | [ea-skill-iris-development.md](ea-skill-iris-development.md) | ea_skill_iris_development.plugin:create_plugin |
 | [ea-skill-json-canvas.md](ea-skill-json-canvas.md) | ea_skill_json_canvas.plugin:create_plugin |
@@ -62,8 +59,6 @@
 | [ea-skill-mcp-builder.md](ea-skill-mcp-builder.md) | ea_skill_mcp_builder.plugin:create_plugin |
 | [ea-skill-mongodb.md](ea-skill-mongodb.md) | ea_skill_mongodb.plugin:create_plugin |
 | [ea-skill-newsletter-generation.md](ea-skill-newsletter-generation.md) | ea_skill_newsletter_generation.plugin:create_plugin |
-| [ea-skill-pdf.md](ea-skill-pdf.md) | ea_skill_pdf.plugin:create_plugin |
-| [ea-skill-pptx.md](ea-skill-pptx.md) | ea_skill_pptx.plugin:create_plugin |
 | [ea-skill-redis-clustering.md](ea-skill-redis-clustering.md) | ea_skill_redis_clustering.plugin:create_plugin |
 | [ea-skill-redis-connections.md](ea-skill-redis-connections.md) | ea_skill_redis_connections.plugin:create_plugin |
 | [ea-skill-redis-core.md](ea-skill-redis-core.md) | ea_skill_redis_core.plugin:create_plugin |
@@ -84,23 +79,19 @@
 | [ea-skill-travel-visa.md](ea-skill-travel-visa.md) | ea_skill_travel_visa.plugin:create_plugin |
 | [ea-skill-travel-weather.md](ea-skill-travel-weather.md) | ea_skill_travel_weather.plugin:create_plugin |
 | [ea-skill-verify.md](ea-skill-verify.md) | ea_skill_verify.plugin:create_plugin |
-| [ea-skill-video.md](ea-skill-video.md) | ea_skill_video.plugin:create_plugin |
 | [ea-skill-vue.md](ea-skill-vue.md) | ea_skill_vue.plugin:create_plugin |
 | [ea-skill-web-design-guidelines.md](ea-skill-web-design-guidelines.md) | ea_skill_web_design_guidelines.plugin:create_plugin |
 | [ea-skill-whatsapp-styling-guide.md](ea-skill-whatsapp-styling-guide.md) | ea_skill_whatsapp_styling_guide.plugin:create_plugin |
 | [ea-skill-write-docs.md](ea-skill-write-docs.md) | ea_skill_write_docs.plugin:create_plugin |
 | [ea-skill-writing-guidelines.md](ea-skill-writing-guidelines.md) | ea_skill_writing_guidelines.plugin:create_plugin |
-| [ea-skill-xlsx.md](ea-skill-xlsx.md) | ea_skill_xlsx.plugin:create_plugin |
 | [ea-tool-agent.md](ea-tool-agent.md) | ea_tool_agent.plugin:create_plugin |
-| [ea-tool-agentmail.md](ea-tool-agentmail.md) | ea_tool_agentmail.plugin:create_plugin |
 | [ea-tool-ai-code-doctor.md](ea-tool-ai-code-doctor.md) | ea_tool_ai_code_doctor.plugin:create_plugin |
 | [ea-tool-aihotel.md](ea-tool-aihotel.md) | ea_tool_aihotel.plugin:create_plugin |
 | [ea-tool-alipay-payment-integration.md](ea-tool-alipay-payment-integration.md) | ea_tool_alipay_payment_integration.plugin:create_plugin |
 | [ea-tool-apply-patch.md](ea-tool-apply-patch.md) | ea_tool_apply_patch.plugin:create_plugin |
 | [ea-tool-archive.md](ea-tool-archive.md) | ea_tool_archive.plugin:create_plugin |
 | [ea-tool-aws-infra.md](ea-tool-aws-infra.md) | ea_tool_aws_infra.plugin:create_plugin |
-| [ea-tool-beautiful-mermaid.md](ea-tool-beautiful-mermaid.md) | ea_tool_beautiful_mermaid.plugin:create_plugin |
-| [ea-tool-bibigpt-skill.md](ea-tool-bibigpt-skill.md) | ea_tool_bibigpt_skill.plugin:create_plugin |
+| [ea-tool-bibigpt.md](ea-tool-bibigpt.md) | ea_tool_bibigpt.plugin:create_plugin |
 | [ea-tool-browser.md](ea-tool-browser.md) | ea_tool_browser.plugin:create_plugin |
 | [ea-tool-byted-acep-api.md](ea-tool-byted-acep-api.md) | ea_tool_byted_acep_api.plugin:create_plugin |
 | [ea-tool-byted-ark-evolve.md](ea-tool-byted-ark-evolve.md) | ea_tool_byted_ark_evolve.plugin:create_plugin |
@@ -114,19 +105,13 @@
 | [ea-tool-byted-mediakit-video.md](ea-tool-byted-mediakit-video.md) | ea_tool_byted_mediakit_video.plugin:create_plugin |
 | [ea-tool-byted-music-generate.md](ea-tool-byted-music-generate.md) | ea_tool_byted_music_generate.plugin:create_plugin |
 | [ea-tool-byted-podcast-gen.md](ea-tool-byted-podcast-gen.md) | ea_tool_byted_podcast_gen.plugin:create_plugin |
-| [ea-tool-byted-seedance-video-generate.md](ea-tool-byted-seedance-video-generate.md) | ea_tool_byted_seedance_video_generate.plugin:create_plugin |
-| [ea-tool-byted-seedream-image-generate.md](ea-tool-byted-seedream-image-generate.md) | ea_tool_byted_seedream_image_generate.plugin:create_plugin |
 | [ea-tool-chart.md](ea-tool-chart.md) | ea_tool_chart.plugin:create_plugin |
-| [ea-tool-chart-visualization.md](ea-tool-chart-visualization.md) | ea_tool_chart_visualization.plugin:create_plugin |
 | [ea-tool-clawsignal.md](ea-tool-clawsignal.md) | ea_tool_clawsignal.plugin:create_plugin |
-| [ea-tool-cloud.md](ea-tool-cloud.md) | ea_tool_cloud.plugin:create_plugin |
-| [ea-tool-cloud-storage.md](ea-tool-cloud-storage.md) | ea_tool_cloud_storage.plugin:create_plugin |
 | [ea-tool-computer-use.md](ea-tool-computer-use.md) | ea_tool_computer_use.plugin:create_plugin |
 | [ea-tool-cron.md](ea-tool-cron.md) | ea_tool_cron.plugin:create_plugin |
 | [ea-tool-crypto.md](ea-tool-crypto.md) | ea_tool_crypto.plugin:create_plugin |
 | [ea-tool-data-analysis.md](ea-tool-data-analysis.md) | ea_tool_data_analysis.plugin:create_plugin |
 | [ea-tool-database.md](ea-tool-database.md) | ea_tool_database.plugin:create_plugin |
-| [ea-tool-defuddle.md](ea-tool-defuddle.md) | ea_tool_defuddle.plugin:create_plugin |
 | [ea-tool-deploy.md](ea-tool-deploy.md) | ea_tool_deploy.plugin:create_plugin |
 | [ea-tool-device.md](ea-tool-device.md) | ea_tool_device.plugin:create_plugin |
 | [ea-tool-diagram.md](ea-tool-diagram.md) | ea_tool_diagram.plugin:create_plugin |
@@ -136,13 +121,10 @@
 | [ea-tool-document.md](ea-tool-document.md) | ea_tool_document.plugin:create_plugin |
 | [ea-tool-douyinpay-payment-integration.md](ea-tool-douyinpay-payment-integration.md) | ea_tool_douyinpay_payment_integration.plugin:create_plugin |
 | [ea-tool-email.md](ea-tool-email.md) | ea_tool_email.plugin:create_plugin |
-| [ea-tool-email-skill.md](ea-tool-email-skill.md) | ea_tool_email_skill.plugin:create_plugin |
 | [ea-tool-env-manager.md](ea-tool-env-manager.md) | ea_tool_env_manager.plugin:create_plugin |
-| [ea-tool-exa-web-search-free.md](ea-tool-exa-web-search-free.md) | ea_tool_exa_web_search_free.plugin:create_plugin |
 | [ea-tool-ezbookkeeping.md](ea-tool-ezbookkeeping.md) | ea_tool_ezbookkeeping.plugin:create_plugin |
 | [ea-tool-feishu.md](ea-tool-feishu.md) | ea_tool_feishu.plugin:create_plugin |
 | [ea-tool-figma.md](ea-tool-figma.md) | ea_tool_figma.plugin:create_plugin |
-| [ea-tool-find-skills.md](ea-tool-find-skills.md) | ea_tool_find_skills.plugin:create_plugin |
 | [ea-tool-flyai.md](ea-tool-flyai.md) | ea_tool_flyai.plugin:create_plugin |
 | [ea-tool-general-video.md](ea-tool-general-video.md) | ea_tool_general_video.plugin:create_plugin |
 | [ea-tool-generate-image.md](ea-tool-generate-image.md) | ea_tool_generate_image.plugin:create_plugin |
@@ -151,16 +133,14 @@
 | [ea-tool-glob.md](ea-tool-glob.md) | ea_tool_glob.plugin:create_plugin |
 | [ea-tool-google-docs.md](ea-tool-google-docs.md) | ea_tool_google_docs.plugin:create_plugin |
 | [ea-tool-goplaces.md](ea-tool-goplaces.md) | ea_tool_goplaces.plugin:create_plugin |
-| [ea-tool-gpt-image-1-5.md](ea-tool-gpt-image-1-5.md) | ea_tool_gpt_image_1_5.plugin:create_plugin |
 | [ea-tool-grep.md](ea-tool-grep.md) | ea_tool_grep.plugin:create_plugin |
 | [ea-tool-hash-crypto.md](ea-tool-hash-crypto.md) | ea_tool_hash_crypto.plugin:create_plugin |
 | [ea-tool-hyperframes.md](ea-tool-hyperframes.md) | ea_tool_hyperframes.plugin:create_plugin |
 | [ea-tool-iga-pages.md](ea-tool-iga-pages.md) | ea_tool_iga_pages.plugin:create_plugin |
 | [ea-tool-image.md](ea-tool-image.md) | ea_tool_image.plugin:create_plugin |
-| [ea-tool-imap-email.md](ea-tool-imap-email.md) | ea_tool_imap_email.plugin:create_plugin |
 | [ea-tool-info.md](ea-tool-info.md) | ea_tool_info.plugin:create_plugin |
 | [ea-tool-json-tool.md](ea-tool-json-tool.md) | ea_tool_json_tool.plugin:create_plugin |
-| [ea-tool-kubectl-skill.md](ea-tool-kubectl-skill.md) | ea_tool_kubectl_skill.plugin:create_plugin |
+| [ea-tool-kubectl.md](ea-tool-kubectl.md) | ea_tool_kubectl.plugin:create_plugin |
 | [ea-tool-linkedin.md](ea-tool-linkedin.md) | ea_tool_linkedin.plugin:create_plugin |
 | [ea-tool-lint-format.md](ea-tool-lint-format.md) | ea_tool_lint_format.plugin:create_plugin |
 | [ea-tool-lsp.md](ea-tool-lsp.md) | ea_tool_lsp.plugin:create_plugin |
@@ -171,7 +151,6 @@
 | [ea-tool-notebook.md](ea-tool-notebook.md) | ea_tool_notebook.plugin:create_plugin |
 | [ea-tool-notify.md](ea-tool-notify.md) | ea_tool_notify.plugin:create_plugin |
 | [ea-tool-ordercli.md](ea-tool-ordercli.md) | ea_tool_ordercli.plugin:create_plugin |
-| [ea-tool-outlook-delegate.md](ea-tool-outlook-delegate.md) | ea_tool_outlook_delegate.plugin:create_plugin |
 | [ea-tool-pdf.md](ea-tool-pdf.md) | ea_tool_pdf.plugin:create_plugin |
 | [ea-tool-platform-api.md](ea-tool-platform-api.md) | ea_tool_platform_api.plugin:create_plugin |
 | [ea-tool-porteden-email.md](ea-tool-porteden-email.md) | ea_tool_porteden_email.plugin:create_plugin |
@@ -183,10 +162,9 @@
 | [ea-tool-redbookskills.md](ea-tool-redbookskills.md) | ea_tool_redbookskills.plugin:create_plugin |
 | [ea-tool-rest-client.md](ea-tool-rest-client.md) | ea_tool_rest_client.plugin:create_plugin |
 | [ea-tool-revolut.md](ea-tool-revolut.md) | ea_tool_revolut.plugin:create_plugin |
-| [ea-tool-s3.md](ea-tool-s3.md) | ea_tool_s3.plugin:create_plugin |
 | [ea-tool-skill.md](ea-tool-skill.md) | ea_tool_skill.plugin:create_plugin |
 | [ea-tool-skill-creator.md](ea-tool-skill-creator.md) | ea_tool_skill_creator.plugin:create_plugin |
-| [ea-tool-slack.md](ea-tool-slack.md) | ea_tool_slack.plugin:create_plugin |
+| [ea-tool-submit-review.md](ea-tool-submit-review.md) | ea_tool_submit_review.plugin:create_plugin |
 | [ea-tool-spotify.md](ea-tool-spotify.md) | ea_tool_spotify.plugin:create_plugin |
 | [ea-tool-spreadsheet.md](ea-tool-spreadsheet.md) | ea_tool_spreadsheet.plugin:create_plugin |
 | [ea-tool-ssh.md](ea-tool-ssh.md) | ea_tool_ssh.plugin:create_plugin |
@@ -202,8 +180,6 @@
 | [ea-tool-webapp-testing.md](ea-tool-webapp-testing.md) | ea_tool_webapp_testing.plugin:create_plugin |
 | [ea-tool-web-artifacts-builder.md](ea-tool-web-artifacts-builder.md) | ea_tool_web_artifacts_builder.plugin:create_plugin |
 | [ea-tool-web-fetch.md](ea-tool-web-fetch.md) | ea_tool_web_fetch.plugin:create_plugin |
-| [ea-tool-wecom.md](ea-tool-wecom.md) | ea_tool_wecom.plugin:create_plugin |
-| [ea-tool-weixin-connect.md](ea-tool-weixin-connect.md) | ea_tool_weixin_connect.plugin:create_plugin |
 | [ea-tool-xquik-x-twitter-scraper.md](ea-tool-xquik-x-twitter-scraper.md) | ea_tool_xquik_x_twitter_scraper.plugin:create_plugin |
 | [ea-tool-yelp.md](ea-tool-yelp.md) | ea_tool_yelp.plugin:create_plugin |
 | [ea-tool-youtube-transcript.md](ea-tool-youtube-transcript.md) | ea_tool_youtube_transcript.plugin:create_plugin |

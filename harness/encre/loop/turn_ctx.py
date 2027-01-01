@@ -119,6 +119,7 @@ class TurnContext:
         "do_continue",
         "do_break",
         "end_of_turn_done",
+        "final_exit",
         "budget_usage_accounted",
     )
 
@@ -242,6 +243,11 @@ class TurnContext:
         # skips EndOfTurnPhase in the pipeline, so the runner uses this flag to
         # run the tail exactly once before terminating the run.
         self.end_of_turn_done = False
+        # True while the runner converges the turn tail after a phase raised
+        # ``TurnExit``; EndOfTurnPhase forwards it to ``_phase_end_of_turn``
+        # so exit paths skip the budget grace message exactly like the
+        # historical direct call did.
+        self.final_exit = False
         # True once this iteration's backend usage has been added to the token
         # budget (either by the auto-continue gate or by the turn tail), so
         # the two paths never double-charge the same response.

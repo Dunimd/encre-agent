@@ -5,7 +5,7 @@
 
 |---|---|
 
-| Size | 3264 lines |
+| Size | 3314 lines |
 
 | Source | [state.ts](../../../../desktop/renderer/src/core/state.ts) |
 
@@ -296,6 +296,8 @@ instead of flattening all tasks into one transcript.
 | `setWorkspaceMode` | function | `export function setWorkspaceMode(mode: "workspace" \| "normal"): void {` | PUBLIC |
 
 | `updateContextUsage` | function | `export function updateContextUsage(` | PUBLIC |
+
+| `updatePromptCacheReport` | function | `export function updatePromptCacheReport(report: PromptCacheReportEvent \| null, sessionId?: string): void {` | PUBLIC |
 
 | `setGitignoreContent` | function | `export function setGitignoreContent(content: string): void {` | PUBLIC |
 

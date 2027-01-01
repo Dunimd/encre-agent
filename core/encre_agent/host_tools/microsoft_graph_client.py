@@ -110,6 +110,25 @@ class MicrosoftGraphClient:
             return path
         return f"{self._base_url}/{path.lstrip('/')}"
 
+    async def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        headers = await self._headers()
+        async with self._client() as client:
+            if method == "GET":
+                resp = await client.get(self._url(path), params=params, headers=headers)
+            elif method == "POST":
+                resp = await client.post(self._url(path), json=json_body or {}, headers=headers)
+            else:
+                resp = await client.patch(self._url(path), json=json_body or {}, headers=headers)
+            resp.raise_for_status()
+            return resp.json() if resp.content else {}
+
     async def post_json(self, path: str, json_body: dict[str, Any] | None = None) -> dict[str, Any]:
         """POST *json_body* to *path* and return the parsed JSON response.
 
@@ -128,13 +147,7 @@ class MicrosoftGraphClient:
         Raises:
             httpx.HTTPStatusError: On any non-2xx status.
         """
-        headers = await self._headers()
-        async with self._client() as client:
-            resp = await client.post(self._url(path), json=json_body or {}, headers=headers)
-            resp.raise_for_status()
-            if not resp.content:
-                return {}
-            return resp.json()
+        return await self._request_json("POST", path, json_body=json_body)
 
     async def patch_json(self, path: str, json_body: dict[str, Any] | None = None) -> dict[str, Any]:
         """PATCH *json_body* to *path* and return the parsed JSON response.
@@ -143,13 +156,7 @@ class MicrosoftGraphClient:
         API for partial updates, but the client still sends an empty body when
         none is supplied rather than omitting the content type.
         """
-        headers = await self._headers()
-        async with self._client() as client:
-            resp = await client.patch(self._url(path), json=json_body or {}, headers=headers)
-            resp.raise_for_status()
-            if not resp.content:
-                return {}
-            return resp.json()
+        return await self._request_json("PATCH", path, json_body=json_body)
 
     async def get_json(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """GET *path* and return the parsed JSON response.
@@ -161,13 +168,7 @@ class MicrosoftGraphClient:
         Returns:
             The parsed JSON response, or ``{}`` when the response has no body.
         """
-        headers = await self._headers()
-        async with self._client() as client:
-            resp = await client.get(self._url(path), params=params, headers=headers)
-            resp.raise_for_status()
-            if not resp.content:
-                return {}
-            return resp.json()
+        return await self._request_json("GET", path, params=params)
 
     async def get(self, path: str, **kwargs: Any) -> Any:
         """Alias for :meth:`get_json` (interface parity with httpx clients).

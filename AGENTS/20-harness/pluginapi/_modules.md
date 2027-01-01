@@ -26,3 +26,4 @@
 | [storage.md](storage.md) | Host-store document SDK facade for logical-key persistence. |
 | [triggers.md](triggers.md) | Trigger SDK facade (explicit export map). |
 | [ssh.md](ssh.md) | Sandbox-aware SSH/SFTP capability SDK facade. |
+| [watch.md](watch.md) | Watch-provider SDK facade (provider contract + registry/service locator). |

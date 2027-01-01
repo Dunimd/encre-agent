@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 6706 lines |
+| Size | 6719 lines |
 | Source | [app.ts](../../../desktop/renderer/src/app.ts) |
 
 ## Slash command execution
@@ -38,11 +38,14 @@ their material declaratively from the Fluent CSS rules in
 
 ## Sidebar view exclusivity
 
-The sidebar's content-slot views are mutually exclusive: a task conversation (including Firmiana), the automation page and the plugin market. Every entry point goes through one contract:
+The sidebar's content-slot views are mutually exclusive: a task conversation (including Firmiana), the automation page, the plugin market, and Settings. Every entry point goes through one contract:
+
+- `leaveSettings(action)` is the single navigation gate: when Settings is open it calls `settings.close()`; a synchronous `true` runs `action` immediately, `false` cancels navigation (dirty prompt canceled), and a pending promise runs `action` only after it resolves `true`. It is exposed as `window.__appLeaveSettings` and used by every non-Settings view/session/workspace entry point (sidebar handlers, tray switches, mode switch, session rows, search results, ViewManager, keybinds, workspace open), so no caller can race Settings teardown or leave `#app.settings-mode`/`.panel-editor` behind.
+- `window.__appOpenWorkspace(path)` sends `open_workspace` only through `leaveSettings`; `window.__appResumeSession(sid, { workspace? })` guards Settings first and restores the row's workspace pointer when switching sessions.
 
 - `setAppSidebarCollapsed(collapsed)` is the single writer of `#app.sidebar-collapsed` (toolbar/keybind go through `toggleAppSidebar()`, responsive breakpoints and the inner sidebar call the setter/window hook); it animates `#sidebar` through the shared `animateWidthPanelState` controller, driving both `--panel-content-opacity` and `--panel-content-shift` from the live rendered width each frame so the pinned sidebar content slides in/out from the left while fading, with no independent CSS opacity transition. `cleanupContentArea()` uses `Tools.hidePanel(true)` instead of mutating `#detail-panel` directly.
 
-- `resumeSession(sid, { prepared? })` (also exposed as `window.__appResumeSession` for search results) calls `cleanupContentArea()` (which closes the automation page and plugin market synchronously via `closeAutomationPage(true)` / `market.close(true)` and clears the rendered transcript through `Chat.clearTranscript()`), then sets the target session id before sending `resume`.
+- `resumeSession(sid, { prepared?, workspace? })` (also exposed as `window.__appResumeSession` for search results and session rows) first runs through `leaveSettings` when Settings is open, then calls `cleanupContentArea()` (which closes the automation page and plugin market synchronously via `closeAutomationPage(true)` / `market.close(true)` and clears the rendered transcript through `Chat.clearTranscript()`), sets the workspace pointer when requested, then sets the target session id before sending `resume`.
 - `openAutomationPage()` / `toggleAutomationPage()` close the plugin market synchronously and leave any live/Firmiana session through `exitSessionForOverlay()` before opening the page.
 - `toggleMarketPage()` closes the automation page synchronously and leaves the session before opening the market.
 - `exitSessionForOverlay()` always leaves Firmiana (even when its transcript is empty and the welcome screen is showing); a fresh ordinary new-task view is left alone to avoid redundant `new_session` round-trips.

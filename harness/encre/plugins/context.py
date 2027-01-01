@@ -55,7 +55,7 @@ from typing import Any
 from encre.logging_config import get_logger
 
 
-from ._context_part import (
+from ._context_api import (
     _UNDO as _UNDO,
     _noop_undo as _noop_undo,
     _ToolsApi as _ToolsApi,
@@ -76,9 +76,10 @@ from ._context_part import (
     _LifecycleApi as _LifecycleApi,
     _BroadcastApi as _BroadcastApi,
     _ServicesApi as _ServicesApi,
+    _WatchProvidersApi as _WatchProvidersApi,
 )
-from ._context_part import _ApiBase as _ApiBase  # noqa: F401
-from ._context_part import _adapt_ws_handler as _adapt_ws_handler  # noqa: F401
+from ._context_api import _ApiBase as _ApiBase  # noqa: F401
+from ._context_api import _adapt_ws_handler as _adapt_ws_handler  # noqa: F401
 
 
 logger = get_logger("encre.plugins")
@@ -109,6 +110,8 @@ SURFACE_PERMISSIONS: dict[str, str] = {
     "broadcast": "ws:register",
     # Capability seams: replace a core provider (compaction, compiler, ...).
     "services": "loop:intercept",
+    # External-source watch providers consumed by the content-watch engine.
+    "watch_providers": "watch:register",
 }
 
 
@@ -230,6 +233,7 @@ class PluginContext:
         lifecycle_registry: Any = None,
         broadcast_host: Any = None,
         service_registry: Any = None,
+        watch_provider_registry: Any = None,
         llm_host: Any = None,
         memory_host: Any = None,
         manifest: Any = None,
@@ -258,6 +262,7 @@ class PluginContext:
         self.ui_contributions = _mk(_UIContributionsApi, contribution_registry, plugin_name, self)
         self.gateway_adapters = _mk(_GatewayAdaptersApi, gateway_registry, plugin_name, self)
         self.memory_stores = _mk(_MemoryStoresApi, memory_registry, plugin_name, self)
+        self.watch_providers = _mk(_WatchProvidersApi, watch_provider_registry, plugin_name, self)
         # Server integration surfaces
         self.ws_handlers = _mk(_WSHandlersApi, ws_handler_registry, plugin_name, self)
         self.http_routes = _mk(_HTTPRoutesApi, http_route_registry, plugin_name, self)
@@ -379,6 +384,7 @@ def build_context(
         lifecycle_registry=host.get("lifecycle"),
         broadcast_host=host.get("broadcast"),
         service_registry=host.get("services"),
+        watch_provider_registry=host.get("watch_providers"),
         llm_host=host.get("llm"),
         memory_host=host.get("memory"),
         manifest=manifest,
@@ -685,17 +691,19 @@ class _ResourceApi:
         self._check("session_read", "")
         from encre.storage.io import read_json
         from encre.storage.keys import storage_key
+        from encre.storage.session_store import iter_session_store_roots
         from encre.kernel.services import get_store
 
         out: list[dict[str, Any]] = []
         store = get_store()
-        for entry in store.list("sessions"):
-            if not entry.is_dir:
-                continue
-            key = storage_key("sessions", entry.name, "meta.json")
-            loaded = read_json(key, default=None)
-            if isinstance(loaded, dict):
-                out.append(loaded)
+        for root in iter_session_store_roots():
+            for entry in store.list(root):
+                if not entry.is_dir:
+                    continue
+                key = storage_key(entry.key, "meta.json")
+                loaded = read_json(key, default=None)
+                if isinstance(loaded, dict):
+                    out.append(loaded)
         return out
 
     def config_get(self, key: str) -> Any:

@@ -15,7 +15,7 @@
 backend/index row still labels it as a normal task. Firmiana remains available only
 through its dedicated launcher.
 
-Clicking a row switches session through `cleanupContentArea()` (which now closes the automation page / plugin market synchronously and clears the rendered transcript); clicking the already-active row calls `window.__appRevealChatView()` so any sidebar overlay covering it is dismissed.
+Clicking a row switches session through `window.__appResumeSession(sid, { workspace })` — the single app entry that closes Settings (honoring its dirty-form gate), closes the automation page / plugin market synchronously, resets sub-agent state and the transcript, and points the workspace at the row's workspace; clicking the already-active row calls `window.__appRevealChatView()` so any sidebar overlay covering it is dismissed through the same Settings-close gate.
 
 ## Exports
 

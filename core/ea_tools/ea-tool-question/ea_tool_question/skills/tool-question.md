@@ -1,7 +1,6 @@
 ---
 name: tool-question
 description: "Ask the user for clarification, a decision or missing input; the conversation pauses until every question is answered."
-hidden: true
 context: inline
 ---
 

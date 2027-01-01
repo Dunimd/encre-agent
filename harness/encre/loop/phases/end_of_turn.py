@@ -786,10 +786,11 @@ class EndOfTurnPhase(LoopPhase):
     """
 
     name = "end_of_turn"
+    finalizes_turn_exit = True
 
     async def run(self, ctx: PhaseContext) -> PhaseResult:
         t = ctx.turn
-        await self._loop._phase_end_of_turn(t)
+        await self._loop._phase_end_of_turn(t, final_exit=bool(t.final_exit))
         # Lazy plugins may listen for turn boundaries (``turn_end``).
         self._loop._emit_plugin_event("turn_end")
         if t.do_break:

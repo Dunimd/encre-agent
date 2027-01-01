@@ -70,6 +70,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
+from encre_agent.attachments import stage_inbound_media
 from encre_agent.bundled_plugins import install_bundled_plugin_source
 from encre_agent.gateway.authz import AuthorizationChecker
 from encre_agent.gateway.channel_directory import get_channel_directory
@@ -101,24 +102,6 @@ install_persona_provider()
 # Storage is product-owned too: the harness default is in-memory, so register
 # the encrypted file store before any session is loaded or written.
 install_storage()
-
-
-def _field_key(adapter_id: str, field: str) -> str:
-    """Build the flat config key that names one adapter field.
-
-    The frontend and the gateway config store address adapter settings as a
-    single flat namespace rather than a nested tree, so every field must map
-    onto a unique dotted-free key. The ``adapter_`` prefix is also what
-    :func:`_extract_adapter_config` matches on to invert the mapping.
-
-    Args:
-        adapter_id: Registry name of the adapter, e.g. ``"telegram"``.
-        field: Raw field name, e.g. ``"token"``.
-
-    Returns:
-        The flat key, e.g. ``"adapter_telegram_token"``.
-    """
-    return f"adapter_{adapter_id}_{field}"
 
 
 def _extract_adapter_config(flat_config: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -1156,6 +1139,28 @@ class GatewayRunner:
                 preferred_model,
                 *[m for m in (target_model_ids or []) if m != preferred_model],
             ]
+        # Stage inbound IM media into this session's files/tmp before the
+        # router runs.  Every connector reports media as media_urls/media_types
+        # (already cached local files, signed URLs or data URLs); staging them
+        # here lets IM messages use the same attachment pipeline as the desktop
+        # composer instead of silently losing their images.
+        attachments: list[dict[str, Any]] = []
+        if getattr(event, "media_urls", None):
+            try:
+                attachments = await asyncio.to_thread(
+                    stage_inbound_media,
+                    session_id,
+                    list(event.media_urls),
+                    list(getattr(event, "media_types", None) or []),
+                )
+            except Exception:
+                logger.warning(
+                    "Failed to stage inbound media for %s (session=%s)",
+                    session_key,
+                    session_id,
+                    exc_info=True,
+                )
+                attachments = []
         try:
             async with asyncio.timeout(600):
                 busy_waits = 0
@@ -1168,6 +1173,7 @@ class GatewayRunner:
                             session_id=session_id,
                             target_model_ids=target_model_ids,
                             queue_if_busy=False,
+                            attachments=attachments or None,
                         ):
                             # A busy session is waited out and retried below
                             # rather than queued silently: a queued drain has

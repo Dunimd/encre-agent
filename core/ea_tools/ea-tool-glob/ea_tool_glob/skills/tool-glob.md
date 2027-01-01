@@ -1,7 +1,6 @@
 ---
 name: tool-glob
 description: "Fast glob-pattern file discovery (e.g. \"**/*.py\") returning alphabetically sorted paths, skipping hidden and tooling directories."
-hidden: true
 context: inline
 ---
 

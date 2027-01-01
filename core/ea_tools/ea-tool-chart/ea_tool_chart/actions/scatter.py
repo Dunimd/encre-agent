@@ -51,6 +51,11 @@ def render(ctx: dict[str, Any]) -> None:
         size = series.get("size", 36)
         color = series.get("color", None)
         ax.scatter(
-            x_data[:len(vals)], vals, s=size, label=lbl or None,
-            alpha=0.75, color=color, edgecolors="none",
+            x_data[: len(vals)],
+            vals,
+            s=size,
+            label=lbl or None,
+            alpha=0.75,
+            color=color,
+            edgecolors="none",
         )

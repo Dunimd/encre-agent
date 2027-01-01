@@ -20,8 +20,8 @@ The agent calls `document` with `action` and the `file_path` (plus content for w
 
 ## Configuration
 
-Optional dependency: `python-docx>=1.1`.
+Python dependency declared in `pyproject.toml`: `python-docx>=1.1`, installed automatically with the plugin package.
 
 ## Requirements
 
-Bundled with Encre Agent; `python-docx>=1.1` is installed on demand when the tool is first used.
+Bundled with Encre Agent; `python-docx>=1.1` is installed automatically with the package.

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.utils` |
-| Size | 353 lines |
+| Size | 355 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [verification_ledger.py](../../../harness/encre/utils/verification_ledger.py) |

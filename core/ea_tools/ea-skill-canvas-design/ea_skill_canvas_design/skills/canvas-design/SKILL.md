@@ -2,7 +2,6 @@
 name: canvas-design
 description: "Create original poster-quality art as a single .pdf or .png, in two steps: write a named design philosophy (.md), then render it on canvas. Use for posters, artwork, covers, and static visual pieces."
 user_invocable: true
-hidden: true
 context: inline
 ---
 

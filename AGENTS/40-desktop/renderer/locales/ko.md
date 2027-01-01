@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 3184 lines |
+| Size | 3246 lines |
 | Source | [ko.ts](../../../../desktop/renderer/src/locales/ko.ts) |
 
 ## Exports

@@ -20,6 +20,7 @@
 | `getTimeDisplaySettings` | function | `export function getTimeDisplaySettings(): TimeDisplaySettings` | PUBLIC |
 | `formatConfiguredDate` | function | `export function formatConfiguredDate(ms: number, override?: Partial<TimeDisplaySettings>): string` | PUBLIC |
 | `formatConfiguredTime` | function | `export function formatConfiguredTime(ms: number, options?): string` | PUBLIC |
+| `formatConfiguredWeekday` | function | `export function formatConfiguredWeekday(ms: number): string` | PUBLIC |
 | `formatConfiguredDateTime` | function | `export function formatConfiguredDateTime(ms: number, options?): string` | PUBLIC |
 | `formatCalendarDate` | function | `export function formatCalendarDate(year, month, day, override?): string` | PUBLIC |
 | `formatDayKey` | function | `export function formatDayKey(dayKey: string, override?): string` | PUBLIC |
@@ -44,7 +45,9 @@ on each call: `timezone` (default `system`), `date_format` (default
 `YYYY-MM-DD`) and `time_format` (default `24h`). Non-`system` zones are
 converted with `Intl.DateTimeFormat(..., { timeZone, hourCycle: "h23" })` so
 displayed dates and calendar buckets follow the selected zone rather than the
-OS zone. `formatTimestamp`, `formatDateMs`, `formatDateShort` and
+OS zone. `formatConfiguredWeekday` resolves the zoned calendar day through the
+same `zonedParts` path (safe for `system`/invalid zones) and names it in the
+active UI locale. `formatTimestamp`, `formatDateMs`, `formatDateShort` and
 `formatLocaleDateTime` are thin wrappers over the configured formatters.
 `LOCALE_TIME_DEFAULTS` / `getLocaleTimeDefaults` supply each UI language's
 best-fit timezone, date format and clock format for the language-change

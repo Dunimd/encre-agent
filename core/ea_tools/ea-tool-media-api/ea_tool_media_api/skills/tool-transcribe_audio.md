@@ -1,7 +1,6 @@
 ---
 name: tool-transcribe-audio
 description: "Transcribe speech from an audio file into text in the spoken language, using the active backend's Whisper-compatible model."
-hidden: true
 context: inline
 ---
 

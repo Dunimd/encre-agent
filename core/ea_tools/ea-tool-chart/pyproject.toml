@@ -27,6 +27,8 @@ classifiers = [
 ]
 dependencies = [
     "encre-harness>=0.5.1",
+    "matplotlib>=3.7",
+    "numpy>=1.24",
 ]
 
 [project.license]
@@ -34,12 +36,6 @@ text = "Apache-2.0"
 
 [project.entry-points."ea.plugins"]
 chart = "ea_tool_chart.plugin:create_plugin"
-
-[project.optional-dependencies]
-all = [
-    "matplotlib>=3.7",
-    "numpy",
-]
 
 [tool.ea]
 icon = "bar-chart-3"

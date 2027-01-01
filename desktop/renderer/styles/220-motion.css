@@ -9,51 +9,88 @@
         opacity or transition. That inline style juggling is exactly what
         used to leave residue behind whenever a switch was interrupted.
 
-   Whole-slot views use a synchronous display swap. Only opacity enters;
-   no transform or delayed visibility survives the switch, so there is no
-   residue to clean up.
+   Whole-slot views use one strictly sequential fade: the outgoing page fades
+   to the solid swap backdrop, becomes `.hidden`, then the incoming page is
+   released from `.view-enter-pending` and fades in. No crossfade overlap,
+   transform or inline opacity survives the switch, so there is no residue
+   to clean up.
    ══════════════════════════════════════════════════════════════════ - */
 
-/* Sub-view switch: one opacity-only entrance -------------------------
+/* Sub-view switch: sequential opacity fade in/out -------------------
    chat / search / agents / settings share one slot; automation and the
-   plugin market cover the whole #main-body. All five enter with the same
-   short opacity fade in and out. `.view-leaving` lifts the outgoing view out
-   of flow for the fade, then `.hidden` lands after the transition. No
-   transform is involved: animating full-slot geometry would relayout the
-   shell every frame, which reads as a stutter.
-
-   Settings is the one pre-existing view whose display is toggled by an
-   ancestor (#app.settings-mode), so settings/lifecycle.ts replays the same
-   opacity entrance there. Everything else is driven by @starting-style. */
+   plugin market cover the whole #main-body. `.view-leaving` lifts the
+   outgoing view out of flow for the fade while `#main-body.view-swapping`
+   paints a solid backdrop over the base chat beneath it. `.view-enter-pending`
+   holds the incoming page invisible until the outgoing page is fully hidden;
+   ui/animate.ts removes it to run the entrance. */
 #search-view,
 #agents-view,
 #settings-view,
 #automation-view,
-#market-view {
+#market-view,
+#child-view {
   transition: opacity var(--motion-enter);
+}
+
+#search-view.view-enter-pending,
+#agents-view.view-enter-pending,
+#settings-view.view-enter-pending,
+#automation-view.view-enter-pending,
+#market-view.view-enter-pending,
+#child-view.view-enter-pending {
+  opacity: 0 !important;
+  transition: none !important;
+  pointer-events: none;
 }
 
 #search-view.view-leaving,
 #agents-view.view-leaving,
 #settings-view.view-leaving,
 #automation-view.view-leaving,
-#market-view.view-leaving {
+#market-view.view-leaving,
+#child-view.view-leaving {
   position: absolute !important;
   inset: 0;
   z-index: 11;
   display: flex !important;
+  visibility: visible !important;
   pointer-events: none;
   opacity: 0 !important;
   transition: opacity var(--motion-exit) !important;
 }
 
-#search-view:not(.hidden),
-#agents-view:not(.hidden),
-#market-view:not(.hidden),
-#automation-view:not(.hidden) {
-  @starting-style {
-    opacity: 0;
-  }
+/* Solid backdrop between the base chat and the two sequential pages: the
+   leaving page fades to it, and the entering page fades in over it. */
+#main-body.view-swapping::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  border-radius: var(--radius-md);
+  background: var(--paper-primary);
+  pointer-events: none;
+}
+
+/* The incoming page must paint above that backdrop while it fades in. */
+#main-body.view-swapping #settings-view {
+  z-index: 11;
+}
+#main-body.view-swapping #agents-view:not(.hidden),
+#main-body.view-swapping #search-view:not(.hidden),
+#main-body.view-swapping #child-view:not(.hidden) {
+  position: relative;
+  z-index: 11;
+}
+
+/* Base chat returns after the last full-page view is hidden. */
+@keyframes view-base-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+#main-content.view-base-enter .chat-view,
+#main-content.view-base-enter #session-bar,
+#main-content.view-base-enter #input-area {
+  animation: view-base-in var(--motion-enter) both;
 }
 
 

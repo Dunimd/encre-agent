@@ -48,11 +48,12 @@ Supported actions:
 """
 
 import importlib
+import io
 import json
 import os
 from typing import Any
 
-from encre.pluginapi.fs import write_text
+from encre.pluginapi.fs import is_file, read_bytes, write_bytes, write_text
 from encre.pluginapi.tools import build_tool
 
 
@@ -130,7 +131,21 @@ def _ensure_docx() -> None:
     try:
         importlib.import_module("docx")
     except ImportError as exc:
-        raise ImportError("python-docx is required. Install with: pip install python-docx") from exc
+        raise ImportError("python-docx is required; it is installed with the ea-tool-document package.") from exc
+
+
+def _open_doc(file_path: str):
+    """Open a Word document through the sandboxed SDK filesystem seam."""
+    import docx
+
+    return docx.Document(io.BytesIO(read_bytes(file_path)))
+
+
+def _save_doc(doc: Any, file_path: str) -> None:
+    """Serialize a Word document to ``file_path`` via the SDK filesystem seam."""
+    buf = io.BytesIO()
+    doc.save(buf)
+    write_bytes(file_path, buf.getvalue())
 
 
 def _doc_read(file_path: str) -> str:
@@ -148,11 +163,10 @@ def _doc_read(file_path: str) -> str:
         paragraphs and a table summary, or an error message.
     """
     _ensure_docx()
-    import docx
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
-        d = docx.Document(file_path)
+        d = _open_doc(file_path)
         parts = []
         for _i, para in enumerate(d.paragraphs):
             style = para.style.name if para.style else "Normal"
@@ -169,7 +183,7 @@ def _doc_read(file_path: str) -> str:
                     parts.append(text)
         tables_info = []
         for i, table in enumerate(d.tables):
-            tables_info.append(f"Table {i+1}: {len(table.rows)} rows x {len(table.columns)} cols")
+            tables_info.append(f"Table {i + 1}: {len(table.rows)} rows x {len(table.columns)} cols")
         result = "\n".join(parts) if parts else "(empty document)"
         if tables_info:
             result += "\n\n--- Tables ---\n" + "\n".join(tables_info)
@@ -193,11 +207,10 @@ def _doc_extract_text(file_path: str) -> str:
         A string containing all extracted text, or an error message.
     """
     _ensure_docx()
-    import docx
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
-        d = docx.Document(file_path)
+        d = _open_doc(file_path)
         paragraphs = [p.text for p in d.paragraphs if p.text.strip()]
         tables_text = []
         for table in d.tables:
@@ -227,27 +240,29 @@ def _doc_info(file_path: str) -> str:
         message.
     """
     _ensure_docx()
-    import docx
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
-        d = docx.Document(file_path)
+        d = _open_doc(file_path)
         core_props = d.core_properties
         para_count = len(d.paragraphs)
         table_count = len(d.tables)
         section_count = len(d.sections)
-        return json.dumps({
-            "file": os.path.basename(file_path),
-            "size_bytes": os.path.getsize(file_path),
-            "paragraphs": para_count,
-            "tables": table_count,
-            "sections": section_count,
-            "author": str(core_props.author or ""),
-            "title": str(core_props.title or ""),
-            "created": str(core_props.created or ""),
-            "modified": str(core_props.modified or ""),
-            "last_modified_by": str(core_props.last_modified_by or ""),
-        }, indent=2)
+        return json.dumps(
+            {
+                "file": os.path.basename(file_path),
+                "size_bytes": os.path.getsize(file_path),
+                "paragraphs": para_count,
+                "tables": table_count,
+                "sections": section_count,
+                "author": str(core_props.author or ""),
+                "title": str(core_props.title or ""),
+                "created": str(core_props.created or ""),
+                "modified": str(core_props.modified or ""),
+                "last_modified_by": str(core_props.last_modified_by or ""),
+            },
+            indent=2,
+        )
     except Exception as e:
         return f"Error reading document info: {e}"
 
@@ -292,7 +307,7 @@ def _doc_create(file_path: str, content: str) -> str:
                 d.add_paragraph(line[2:], style="List Bullet")
             else:
                 d.add_paragraph(line)
-        d.save(file_path)
+        _save_doc(d, file_path)
         return f"Document created: {os.path.abspath(file_path)} ({len(content)} chars)"
     except Exception as e:
         return f"Error creating document: {e}"
@@ -314,11 +329,10 @@ def _doc_add_text(file_path: str, text: str) -> str:
         A success message, or an error message.
     """
     _ensure_docx()
-    import docx
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
-        d = docx.Document(file_path)
+        d = _open_doc(file_path)
         for line in text.split("\n"):
             line = line.strip()
             if not line:
@@ -331,7 +345,7 @@ def _doc_add_text(file_path: str, text: str) -> str:
                 d.add_heading(line[4:], level=3)
             else:
                 d.add_paragraph(line)
-        d.save(file_path)
+        _save_doc(d, file_path)
         return f"Text added to {os.path.basename(file_path)}"
     except Exception as e:
         return f"Error adding text: {e}"
@@ -354,13 +368,12 @@ def _doc_add_table(file_path: str, data: list) -> str:
         A success message, or an error message.
     """
     _ensure_docx()
-    import docx
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     if not data or not isinstance(data, list):
         return "Error: 'data' must be a non-empty list of rows."
     try:
-        d = docx.Document(file_path)
+        d = _open_doc(file_path)
         # Determine whether the first row is a header row: if it is a
         # list, treat it as headers; otherwise treat all rows as data.
         headers = data[0] if isinstance(data[0], list) else []
@@ -384,7 +397,7 @@ def _doc_add_table(file_path: str, data: list) -> str:
             for r_idx, row in enumerate(rows_data):
                 for c_idx, val in enumerate(row):
                     table.rows[r_idx].cells[c_idx].text = str(val)
-        d.save(file_path)
+        _save_doc(d, file_path)
         return f"Table added to {os.path.basename(file_path)}"
     except Exception as e:
         return f"Error adding table: {e}"
@@ -405,11 +418,10 @@ def _doc_list_tables(file_path: str) -> str:
         error message.
     """
     _ensure_docx()
-    import docx
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
-        d = docx.Document(file_path)
+        d = _open_doc(file_path)
         if not d.tables:
             return "No tables in document."
         out = []
@@ -418,7 +430,7 @@ def _doc_list_tables(file_path: str) -> str:
             # Show at most 5 rows to keep the preview compact.
             for row in table.rows[:5]:
                 rows_data.append([cell.text.strip()[:30] for cell in row.cells])
-            out.append(f"Table {i+1}: {len(table.rows)} rows x {len(table.columns)} cols")
+            out.append(f"Table {i + 1}: {len(table.rows)} rows x {len(table.columns)} cols")
             for r in rows_data:
                 out.append("  " + " | ".join(r))
             if len(table.rows) > 5:
@@ -446,15 +458,14 @@ def _doc_convert(source: str, target: str) -> str:
     """
     if not source or not target:
         return "Error: 'source' and 'target' paths required for convert."
-    if not os.path.isfile(source):
+    if not is_file(source):
         return f"Error: Source file not found: {source}"
 
     _ensure_docx()
-    import docx
 
     ext = os.path.splitext(target)[1].lower()
     try:
-        d = docx.Document(source)
+        d = _open_doc(source)
         text = "\n".join(p.text for p in d.paragraphs if p.text.strip())
         if ext == ".txt":
             write_text(target, text)
@@ -516,7 +527,7 @@ document_tool = build_tool(
             "data": {
                 "type": "array",
                 "items": {"type": "array"},
-                "description": "Table rows for add_table; first row is treated as headers when present (e.g. [[\"Name\",\"Age\"],[\"Ada\",36]]).",
+                "description": 'Table rows for add_table; first row is treated as headers when present (e.g. [["Name","Age"],["Ada",36]]).',
             },
             "source": {
                 "type": "string",

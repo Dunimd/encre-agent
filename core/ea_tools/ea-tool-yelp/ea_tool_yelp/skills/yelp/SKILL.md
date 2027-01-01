@@ -1,7 +1,6 @@
 ---
 name: yelp
 description: Search Yelp businesses and reviews, compare local options, and audit listing quality with official APIs, public pages, and safe action boundaries.
-hidden: true
 context: inline
 ---
 

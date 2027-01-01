@@ -20,7 +20,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 from encre.capabilities import fs
 from encre.kernel import services as kernel_services
-from encre.plugins import _transport_part as transport_part
+from encre.plugins import _transport_core as transport_part
 from encre.plugins import _trust_store, audit as audit_mod, sdk_guard
 from encre.plugins.registry import PluginRegistry
 from encre.plugins.state import plugin_data_dir

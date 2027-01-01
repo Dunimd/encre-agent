@@ -168,9 +168,9 @@ from ._layers_common import (
     logger as logger,
 )
 
-from ._layers_part1 import (
+from ._layers_storage import (
     MemorySearchHit as MemorySearchHit,
-    _MemoryLayerStore_Part1 as _MemoryLayerStore_Part1,
+    _MemoryLayerStorageMixin as _MemoryLayerStorageMixin,
     _is_machine_entry as _is_machine_entry,
     _is_machine_metadata as _is_machine_metadata,
     decay_half_life_seconds as decay_half_life_seconds,
@@ -178,13 +178,13 @@ from ._layers_part1 import (
     retention_reference as retention_reference,
 )
 
-from ._layers_part2 import _MemoryLayerStore_Part2 as _MemoryLayerStore_Part2
+from ._layers_intake import _MemoryLayerIntakeMixin as _MemoryLayerIntakeMixin
 
-from ._layers_part3 import _MemoryLayerStore_Part3 as _MemoryLayerStore_Part3
+from ._layers_search import _MemoryLayerSearchMixin as _MemoryLayerSearchMixin
 
-from ._layers_part4 import _MemoryLayerStore_Part4 as _MemoryLayerStore_Part4
+from ._layers_entries import _MemoryLayerEntriesMixin as _MemoryLayerEntriesMixin
 
-from ._layers_part5 import _MemoryLayerStore_Part5 as _MemoryLayerStore_Part5
+from ._layers_io import _MemoryLayerIoMixin as _MemoryLayerIoMixin
 
 project_scope.__module__ = 'encre.memdir.layers'
 decay_half_life_seconds.__module__ = 'encre.memdir.layers'
@@ -211,11 +211,11 @@ __all__ = [
 ]
 
 class MemoryLayerStore(
-    _MemoryLayerStore_Part1,
-    _MemoryLayerStore_Part2,
-    _MemoryLayerStore_Part3,
-    _MemoryLayerStore_Part4,
-    _MemoryLayerStore_Part5,
+    _MemoryLayerStorageMixin,
+    _MemoryLayerIntakeMixin,
+    _MemoryLayerSearchMixin,
+    _MemoryLayerEntriesMixin,
+    _MemoryLayerIoMixin,
 ):
     """Typed graph memory store with a short-term buffer and consolidation.
 

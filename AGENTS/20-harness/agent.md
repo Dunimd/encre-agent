@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 1397 lines |
+| Size | 1398 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [agent.py](../../harness/encre/agent.py) |

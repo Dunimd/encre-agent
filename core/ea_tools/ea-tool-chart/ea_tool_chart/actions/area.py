@@ -51,6 +51,6 @@ def render(ctx: dict[str, Any]) -> None:
         lbl = series.get("name", "")
         alpha = series.get("alpha", 0.3)
         color = series.get("color", None)
-        xs = x_data[:len(vals)] if x_data else range(len(vals))
+        xs = x_data[: len(vals)] if x_data else range(len(vals))
         ax.fill_between(xs, vals, alpha=alpha, label=lbl or None, color=color)
         ax.plot(xs, vals, linewidth=1.8, label=None, color=color)

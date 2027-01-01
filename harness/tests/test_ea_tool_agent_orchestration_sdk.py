@@ -93,6 +93,9 @@ class _FakeLoop:
         self._sys_prompt_cache = None
         self.delegation = _FakeDelegation(handler)
 
+    async def submit_delegation(self, request: DelegationRequest) -> DelegationResult:
+        return await self.delegation.delegate(request)
+
 
 def _run(loop, coro_factory):
     token = set_active_loop(loop)

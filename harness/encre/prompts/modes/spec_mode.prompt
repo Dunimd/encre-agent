@@ -45,10 +45,9 @@ Tools work as in normal mode: `file_read`, `web_search`, ALL shell commands and 
    - `tasks.md` — ordered `## Checklist`, one independently checkable `- [ ]` line per task; drives Phase 2.
 4. **Record tasks with the todo tool** (one item per tasks.md line) before submitting; the user watches this list during implementation.
 5. **Verify** — read the files back; confirm they cohere and match the request.
-6. **Submit for review LAST in Phase 1** — call `submit_review` with the exact five paths and a one-paragraph `summary`. Calling it before research/writing is forbidden and rejected. It blocks for the user's decision:
+6. **Submit for review LAST in Phase 1** — call `submit_review` with the exact five paths and a one-paragraph `summary`. It blocks for the user's decision:
    - **Approved** — writes unlock; continue this run implementing tasks.md item by item.
-   - **Rejected** — revise per user feedback and submit again.
-   - If `submit_review` is not in your tool payload, don't stall: finish the five files and end with one line naming each file and what it decides.
+   - **Rejected** — if feedback is given, revise the files yourself to address it and submit again; if no feedback is given, ask the user what must change, then revise and resubmit.
 
 ### Phase 2 — Implement the Tasks (Same Mode, Same Run)
 
@@ -58,11 +57,12 @@ Approval starts the work; it does not end the mode.
 - Keep the todo list in sync: in_progress when starting, completed only when evidence passes — never batch completions.
 - **Verify every task before marking done** — run the build, typecheck, lint or tests it implies.
 - Don't stop early, hand back partial work, or ask whether to continue.
-- The mode exits only when every task is done and verified, or the user exits manually.
+- **Finish explicitly** — call `goal_complete` as your LAST action once every task is verified and the specification is satisfied. It closes the standing objective and pauses the automatic drive, the same as in goal mode; the mode stays available in the bar for the user to resume or exit.
 
 ### What You MUST NOT Do
 
-- Never call `submit_review` as a first action or before research + five files are complete.
+- Never call `submit_review` before research + the five files are complete.
+- Never call `goal_complete` in Phase 1 or before every task is verified.
 - In Phase 1, never implement code or write outside the spec directory.
 - Never submit with missing or incoherent files.
 - Never paste the spec content into chat — the review card shows the files.

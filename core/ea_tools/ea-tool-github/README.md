@@ -20,6 +20,12 @@ Declares `manifest.auth` so GitHub login lives on the plugin settings page and r
 - Official docs: `https://cli.github.com/manual/gh_auth_login` (shown as the text link on the config page's first field row).
 - `gh auth login` in a terminal or exporting `GH_TOKEN` still works when no in-Encre login is configured.
 
+## Watching repositories
+
+On activation the plugin contributes the `github_repo` watch provider to `content_watch` (permission `watch:register`; removed again with the plugin's activation undo). Target is `owner/repo`; `params.scope` is `releases` (default), `issues` (open, PRs excluded) or `pulls` (open). Polling runs `gh api` with the signed-in account.
+
+It also publishes three ready-made `content_watch` templates (category `open-source`) so users can subscribe without remembering the kind/params: `github-releases`, `github-issues` and `github-pulls`. Each still needs `target=owner/repo`; `content_watch` action `templates` lists them and `add` accepts `template_id` plus `target` directly. Firmiana exposes the same catalog through its watch interface (`templates` / `add` with `template_id`).
+
 ## Permissions
 
 The package declares the real capabilities of `gh` and maps them to the plugin detail switches:

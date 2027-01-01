@@ -1090,9 +1090,10 @@ class EncreAgent:
         from encre.tools.builtin import register_control_tools
         from encre.tools.runtime import set_parent_loop
 
-        # The loop control tools (goal_complete / submit_review) stay in the
-        # harness; every capability tool now ships as a built-in plugin and
-        # is injected by ``load_plugins`` via the plugin registry.
+        # The loop completion control tool (goal_complete) stays in the
+        # harness; submit_review is the installable ea-tool-submit-review
+        # plugin, and capability tools ship as built-in plugins injected by
+        # ``load_plugins`` via the plugin registry.
         register_control_tools(self.tool_registry)
         set_parent_loop(self.loop)
 

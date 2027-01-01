@@ -18,7 +18,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_payload_of`, `_otlp_kind`
+Do not import these across components: `_payload_of`, `_otlp_kind`, `_end_span`
 
 ## Module constants
 

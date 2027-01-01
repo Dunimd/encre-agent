@@ -7,7 +7,6 @@ aliases:
 when_to_use: ".csv .json .jsonl .xml .yaml .yml .tsv"
 argument_hint: "[path to data file or task description]"
 user_invocable: true
-hidden: true
 auto_activate: true
 context: inline
 ---

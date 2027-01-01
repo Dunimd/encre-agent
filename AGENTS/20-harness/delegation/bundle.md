@@ -7,7 +7,7 @@
 | Package | `harness.encre.delegation` |
 | Size | 510 lines |
 | Tag | — |
-| `__all__` | SubAgentBundle, register_bundle, register_subagent_bundle |
+| `__all__` | SubAgentBundle, build_minimal_child_env, register_bundle, register_subagent_bundle |
 | Source | [bundle.py](../../../harness/encre/delegation/bundle.py) |
 
 ## Exposed / public API
@@ -15,6 +15,7 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `SubAgentBundle` | class | `class SubAgentBundle` | Turns an external agent CLI into a normal tool in the ToolRegistry. | EXPOSED |
+| `build_minimal_child_env` | function | `def build_minimal_child_env(env_allowlist: list[str] \| None=None) -> dict[str, str]` | Minimal child environment shared by external CLI bundles and ACP provider. | EXPOSED |
 | `register_bundle` | function | `def register_bundle(registry: Any, bundle: SubAgentBundle) -> Any` | Register ``bundle``'s tool on ``registry`` and return the tool. | EXPOSED |
 | `register_subagent_bundle` | function | `def register_subagent_bundle(tool_registry: Any, *, name: str, command: list[str], description: str, timeout_s: float=DEFAULT_TIMEOUT_S, cwd: str='', env_allowlist: list[str] \| None=None, session: Any=None, bus: Any=None, max_output_chars: int=DEFAULT_MAX_OUTPUT_CHARS) -> tuple[SubAgentBundle, Any]` | One-call convenience: build a :class:`SubAgentBundle`, register its tool. | EXPOSED |
 
@@ -53,5 +54,6 @@ Visibility: **EXPOSED** · Turns an external agent CLI into a normal tool in the
 
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
+| `build_minimal_child_env` | `def build_minimal_child_env(env_allowlist: list[str] \| None=None) -> dict[str, str]` | Minimal child environment shared by external CLI bundles and ACP provider. | EXPOSED |
 | `register_bundle` | `def register_bundle(registry: Any, bundle: SubAgentBundle) -> Any` | Register ``bundle``'s tool on ``registry`` and return the tool. | EXPOSED |
 | `register_subagent_bundle` | `def register_subagent_bundle(tool_registry: Any, *, name: str, command: list[str], description: str, timeout_s: float=DEFAULT_TIMEOUT_S, cwd: str='', env_allowlist: list[str] \| None=None, session: Any=None, bus: Any=None, max_output_chars: int=DEFAULT_MAX_OUTPUT_CHARS) -> tuple[SubAgentBundle, Any]` | One-call convenience: build a :class:`SubAgentBundle`, register its tool. | EXPOSED |

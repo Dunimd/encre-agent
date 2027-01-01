@@ -46,7 +46,7 @@ constructing the dataclasses directly so call sites stay terse.
 
 import time
 from dataclasses import dataclass, field
-from typing import Any, Literal, Union
+from typing import Any, Literal
 
 # ── String-literal enumerations ────────────────────────────────────────
 # Why Literal unions instead of Enum: these values are (de)serialised to/from
@@ -123,6 +123,8 @@ class PermissionRequest:
     """Asks the frontend/user whether a tool may run and why."""
     tool_name: str
     reason: str
+    escalation: bool = False
+    justification: str = ""
 
 
 @dataclass
@@ -171,17 +173,6 @@ class EngineInstallProgress:
     message_args: dict[str, str] = field(default_factory=dict)
     sub_message_code: str = ""
     sub_message_args: dict[str, str] = field(default_factory=dict)
-
-
-AgentEvent = Union[
-    "TextDelta", "ThinkingDelta",
-    "ToolCallStart", "ToolCallDelta", "ToolCallEnd",
-    "ToolProgress", "ToolResult",
-    "PermissionRequest", "QuestionRequest",
-    "EngineInstallRequest", "EngineInstallProgress",
-    "RetryObservation",
-    "Finish",
-]
 
 
 @dataclass
@@ -728,8 +719,19 @@ def create_tool_result(
     )
 
 
-def create_permission_request(tool_name: str, reason: str) -> PermissionRequest:
-    return PermissionRequest(tool_name=tool_name, reason=reason)
+def create_permission_request(
+    tool_name: str,
+    reason: str,
+    *,
+    escalation: bool = False,
+    justification: str = "",
+) -> PermissionRequest:
+    return PermissionRequest(
+        tool_name=tool_name,
+        reason=reason,
+        escalation=escalation,
+        justification=justification,
+    )
 
 
 def create_question_request(tool_call_id: str, questions: list[dict[str, Any]]) -> QuestionRequest:

@@ -345,39 +345,36 @@ class EncreEvolutionLearner:
                 return idx
         return -1
 
+    @staticmethod
+    def _prune_records(records: list[Any], limit: int, count_attr: str) -> list[Any]:
+        """Drop the least-used / oldest records beyond *limit*."""
+        if len(records) <= limit:
+            return records
+        sorted_idx = sorted(
+            range(len(records)),
+            key=lambda i: (getattr(records[i], count_attr), records[i].timestamp),
+        )
+        to_remove = set(sorted_idx[:len(records) - limit])
+        return [r for i, r in enumerate(records) if i not in to_remove]
+
+    @staticmethod
+    def _rebuild_index(records: list[Any], index: dict[str, list[int]]) -> None:
+        """Rebuild one per-tool record index from scratch."""
+        index.clear()
+        for i, rec in enumerate(records):
+            index.setdefault(rec.tool_name, []).append(i)
+
     def _prune_successes(self) -> None:
         """Drop the least-reused / oldest successes beyond the cap."""
         if len(self._successes) > self.MAX_SUCCESS:
-            sorted_idx = sorted(
-                range(len(self._successes)),
-                key=lambda i: (self._successes[i].reuse_count, self._successes[i].timestamp),
-            )
-            to_remove = set(sorted_idx[:len(self._successes) - self.MAX_SUCCESS])
-            self._successes = [r for i, r in enumerate(self._successes) if i not in to_remove]
-            self._rebuild_success_index()
+            self._successes = self._prune_records(self._successes, self.MAX_SUCCESS, "reuse_count")
+            self._rebuild_index(self._successes, self._tool_success_index)
 
     def _prune_errors(self) -> None:
         """Drop the least-triggered / oldest errors beyond the cap."""
         if len(self._errors) > self.MAX_ERRORS:
-            sorted_idx = sorted(
-                range(len(self._errors)),
-                key=lambda i: (self._errors[i].trigger_count, self._errors[i].timestamp),
-            )
-            to_remove = set(sorted_idx[:len(self._errors) - self.MAX_ERRORS])
-            self._errors = [r for i, r in enumerate(self._errors) if i not in to_remove]
-            self._rebuild_error_index()
-
-    def _rebuild_success_index(self) -> None:
-        """Rebuild the per-tool index of success records from scratch."""
-        self._tool_success_index.clear()
-        for i, rec in enumerate(self._successes):
-            self._tool_success_index.setdefault(rec.tool_name, []).append(i)
-
-    def _rebuild_error_index(self) -> None:
-        """Rebuild the per-tool index of error records from scratch."""
-        self._tool_error_index.clear()
-        for i, rec in enumerate(self._errors):
-            self._tool_error_index.setdefault(rec.tool_name, []).append(i)
+            self._errors = self._prune_records(self._errors, self.MAX_ERRORS, "trigger_count")
+            self._rebuild_index(self._errors, self._tool_error_index)
 
     @staticmethod
     def _top_tools(index: dict[str, list[int]], n: int) -> list[dict[str, Any]]:
@@ -408,8 +405,8 @@ class EncreEvolutionLearner:
             data = json.loads(raw)
             self._successes = [SuccessRecord.from_dict(d) for d in data.get("successes", [])]
             self._errors = [ErrorRecord.from_dict(d) for d in data.get("errors", [])]
-            self._rebuild_success_index()
-            self._rebuild_error_index()
+            self._rebuild_index(self._successes, self._tool_success_index)
+            self._rebuild_index(self._errors, self._tool_error_index)
             return True
         except Exception:
             return False

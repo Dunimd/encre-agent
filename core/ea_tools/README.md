@@ -30,7 +30,7 @@ English | [简体中文](README.zh.md)
     <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square"/>
 </a>
 
-**Encre Agent Plugins** — the official extension set for Encre Agent. 205 standalone Python packages: 116 capability tools, 65 skills and 24 chat connectors. Every package is a normal wheel with its own `pyproject.toml`, and every package speaks the same frozen contract, `encre.pluginapi`.
+**Encre Agent Plugins** — the official extension set for Encre Agent. 182 standalone Python packages: 100 capability tools, 58 skills and 24 chat connectors. Every package is a normal wheel with its own `pyproject.toml`, and every package speaks the same frozen contract, `encre.pluginapi`.
 
 </div>
 
@@ -46,8 +46,8 @@ Encre Agent Plugins is the package set that gives Encre Agent its working hands.
 
 | Capability | What it covers |
 |:------|:------|
-| 🛠️ **116 tool packages** | Files, terminal, web, browser, data, documents, media, dev aids — each one a callable tool |
-| 🎯 **65 skill packages** | Markdown skill instructions with references, assets and scripts, loaded as `SKILL.md` |
+| 🛠️ **100 tool packages** | Files, terminal, web, browser, data, documents, media, dev aids — each one a callable tool |
+| 🎯 **58 skill packages** | Markdown skill instructions with references, assets and scripts, loaded as `SKILL.md` |
 | 💬 **24 connector packages** | Telegram, Discord, Slack, DingTalk, WeCom, WeChat, WhatsApp, Matrix and more |
 | 🧱 **One contract** | `EncrePlugin`, `PluginManifest`, `PluginSource` — all from `encre.pluginapi` |
 | 🔍 **Zero registration** | The directory scan finds, imports, registers and activates each package |
@@ -70,10 +70,10 @@ Encre Agent Plugins is the package set that gives Encre Agent its working hands.
 
 | Prefix | Count | What it provides |
 |:------|:------|:------|
-| `ea-tool-*` | 116 | One or more callable tools (`provides_tools`) |
-| `ea-skill-*` | 65 | Skill instructions (`provides_skills`) |
+| `ea-tool-*` | 100 | One or more callable tools (`provides_tools`) |
+| `ea-skill-*` | 58 | Skill instructions (`provides_skills`) |
 | `ea-connector-*` | 24 | A chat platform adapter (IM connector subtype, `provides_connectors`) |
-| **Total** | **205** | |
+| **Total** | **182** | |
 
 Every package is standalone: its own `pyproject.toml`, its own `README.md`, its own entry point, its own signature.
 
@@ -161,7 +161,7 @@ Skills follow the same rule: every `<module>/skills/*.md` is picked up by `Encre
 | `memory` | Memory graph access |
 | `plugin_manage` | Plugin self-management |
 
-#### 🛠️ 116 Tool Packages
+#### 🛠️ 100 Tool Packages
 
 | Package | Tier | Tools |
 |:------|:------|:------|
@@ -206,6 +206,7 @@ Skills follow the same rule: every `<module>/skills/*.md` is picked up by `Encre
 | `ea-tool-skill` | system-default | `skill` |
 | `ea-tool-spreadsheet` | system-default | `spreadsheet` |
 | `ea-tool-ssh` | system-default | `ssh` |
+| `ea-tool-submit-review` | system-default | `submit_review` |
 | `ea-tool-task` | system-default | `task` (create, list, get, output, stop, update) |
 | `ea-tool-test-runner` | system-default | `test_run` |
 | `ea-tool-todo` | system-default | `todo` |
@@ -213,7 +214,7 @@ Skills follow the same rule: every `<module>/skills/*.md` is picked up by `Encre
 | `ea-tool-video-generation` | system-default | `generate_video`, `retrieve_video` |
 | `ea-tool-web-fetch` | system-default | `web_fetch` |
 
-#### 🎯 65 Skill Packages
+#### 🎯 58 Skill Packages
 
 Skills are instruction files, not code. Each `ea-skill-<name>` package ships `<module>/skills/<name>/SKILL.md` with YAML frontmatter, together with the `references/`, `assets/` and scripts that the instructions point at.
 

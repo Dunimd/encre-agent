@@ -702,11 +702,14 @@ async def test_headless_ready_then_run_then_finish(data_root):
     assert frames[0]["session_id"] == session.session_id
     assert "model" in frames[0] and "tools" in frames[0]
 
-    assert frames[1]["type"] == "text_delta"
-    assert frames[1]["text"] == "headless answer"
-    assert frames[2]["type"] == "finish"
-    assert frames[2]["reason"] == "stop"
-    assert frames[2]["session_id"] == session.session_id
+    body_frames = frames[1:]
+    assert body_frames[0]["type"] == "text_delta"
+    assert body_frames[0]["text"] == "headless answer"
+    # Optional metadata frames (e.g. prompt_cache diagnostics) may precede the
+    # terminal frame; finish is always the last frame of the turn.
+    assert body_frames[-1]["type"] == "finish"
+    assert body_frames[-1]["reason"] == "stop"
+    assert body_frames[-1]["session_id"] == session.session_id
     await session._shutdown()
 
 

@@ -1,7 +1,6 @@
 ---
 name: aihotel
 description: A Skill for searching hotels and querying prices via AIGoHotel MCP (searchHotels / getHotelDetail / getHotelSearchTags)
-hidden: true
 context: inline
 ---
 

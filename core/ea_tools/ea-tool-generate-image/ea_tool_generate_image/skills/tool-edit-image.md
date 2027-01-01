@@ -1,7 +1,6 @@
 ---
 name: tool-edit-image
 description: "Inpaint an existing image from a text prompt, optionally restricted to the region revealed by a transparent mask."
-hidden: true
 context: inline
 ---
 

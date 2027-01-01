@@ -40,7 +40,7 @@ import { Dialog } from "../ui/dialog.js";
 import { flashCopyButton } from "./chat_tool_display.js";
 import { quoteMessage, quoteAuthorFor } from "../ui/selection-action-bar.js";
 import { pickRandomQuote } from "./timeline.js";
-import { isFirmianaMode } from "./firmiana_profile.js";
+import { isFirmianaMode, toggleTimeExpanded } from "./firmiana_profile.js";
 import { pinBodyTails } from "./chat_render_engine.js";
 import { handleCodeCopyClick } from "./chat_markdown.js";
 import { TransitionHelper } from "../ui/transition-helper.js";
@@ -297,14 +297,20 @@ function resolveLocalFileTarget(rawHref: string, resolvedHref: string): string |
 
     const timeSep = target.closest(".firmiana-time-sep, .ai-time") as HTMLElement | null;
     if (timeSep) {
-      // WeChat's divider toggles between the clock and the full date.  Both
+      // Session-level toggle: one click flips every time label in this
+      // session's transcript (header time and Firmiana dividers alike). Both
       // strings are rendered by the timeline (locale-aware Intl), so the click
       // only swaps the text and never re-formats on the fly.
-      const expanded = timeSep.classList.toggle("expanded");
-      const full = timeSep.getAttribute("data-full") || "";
-      const short = timeSep.getAttribute("data-short") || "";
-      timeSep.textContent = expanded ? full : short;
-      timeSep.setAttribute("aria-expanded", expanded ? "true" : "false");
+      const expanded = toggleTimeExpanded(getState().sessionId);
+      const scope = (timeSep.closest("#message-list, .chat-view") ?? document) as ParentNode;
+      scope.querySelectorAll(".firmiana-time-sep, .ai-time").forEach((node) => {
+        const el = node as HTMLElement;
+        const full = el.getAttribute("data-full") || "";
+        const short = el.getAttribute("data-short") || "";
+        el.textContent = expanded ? full : short;
+        el.classList.toggle("expanded", expanded);
+        el.setAttribute("aria-expanded", expanded ? "true" : "false");
+      });
       return;
     }
 

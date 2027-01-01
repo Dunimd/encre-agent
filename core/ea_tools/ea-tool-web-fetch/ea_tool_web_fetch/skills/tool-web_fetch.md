@@ -1,7 +1,6 @@
 ---
 name: tool-web-fetch
 description: "Fetch one URL and return its content as text, markdown or raw HTML, using a JS-capable crawler with an httpx fallback."
-hidden: true
 context: inline
 ---
 

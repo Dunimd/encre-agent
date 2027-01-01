@@ -47,8 +47,8 @@ from encre.rollback import EncreRollbackGit
 from encre.session import EncreSession, _extract_file_paths_from_messages
 
 
-def _new_session() -> EncreSession:
-    cfg = EncreConfig(model="x", backend_type="openai")
+def _new_session(workspace: Path) -> EncreSession:
+    cfg = EncreConfig(model="x", backend_type="openai", workspace=str(workspace))
     sess = EncreSession(cfg)
     sess.ensure_undo_stack()
     return sess
@@ -105,7 +105,7 @@ def test_shared_file_restored_to_rollback_point(tmp_path: Path) -> None:
     Rolling back to turn-1 assistant must leave notes.txt with the turn-1
     commit content (TURN1), not delete it (the pre-fix bug).
     """
-    sess = _new_session()
+    sess = _new_session(tmp_path)
     git = EncreRollbackGit()
     notes = tmp_path / "notes.txt"
     t1 = _write_turn(sess, git, 1, [(notes, "TURN1\n")])
@@ -118,7 +118,7 @@ def test_shared_file_restored_to_rollback_point(tmp_path: Path) -> None:
 
 def test_file_created_only_in_rolled_back_turn_is_deleted(tmp_path: Path) -> None:
     """A file that first appears in the rolled-back turn is removed."""
-    sess = _new_session()
+    sess = _new_session(tmp_path)
     git = EncreRollbackGit()
     notes = tmp_path / "notes.txt"
     only_t2 = tmp_path / "only_t2.txt"
@@ -132,7 +132,7 @@ def test_file_created_only_in_rolled_back_turn_is_deleted(tmp_path: Path) -> Non
 
 def test_file_touched_only_in_kept_turn_untouched(tmp_path: Path) -> None:
     """A file written in turn 1 and never touched again stays at turn-1 content."""
-    sess = _new_session()
+    sess = _new_session(tmp_path)
     git = EncreRollbackGit()
     keep = tmp_path / "keep.txt"
     other = tmp_path / "other.txt"
@@ -153,7 +153,7 @@ def test_no_commit_chain_falls_back_to_pre_write_snapshot(tmp_path: Path) -> Non
     called, so ``file_states_asof_turn`` is empty and rollback falls back to the
     pre-write snapshot, which deletes the file.
     """
-    sess = _new_session()
+    sess = _new_session(tmp_path)
     # Turn 1: no file writes, no commit.
     sess.add_message(role="user", content="t1", branch_id=sess.active_branch_id)
     sess.add_message(role="assistant", content="done 1", branch_id=sess.active_branch_id)
@@ -193,7 +193,7 @@ def test_no_commit_chain_falls_back_to_pre_write_snapshot(tmp_path: Path) -> Non
 
 def test_descendant_branch_wiped_on_rollback(tmp_path: Path) -> None:
     """A fork off turn 1 is purged when rolling back to the turn-1 assistant."""
-    sess = _new_session()
+    sess = _new_session(tmp_path)
     git = EncreRollbackGit()
     notes = tmp_path / "notes.txt"
     t1_assistant_id = _write_turn(sess, git, 1, [(notes, "TURN1\n")])
@@ -221,7 +221,7 @@ def test_descendant_branch_wiped_on_rollback(tmp_path: Path) -> None:
 
 def test_target_message_is_retained(tmp_path: Path) -> None:
     """Rollback keeps the target and cuts everything positioned after it."""
-    sess = _new_session()
+    sess = _new_session(tmp_path)
     git = EncreRollbackGit()
     notes = tmp_path / "notes.txt"
     t1 = _write_turn(sess, git, 1, [(notes, "TURN1\n")])
@@ -244,7 +244,7 @@ def test_rollback_removes_duplicate_seq_ghosts(tmp_path: Path) -> None:
     same seq, so the old numeric ``seq > target`` comparison kept the later
     one. The renderer then re-rendered a turn the user had already rolled back.
     """
-    sess = _new_session()
+    sess = _new_session(tmp_path)
     git = EncreRollbackGit()
     notes = tmp_path / "notes.txt"
     t1 = _write_turn(sess, git, 1, [(notes, "TURN1\n")])
@@ -268,7 +268,7 @@ def test_rollback_removes_legacy_messages_without_branch(tmp_path: Path) -> None
     carry neither field. The old branch/seq filter matched nothing and left the
     whole rolled-back tail in place -- the "rollback did nothing" ghost.
     """
-    sess = _new_session()
+    sess = _new_session(tmp_path)
     git = EncreRollbackGit()
     notes = tmp_path / "notes.txt"
     t1 = _write_turn(sess, git, 1, [(notes, "TURN1\n")])
@@ -288,7 +288,7 @@ def test_rollback_removes_legacy_messages_without_branch(tmp_path: Path) -> None
 
 def test_extract_file_paths_handles_apply_patch(tmp_path: Path) -> None:
     """``_extract_file_paths_from_messages`` covers apply_patch old/new paths."""
-    sess = _new_session()
+    sess = _new_session(tmp_path)
     a = tmp_path / "a.txt"
     b = tmp_path / "b.txt"
     msg = {
@@ -322,7 +322,7 @@ def test_commit_blob_is_bounded(tmp_path, monkeypatch):
     import encre.rollback as rollback_mod
 
     monkeypatch.setattr(rollback_mod, "_resolve_base", lambda: tmp_path / "rollback")
-    sess = _new_session()
+    sess = _new_session(tmp_path)
     git = EncreRollbackGit()
     big = tmp_path / "big.bin"
     big.write_bytes(b"x" * (5 * 1024 * 1024))
@@ -351,7 +351,7 @@ def test_rollback_restores_commit_state_within_same_millisecond(
     """Same-millisecond message timestamps must not exclude the turn-1 commit."""
     import time as _time
 
-    sess = _new_session()
+    sess = _new_session(tmp_path)
     git = EncreRollbackGit()
     fixed_ms = 1_700_000_000_123
     monkeypatch.setattr(_time, "time", lambda: fixed_ms / 1000.0 + 0.0004)

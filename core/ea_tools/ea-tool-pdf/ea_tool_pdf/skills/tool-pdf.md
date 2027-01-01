@@ -1,7 +1,6 @@
 ---
 name: tool-pdf
 description: "Extract per-page text or document metadata from text-based PDFs with pdfplumber, using PyPDF2 as a fallback."
-hidden: true
 context: inline
 ---
 

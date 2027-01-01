@@ -1,7 +1,6 @@
 ---
 name: stripemeter
 description: Integrate Stripe usage-based billing with idempotent event ingestion, late-event handling, and pre-invoice reconciliation.
-hidden: true
 context: inline
 ---
 

@@ -59,11 +59,13 @@ import time
 from typing import Any
 
 from encre import SessionSnapshot, project_event, session_snapshot_need
+from encre.events.lifecycle import PromptCacheReported
 from encre_agent.protocol.render import renderer_session_messages
 from encre_agent.server.session_manager import SessionState
 from encre import count_conversation_tokens
 from encre import PermissionRequest, TextDelta, ThinkingDelta, ToolCallStart, ToolResult
 from encre import AssistantBoundary, CompactFailed, CompactNotification, CompactStarting, Finish, ModelSwitch, PlanUpdate, SystemMessage
+from encre.utils.types import GoalModeChanged, ReviewData
 from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -140,10 +142,7 @@ class EventDispatchMixin:
         from encre import adjust_context_usage_for_messages
 
         if breakdown is None:
-            cached = (
-                getattr(loop, "last_context_usage", None)
-                or session.metadata.get("context_usage")
-            )
+            cached = getattr(loop, "last_context_usage", None) or session.metadata.get("context_usage")
             if cached:
                 breakdown = adjust_context_usage_for_messages(
                     cached,
@@ -167,7 +166,11 @@ class EventDispatchMixin:
                     "system_prompt_tokens": 0,
                     "messages_tokens": int(ctx_tokens),
                     "tools_tokens": {
-                        "total": 0, "builtin": 0, "mcp": 0, "plugin": 0, "subagents": 0,
+                        "total": 0,
+                        "builtin": 0,
+                        "mcp": 0,
+                        "plugin": 0,
+                        "subagents": 0,
                     },
                     "skills_tokens": 0,
                     "total_tokens": int(ctx_tokens),
@@ -178,7 +181,8 @@ class EventDispatchMixin:
             # assistant message was persisted; reconcile it with the live
             # context so the post-turn gauge is exact.
             reconciled = adjust_context_usage_for_messages(
-                breakdown, ctx_msgs,
+                breakdown,
+                ctx_msgs,
             )
             if reconciled:
                 breakdown = reconciled
@@ -208,6 +212,16 @@ class EventDispatchMixin:
         if breakdown:
             payload["breakdown"] = breakdown
         return payload
+
+    @staticmethod
+    def prompt_cache_payload(info: Any) -> dict[str, Any] | None:
+        """Return the persisted latest prompt-cache report for session hydration."""
+        if info is None:
+            return None
+        session = info.agent.session if getattr(info, "agent", None) else None
+        metadata = getattr(session, "metadata", None)
+        cached = metadata.get("prompt_cache") if isinstance(metadata, dict) else None
+        return dict(cached) if isinstance(cached, dict) else None
 
     async def push_context_usage(
         self,
@@ -320,16 +334,14 @@ class EventDispatchMixin:
         # session already marked as awaiting consent (step 1).
         if isinstance(event, PermissionRequest):
             self._manager.set_session_state(sid, SessionState.AWAITING_APPROVAL)
+            if sid:
+                self._manager.notify_session_activity(sid, "permission_request")
 
         # Only the snapshot-bearing frames are worth building a snapshot for,
         # and only a compacted finish needs the comparatively costly renderer
         # history.  Everything else ships without one (step 2).
         need = session_snapshot_need(event)
-        snapshot: SessionSnapshot | None = (
-            self._session_snapshot(session, renderer=need.renderer_history)
-            if need.required
-            else None
-        )
+        snapshot: SessionSnapshot | None = self._session_snapshot(session, renderer=need.renderer_history) if need.required else None
 
         frame = project_event(event, session_id=sid, snapshot=snapshot)
         if frame is not None:
@@ -342,6 +354,13 @@ class EventDispatchMixin:
             if session is not None:
                 session.plan_items = event.plan_items
                 self._manager._schedule_save(_info)
+                if sid:
+                    self._manager.notify_session_activity(sid, "plan_update")
+        elif isinstance(event, (GoalModeChanged, ReviewData)):
+            await _send_agent_state()
+            if sid:
+                reason = "goal_update" if isinstance(event, GoalModeChanged) else "review_data"
+                self._manager.notify_session_activity(sid, reason)
         elif isinstance(event, (CompactStarting, CompactFailed)):
             # Mirror the real loop state (compacting / resumed running) so the
             # status strip reflects compaction even when the turn keeps going.
@@ -361,6 +380,11 @@ class EventDispatchMixin:
                     logger.debug("models_updated push failed", exc_info=True)
         elif isinstance(event, SystemMessage):
             await _send_context_usage()
+        elif isinstance(event, PromptCacheReported):
+            if session is not None:
+                session.metadata["prompt_cache"] = event.to_payload()
+                if _info is not None:
+                    self._manager._schedule_save(_info)
         elif isinstance(event, (TextDelta, ThinkingDelta)):
             # The prompt phase has just frozen this request's composition on the
             # first delta.  Keep the gauge live while a long answer streams:
@@ -370,8 +394,7 @@ class EventDispatchMixin:
             turn = getattr(session, "turn_count", None)
             now = time.monotonic()
             if loop is not None and (
-                getattr(loop, "_ctx_usage_push_turn", None) != turn
-                or now - float(getattr(loop, "_ctx_usage_push_ts", 0.0) or 0.0) >= 1.0
+                getattr(loop, "_ctx_usage_push_turn", None) != turn or now - float(getattr(loop, "_ctx_usage_push_ts", 0.0) or 0.0) >= 1.0
             ):
                 loop._ctx_usage_push_turn = turn
                 loop._ctx_usage_push_ts = now
@@ -436,9 +459,7 @@ class EventDispatchMixin:
             return None
         messages = session.messages
         return SessionSnapshot(
-            renderer_messages=(
-                renderer_session_messages(session) if renderer else []
-            ),
+            renderer_messages=(renderer_session_messages(session) if renderer else []),
             tail_message=messages[-1] if messages else None,
             plan_items=session.plan_items,
             artifacts=session.artifacts,

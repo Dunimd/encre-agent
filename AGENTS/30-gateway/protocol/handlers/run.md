@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 1841 lines |
+| Size | 1850 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [run.py](../../../../core/encre_agent/protocol/handlers/run.py) |
@@ -31,34 +31,23 @@ is the local transport handle; durable ownership lives in the execution record.
 
 ## Attachment handling
 
-`_h_run` resolves every attachment through
-`encre.backends.multimodal.build_user_content_blocks`: inline base64, data URLs
-and on-disk paths all work, images are validated/downscaled/re-encoded, and the
-per-message image budget is enforced. It passes
-`declared_multimodal_kinds(backend)` as `allowed_media`, so PDF/audio/video are
-only inlined for providers that document them; the rest become a text note with
-a file-tool hint instead of a wasted large payload. A `notes` sink collects every
-attachment-derived text block (unreadable/omitted/unsupported notes and the
-rendered non-image attachment body) so it never merges into the user's message
-content. The multimodal branch is
-taken when the active model declares `multimodal`, its per-model
-`capabilities["multimodal_input"]` verdict is `"supported"`, the probe reports
-`"supported"`, or a known vision
-model (`registry.resolve_model_info().supports_images`) sits behind a
-vision-capable backend; a per-model `"multimodal_input": "unsupported"` (or a
-probe `"unsupported"`) forces the text-only preamble. Lightweight attachment
-metadata (name/path/size/mime) is stored on the user message so reopened
-sessions can rebuild file cards.
+`_h_run` delegates attachment projection to
+`encre_agent.attachments.acompose_turn_input`, the same canonical pipeline the
+IM/router submit path uses. It resolves the active model's per-model
+capability map (`multimodal_input` and derived pdf/audio/video keys) against
+the backend's protocol-declared kinds, then either builds a typed multimodal
+content array (inline base64, data URLs and on-disk paths all work; images are
+validated/downscaled/re-encoded; unsupported kinds become a file-tool note)
+or projects every attachment to text via `build_text_attachments` (image
+metadata + local OCR). The returned `TurnInputPlan` carries the synthetic
+`[ATTACHMENT CONTEXT]` block and lightweight attachment metadata
+(name/path/size/mime) stored on the user message; the renderer drops synthetic
+messages, so attachment notes never appear as user input.
 
-When the model has no vision, the same attachments go through
-`build_text_attachments`: image format/dimensions/size/path plus local OCR text
-replace the bare path list, so a text-only model still receives readable
-content. That block is never prepended to the prompt: `_h_run` stores the user
-message with only the user's own words and injects the collected notes right
-after it as a synthetic (`is_synthetic=True`) machine-context message wrapped by
-`_render_attachment_context`. The renderer drops synthetic messages, so
-attachment notes (e.g. `[Attached image: ... (could not be read)]`) are model
-context and never appear as user input or leak into future bubbles.
+The `run` handler only stores the user message (with `history_attachments` and
+the optional synthetic context message) and calls `agent.run` with
+`plan.run_prompt`; multimodal turns pass `""` because the content array already
+staged the user message.
 
 ## Exposed / public API
 
@@ -68,7 +57,7 @@ context and never appear as user input or leak into future bubbles.
 
 ## Internal-only symbols
 
-Do not import these across components: `_STREAM_DELTA_WINDOW`, `_STREAM_DELTA_MAX_CHARS`, `_coalesce_stream_deltas`, `_HISTORY_TAIL_SIZE`, `_HISTORY_BACKFILL_PAGE_SIZE`, `_sync_model_from_fallback`, `_render_attachment_context`, `_format_attachments`, `_fmt_size`, `_LANG_MAP`, `_ext_to_lang`
+Do not import these across components: `_STREAM_DELTA_WINDOW`, `_STREAM_DELTA_MAX_CHARS`, `_coalesce_stream_deltas`, `_HISTORY_TAIL_SIZE`, `_HISTORY_BACKFILL_PAGE_SIZE`, `_sync_model_from_fallback`
 
 ## Stream delta coalescing context
 
@@ -88,7 +77,6 @@ bindings intact for the whole run, including cancellation cleanup.
 | `_STREAM_DELTA_MAX_CHARS` | `2048` |
 | `_HISTORY_TAIL_SIZE` | `60` |
 | `_HISTORY_BACKFILL_PAGE_SIZE` | `24` |
-| `_LANG_MAP` | `{'.py': 'python', '.js': 'javascript', '.ts': 'typescript', '.tsx': 'tsx', '.jsx': 'jsx', '.html': 'html', '.css': 'css'…` |
 
 ## Classes
 

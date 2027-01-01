@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 3950 lines |
+| Size | 4085 lines |
 | Source | [types.ts](../../../../desktop/renderer/src/core/types.ts) |
 
 ## Exports
@@ -397,3 +397,13 @@ surface, e.g. the market panel's `items()`.
 `anthropic_compatible`, and `google_compatible`; `ProviderEntry` exposes the matching
 `custom?: boolean` catalog flag. Settings, model selector, pool dialog and provider
 dialog all use this single helper for user-defined name / duplicate checks.
+
+## Firmiana watch types
+
+- `ClientFirmianaWatch` (`type: "firmiana_watch"`) requests `op=list | templates | add | remove | check | updates` with optional `watcher_id`, `template_id`, `kind`, `target`, `category`, `name`, `params`, `interval`, `notify_policy`, `limit`.
+- `FirmianaWatch` is one watcher row (`id`, `kind`, `target`, `name`, `params`, `interval`, `notify_policy`, `template_id`, health/failure fields); `FirmianaWatchUpdate` is one recent change (`watcher_id`, `name`, `target`, `kind`, `at`, `summary`); `FirmianaWatchTemplate` is one ready-made template (`id`, `kind`, `label`, `description`, `category`, `target`, `target_label`, `params`, `interval`, `notify_policy`, `tags`).
+- `FirmianaStatusEvent.status` carries optional `watches?: FirmianaWatch[]` and `watch_updates?: FirmianaWatchUpdate[]`; `FirmianaWatchEvent` (`{ result, error }`) is the reply frame for `firmiana_watch` and is part of `ServerEvent`. `ClientFirmianaWatch` is part of `ClientMessage`.
+
+## Prompt cache report event
+
+`PromptCacheReportEvent` (`type: "prompt_cache"`) mirrors `PromptCacheReported.to_payload()` fields for the renderer; it is part of `ServerEvent`, `SessionReady.prompt_cache`, `SessionSnapshot.promptCacheReport` and `AppState.promptCacheReport`.

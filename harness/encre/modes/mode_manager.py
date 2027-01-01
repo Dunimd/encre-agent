@@ -407,15 +407,15 @@ class ModeManager:
         logger.info("completed kind=%s items=%d", goal.kind, goal.total)
 
     def complete_goal_mode(self) -> None:
-        """Stop the one-sentence goal drive but KEEP the mode active.
+        """Finish the active goal/spec drive and keep the user-owned mode.
 
-        Goal mode is a persistent, user-owned mode: the dock bar must not
-        vanish on its own when the drive finishes.  Completion pauses the
-        state machine (no further automatic rounds); the user resumes with
-        the play glyph or exits with ×.
+        Goal and spec share this single completion path: the standing objective
+        is closed, the automatic drive is paused, and the mode bar stays
+        available so the user can resume with play or exit with ×.
         """
-        self._state_mgr.mode_run_paused = True
+        self.complete_goal()
         self._goal_completed = True
+        self.set_run_state(True)
         logger.info("drive completed -- mode kept, run paused")
 
     def sync_goal_plan_items(self, plan_items: Any) -> bool:

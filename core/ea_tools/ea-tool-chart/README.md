@@ -24,8 +24,9 @@ Ask in plain language: "画一个最近七天用量的折线图" or "make a pie 
 
 ## Permissions
 
+- **Read files** — reads fonts and assets needed for chart rendering.
 - **Write files** — needed only when the chart is saved to a file. Charts shown directly in chat touch nothing on disk.
 
 ## Requirements
 
-Needs `matplotlib` and `numpy` in the Python environment (`python -m pip install matplotlib numpy`). They are not installed automatically: when they are missing the tool returns `Error: matplotlib is required. Install with: pip install matplotlib numpy`. The tool forces the non-interactive `Agg` backend, so it works on machines without a display (servers, CI).
+`matplotlib>=3.7` and `numpy>=1.24` are declared as package dependencies in `pyproject.toml` and installed automatically with the plugin package. The tool forces the non-interactive `Agg` backend, so it works on machines without a display (servers, CI).

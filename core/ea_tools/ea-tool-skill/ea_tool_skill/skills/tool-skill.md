@@ -1,7 +1,6 @@
 ---
 name: tool-skill
 description: "Activate a skill by name — a domain skill or a `tool-<tool>` usage guide — so its detailed guidance is injected into the next step."
-hidden: true
 context: inline
 ---
 

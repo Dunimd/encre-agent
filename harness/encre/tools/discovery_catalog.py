@@ -529,8 +529,9 @@ BASE_TOOLS: frozenset[str] = frozenset(
     }
 )
 
-#: Harness loop-control tools (registered by ``encre.tools.builtin``): they join
-#: the default model-facing payload whenever the loop registers them.
+#: Loop-control workflow tool names: they join the default model-facing payload
+#: whenever registered. ``goal_complete`` is registered by ``encre.tools.builtin``;
+#: ``submit_review`` is provided by the installable ``ea-tool-submit-review`` plugin.
 CONTROL_TOOLS: frozenset[str] = frozenset(
     {
         "goal_complete",

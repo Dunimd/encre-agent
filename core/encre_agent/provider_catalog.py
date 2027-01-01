@@ -512,9 +512,10 @@ PROFILES: tuple[ProviderProfile, ...] = (
         docs="https://learn.microsoft.com/azure/foundry/openai/",
         multimodal_kinds=("image", "pdf"),
         capabilities=_caps(
-            "responses_api", "embeddings", "image_generation", "image_edit",
-            "image_variation", "audio_transcription", "audio_translation",
-            "text_to_speech", "realtime", "files", "batch", "fine_tuning",
+            "responses_api", "native_compaction", "embeddings",
+            "image_generation", "image_edit", "image_variation",
+            "audio_transcription", "audio_translation", "text_to_speech",
+            "realtime", "files", "batch", "fine_tuning",
         ),
     ),
     ProviderProfile(
@@ -667,7 +668,8 @@ PROFILES: tuple[ProviderProfile, ...] = (
         endpoint_paths=(("video_generation", "/videos/generations"),),
         video_transport="json",
         capabilities=_caps(
-            "responses_api", "image_generation", "video_generation", "files",
+            "responses_api", "native_compaction", "image_generation",
+            "video_generation", "files",
         ),
     ),
     ProviderProfile(

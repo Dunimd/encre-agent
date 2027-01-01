@@ -58,7 +58,7 @@ Visibility: **PUBLIC** · Persistent cron-based job scheduler for autonomous age
 | `stop` | `async def stop() -> None` | Stop the scheduler loop. | PUBLIC |
 | `_emit_execution_snapshot` | `async def _emit_execution_snapshot(job: ScheduledJob, execution: JobExecution, messages: list[dict[str, Any]]) -> None` | Publish the current canonical sub-agent transcript to clients. | INTERNAL |
 | `_execute_dag_job` | `async def _execute_dag_job(job: ScheduledJob, parent_agent: Any, event_callback: Any=None, workflow_id: str='') -> tuple[list[str], bool, str]` | Execute a scheduled DAG with a stable workflow id; returns `(session_ids, success, summary)`. | INTERNAL |
-| `_run_dag_node_sub_agent` | `async def _run_dag_node_sub_agent(parent_agent: Any, prompt: str, node_name: str, event_callback: Any=None) -> tuple[str \| None, str]` | Run a single DAG node via ``EncreLoop.delegate``. | INTERNAL |
+| `_run_dag_node_sub_agent` | `async def _run_dag_node_sub_agent(parent_agent: Any, prompt: str, node_name: str, event_callback: Any=None) -> tuple[str \| None, str]` | Run a single DAG node via `EncreLoop.submit_delegation`. | INTERNAL |
 | `_recover_interrupted_runs` | `def _recover_interrupted_runs() -> None` | Close expired firings as failed without touching live owners. | INTERNAL |
 | `_migrate_history` | `def _migrate_history(entries: dict[tuple[str, float], JobExecution]) -> None` | Import legacy history once, then delete the old document. | INTERNAL |
 | `_save` | `def _save() -> None` | Persist job definitions. | INTERNAL |

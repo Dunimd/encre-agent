@@ -35,11 +35,6 @@ text = "Apache-2.0"
 [project.entry-points."ea.plugins"]
 diagram = "ea_tool_diagram.plugin:create_plugin"
 
-[project.optional-dependencies]
-all = [
-    "requests>=2.31",
-]
-
 [tool.ea]
 icon = "git-fork"
 engines = { encre = ">=0.5" }
@@ -55,6 +50,6 @@ include = [
 
 [tool.setuptools.package-data]
 ea_tool_diagram = [
-    "skills/**/*.md",
+    "skills/**/*",
     "README.md",
 ]

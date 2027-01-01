@@ -4,7 +4,6 @@ description: "Xiaohongshu (RED) auto-publish, comment, and content search."
 aliases: [redbook, xiaohongshu, red-creation]
 argument_hint: "What RED content you want to create or publish"
 user_invocable: true
-hidden: true
 ---
 context: inline
 ---

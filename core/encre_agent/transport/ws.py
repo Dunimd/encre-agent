@@ -138,6 +138,10 @@ from encre_agent.server.protocol import (
     ClientFirmianaVeto,
     ClientFirmianaAuthorize,
     ClientFirmianaWake,
+    ClientFirmianaProfile,
+    ClientFirmianaGoal,
+    ClientFirmianaTask,
+    ClientFirmianaWatch,
     ClientMessageFeedback,
     ClientFetchModels,
     ClientGetConfig,
@@ -161,7 +165,11 @@ from encre_agent.server.protocol import (
     ClientLibraryAddFile,
     ClientLibraryCreateNode,
     ClientLibraryDeleteNode,
+    ClientLibraryEmptyTrash,
     ClientLibraryGetContent,
+    ClientLibraryPurgeNode,
+    ClientLibraryRestoreNode,
+    ClientLibrarySetFavorite,
     ClientLibraryList,
     ClientLibraryMoveNode,
     ClientLibraryRenameNode,
@@ -491,6 +499,10 @@ class EncreWSHandler(
         ClientFirmianaVeto: FirmianaHandlers._h_firmiana_veto,
         ClientFirmianaAuthorize: FirmianaHandlers._h_firmiana_authorize,
         ClientFirmianaWake: FirmianaHandlers._h_firmiana_wake,
+        ClientFirmianaProfile: FirmianaHandlers._h_firmiana_profile,
+        ClientFirmianaGoal: FirmianaHandlers._h_firmiana_goal,
+        ClientFirmianaTask: FirmianaHandlers._h_firmiana_task,
+        ClientFirmianaWatch: FirmianaHandlers._h_firmiana_watch,
         ClientRenameSession: SessionsHandlers._h_rename_session,
         ClientAgentList: SettingsHandlers._h_agent_list,
         ClientAgentCreate: SettingsHandlers._h_agent_create,
@@ -522,6 +534,10 @@ class EncreWSHandler(
         ClientLibraryAddFile: ProfileHandlers._h_library_add_file,
         ClientLibraryCreateNode: ProfileHandlers._h_library_create_node,
         ClientLibraryDeleteNode: ProfileHandlers._h_library_delete_node,
+        ClientLibraryRestoreNode: ProfileHandlers._h_library_restore_node,
+        ClientLibraryPurgeNode: ProfileHandlers._h_library_purge_node,
+        ClientLibraryEmptyTrash: ProfileHandlers._h_library_empty_trash,
+        ClientLibrarySetFavorite: ProfileHandlers._h_library_set_favorite,
         ClientLibraryGetContent: ProfileHandlers._h_library_get_content,
         ClientLibraryList: ProfileHandlers._h_library_list,
         ClientLibraryMoveNode: ProfileHandlers._h_library_move_node,
@@ -734,6 +750,7 @@ class EncreWSHandler(
                             # the gauge to zero and the context panel stays
                             # blank until the next turn pushes a fresh frame.
                             context_usage=self.context_usage_payload(resumed),
+                            prompt_cache=self.prompt_cache_payload(resumed),
                             **self._session_mode_payload(resumed),
                         )
                         # Mirror the explicit resume handler: push the same
@@ -1515,13 +1532,7 @@ class EncreWSHandler(
             return
         self._last_plugin_sig = signature
         self._last_plugin_complete = complete
-        for state in self._connections_state.states():
-            if state.ws is None:
-                continue
-            try:
-                await self._send(state.ws, "plugin_changed", plugins=plugins, warmup_complete=complete)
-            except Exception:
-                pass
+        self._fanout("plugin_changed", plugins=plugins, warmup_complete=complete)
         # Save the authoritative snapshot in a coalesced background write, so a
         # discovery burst never blocks the event loop on repeated disk I/O.
         self._schedule_plugin_cache_write(plugins)
@@ -1583,13 +1594,7 @@ class EncreWSHandler(
             ``None``.
         """
         plugins = self._pending_plugin_payload()
-        for state in self._connections_state.states():
-            if state.ws is None:
-                continue
-            try:
-                await self._send(state.ws, "plugin_confirm_request", plugins=plugins)
-            except Exception:
-                pass
+        self._fanout("plugin_confirm_request", plugins=plugins)
 
     async def broadcast_plugin_ui_sync(self) -> None:
         """Re-send the plugin UI manifest and tool metadata to every client.
@@ -1624,13 +1629,7 @@ class EncreWSHandler(
             ``None``; individual socket failures are dropped silently so one
             dead client cannot stall a broadcast.
         """
-        for state in self._connections_state.states():
-            if state.ws is None:
-                continue
-            try:
-                await self._send(state.ws, event_type, **payload)
-            except Exception:
-                pass
+        self._fanout(event_type, **payload)
 
     @staticmethod
     def _provider_attr(provider: Any, key: str, default: Any = "") -> Any:
@@ -1849,11 +1848,5 @@ class EncreWSHandler(
         Returns:
             ``None``.
         """
-        for state in self._connections_state.states():
-            if state.ws is None:
-                continue
-            try:
-                await self._send(state.ws, "session_renamed", session_id=session_id, new_name=new_name)
-            except Exception:
-                pass
+        self._fanout("session_renamed", session_id=session_id, new_name=new_name)
         self._broadcast_sessions()

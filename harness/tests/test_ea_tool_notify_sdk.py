@@ -89,7 +89,7 @@ def test_notify_manifest_schema_and_skill() -> None:
     assert manifest.resources.get("network") == ["*"]
     grants = manifest.resources.get("process_spawn", [])
     assert {"notify-send", "osascript", "powershell"} == set(grants)
-    from encre.plugins._transport_part import guard_policy_kwargs_for
+    from encre.plugins._transport_core import guard_policy_kwargs_for
 
     policy = guard_policy_kwargs_for(manifest, manifest.name)
     assert set(policy["allowed_commands"]) == {"notify-send", "osascript", "powershell"}
@@ -135,8 +135,9 @@ def test_notify_connector_uses_unified_sdk_delivery(monkeypatch) -> None:
         calls.append((message, list(targets)))
         return [{"target": targets[0], "success": True, "message_id": "m-1"}]
 
-    monkeypatch.setattr(gateway_sdk, "list_connectors", lambda: [{"name": "qqbot", "label": "QQ Bot", "connected": True}])
-    monkeypatch.setattr(gateway_sdk, "deliver_to_connectors", fake_deliver)
+    gateway_dict = object.__getattribute__(gateway_sdk, "__dict__")
+    monkeypatch.setitem(gateway_dict, "list_connectors", lambda: [{"name": "qqbot", "label": "QQ Bot", "connected": True}])
+    monkeypatch.setitem(gateway_dict, "deliver_to_connectors", fake_deliver)
 
     out = asyncio.run(mods.handlers.execute_notify(action="connector", message="build failed"))
     assert calls == [("build failed", ["qqbot"])]
@@ -152,7 +153,7 @@ def test_notify_connector_uses_unified_sdk_delivery(monkeypatch) -> None:
     async def failing_deliver(message: str, targets: list[str]):
         return [{"target": "qqbot", "success": False, "error": "no resolvable chat_id"}]
 
-    monkeypatch.setattr(gateway_sdk, "deliver_to_connectors", failing_deliver)
+    monkeypatch.setitem(gateway_dict, "deliver_to_connectors", failing_deliver)
     failed = asyncio.run(mods.handlers.execute_notify(action="connector", targets=["qqbot"], message="hi"))
     assert "no resolvable chat_id" in failed
     assert "qqbot:<chat_id>" in failed
@@ -163,12 +164,13 @@ def test_notify_connector_without_connected_accounts(monkeypatch) -> None:
     import encre.pluginapi.gateway as gateway_sdk
 
     mods = _load_notify()
-    monkeypatch.setattr(gateway_sdk, "list_connectors", lambda: [])
+    gateway_dict = object.__getattribute__(gateway_sdk, "__dict__")
+    monkeypatch.setitem(gateway_dict, "list_connectors", lambda: [])
 
     async def unexpected_deliver(*args, **kwargs):
         raise AssertionError("deliver_to_connectors must not run without connectors")
 
-    monkeypatch.setattr(gateway_sdk, "deliver_to_connectors", unexpected_deliver)
+    monkeypatch.setitem(gateway_dict, "deliver_to_connectors", unexpected_deliver)
     out = asyncio.run(mods.handlers.execute_notify(action="connector", message="hi"))
     assert out.startswith("No connected connectors.")
     missing = asyncio.run(mods.handlers.execute_notify(action="connector"))

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway` |
-| Size | 997 lines |
+| Size | 1014 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [session.py](../../../core/encre_agent/gateway/session.py) |
@@ -91,6 +91,7 @@ Visibility: **PUBLIC** · SQLite-backed map from session_key to agent session_id
 | `get_active_mode` | `def get_active_mode(session_key: str) -> str \| None` | Return the slash-command mode pending for this conversation, or None. | PUBLIC |
 | `set_active_mode` | `def set_active_mode(session_key: str, mode: str \| None) -> None` | Store (or clear) the pending slash-command mode for one conversation. | PUBLIC |
 | `get` | `def get(source: SessionSource) -> str \| None` | Look up the agent session_id for a source, or None if unmapped. | PUBLIC |
+| `get_by_key` | `def get_by_key(session_key: str) -> str \| None` | Look up the agent session_id bound to a precomputed session key. | PUBLIC |
 | `get_or_create` | `def get_or_create(source: SessionSource, create_fn: Callable[[], str]) -> str` | Return the session_id for ``source``, creating one if unmapped. | PUBLIC |
 | `put` | `def put(source: SessionSource, session_id: str) -> None` | Insert or replace the routing mapping for ``source``. | PUBLIC |
 | `_archive` | `@classmethod def _archive(conn: sqlite3.Connection, key: str, session_id: str, when: float) -> None` | Record a displaced session id under *key* and cap the per-key list. | INTERNAL |

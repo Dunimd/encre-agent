@@ -33,10 +33,16 @@ initiated turns share none of this path and none of its failure modes.
 Everything here is pure arithmetic over timestamps, budgets and graph
 entries; there is no I/O, no asyncio and no model call:
 
-* **Idle gate** -- the user must be away long enough *and* no turn may be
-  in flight.  A user turn always wins; the governor yields.
-* **Budget gate** -- a rolling window caps how many autonomous runs may
-  happen per day; quiet hours (the consolidation's time) are excluded entirely.
+* **Always-on work gate** -- a self-run is work, not a notification: it is
+  bounded by its own in-flight flag, the duty cadence and (for duties other
+  than the read-only goal/session watch) the daily budget, and is deliberately
+  NOT blocked by user conversation activity.  The user's presence clock
+  (``_last_activity`` / :meth:`user_idle`) answers a different question --
+  whether idle-only maintenance may run -- and never gates planning or speech.
+* **Budget gate** -- a rolling window caps how many discretionary/heavy
+  autonomous runs may happen per day; the read-only goal/session watch is
+  paced by its own interval instead.  Quiet hours are not a work gate either;
+  unrequested speech is silenced by the Firmiana report gate instead.
 * **Usefulness gate (EWMA)** -- the one genuinely learned quantity.  Every
   finished run is scored by whether the user engaged with its result
   (continued / referenced the work within the engagement horizon).  An
@@ -45,14 +51,14 @@ entries; there is no I/O, no asyncio and no model call:
   the deliberate counter-thesis to slider-style proactivity: the
   *threshold itself* is what evolves.
 * **Duty selection** -- due commitments first (the pure schedule math in
-  :func:`encre.memdir.layers.iter_due_commitments`), then a model-driven
-  memory review prompted by measured signals (buffer pressure, duplicate
-  nodes, stale unconfirmed nodes, orphan nodes, arbitration backlog, or fade
-  candidates from the type-aware retention model).  The signals are hints
-  only: the model decides whether and how to act with the ``memory_*`` tools.
-  When no owed duty is due, a rate-limited *self-directed* window lets
-  the agent act on its own initiative (within grants; doing nothing is a valid
-  outcome).
+  :func:`encre.memdir.layers.iter_due_commitments`), then a host-supplied
+  goal/session watch duty when work is active, then a model-driven memory
+  review prompted by measured signals, then a rate-limited self-directed
+  window.  Owed duties bypass the usefulness threshold.
+* **Goal watch** -- a host registers ``evolution.watch_due`` on the host-hook
+  contract; when it reports active goals or running work, a bounded watch
+  plan is selected on its own interval (``autonomy_watch_interval``) without
+  waiting for the user to stop working.
 
 Config: all knobs are hot-read from the shared evolution config
 (:func:`encre.memdir.consolidation.load_evolution_config`) with conservative
@@ -89,6 +95,7 @@ def _self_run_brief() -> str:
 
     return str(call_host_hook("evolution.self_run_brief", default="") or "")
 
+
 # ---------------------------------------------------------------------------
 # Tunables (defaults; hot-read overrides come from the evolution config)
 # ---------------------------------------------------------------------------
@@ -98,9 +105,14 @@ def _self_run_brief() -> str:
 _AUTONOMY_ENABLED_KEY = "autonomy_enabled"
 _AUTONOMY_ENABLED_DEFAULT = True
 
-#: Seconds the user must have been inactive before a run may start.
+#: Presence idle threshold (used by proactive speech/consolidation and the
+#: same-duty cooldown); background work itself no longer waits for user idleness.
 _AUTONOMY_IDLE_AFTER_KEY = "autonomy_idle_after"
 _AUTONOMY_IDLE_AFTER_DEFAULT = 1800.0
+
+#: Minimum seconds between two goal-watch duties.
+_AUTONOMY_WATCH_INTERVAL_KEY = "autonomy_watch_interval"
+_AUTONOMY_WATCH_INTERVAL_DEFAULT = 1800.0
 
 #: Seconds between heartbeat plan attempts.
 _AUTONOMY_TICK_KEY = "autonomy_tick"
@@ -344,6 +356,10 @@ class ProactiveGovernor:
         self._pending_outcomes: deque[tuple[str, float]] = deque()
         #: Timestamp of the last self-directed plan (cooldown between runs).
         self._last_self_directed_at = 0.0
+        #: Timestamp of the last goal/session watch plan (cooldown between checks).
+        self._last_watch_at = 0.0
+        #: Sequence number of the newest host watch event already consumed by a watch plan.
+        self._last_watch_event_seq = 0
         self._load_state()
 
     # -- state persistence (the learned threshold survives restarts) -------
@@ -368,9 +384,9 @@ class ProactiveGovernor:
                     state.get("usefulness_at", self._usefulness_at) or self._usefulness_at
                 )
                 self._budget.restore(state.get("budget_stamps", []))
-                self._last_self_directed_at = float(
-                    state.get("last_self_directed_at", 0.0) or 0.0
-                )
+                self._last_self_directed_at = float(state.get("last_self_directed_at", 0.0) or 0.0)
+                self._last_watch_at = float(state.get("last_watch_at", 0.0) or 0.0)
+                self._last_watch_event_seq = max(0, int(state.get("last_watch_event_seq", 0) or 0))
         except Exception:
             logger.debug("exception suppressed", exc_info=True)
 
@@ -386,6 +402,8 @@ class ProactiveGovernor:
                     "usefulness_at": self._usefulness_at,
                     "budget_stamps": [round(stamp, 3) for stamp in self._budget.stamps()],
                     "last_self_directed_at": self._last_self_directed_at,
+                    "last_watch_at": self._last_watch_at,
+                    "last_watch_event_seq": self._last_watch_event_seq,
                     "ts": time.time(),
                 },
             )
@@ -423,11 +441,10 @@ class ProactiveGovernor:
     def user_idle(self, now: float | None = None) -> bool:
         """True when the user has been inactive past the idle threshold.
 
-        The same idle clock and the same ``autonomy_idle_after`` config the
-        planner uses -- one definition of "the user is away", never two.
-        This is the idle signal the periodic consolidator's idle-drive trigger
-        consumes: the consolidation may run whenever the machine is genuinely free,
-        not only at its periodic hour.
+        Presence signal only: the consolidator's idle-drive trigger consumes
+        it, and callers may use it for presence-aware decisions.  Background
+        self-runs and proactive reports do NOT wait on this clock -- a
+        continuously active user must never starve the 24/7 agent.
         """
         ts = float(now if now is not None else time.time())
         try:
@@ -446,8 +463,8 @@ class ProactiveGovernor:
         self,
         entries: list[Any],
         *,
-        turn_in_flight: bool = False,
         memory_groom: dict[str, Any] | None = None,
+        watch_due: dict[str, Any] | None = None,
         now: float | None = None,
     ) -> AutonomyPlan | None:
         """Return the next duty to self-run, or ``None``.
@@ -455,52 +472,79 @@ class ProactiveGovernor:
         Args:
             entries: Candidate memory entries (fed to
                 :func:`~encre.memdir.layers.iter_due_commitments`).
-            turn_in_flight: True while a user turn is running -- always
-                yields.
             memory_groom: Precomputed, explainable graph-maintenance deficits.
+            watch_due: Host-supplied answer to ``evolution.watch_due`` when
+                active goals or running agent work need a read-only progress
+                check.
             now: Override timestamp (tests/snapshots); defaults to clock.
 
         Returns:
             An :class:`AutonomyPlan` or ``None``.
+
+        Background work is independent of user conversation activity: the
+        self-run yields only to its own in-flight flag and the shared autonomy
+        switch.  The shared daily budget caps discretionary/heavy duties; the
+        read-only goal/session watch is owed observation paced by its own
+        ``autonomy_watch_interval`` and does not consume that budget.  Whether
+        an unrequested message may be spoken is a separate decision owned by
+        the proactive report gate.
         """
         ts = float(now if now is not None else time.time())
         self._relax_usefulness(ts)
         cfg = _hot_config()
         if not bool(cfg.get(_AUTONOMY_ENABLED_KEY, _AUTONOMY_ENABLED_DEFAULT)):
             return None
-        if turn_in_flight or self._in_flight:
-            return None
-        idle_after = max(
-            60.0,
-            float(cfg.get(_AUTONOMY_IDLE_AFTER_KEY, _AUTONOMY_IDLE_AFTER_DEFAULT)),
-        )
-        if ts - self._last_activity < idle_after:
-            return None
-        quiet_start = int(cfg.get(_AUTONOMY_QUIET_START_KEY, _AUTONOMY_QUIET_START_DEFAULT))
-        quiet_end = int(cfg.get(_AUTONOMY_QUIET_END_KEY, _AUTONOMY_QUIET_END_DEFAULT))
-        if _in_quiet_hours(ts, quiet_start, quiet_end):
+        if self._in_flight:
             return None
         # Budget cap is hot-read too (same-window semantics, new cap only).
         self._budget._cap = max(
             0,
             int(cfg.get(_AUTONOMY_DAILY_BUDGET_KEY, _AUTONOMY_DAILY_BUDGET_DEFAULT)),
         )
-        if not self._budget.allows(ts):
+        if self._budget._cap <= 0:
+            # An explicit zero cap is the operator's kill switch for ALL
+            # autonomous work, including the read-only watch duty.
             return None
 
-        plan = self._select_duty(cfg, entries, ts, memory_groom)
+        plan = self._select_duty(cfg, entries, ts, memory_groom, watch_due=watch_due)
         if plan is None:
             return None
+        watch_duty = plan.kind == "goal_watch"
+        if not watch_duty and not self._budget.allows(ts):
+            return None
+        idle_after = max(
+            60.0,
+            float(cfg.get(_AUTONOMY_IDLE_AFTER_KEY, _AUTONOMY_IDLE_AFTER_DEFAULT)),
+        )
         # The same duty twice inside the cooldown is a bug, not zeal; a
         # different duty (e.g. a newly due commitment) is not throttled by it.
-        if plan.key == self._last_plan_key and ts - self._last_plan_at < idle_after:
+        # The watch duty has its own interval check in ``_select_duty``.
+        if (
+            not watch_duty
+            and plan.key == self._last_plan_key
+            and ts - self._last_plan_at < idle_after
+        ):
             return None
         self._in_flight = True
-        self._budget.record(ts)
+        if not watch_duty:
+            self._budget.record(ts)
         self._last_plan_key = plan.key
         self._last_plan_at = ts
         if plan.kind == "self_directed":
             self._last_self_directed_at = ts
+        elif plan.kind == "goal_watch":
+            self._last_watch_at = ts
+            try:
+                watch_seq = max(
+                    0,
+                    int((watch_due or {}).get("event_seq") or 0)
+                    if isinstance(watch_due, dict)
+                    else 0,
+                )
+            except (TypeError, ValueError):
+                watch_seq = 0
+            if watch_seq > self._last_watch_event_seq:
+                self._last_watch_event_seq = watch_seq
         self._save_state()
         return plan
 
@@ -510,12 +554,15 @@ class ProactiveGovernor:
         entries: list[Any],
         ts: float,
         memory_groom: dict[str, Any] | None = None,
+        *,
+        watch_due: dict[str, Any] | None = None,
     ) -> AutonomyPlan | None:
         """Pick the highest-priority qualifying duty (pure selection).
 
         Admission rules: a due *commitment* is owed work and bypasses the
-        usefulness gate; discretionary *memory grooming* must clear the
-        learned usefulness threshold.
+        usefulness gate; a host-reported watch duty is owed work on its own
+        cadence; discretionary *memory grooming* and *self-directed* work must
+        clear the learned usefulness threshold.
         """
         # 1) Due commitments -- promises to the user outrank everything.
         try:
@@ -529,7 +576,30 @@ class ProactiveGovernor:
             plan = self._commitment_plan(cfg, entry)
             if plan is not None:
                 return plan
-        # 2) Measured memory signals -- a hint for one model-driven review.
+        # 2) Goal/session watch -- the host reports active goals or running
+        #    agent work; check them read-only on the watch cadence, or at once
+        #    when the host reports a fresh session event sequence.
+        if isinstance(watch_due, dict) and bool(watch_due.get("due")):
+            try:
+                watch_interval = max(
+                    60.0,
+                    float(
+                        cfg.get(
+                            _AUTONOMY_WATCH_INTERVAL_KEY,
+                            _AUTONOMY_WATCH_INTERVAL_DEFAULT,
+                        )
+                    ),
+                )
+            except (TypeError, ValueError):
+                watch_interval = float(_AUTONOMY_WATCH_INTERVAL_DEFAULT)
+            try:
+                event_seq = max(0, int(watch_due.get("event_seq") or 0))
+            except (TypeError, ValueError):
+                event_seq = 0
+            urgent = event_seq > self._last_watch_event_seq
+            if urgent or ts - self._last_watch_at >= watch_interval:
+                return self.watch_plan(cfg, watch_due)
+        # 3) Measured memory signals -- a hint for one model-driven review.
         groom = memory_groom or {}
         if bool(groom.get("qualifies")):
             if self._usefulness.value < self._usefulness.admission:
@@ -562,6 +632,35 @@ class ProactiveGovernor:
         if ts - self._last_self_directed_at < interval:
             return None
         return self.self_directed_plan(cfg)
+
+    def watch_plan(
+        self,
+        cfg: dict[str, Any],
+        watch_due: dict[str, Any] | None = None,
+        *,
+        reason: str = "",
+        key: str = "goal-watch",
+    ) -> AutonomyPlan:
+        """Build one read-only goal/session watch plan.
+
+        The host reports through ``evolution.watch_due`` that active goals or
+        running agent work exist; the model then inspects the brief it is
+        given and decides what, if anything, is worth noting.  Observation is
+        read-only with respect to other sessions; any user-facing message
+        still passes the proactive report gate.
+        """
+        from encre.prompts.loader import PromptLoader
+
+        body = PromptLoader().load("self_run_watch", category="evolution")
+        info = watch_due if isinstance(watch_due, dict) else {}
+        plan_reason = reason or str(info.get("reason") or "") or "active goal progress check"
+        return AutonomyPlan(
+            kind="goal_watch",
+            prompt=f"{_self_run_brief()}\n{body}",
+            max_turns=self._run_turns(cfg),
+            reason=plan_reason,
+            key=key,
+        )
 
     def self_directed_plan(
         self,
@@ -755,4 +854,6 @@ class ProactiveGovernor:
             "usefulness": round(self._usefulness.value, 4),
             "pending_verdicts": len(self._pending_outcomes),
             "last_self_directed_at": self._last_self_directed_at,
+            "last_watch_at": self._last_watch_at,
+            "last_watch_event_seq": self._last_watch_event_seq,
         }

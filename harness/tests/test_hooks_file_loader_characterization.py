@@ -35,6 +35,20 @@ from encre.hooks.file_loader import (
 )
 
 
+def test_scrubbed_child_env_removes_credential_like_variables(monkeypatch):
+    from encre.capabilities.process import scrubbed_child_env
+
+    monkeypatch.setenv("ENCRE_TEST_API_KEY", "secret")
+    monkeypatch.setenv("ENCRE_TEST_KEY", "secret")
+    monkeypatch.setenv("ENCRE_TEST_AUTHORIZATION", "secret")
+    monkeypatch.setenv("ENCRE_TEST_PLAIN", "visible")
+    env = scrubbed_child_env()
+    assert "ENCRE_TEST_API_KEY" not in env
+    assert "ENCRE_TEST_KEY" not in env
+    assert "ENCRE_TEST_AUTHORIZATION" not in env
+    assert env["ENCRE_TEST_PLAIN"] == "visible"
+
+
 def test_normalize_maps_claude_event():
     assert _normalize_event_name("PreToolUse") == "pre_tool_exec"
 

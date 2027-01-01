@@ -129,21 +129,23 @@ _loader = PromptLoader()
 
 
 class DelegationGoalExecutor:
-    """Execute one goal attempt through the single delegation engine.
+    """Execute one goal attempt through the loop's single delegation entry.
 
-    The engine owns the durable execution record for the attempt; this class
-    never spawns an agent itself and never touches the ExecutionKernel
-    directly. It only forwards the prompt, applies the mode, and folds the
-    child's streamed events into a :class:`GoalTurn` for the controller.
+    The loop's ``submit_delegation`` owns the durable execution record for the
+    attempt; this class never spawns an agent itself and never touches the
+    ExecutionKernel directly. It only forwards the prompt, applies the mode,
+    and folds the child's streamed events into a :class:`GoalTurn` for the
+    controller.
     """
 
-    def __init__(self, delegation: Any) -> None:
-        """Store the agent loop's delegation engine.
+    def __init__(self, loop: Any) -> None:
+        """Store the agent loop exposing ``submit_delegation``.
 
         Args:
-            delegation: The ``DelegationEngine`` exposed by ``EncreLoop``.
+            loop: The ``EncreLoop`` whose ``submit_delegation`` entry runs the
+                attempt through the single :class:`DelegationEngine`.
         """
-        self._delegation = delegation
+        self._loop = loop
 
     async def run_turn(
         self,
@@ -175,7 +177,7 @@ class DelegationGoalExecutor:
                 if ev_prog_tool:
                     progress_ctx[f"tool_name:{event.id}"] = ev_prog_tool
 
-        result = await self._delegation.delegate(
+        result = await self._loop.submit_delegation(
             DelegationRequest(
                 prompt=prompt,
                 event_callback=_on_event,
@@ -487,16 +489,15 @@ class EncreGoalLoop:
         """Return this single policy loop (no separate runner object)."""
         return self
 
-    def _delegation_engine(self) -> Any:
-        """Return the agent loop's delegation engine, the only execution entry."""
+    def _delegation_loop(self) -> Any:
+        """Return the agent loop exposing the single delegation entry."""
         loop = getattr(self.agent, "loop", None)
-        delegation = getattr(loop, "delegation", None)
-        if delegation is None:
+        if not callable(getattr(loop, "submit_delegation", None)):
             raise RuntimeError(
-                "EncreGoalLoop requires an agent whose loop exposes a "
-                "delegation engine."
+                "EncreGoalLoop requires an agent whose loop exposes "
+                "submit_delegation."
             )
-        return delegation
+        return loop
 
     async def execute(
         self,
@@ -524,5 +525,5 @@ class EncreGoalLoop:
             goal,
             on_attempt=on_progress,
             mode=getattr(self.agent, "mode", None),
-            executor=DelegationGoalExecutor(self._delegation_engine()),
+            executor=DelegationGoalExecutor(self._delegation_loop()),
         )

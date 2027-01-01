@@ -23,22 +23,27 @@
 
 from __future__ import annotations
 
-__doc__ = """Firmiana's persona drift: neutral by default, aligned by evidence.
+__doc__ = """Firmiana's persona: explicit profile defaults refined by memory evidence.
 
-Firmiana starts with no assumed tone, formality, detail level or language
-preference.  The stable profile -- the memory graph's high-confidence beliefs
-about this user -- is the only thing allowed to move it, so "Firmiana sounds
-like me" is earned from evidence accumulated across turns instead of being
-configured up front.  Nothing here stores state: the profile is the state,
-and this module only assembles the briefs for one turn or one self-run.
-
-This module is the single canonical home for who Firmiana is (product layer).
-The prompt text lives in ``encre_agent/firmiana/prompts/*.prompt``; this module
-only loads and stitches it.
+The user's explicit profile (style, proactivity) sets the baseline; the
+stable profile -- the memory graph's high-confidence beliefs about this user --
+refines it, so Firmiana sounds like the user's own agent without pretending to
+know more than the evidence supports.  This module is the single canonical home
+for who Firmiana is (product layer) and stitches the prompt fragments together.
 """
 
 from encre_agent.firmiana import prompts
-from encre_agent.firmiana.constants import FIRMIANA_SESSION_ID
+from encre_agent.firmiana.briefing import briefing_brief
+from encre_agent.firmiana.constants import (
+    FIRMIANA_SESSION_ID,
+    FIRMIANA_TASK_SESSION_PREFIX,
+)
+from encre_agent.firmiana.goals import goals_brief
+from encre_agent.firmiana.profile import FIRMIANA_DISPLAY_NAME, profile_brief
+
+
+def _agent_name() -> str:
+    return FIRMIANA_DISPLAY_NAME
 
 
 def persona_brief(has_evidence: bool) -> str:
@@ -57,30 +62,23 @@ def persona_brief(has_evidence: bool) -> str:
 
 
 def steward_brief() -> str:
-    """The identity and duties Firmiana carries in its own conversation.
-
-    Returns:
-        The identity and duty block injected into the Firmiana conversation
-        and into unattended self-runs.
-    """
+    """The identity and duties Firmiana carries in its own conversation."""
     return prompts.load(
         "steward_duties",
-        identity=prompts.load("identity"),
+        identity=prompts.load("identity", name=_agent_name()),
         memory_discipline=prompts.load("memory_discipline"),
     )
 
 
 def self_run_brief() -> str:
-    """The brief for an unattended Firmiana self-run.
-
-    Returns:
-        The identity/autonomy brief prepended to a self-run prompt.
-    """
-    return prompts.load(
+    """The brief for an unattended Firmiana self-run."""
+    body = prompts.load(
         "self_run",
-        identity=prompts.load("identity"),
+        identity=prompts.load("identity", name=_agent_name()),
         memory_discipline=prompts.load("memory_discipline"),
     )
+    parts = [body, profile_brief(), goals_brief(), briefing_brief(limit=6)]
+    return "\n\n".join(part for part in parts if part)
 
 
 def session_brief(
@@ -91,16 +89,23 @@ def session_brief(
 ) -> str:
     """The ``session.prompt_brief`` host hook: brief for one turn.
 
-    On the Firmiana thread the persona (drifted by the stable profile) and the
-    steward duties are both supplied; on an unattended self-run (``idle``
-    agent mode) only the steward duties join the harness's generic memory
-    blocks.  Every other session gets no host brief.
+    On the Firmiana thread and its scheduled-task runs the persona (profile
+    defaults refined by the stable profile), steward duties, active goals and
+    briefing are supplied; on an unattended self-run (``idle`` agent mode) only
+    the steward duties join the harness's generic memory blocks (the self-run
+    brief carries the profile and goals). Every other session gets no host
+    brief.
     """
-    on_firmiana = str(session_id or "") == FIRMIANA_SESSION_ID
+    sid = str(session_id or "")
+    on_firmiana = sid == FIRMIANA_SESSION_ID
+    on_task_run = sid.startswith(FIRMIANA_TASK_SESSION_PREFIX)
     parts: list[str] = []
-    if on_firmiana:
+    if on_firmiana or on_task_run:
         parts.append(persona_brief(has_stable_profile))
+        parts.append(profile_brief())
         parts.append(steward_brief())
+        parts.append(goals_brief())
+        parts.append(briefing_brief(limit=5))
     elif str(agent_mode or "").lower() == "idle":
         parts.append(steward_brief())
     return "\n\n".join(part for part in parts if part)

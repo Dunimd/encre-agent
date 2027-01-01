@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 356 lines |
+| Size | 327 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [tracing.py](../../harness/encre/tracing.py) |
@@ -29,7 +29,6 @@ Do not import these across components: `_NoOpSpan`, `_NoOpTracer`, `_RealTracer`
 
 | Name | Value |
 |---|---|
-| `_OTEL_AVAILABLE` | `True` |
 
 ## Classes
 
@@ -46,7 +45,7 @@ Visibility: **INTERNAL** · Context manager that does nothing -- drops all attri
 | `add_event` | `def add_event(name: str, attributes: dict[str, Any] \| None=None) -> None` |  | PUBLIC |
 | `set_status` | `def set_status(status: Any) -> None` |  | PUBLIC |
 | `record_exception` | `def record_exception(exc: Exception) -> None` |  | PUBLIC |
-| `end` | `def end() -> None` |  | PUBLIC |
+| `end` | `def end(end_time: int \| None=None) -> None` |  | PUBLIC |
 
 ### `_NoOpTracer`
 

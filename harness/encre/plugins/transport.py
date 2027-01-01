@@ -110,7 +110,7 @@ from encre.logging_config import get_logger
 from encre.plugins.audit import log_tool_call
 
 
-from ._transport_part import ToolMetadata as ToolMetadata, CallResult as CallResult, _skill_from_meta as _skill_from_meta, _hook_from_meta as _hook_from_meta, PluginTransport as PluginTransport, LocalTransport as LocalTransport, _LineReader as _LineReader, _NativeStdin as _NativeStdin, _plugin_read_paths as _plugin_read_paths, _plugin_write_paths as _plugin_write_paths, PluginIsolationError as PluginIsolationError, PluginToolCancelled as PluginToolCancelled, _ProcessTransportRpcMixin as _ProcessTransportRpcMixin, _has_running_loop as _has_running_loop_in_transport
+from ._transport_core import ToolMetadata as ToolMetadata, CallResult as CallResult, _skill_from_meta as _skill_from_meta, _hook_from_meta as _hook_from_meta, PluginTransport as PluginTransport, LocalTransport as LocalTransport, _LineReader as _LineReader, _NativeStdin as _NativeStdin, _plugin_read_paths as _plugin_read_paths, _plugin_write_paths as _plugin_write_paths, PluginIsolationError as PluginIsolationError, PluginToolCancelled as PluginToolCancelled, _ProcessTransportRpcMixin as _ProcessTransportRpcMixin, _has_running_loop as _has_running_loop_in_transport
 
 
 class RemoteToolProxy:
@@ -137,14 +137,15 @@ class RemoteToolProxy:
         return result.data
 
     def to_openai_format(self) -> dict[str, Any]:
-        return {
-            "type": "function",
-            "function": {"name": self.name, "description": self.description, "parameters": self.input_schema},
-        }
+        from encre.contracts.tools import openai_tool_schema
+
+        return openai_tool_schema(self.name, self.description, self.input_schema)
 
     def to_anthropic_format(self) -> dict[str, Any]:
-        return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
-from ._transport_part import allow_untrusted_local_plugins as allow_untrusted_local_plugins, effective_allow_local as effective_allow_local, guard_policy_kwargs_for as guard_policy_kwargs_for, is_trusted_manifest as is_trusted_manifest, set_local_plugin_policy as set_local_plugin_policy
+        from encre.contracts.tools import anthropic_tool_schema
+
+        return anthropic_tool_schema(self.name, self.description, self.input_schema)
+from ._transport_core import allow_untrusted_local_plugins as allow_untrusted_local_plugins, effective_allow_local as effective_allow_local, guard_policy_kwargs_for as guard_policy_kwargs_for, is_trusted_manifest as is_trusted_manifest, set_local_plugin_policy as set_local_plugin_policy
 from ._transport_native import (
     _NativeSandboxProcess as _NativeSandboxProcess,
     _prepare_env as _prepare_env,

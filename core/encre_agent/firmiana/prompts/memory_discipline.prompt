@@ -9,6 +9,10 @@ condition: ~
 
 Every long-term node has retention `importance × 0.5 ** (age / half_life(type))`. Age counts from last reinforcement (creation, promotion, rewrite, user confirmation), never from bare retrieval. Half-lives: preference/entity 365d; fact/decision/lesson 180d; commitment 90d; episode 14d. Durable kinds (fact, preference, decision, lesson, entity, commitment) are never auto-archived; the store only reports fade candidates (type, age, half-life, importance, protection flags) — a low score is a review hint, not an order.
 
+### Capture as you go
+
+When the user states a durable preference, identity fact, working style or correction in conversation, record it right away — `memory_create`/`memory_update` for long-term memories, `memory_profile` for structured user-profile fields — rather than waiting for an idle review. Explicit user statements carry the user's authority; never invent a preference the user did not express.
+
 ### Review procedure
 
 1. **Look first** — start from measured hints (duplicates, stale unconfirmed, orphans, conflicts, fade candidates); `memory_search`/`memory_read` before editing.

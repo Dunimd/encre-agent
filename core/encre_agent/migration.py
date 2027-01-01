@@ -43,6 +43,7 @@ on disk and it is copied verbatim.
 import contextlib
 import json
 import re
+import shutil
 import time
 import zipfile
 from collections.abc import Callable
@@ -66,6 +67,7 @@ logger = get_logger(__name__)
 __all__ = [
     "export_all",
     "import_all",
+    "migrate_firmiana_sessions",
     "migrate_legacy_data_layout",
     "migrate_legacy_workspace_layout",
     "migrate_connector_layout",
@@ -228,8 +230,8 @@ def migrate_legacy_data_layout(data_dir: Path | None = None) -> bool:
 
     _merge_dir(root / "evolution", root / "memory" / "evolution")
     _fold_review_tree(root / "session", root / "sessions")
-    _move_file(root / "plugin_states.json", root / "plugins" / "state" / "cache.json")
-    _move_file(root / "telemetry_cumulative.json", root / "telemetry" / "cumulative.json")
+    _move_path(root / "plugin_states.json", root / "plugins" / "state" / "cache.json")
+    _move_path(root / "telemetry_cumulative.json", root / "telemetry" / "cumulative.json")
     _fold_root_files(root)
     _fold_audit_tree(root)
     _fold_legacy_dirs(root)
@@ -279,21 +281,10 @@ def _fold_review_tree(source: Path, sessions_root: Path) -> None:
         logger.warning("kept %s: conflicting entries preserved", source.name)
 
 
-def _move_file(source: Path, target: Path) -> None:
-    """Move one legacy file to its canonical path when the target is free."""
-    if not source.is_file() or target.exists():
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        move(str(source), str(target))
-    except OSError:
-        logger.debug("exception suppressed", exc_info=True)
-
-
 def _fold_root_files(root: Path) -> None:
     """Move every root-level loose file into the subtree that owns it."""
     for name, parts in _ROOT_FILE_MOVES:
-        _move_file(root / name, root.joinpath(*parts) / name)
+        _move_path(root / name, root.joinpath(*parts) / name)
 
 
 def _fold_audit_tree(root: Path) -> None:
@@ -375,7 +366,7 @@ def migrate_connector_layout(data_dir: Path | None = None) -> bool:
     for name, parts in _DOMAIN_DIR_MOVES:
         _merge_dir(root / name, root.joinpath(*parts))
     for name, parts in _CONNECTOR_FILE_MOVES:
-        _move_file(root / name, root.joinpath(*parts) / name)
+        _move_path(root / name, root.joinpath(*parts) / name)
     for name, parts in _CONNECTOR_DIR_MOVES:
         _merge_dir(root / name, root.joinpath(*parts))
     # Legacy nested Matrix E2EE store -> the canonical connectors store.
@@ -419,13 +410,15 @@ def migrate_session_id_renames(data_dir: Path | None = None) -> bool:
         ``True`` when at least one session directory was relocated.
     """
     root = Path(data_dir) if data_dir is not None else Path(get_data_dir())
+    from encre_agent.firmiana.constants import FIRMIANA_SESSION_ID, FIRMIANA_STORE_NAME
+
     moved = False
     for old_id, new_id in _RENAMED_SESSIONS:
         for sessions_dir in _iter_sessions_dirs(root):
             source = sessions_dir / old_id
             if not source.is_dir():
                 continue
-            target = root / "sessions" / new_id
+            target = root / (FIRMIANA_STORE_NAME if new_id == FIRMIANA_SESSION_ID else "sessions") / new_id
             target.mkdir(parents=True, exist_ok=True)
             for entry in sorted(source.iterdir()):
                 destination = target / entry.name
@@ -444,6 +437,99 @@ def migrate_session_id_renames(data_dir: Path | None = None) -> bool:
             logger.info("relocated session %s -> %s", old_id, target)
             moved = True
     return moved
+
+
+def _copy_tree_merge(source: Path, target: Path) -> int:
+    """Copy files from *source* into *target*, updating only missing/older ones.
+
+    Preserves newer files already present below *target* (for example writes
+    made by a newer build while the legacy tree is kept as a backup) and skips
+    a file whose size and mtime already match.  Returns the number of copied
+    files; I/O errors are logged per file and never abort the pass.
+    """
+    copied = 0
+    if not source.is_dir():
+        return 0
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        logger.debug("exception suppressed", exc_info=True)
+        return 0
+    for entry in sorted(source.rglob("*")):
+        relative = entry.relative_to(source)
+        destination = target / relative
+        if entry.is_dir():
+            try:
+                destination.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                logger.debug("exception suppressed", exc_info=True)
+            continue
+        if not entry.is_file() or entry.is_symlink():
+            continue
+        try:
+            if destination.exists():
+                src_stat = entry.stat()
+                dst_stat = destination.stat()
+                # A newer target copy always wins; equal stamps only skip
+                # when the size matches too (an interrupted copy must heal).
+                if dst_stat.st_mtime_ns > src_stat.st_mtime_ns:
+                    continue
+                if (
+                    dst_stat.st_mtime_ns == src_stat.st_mtime_ns
+                    and dst_stat.st_size == src_stat.st_size
+                ):
+                    continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(str(entry), str(destination))
+            copied += 1
+        except OSError:
+            logger.debug("failed to copy %s -> %s", entry, destination, exc_info=True)
+    return copied
+
+
+def migrate_firmiana_sessions(data_dir: Path | None = None) -> bool:
+    """Copy existing Firmiana session trees into ``<data>/firmiana/``.
+
+    Legacy locations are ``<data>/sessions/firmiana-main`` and the unattended
+    self-run records ``<data>/sessions/autonomy-*`` /
+    ``<data>/sub_agents/autonomy-*``.  The copy is additive and resumable:
+    newer files already in ``<data>/firmiana/`` are kept, the legacy trees
+    stay untouched as a backup, and a subsequent start only copies files that
+    changed in the legacy tree.  Firmiana's own JSON state files in the same
+    directory are never touched.
+
+    Args:
+        data_dir: Data root to migrate; defaults to
+            :func:`encre_agent.paths.get_data_dir`.
+
+    Returns:
+        ``True`` when at least one file was copied into the Firmiana namespace.
+    """
+    root = Path(data_dir) if data_dir is not None else Path(get_data_dir())
+    from encre_agent.firmiana.constants import (
+        AUTONOMY_SESSION_PREFIX,
+        FIRMIANA_SESSION_ID,
+        FIRMIANA_STORE_NAME,
+    )
+
+    target_root = root / FIRMIANA_STORE_NAME
+    sources: list[Path] = []
+    main_source = root / "sessions" / FIRMIANA_SESSION_ID
+    if main_source.is_dir():
+        sources.append(main_source)
+    for base in (root / "sessions", root / "sub_agents"):
+        if not base.is_dir():
+            continue
+        for child in sorted(base.iterdir()):
+            if child.is_dir() and child.name.startswith(AUTONOMY_SESSION_PREFIX):
+                sources.append(child)
+    copied = False
+    for source in sources:
+        count = _copy_tree_merge(source, target_root / source.name)
+        if count:
+            copied = True
+            logger.info("copied %d file(s) from %s -> %s", count, source, target_root / source.name)
+    return copied
 
 
 def _retag_renamed_session_meta(session_dir: Path, new_id: str) -> None:

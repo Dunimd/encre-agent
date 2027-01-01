@@ -26,7 +26,7 @@
 
 ## Plugin-only rules/contributions (sync)
 
-- Activating a `conversation` / `session_header` result opens it through `window.__appResumeSession(session_id)` so the app's sidebar-view exclusivity and transcript reset apply; `automation` / `workflow` results call `commandActions[...]` → `openAutomationPage()`.
+- Activating a `conversation` / `session_header` result opens it through `window.__appResumeSession(session_id)` so the app's sidebar-view exclusivity, settings-close gate and transcript reset apply; workspace results and file results with a workspace path go through `window.__appOpenWorkspace(path)` so leaving Settings is guarded before `open_workspace` is sent; `automation` / `workflow` results call `commandActions[...]` → `openAutomationPage()`.
 
 - `project_rule` search kind/filter/result handling removed; `global_rule` now searches plugin-contributed rules.
 - Skill and sub-agent search entries and the index signature come from `pluginSkillsCatalog` / `pluginAgentsCatalog`, so Search matches the same plugin-gated rows as Settings and the More menu.

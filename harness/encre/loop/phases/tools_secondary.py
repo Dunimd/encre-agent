@@ -31,32 +31,29 @@ Split out of :mod:`encre.loop.phases.tools` (which composes this mixin into ``Ph
 from encre.logging_config import get_logger
 import asyncio
 import contextlib
-import json
 import time
 from collections.abc import AsyncGenerator
 from typing import Any
-from encre.contracts.evolution import EvolutionSignal, EvolutionSignalKind
 from encre.loop.tool_execution import (
+    complete_tool_call,
     gate_tool_call,
-    non_interactive_ask,
+    handle_goal_complete,
     normalize_tool_result,
+    prepare_tool_buffer,
+    record_tool_execution_effects,
+    record_tool_outputs,
 )
 from encre.loop.turn_ctx import TurnContext
 from encre.recovery import RecoveryState
-from encre.tools.validation import validate_tool_args
 from encre.tools.runtime import pop_pending_tool_images, reset_current_tool_call_id, reset_progress_emitter, set_current_tool_call_id, set_progress_emitter
-from encre.utils.loop_helpers import _ERROR_CASCADE_TOOLS, _PROGRESS_POLL_INTERVAL, _WRITE_TOOL_NAMES, _args_summary, _ensure_plan_items, _extract_apply_patch_paths, _extract_diff_text, _extract_file_path, _infer_tool_semantics, _is_write_tool_name
-from encre.utils.types import Artifact, PlanUpdate, create_tool_call_end, create_tool_call_start, create_tool_progress, create_tool_result
+from encre.utils.loop_helpers import _ERROR_CASCADE_TOOLS, _PROGRESS_POLL_INTERVAL, _is_write_tool_name
+from encre.utils.types import create_tool_progress
 
 logger = get_logger(__name__)
 
 
 class SecondaryToolsMixin:
     """Secondary tool calls requested by executed tools."""
-
-    def _non_interactive_ask(self, permission: Any) -> Any:
-        """Fail an ``ask`` closed on a machine-originated autonomy self-run."""
-        return non_interactive_ask(self, permission)
 
     async def _phase_secondary_tools(self, t: TurnContext) -> AsyncGenerator[Any]:
         """Merge intra-turn extra content and run secondary tool calls.
@@ -125,137 +122,15 @@ class SecondaryToolsMixin:
 
             # Prepare secondary tool calls
             extra_prepared: list[dict[str, Any]] = []
-            for idx in sorted(t.extra_buffers.keys()):
-                tc = t.extra_buffers[idx]
-                client_id = f"call_{t.tool_id_token}_extra_{idx}"
-                yield create_tool_call_start(name=tc["name"], id=client_id)
-                t.turn_events += 1
-
-                raw_args = tc["arguments"]
-                if isinstance(raw_args, dict):
-                    args = raw_args
-                elif isinstance(raw_args, str) and raw_args.strip():
-                    try:
-                        args = json.loads(raw_args)
-                    except json.JSONDecodeError:
-                        args = {}
-                        err_msg = f"Error: Invalid JSON arguments: {raw_args[:200]}"
-                        yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                        self.session.add_tool_result(
-                            tc["id"], err_msg, is_error=True, client_id=client_id
-                        )
-                        t.turn_events += 1
-                        yield create_tool_call_end(id=client_id)
-                        t.turn_events += 1
-                        continue
-                else:
-                    args = {}
-
-                tool = self.tool_registry.get(tc["name"])
-                if tool is None:
-                    err_msg = f"Error: Unknown tool: {tc['name']}"
-                    yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                    self.session.add_tool_result(
-                        tc["id"], err_msg, is_error=True, client_id=client_id
-                    )
-                    t.turn_events += 1
-                    yield create_tool_call_end(id=client_id)
-                    t.turn_events += 1
-                    continue
-
-                if not self.discovery.is_tool_callable(tc["name"]):
-                    err_msg = (
-                        f"Error: Tool '{tc['name']}' is not available. "
-                        "Enable its plugin or use manage(action='discover', query=...) to find an active capability."
-                    )
-                    yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                    self.session.add_tool_result(
-                        tc["id"], err_msg, is_error=True, client_id=client_id
-                    )
-                    t.turn_events += 1
-                    yield create_tool_call_end(id=client_id)
-                    t.turn_events += 1
-                    continue
-
-                _schema_err = validate_tool_args(getattr(tool, "input_schema", None), args)
-                if _schema_err:
-                    err_msg = f"Error: invalid arguments for tool '{tc['name']}': {_schema_err}"
-                    yield create_tool_result(id=client_id, content=err_msg, is_error=True)
-                    self.session.add_tool_result(
-                        tc["id"], err_msg, is_error=True, client_id=client_id
-                    )
-                    t.turn_events += 1
-                    self._emit_tool_call(
-                        tool_name=tc["name"],
-                        latency_ms=0,
-                        success=False,
-                        error_message=err_msg,
-                    )
-                    yield create_tool_call_end(id=client_id)
-                    t.turn_events += 1
-                    continue
-
-                # ── Spec approval gate for secondary tools ──────────
-                # Commands (bash/terminal) are never gated; only file writes.
-                _spec_block = False
-                if (
-                    t.run_mode.wire == "spec"
-                    and self.spec_engine is not None
-                    and tc["name"] in _WRITE_TOOL_NAMES
-                    and tc["name"] not in ("bash", "terminal")
-                ):
-                    # Same gate as primary: .md deliverables stay writable
-                    # pre-approval and an approved standing spec goal also
-                    # opens the gate on resumed sessions.
-                    _md_artifact = tc["name"] in (
-                        "file_write",
-                        "write_file",
-                        "writeFile",
-                        "file_edit",
-                    ) and str(args.get("file_path", "") or "").lower().endswith(".md")
-                    if not _md_artifact:
-                        t.spec_approved = self._mode_mgr.spec_write_allowed(self.spec_engine)
-                        _spec_block = not t.spec_approved
-                if _spec_block:
-                    _spec_msg = (
-                        "Blocked: Spec mode is active and the specification has not been "
-                        "approved yet. Write tools are disabled. Present the specification "
-                        "for user review first."
-                    )
-                    yield create_tool_result(id=client_id, content=_spec_msg, is_error=True)
-                    self.session.add_tool_result(
-                        tc["id"], _spec_msg, is_error=True, client_id=client_id
-                    )
-                    t.turn_events += 1
-                    self._emit_tool_call(
-                        tool_name=tc["name"],
-                        latency_ms=0,
-                        success=False,
-                        error_message=_spec_msg,
-                    )
-                    yield create_tool_call_end(id=client_id)
-                    t.turn_events += 1
-                    continue
-
-                _safety = getattr(tool, "is_concurrency_safe", None)
-                is_safe = _safety(args) if callable(_safety) else False
-                semantics = _infer_tool_semantics(tc["name"], tool)
-                _ts = dict(self._state_mgr.tool_semantics)
-                _ts[tc["name"]] = semantics
-                self._state_mgr.tool_semantics = _ts
-                extra_prepared.append(
-                    {
-                        "id": tc["id"],
-                        "client_id": client_id,
-                        "name": tc["name"],
-                        "args": args,
-                        "tool": tool,
-                        "skip": False,
-                        "safe": is_safe,
-                        "args_summary": _args_summary(args),
-                        "semantics": semantics,
-                    }
-                )
+            async for _prep_ev in prepare_tool_buffer(
+                self,
+                t,
+                t.extra_buffers,
+                extra_prepared,
+                client_prefix=f"call_{t.tool_id_token}_extra_",
+                record_rejections=False,
+            ):
+                yield _prep_ev
 
             # Permission & hooks for secondary tools -- same canonical gate as
             # primary tools (loop.tool_execution.gate_tool_call).
@@ -299,57 +174,23 @@ class SecondaryToolsMixin:
                     # the context of the remaining calls; tombstone them so
                     # every tool_use still receives a tool_result.
                     _cascade_err = f"Tool execution was cancelled: {_cascade_reason}"
-                    yield create_tool_result(id=p["client_id"], content=_cascade_err, is_error=True)
-                    self.session.add_tool_result(
-                        p["id"], _cascade_err, is_error=True, client_id=p["client_id"]
-                    )
-                    t.turn_events += 1
-                    self._emit_tool_call(
+                    async for _settle_ev in complete_tool_call(
+                        self,
+                        t,
                         tool_name=p["name"],
-                        latency_ms=0.0,
-                        success=False,
-                        error_message=_cascade_err,
-                    )
-                    yield create_tool_call_end(id=p["client_id"])
-                    t.turn_events += 1
+                        call_id=p["id"],
+                        client_id=p["client_id"],
+                        result=_cascade_err,
+                        is_error=True,
+                    ):
+                        yield _settle_ev
                     self._undo_discard_for_tool(p["name"], p["args"], _undo_pending)
                     continue
                 # Goal completion can also arrive in the intra-turn extra
                 # batch; end the mode here instead of executing the stub.
                 if p["name"] == "goal_complete":
-                    if t.run_mode.wire != "goal":
-                        _gc2 = (
-                            "Error: goal_complete is only available in goal mode. "
-                            "In spec mode the review decides when implementation may proceed."
-                        )
-                        yield create_tool_result(id=p["client_id"], content=_gc2, is_error=True)
-                        self.session.add_tool_result(
-                            p["id"], _gc2, is_error=True, client_id=p["client_id"]
-                        )
-                        t.turn_events += 1
-                        self._emit_tool_call(
-                            tool_name=p["name"],
-                            latency_ms=0,
-                            success=False,
-                            error_message=_gc2,
-                        )
-                    else:
-                        self._mode_mgr.complete_goal_mode()
-                        _gc2 = (
-                            "Goal marked complete. Goal mode has ended; give a short final report."
-                        )
-                        yield create_tool_result(id=p["client_id"], content=_gc2)
-                        self.session.add_tool_result(p["id"], _gc2, client_id=p["client_id"])
-                        t.turn_events += 1
-                        self._emit_tool_call(
-                            tool_name=p["name"],
-                            latency_ms=0,
-                            success=True,
-                        )
-                        p["result"] = _gc2
-                    yield create_tool_call_end(id=p["client_id"])
-                    t.turn_events += 1
-                    p["skip"] = True
+                    async for _gc_ev in handle_goal_complete(self, t, p):
+                        yield _gc_ev
                     continue
                 yield create_tool_progress(id=p["client_id"], tool_name=p["name"], status="running")
                 tool_start = time.time()
@@ -358,6 +199,7 @@ class SecondaryToolsMixin:
                 # into the turn-end experience signal below.
                 _recovery_correction = ""
                 pending_images: list[dict[str, str]] = []
+                tool_latency = 0.0
                 # Clear before any setup await; clearing after exec_task is
                 # spawned would swallow a Stop clicked during tool setup.
                 self._tool_stop_event.clear()
@@ -466,91 +308,39 @@ class SecondaryToolsMixin:
                     outcome = await normalize_tool_result(self, p, err_state)
                     result = outcome.result
                     tool_error = True
+                    tool_latency = (time.time() - tool_start) * 1000
                 finally:
                     pending_images = pop_pending_tool_images(self.session.id or "", p["id"])
                 if pending_images and "attached" not in result[-200:]:
                     result = result + "\n[screenshot attached]"
-                yield create_tool_result(id=p["client_id"], content=result, is_error=tool_error)
-                self.session.add_tool_result(
-                    p["id"],
+                p["result"] = result
+                p["is_error"] = tool_error
+                async for _settle_ev in complete_tool_call(
+                    self,
+                    t,
+                    tool_name=p["name"],
+                    call_id=p["id"],
+                    client_id=p["client_id"],
+                    result=result,
+                    is_error=tool_error,
+                    latency_ms=tool_latency,
+                    images=pending_images or None,
+                ):
+                    yield _settle_ev
+                record_tool_execution_effects(
+                    self,
+                    t,
+                    p,
                     result,
                     is_error=tool_error,
-                    client_id=p["client_id"],
-                    images=pending_images or None,
-                )
-                t.turn_events += 1
-                self._emit_tool_call(
-                    tool_name=p["name"],
                     latency_ms=tool_latency,
-                    success=not tool_error,
-                    error_message=result if tool_error else "",
+                    undo_pending=_undo_pending,
+                    correction=_recovery_correction,
                 )
-                if tool_error:
-                    self._error_tool_names.add(p["name"])
-                    # A tool execution error is NOT a user correction: it goes
-                    # to the experience channel only.
-                    _evo = getattr(self, "evolution_port", None)
-                    if _evo is not None:
-                        self._emit_evolution(
-                            EvolutionSignal(
-                                kind=EvolutionSignalKind.TOOL_ERROR,
-                                tool_name=p["name"],
-                                intent=t.prompt[:300],
-                                error_type="execution_error",
-                                context=p["args_summary"],
-                                outcome=result,
-                                latency_ms=tool_latency,
-                                session_id=self.session.id or "",
-                                turn=self.session.turn_count,
-                            )
-                        )
-                else:
-                    self._error_tool_names.discard(p["name"])
-                    _evo = getattr(self, "evolution_port", None)
-                    if _evo is not None:
-                        self._emit_evolution(
-                            EvolutionSignal(
-                                kind=EvolutionSignalKind.TOOL_SUCCESS,
-                                tool_name=p["name"],
-                                intent=t.prompt[:300],
-                                params=p["args"],
-                                outcome=result,
-                                latency_ms=tool_latency,
-                                context=p["args_summary"],
-                                correction=_recovery_correction,
-                                session_id=self.session.id or "",
-                                turn=self.session.turn_count,
-                            )
-                        )
-                self.optimizer.record_outcome(
-                    tool_name=p["name"],
-                    params=p["args"],
-                    success=not tool_error,
-                    latency_ms=tool_latency,
-                )
-                yield create_tool_call_end(id=p["client_id"])
-                t.turn_events += 1
-                if tool_error:
-                    self._undo_discard_for_tool(p["name"], p["args"], _undo_pending)
-                else:
-                    self._undo_commit_for_tool(p["name"], p["args"], _undo_pending)
                 if tool_error and p["name"] in _ERROR_CASCADE_TOOLS:
                     # Trigger the sibling cascade for the remaining tools.
                     _cascade_reason = f"sibling error: {p['name']} failed"
-                if not tool_error:
-                    fp = _extract_file_path(p["name"], result)
-                    if fp:
-                        if p["name"] == "apply_patch":
-                            for ap_path in _extract_apply_patch_paths(result):
-                                entry = self.session.add_artifact(ap_path, p["name"], diff_text="")
-                                if entry:
-                                    yield Artifact(artifact=entry)
-                        else:
-                            diff_text = _extract_diff_text(p["name"], result)
-                            entry = self.session.add_artifact(fp, p["name"], diff_text=diff_text)
-                            if entry:
-                                yield Artifact(artifact=entry)
-                    plan_items = _ensure_plan_items(p["name"], p["args"])
-                    if plan_items:
-                        yield PlanUpdate(plan_items=plan_items)
-                        self.session.plan_items = plan_items
+                async for _out_ev in record_tool_outputs(
+                    self, t, p, result, is_error=tool_error
+                ):
+                    yield _out_ev

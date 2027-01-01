@@ -1,6 +1,6 @@
 # `harness/encre/tools/builtin/goal_complete.py`
 
-**Purpose** — Goal Complete Tool — ends the one-sentence goal drive.
+**Purpose** — Goal/approved-spec completion tool — closes the standing objective and pauses the automatic drive.
 
 | Field | Value |
 |---|---|

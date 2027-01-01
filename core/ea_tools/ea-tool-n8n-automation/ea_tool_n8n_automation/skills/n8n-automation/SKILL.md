@@ -4,7 +4,6 @@ description: "Manage n8n workflows via the n8n REST API. List, create, activate,
 aliases: [n8n, n8n-workflows, n8n-api]
 argument_hint: "What you want to do with n8n workflows"
 user_invocable: true
-hidden: true
 ---
 
 # n8n Automation

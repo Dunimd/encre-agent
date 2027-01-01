@@ -107,6 +107,32 @@ def _resolve_skill(registry: Any, name: str) -> Any:
     return None
 
 
+def _resolve_installed_plugin_skill(name: str) -> Any:
+    """Resolve a skill from an installed plugin manifest, even while disabled.
+
+    The shared skill registry only carries contributions of activated plugins,
+    but the plugin market still advertises the skills of an installed plugin
+    that is currently disabled.  Reading one of those skill documents is a
+    read-only inspection, so resolve it from the matching manifest's packaged
+    ``contributes.skills`` and let its description/body/files stay visible.
+    """
+    wanted = str(name or "").strip().lower().replace("_", "-")
+    if not wanted:
+        return None
+    from encre import shared_plugin_registry_raw
+    from encre.plugins.cli_readiness import manifest_for_skill
+    from encre.plugins.manifest import load_manifest_skills
+
+    manifest = manifest_for_skill(name, registry=shared_plugin_registry_raw())
+    if manifest is None:
+        return None
+    for skill in load_manifest_skills(manifest) or ():
+        skill_name = str(getattr(skill, "name", "") or "").strip().lower().replace("_", "-")
+        if skill_name == wanted:
+            return skill
+    return None
+
+
 #: Upper bound on a single skill file the reader will load into one frame.
 #: The desktop reader is not a general file browser; a document beyond this
 #: size is reported instead of being read partially.
@@ -518,7 +544,9 @@ class SkillsHandlers:
 
         Handles :class:`encre_agent.server.protocol.ClientGetSkillDetail`; replies
         ``skill_detail`` carrying ``name`` and either the fields or an
-        ``error`` when the registry knows no such skill.
+        ``error`` when no installed plugin or registry knows such a skill.
+        Installed-but-disabled plugins fall back to their packaged skill file
+        so viewing the market documentation never depends on activation state.
         """
         name = (msg.name or "").strip()
         try:
@@ -530,6 +558,8 @@ class SkillsHandlers:
             # Copy before resolving: the shared registry may be re-scanned by
             # the plugin warmup in another thread while this reply is built.
             skill = _resolve_skill(registry, name)
+            if skill is None:
+                skill = await asyncio.to_thread(_resolve_installed_plugin_skill, name)
             if skill is None:
                 raise ValueError(f"skill '{name}' is not registered")
             body = getattr(skill, "body", "") or ""
@@ -590,6 +620,8 @@ class SkillsHandlers:
 
             registry = await asyncio.to_thread(shared_skill_registry)
             skill = _resolve_skill(registry, name)
+            if skill is None:
+                skill = await asyncio.to_thread(_resolve_installed_plugin_skill, name)
             if skill is None:
                 raise ValueError(f"skill '{name}' is not registered")
             root_s = getattr(skill, "file_path", "") or ""

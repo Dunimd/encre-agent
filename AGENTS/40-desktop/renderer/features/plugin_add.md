@@ -22,10 +22,11 @@ Sub-Agent / Skills / Connector panels (Connector → MCP uses its fixed `mcp` ty
   manifest ZIPs are converted into standard packages)
   with the shared `dropHintHtml({ variant: "plugin", ... })` dropzone (the
   three folded monochrome cards; plugin tile glyph is `layout-grid`).
-- Scope: with `panelKey` the editor registers as a `panel` surface keyed to
-  that panel with `mode: "self"` (`.panel-editor-off` shelving on panel hops,
-  restored on return) and sets `data-panel` so settings' `_panelEditorActive`
-  skips re-rendering the list underneath; otherwise it is `ephemeral`.
+- Scope: with `panelKey` the editor registers through the shared
+  `registerPanelEditorSurface` helper (`panel` scope, `mode: "self"`,
+  `restore: true`, `.panel-editor-off` shelving on panel hops, restored on
+  return) and sets `data-panel` so settings' `_panelEditorActive` skips
+  re-rendering the list underneath; otherwise it is `ephemeral`.
   `closeEditor` unregisters, animates the node out and then runs `onClosed`.
 - `closePluginAddEditor()` closes the currently open editor, if any.
 - `refreshBody` updates `.market-add-drop-hint` / `.market-add-file-input`;

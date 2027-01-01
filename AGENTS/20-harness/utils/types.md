@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.utils` |
-| Size | 1299 lines |
+| Size | 1301 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [types.py](../../../harness/encre/utils/types.py) |
@@ -67,7 +67,7 @@
 | `create_tool_progress` | function | `def create_tool_progress(id: str, tool_name: str, status: str, sub_agent_messages: list[dict[str, Any]] \| None=None, content: str \| None=None) -> ToolProgress` |  | PUBLIC |
 | `create_sub_agent_task_divider` | function | `def create_sub_agent_task_divider(index: int, name: str, status: str='running') -> dict[str, Any]` | Build a ``task_divider`` message for a parallel sub-agent transcript. | PUBLIC |
 | `create_tool_result` | function | `def create_tool_result(id: str, content: str, is_error: bool=False, sub_agent_messages: list[dict[str, Any]] \| None=None, sub_agent_session_id: str \| None=None) -> ToolResult` |  | PUBLIC |
-| `create_permission_request` | function | `def create_permission_request(tool_name: str, reason: str) -> PermissionRequest` |  | PUBLIC |
+| `create_permission_request` | function | `def create_permission_request(tool_name: str, reason: str, *, escalation: bool=False, justification: str='') -> PermissionRequest` |  | PUBLIC |
 | `create_question_request` | function | `def create_question_request(tool_call_id: str, questions: list[dict[str, Any]]) -> QuestionRequest` |  | PUBLIC |
 | `create_finish` | function | `def create_finish(reason: FinishReason, usage: dict[str, Any] \| None=None, error: str \| None=None, error_code: str='', error_category: str='', compacted: bool=False, context_usage: dict[str, Any] \| None=None, structured_output: Any=None) -> Finish` |  | PUBLIC |
 | `create_system_message` | function | `def create_system_message(content: str, kind: str='info') -> SystemMessage` |  | PUBLIC |
@@ -187,6 +187,8 @@ Visibility: **PUBLIC** · Asks the frontend/user whether a tool may run and why.
 |---|---|---|
 | `tool_name` | `str` | `` |
 | `reason` | `str` | `` |
+| `escalation` | `bool` | `False` |
+| `justification` | `str` | `''` |
 
 ### `EngineInstallRequest`
 
@@ -915,7 +917,7 @@ Visibility: **PUBLIC** · OpenAI Responses API response object.
 | `create_tool_progress` | `def create_tool_progress(id: str, tool_name: str, status: str, sub_agent_messages: list[dict[str, Any]] \| None=None, content: str \| None=None) -> ToolProgress` |  | PUBLIC |
 | `create_sub_agent_task_divider` | `def create_sub_agent_task_divider(index: int, name: str, status: str='running') -> dict[str, Any]` | Build a ``task_divider`` message for a parallel sub-agent transcript. | PUBLIC |
 | `create_tool_result` | `def create_tool_result(id: str, content: str, is_error: bool=False, sub_agent_messages: list[dict[str, Any]] \| None=None, sub_agent_session_id: str \| None=None) -> ToolResult` |  | PUBLIC |
-| `create_permission_request` | `def create_permission_request(tool_name: str, reason: str) -> PermissionRequest` |  | PUBLIC |
+| `create_permission_request` | `def create_permission_request(tool_name: str, reason: str, *, escalation: bool=False, justification: str='') -> PermissionRequest` |  | PUBLIC |
 | `create_question_request` | `def create_question_request(tool_call_id: str, questions: list[dict[str, Any]]) -> QuestionRequest` |  | PUBLIC |
 | `create_finish` | `def create_finish(reason: FinishReason, usage: dict[str, Any] \| None=None, error: str \| None=None, error_code: str='', error_category: str='', compacted: bool=False, context_usage: dict[str, Any] \| None=None, structured_output: Any=None) -> Finish` |  | PUBLIC |
 | `create_system_message` | `def create_system_message(content: str, kind: str='info') -> SystemMessage` |  | PUBLIC |

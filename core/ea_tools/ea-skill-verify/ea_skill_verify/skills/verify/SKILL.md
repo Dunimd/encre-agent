@@ -5,7 +5,6 @@ aliases: [check, validate, test, qa]
 when_to_use: ".py .rs .js .ts .go .java .cpp .c .h"
 argument_hint: "[files or directories to verify, or 'all' for entire project]"
 user_invocable: true
-hidden: true
 context: inline
 ---
 

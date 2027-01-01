@@ -39,11 +39,12 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable
 
+from encre.contracts.delegation import DelegationRequest
 from encre.logging_config import get_logger
 from encre.prompts.loader import PromptLoader
 from encre.storage.io import delete_stored, get_store, key_exists, read_json, write_json
-from encre.storage.keys import storage_key
 from encre.team.roles import RoleRegistry
+from encre.utils.loop_helpers import loop_session_id
 
 logger = get_logger(__name__)
 
@@ -80,7 +81,7 @@ def _utc_now() -> str:
 
 
 def team_path(parent_session_id: str) -> str:
-    """Return the logical key ``sessions/<session_id>/team.json``.
+    """Return the logical key ``<session root>/<session_id>/team.json``.
 
     The Team is a per-session record, so it lives inside its session
     namespace next to ``files/`` instead of a separate top-level ``teams``
@@ -89,7 +90,9 @@ def team_path(parent_session_id: str) -> str:
     key = str(parent_session_id or "").strip()
     if not key or key in (".", "..") or "/" in key or "\\" in key:
         raise ValueError("valid parent_session_id is required for team_path")
-    return storage_key("sessions", key, "team.json")
+    from encre.storage.session_store import session_storage_key
+
+    return session_storage_key(key, "team.json")
 
 
 def _host_io():
@@ -127,13 +130,19 @@ def list_teams() -> list[tuple[str, dict[str, Any]]]:
     """
     out: list[tuple[str, dict[str, Any]]] = []
     with _host_io():
-        for entry in sorted(get_store().list("sessions"), key=lambda item: item.name):
-            if not entry.is_dir:
-                continue
-            key = entry.name
-            team = load_team(key)
-            if team is not None:
-                out.append((key, team))
+        from encre.storage.session_store import iter_session_store_roots
+
+        store = get_store()
+        seen: set[str] = set()
+        for root in iter_session_store_roots():
+            for entry in sorted(store.list(root), key=lambda item: item.name):
+                if not entry.is_dir or entry.name in seen:
+                    continue
+                seen.add(entry.name)
+                key = entry.name
+                team = load_team(key)
+                if team is not None:
+                    out.append((key, team))
     return out
 
 
@@ -205,10 +214,6 @@ def _active_loop() -> Any:
     return resolve_loop()
 
 
-def _root_session_id(loop: Any) -> str:
-    return str(getattr(getattr(loop, "session", None), "id", "") or "")
-
-
 def _workspace(loop: Any) -> str:
     metadata = getattr(getattr(loop, "session", None), "metadata", None) or {}
     return str(metadata.get("workspace") or "") or os.getcwd()
@@ -230,7 +235,7 @@ async def run_team_task(
     loop = _active_loop()
     if loop is None:
         return {"content": "Error: No active agent loop found", "messages": [], "failed": True}
-    root_session_id = _root_session_id(loop)
+    root_session_id = loop_session_id(loop)
     if not root_session_id:
         return {
             "content": "Error: No active session found for team",
@@ -292,7 +297,7 @@ async def run_team_task(
     }
 
     async def _delegate(resume: bool) -> dict[str, Any]:
-        kwargs: dict[str, Any] = {
+        request_kwargs: dict[str, Any] = {
             "prompt": prompt,
             "system_prompt": system_prompt,
             "origin_metadata": origin,
@@ -301,11 +306,11 @@ async def run_team_task(
             "permission_mode": getattr(leader_role_obj, "permission_mode", "") or "",
         }
         if resume:
-            kwargs["resume_session_id"] = leader_session_id
+            request_kwargs["resume_session_id"] = leader_session_id
         else:
-            kwargs["session_id"] = leader_session_id
+            request_kwargs["session_id"] = leader_session_id
         try:
-            result = await loop.delegate(**kwargs)
+            result = await loop.submit_delegation(DelegationRequest(**request_kwargs))
         except Exception as exc:
             return {
                 "content": f"Error: team leader delegation failed: {type(exc).__name__}: {exc}",
@@ -313,7 +318,7 @@ async def run_team_task(
                 "error": str(exc),
                 "failed": True,
             }
-        return result if isinstance(result, dict) else {"content": str(result), "messages": []}
+        return result.as_mapping()
 
     try:
         if team.get("started"):

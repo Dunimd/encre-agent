@@ -66,6 +66,7 @@ from pathlib import Path
 
 from encre.storage.io import get_store, key_exists, read_text
 from encre.storage.keys import storage_key
+from encre.storage.session_store import iter_session_store_roots, session_storage_key
 from encre.logging_config import get_logger
 
 logger = get_logger("encre.lifecycle")
@@ -139,7 +140,7 @@ def session_paths(session_id: str) -> SessionPaths:
     """Resolve every logical key owned by *session_id*."""
     return SessionPaths(
         session_id=session_id,
-        dir=storage_key("sessions", session_id),
+        dir=session_storage_key(session_id),
         telemetry=storage_key("telemetry", f"{session_id}.jsonl"),
         rollback=storage_key("rollback", session_id),
         sub_agents=storage_key("sub_agents", session_id),
@@ -147,7 +148,7 @@ def session_paths(session_id: str) -> SessionPaths:
         # encre.utils.loop_helpers._spillover_dir), so the plain session-key
         # removal already covers it; the explicit key keeps the purge
         # contract complete if the session subtree was partially deleted.
-        spillover=storage_key("sessions", session_id, "files", "spillover"),
+        spillover=session_storage_key(session_id, "files", "spillover"),
     )
 
 
@@ -312,9 +313,10 @@ def _live_session_ids() -> set[str]:
     """Session ids that still own a valid subtree (containing ``meta.json``)."""
     store = get_store()
     out: set[str] = set()
-    for entry in store.list("sessions"):
-        if entry.is_dir and key_exists(storage_key(entry.key, "meta.json")):
-            out.add(entry.name)
+    for root in iter_session_store_roots():
+        for entry in store.list(root):
+            if entry.is_dir and key_exists(storage_key(entry.key, "meta.json")):
+                out.add(entry.name)
     return out
 
 
@@ -362,11 +364,12 @@ def purge_orphans(dry_run: bool = True) -> PurgeReport:
     live = _live_session_ids()
 
     # 1) Session subtrees that are not real sessions (no meta.json).
-    #    Entries only -- the sessions namespace also holds ``index.json``, the
-    #    directory index, which must never be mistaken for a session.
-    for entry in sorted(store.list("sessions"), key=lambda item: item.name):
-        if entry.is_dir and entry.name not in live:
-            _emit(entry.key, report, dry_run)
+    #    Entries only -- session namespaces also hold index files, which must
+    #    never be mistaken for sessions.
+    for root in iter_session_store_roots():
+        for entry in sorted(store.list(root), key=lambda item: item.name):
+            if entry.is_dir and entry.name not in live:
+                _emit(entry.key, report, dry_run)
 
     # 2) Per-session derived storage whose owner is gone.  Each namespace has
     #    its own shape: telemetry holds one *document* per session, the others

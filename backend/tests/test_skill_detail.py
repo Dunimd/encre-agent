@@ -117,6 +117,44 @@ async def test_verify_skill_detail_reads_the_file_when_body_is_uncached(monkeypa
 
 
 @pytest.mark.asyncio
+async def test_verify_skill_detail_falls_back_to_installed_disabled_plugin(monkeypatch):
+    """A disabled plugin's skill stays readable from its installed manifest."""
+    _registry(monkeypatch, {})
+    import encre
+    import encre.plugins.manifest as manifest_mod
+
+    manifest = SimpleNamespace(name="ea-tool-demo", provides_skills=["demo"], contributes={})
+    monkeypatch.setattr(
+        encre,
+        "shared_plugin_registry_raw",
+        lambda: SimpleNamespace(list_all=lambda: [manifest]),
+    )
+    monkeypatch.setattr(
+        manifest_mod,
+        "load_manifest_skills",
+        lambda _manifest: [
+            SimpleNamespace(
+                name="demo",
+                description="installed plugin skill",
+                body="# Demo" + chr(10),
+                file_path="",
+                when_to_use="",
+                argument_hint="",
+                source="managed",
+                license="",
+                compatibility="",
+            )
+        ],
+    )
+    handler = _Frames()
+    msg_type, payload = await _ask(handler, "demo")
+    assert msg_type == "skill_detail"
+    assert payload["description"] == "installed plugin skill"
+    assert payload["body"] == "# Demo" + chr(10)
+    assert "error" not in payload
+
+
+@pytest.mark.asyncio
 async def test_verify_skill_detail_reports_unknown_skill(monkeypatch):
     """An unknown name answers with an error rather than dropping the request."""
     _registry(monkeypatch, {})

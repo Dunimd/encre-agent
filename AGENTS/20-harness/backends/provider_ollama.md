@@ -16,6 +16,14 @@ for the model list. The model is supplied by the caller (no built-in model).
 
 Key members: `chat`, `context_window_size`, `probe_context_window`, `list_models`, `_fetch_model_context_window`.
 
+## Native compaction
+
+Ollama's OpenAI-compatible `/v1/chat/completions` endpoint has no checkpointed
+compaction API; its native `truncate`/`shift` options are lossy sliding-window
+truncation rather than a replayable summary, so `OllamaBackend` keeps
+`supports_native_compaction() == False` and uses `CompactEngine`'s local
+summariser (which reports token savings and preserves the active tail).
+
 ## `OllamaBackend` members
 
 | Member | Signature | Purpose |

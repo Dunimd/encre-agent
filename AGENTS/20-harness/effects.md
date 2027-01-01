@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 418 lines |
+| Size | 419 lines |
 | `__all__` | EffectIntent, EffectObservation, EffectReconciler, EffectStatus, ReconciliationOutcome |
 | Source | [effects.py](../../harness/encre/effects.py) |
 

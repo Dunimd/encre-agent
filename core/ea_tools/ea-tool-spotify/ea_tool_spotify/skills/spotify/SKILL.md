@@ -2,7 +2,6 @@
 name: spotify
 description: Control Spotify playback on macOS. Play/pause, skip tracks, control volume, play artists/albums/playlists. Use when a user asks to play music, control
 user_invocable: true
-hidden: true
 context: inline
 ---
 # Spotify CLI

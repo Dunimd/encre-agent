@@ -1,13 +1,24 @@
 ---
 name: tool-browser
-description: "Drive the embedded Chromium in Encre Agent Desktop: navigate, click, fill forms, read JS-rendered pages, and screenshot."
-hidden: true
+description: "Drive the embedded Chromium browser in Encre Agent Desktop over CDP: navigate pages, inspect the DOM/accessibility tree, click, type, fill forms, manage tabs, run JavaScript, screenshot, and hand control to the user for login, CAPTCHA, 2FA, or payment."
+aliases:
+  - browser
+  - chromium
+  - cdp
+  - web-automation
+when_to_use: "browser chromium cdp click web page screenshot form login SPA"
 context: inline
 ---
 
 # tool-browser
 
 Controls a real Chromium instance living inside the Encre Agent Desktop window. One tool, one `action` field, ~45 actions covering navigation, DOM interaction, extraction, tabs, keyboard, dialogs, accessibility, and raw CDP. Use it when the page must actually execute scripts or you must click through a flow; for static text use `web_fetch`, for search snippets use `web_search`.
+
+## Prerequisites
+
+- The plugin ships with Encre Agent Desktop; no Playwright, Selenium, extra Python package, or separate browser download is required.
+- The Browser tab must be open in the desktop sidebar so the webview guest publishes its CDP WebSocket URL. If the tool reports `browser not connected to webview`, ask the user to open the Browser tab and retry.
+- One browser session is isolated per chat session. Use `close_session` when the task is finished to drop the connection and reset page state.
 
 ## When to Use
 

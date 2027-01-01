@@ -68,7 +68,7 @@ desktop/main.ts
 | `window:*` | 4 | minimize, maximize, close, is-maximized |
 | `agent:*` | 3 | Agent control |
 | `clipboard:*`, `open:*` | 2 each | Clipboard and shell-open helpers |
-| Singles | 1 each | `adminFetch`, `appearance`, `session`, `task`, `toggle`, `app*`, `doc*`, `log*`, `license`, `diagnostics`, `drives`, `pickFiles`, `pickFolder`, `pickDirectory`, `pickAttachments`, `readFile*`, `write*`, `statFile`, `listDirectory`, `listDirectory:stream`, `listDirectory:cancel`, `create*`, `delete*`, `pasteFiles`, `restartService`, `getServiceStatus`, `openChildWindow`, `openFolder`, `openInfoHtml`, `setWinKeyCapture`, `setAutoStart`, `getAutoStart`, `quit`, `forward`, `clearLogs`, `getServerPort`, `getAppVersions`, `getDownloadsPath`, `readKeyfile`, `readKeyWrapMaterial` |
+| Singles | 1 each | `adminFetch`, `appearance`, `session`, `task`, `toggle`, `app*`, `doc*`, `log*`, `license`, `diagnostics`, `drives`, `pickFiles`, `pickFolder`, `pickDirectory`, `pickAttachments`, `readFile*`, `write*`, `statFile`, `listDirectory`, `listDirectory:stream`, `listDirectory:cancel`, `create*`, `delete*`, `pasteFiles`, `restartService`, `getServiceStatus`, `openChildWindow`, `openFolder`, `openInfoHtml`, `setWinKeyCapture`, `setPreventSleep`, `setAutoStart`, `getAutoStart`, `quit`, `forward`, `clearLogs`, `getServerPort`, `getAppVersions`, `getDownloadsPath`, `readKeyfile`, `readKeyWrapMaterial` |
 
 Note: the window channels are registered as `window-minimize` / `window-maximize` /
 `window-close` (preload maps them to `windowMinimize()` etc.).

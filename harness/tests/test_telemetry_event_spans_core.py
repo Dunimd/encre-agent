@@ -46,6 +46,28 @@ import pytest
 ENCRE_DIR = Path(__file__).resolve().parents[1] / "encre"
 
 
+def test_noop_span_and_end_span_fallback_support_optional_end_time() -> None:
+    """The no-op span matches the OTel end(end_time=...) signature and the
+    telemetry bridge falls back once for spans that only implement end()."""
+    from encre.telemetry.spans import _end_span
+    from encre.tracing import _NoOpSpan
+
+    noop = _NoOpSpan()
+    noop.end()
+    noop.end(end_time=123)
+
+    class _LegacySpan:
+        def __init__(self) -> None:
+            self.ended = 0
+
+        def end(self) -> None:
+            self.ended += 1
+
+    legacy = _LegacySpan()
+    _end_span(legacy, 456)
+    assert legacy.ended == 1
+
+
 def test_loop_has_zero_direct_tracing_span_calls() -> None:
     for py in (ENCRE_DIR / "loop").rglob("*.py"):
         tree = ast.parse(py.read_text(encoding="utf-8"))

@@ -38,6 +38,7 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
 
+from encre.pluginapi.fs import is_dir, is_file, read_bytes, write_bytes
 from encre.pluginapi.tools import build_tool
 from encre.pluginapi.web import fetch_bytes
 
@@ -84,8 +85,8 @@ async def _read_image_b64(value: str) -> str:
     if raw.startswith(("http://", "https://")):
         return base64.b64encode(await fetch_bytes(raw, timeout=60)).decode("ascii")
     path = Path(raw)
-    if path.is_file():
-        return base64.b64encode(path.read_bytes()).decode("ascii")
+    if is_file(path):
+        return base64.b64encode(read_bytes(path)).decode("ascii")
     return raw
 
 
@@ -126,12 +127,9 @@ async def _retrieve_video_execute(**kwargs: Any) -> str:
                 if not item.b64_data:
                     continue
                 path = target
-                if len(result.data) > 1 or target.is_dir():
+                if len(result.data) > 1 or is_dir(target):
                     path = target / f"video_{idx + 1}.mp4"
-                    target.mkdir(parents=True, exist_ok=True)
-                else:
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(base64.b64decode(item.b64_data))
+                write_bytes(path, base64.b64decode(item.b64_data))
                 saved.append(str(path))
                 item.b64_data = ""
         payload: dict[str, Any] = asdict(result)

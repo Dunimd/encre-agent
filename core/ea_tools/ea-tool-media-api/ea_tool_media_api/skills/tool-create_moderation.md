@@ -1,7 +1,6 @@
 ---
 name: tool-create-moderation
 description: "Classify text against a provider moderation policy and return per-category flags and scores for harmful or unsafe content."
-hidden: true
 context: inline
 ---
 

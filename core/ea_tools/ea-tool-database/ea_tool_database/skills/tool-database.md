@@ -1,7 +1,6 @@
 ---
 name: tool-database
 description: "Run SQL and NoSQL operations across SQLite, Postgres, MySQL, MSSQL, Oracle, DuckDB, ClickHouse, MongoDB and Redis: query, execute, inspect schemas, export, or manage pools."
-hidden: true
 context: inline
 ---
 

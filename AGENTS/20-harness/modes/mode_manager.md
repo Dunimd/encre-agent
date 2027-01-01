@@ -46,7 +46,7 @@ Visibility: **PUBLIC** · Goal/spec mode, permission, and question state for Enc
 | `activate_goal` | `def activate_goal(kind: str, title: str='', files: Any=None, plan_items: Any=None, spec_sections: Any=None) -> ActiveGoal` | Install the approved artifacts as the session's standing goal. | PUBLIC |
 | `abandon_goal` | `def abandon_goal(reason: str='') -> None` | Drop the standing goal without completing it (user exit / switch). | PUBLIC |
 | `complete_goal` | `def complete_goal() -> None` | Close the goal and mark this run as the one that satisfied it. | PUBLIC |
-| `complete_goal_mode` | `def complete_goal_mode() -> None` | Stop the one-sentence goal drive but KEEP the mode active. | PUBLIC |
+| `complete_goal_mode` | `def complete_goal_mode() -> None` | Shared goal/spec completion: close the standing objective, mark completed, pause the drive and keep the mode active. | PUBLIC |
 | `sync_goal_plan_items` | `def sync_goal_plan_items(plan_items: Any) -> bool` | Merge the live todo list into the goal (statuses follow the tool). | PUBLIC |
 | `pending_goal_items` | `def pending_goal_items() -> list[GoalItem]` | Checklist entries that are not done yet (empty when no goal). | PUBLIC |
 | `note_goal_push` | `def note_goal_push() -> bool` | Record one push; ``False`` once the drive has stalled (no progress). | PUBLIC |

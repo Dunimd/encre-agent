@@ -48,7 +48,7 @@ from encre.delegation import DelegationEngine
 from encre.execution import ExecutionKernel
 from encre.loop.background_subagents import BackgroundSubAgentManager
 from encre.modes.architecture_contract import save_architecture_contract
-from encre.plugins._transport_part import guard_policy_kwargs_for
+from encre.plugins._transport_core import guard_policy_kwargs_for
 from encre.sandbox import guard
 from encre.storage.memory import MemoryStore
 from encre.tools import runtime
@@ -151,6 +151,7 @@ async def test_delegation_and_callbacks_cross_host_boundary_safely(tmp_path) -> 
     engine = DelegationEngine(Runner(), execution_kernel=_kernel())
     fake_loop = types.SimpleNamespace(
         delegation=engine,
+        submit_delegation=engine.delegate,
         config=types.SimpleNamespace(sub_agents=[], workspace=str(tmp_path)),
         session=types.SimpleNamespace(id="parent"),
         sub_agent_depth=0,

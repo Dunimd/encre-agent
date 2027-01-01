@@ -39,7 +39,7 @@ from typing import Any
 from encre.capabilities.process import TimeoutExpired
 from encre.logging_config import get_logger
 
-from ._transport_part import (
+from ._transport_core import (
     _LineReader,
     _NativeStdin,
     _plugin_read_paths,

@@ -18,7 +18,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_default_dir`, `_decode`
+Do not import these across components: `_decode`
 
 ## Module constants
 
@@ -32,5 +32,4 @@ Do not import these across components: `_default_dir`, `_decode`
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `replay_telemetry_into` | `def replay_telemetry_into(optimizer: Any, *, max_sessions: int=DEFAULT_MAX_SESSIONS, max_events: int=DEFAULT_MAX_EVENTS, telemetry_dir: str \| Path \| None=None) -> dict[str, int]` | Replay persisted tool-call telemetry into *optimizer*. | EXPOSED |
-| `_default_dir` | `def _default_dir() -> Path` | The recorder's own telemetry directory (single location). | INTERNAL |
 | `_decode` | `def _decode(line: str) -> dict[str, Any] \| None` | Decode one JSONL line: decrypt first, plaintext fallback. | INTERNAL |

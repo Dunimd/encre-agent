@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre.capabilities.process` |
-| Size | 749 lines |
+| Size | 789 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [sandbox.py](../../../../harness/encre/capabilities/process/sandbox.py) |
@@ -16,7 +16,7 @@
 |---|---|---|---|---|
 | `SandboxDegradedEvent` | class | `class SandboxDegradedEvent` | Warning event: confinement was unavailable and the spawn failed closed. | PUBLIC |
 | `get_sandbox_event_stream` | function | `def get_sandbox_event_stream() -> Any \| None` | Return the process-wide sandbox warning stream (or ``None`` standalone). | PUBLIC |
-| `get_session_files_dir` | function | `def get_session_files_dir(session_id: str='') -> Path` | Return the per-session files directory for *session_id*. | PUBLIC |
+| `get_session_files_dir` | function | `def get_session_files_dir(session_id: str='') -> Path` | Return the per-session files directory for *session_id* through `session_storage_key` (host-routed root, default `sessions`). | PUBLIC |
 | `get_sandbox_root` | function | `def get_sandbox_root(session_id: str='') -> Path` | Return the sandbox root directory for *session_id*. | PUBLIC |
 | `loop_files_session_id` | function | `def loop_files_session_id(loop: Any) -> str` | Session id owning *loop*'s general-mode files directory; honors `loop.files_session_id` so delegated sub-agents share the parent session files folder. | PUBLIC |
 | `loop_session_files_dir` | function | `def loop_session_files_dir(loop: Any) -> Path` | Return the session files directory for *loop* (shared by sub-agents). | PUBLIC |
@@ -27,6 +27,7 @@
 | `spawn_confined` | async function | `async def spawn_confined(argv: list[str], cwd: str \| None=None, env: dict[str, str] \| None=None, workspace: str \| None=None, grants: dict[str, Any] \| None=None) -> ConfinedProcess` | Spawn *argv* under the Rust-owned OS confinement. | PUBLIC |
 | `spawn_confined_shell` | async function | `async def spawn_confined_shell(argv: list[str], cwd: str \| None=None, workspace: str \| None=None, grants: dict[str, Any] \| None=None, env: dict[str, str] \| None=None) -> ConfinedProcess` | Spawn a tool shell (terminal session / background shell): the only entry those callers use; fails closed on Windows when the host refuses AppContainer. | PUBLIC |
 | `spawn_plain` | async function | `async def spawn_plain(argv: list[str], cwd: str \| None=None, env: dict[str, str] \| None=None) -> ConfinedProcess` | Spawn without OS confinement and report `isolation="none"`. | PUBLIC |
+| `scrubbed_child_env` | function | `def scrubbed_child_env() -> dict[str, str]` | Return the canonical child-process environment with credential variables filtered out. | PUBLIC |
 
 `spawn_confined_shell` is the sanctioned entry for tool shells:
 
@@ -50,7 +51,7 @@ silently degrading, so the reported isolation level is always honest.
 
 ## Internal-only symbols
 
-Do not import these across components: `_loop_is_general`, `_resolve_session_files_path`, `_NativeConfined`, `_PlainConfined`, `_SECRET_ENV_RE`, `_scrubbed_child_env`
+Do not import these across components: `_loop_is_general`, `_resolve_session_files_path`, `_NativeConfined`, `_PlainConfined`, `_SECRET_ENV_RE`
 
 ## Classes
 
@@ -94,6 +95,7 @@ Visibility: **INTERNAL** · Handle over a Rust ``SandboxSession``; blocking call
 | `__init__` | `def __init__(session: Any, isolation: str) -> None` |  | PUBLIC |
 | `write_stdin` | `async def write_stdin(data: bytes) -> int` |  | PUBLIC |
 | `close_stdin` | `async def close_stdin() -> None` |  | PUBLIC |
+| `_drain` | `async def _drain(method: str, max_bytes: int, timeout_ms: int) -> bytes` | Drain one native session stream on a worker thread. | INTERNAL |
 | `drain_stdout` | `async def drain_stdout(max_bytes: int, timeout_ms: int) -> bytes` |  | PUBLIC |
 | `drain_stderr` | `async def drain_stderr(max_bytes: int, timeout_ms: int) -> bytes` |  | PUBLIC |
 | `wait` | `async def wait(timeout_ms: int) -> int \| None` |  | PUBLIC |
@@ -109,6 +111,7 @@ Visibility: **INTERNAL** · Degraded fallback: unconfined asyncio subprocess (na
 | `__init__` | `def __init__(proc: asyncio.subprocess.Process) -> None` |  | PUBLIC |
 | `write_stdin` | `async def write_stdin(data: bytes) -> int` |  | PUBLIC |
 | `close_stdin` | `async def close_stdin() -> None` |  | PUBLIC |
+| `_drain` | `async def _drain(stream: Any, max_bytes: int, timeout_ms: int) -> bytes` | Read up to *max_bytes* from one optional stdin/stdout stream with timeout. | INTERNAL |
 | `drain_stdout` | `async def drain_stdout(max_bytes: int, timeout_ms: int) -> bytes` |  | PUBLIC |
 | `drain_stderr` | `async def drain_stderr(max_bytes: int, timeout_ms: int) -> bytes` |  | PUBLIC |
 | `wait` | `async def wait(timeout_ms: int) -> int \| None` |  | PUBLIC |

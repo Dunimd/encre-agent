@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.pluginapi` |
-| Size | 102 lines |
+| Size | 104 lines |
 | Tag | FROZEN PLUGIN API |
 | `__all__` | — |
 
@@ -31,6 +31,8 @@
 
 Exported CLI readiness facade (added to `_EXPORTS`): `CliReadiness`, `ensure_cli_ready_for_plugin`, `ensure_cli_ready_for_skill` from `encre.plugins.cli_readiness`; consumed by builtin `terminal` and `ea-tool-skill`.
 
+Watch provider facade: `WatchObservation`, `WatchProvider` are exported top-level from `encre.watch`; subfacade `watch` exposes those plus `get_watch_provider_registry`, `get_watch_service`, `register_watch_service`. `sdk/backend/pluginapi.pyi` (and dist/CLI copies) declares `watch` plus `PluginContext.watch_providers`.
+
 ## Internal-only symbols
 
 Do not import these across components: none
@@ -44,5 +46,5 @@ Do not import these across components: none
 
 ## Core hardening (2026-12-27)
 
-- The facade preloads all 20 public subfacade modules plus the private helpers `_describe` and `_host_bridge` before `install_facade(globals(), _EXPORTS, __all__, subfacies=...)`; `_describe` is installed before sealing and the public namespace is reduced to the explicit allowlist. `sdk/backend/pluginapi.pyi` and `sdk/dist/backend/pluginapi.pyi` both include `ssh`.
+- The facade preloads all 21 public subfacade modules plus the private helpers `_describe` and `_host_bridge` before `install_facade(globals(), _EXPORTS, __all__, subfacies=...)`; `_describe` is installed before sealing and the public namespace is reduced to the explicit allowlist. `sdk/backend/pluginapi.pyi` and `sdk/dist/backend/pluginapi.pyi` both include `ssh` and `watch`.
 - Connector unification exports: `PluginKind`, `ConnectorKind`, `connector_entry` (from `encre.plugins.types`) and `connector_spec` (via the plugin_manage facade from `encre.plugins.packaging`).

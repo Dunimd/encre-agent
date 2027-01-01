@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 141 lines |
+| Size | 226 lines |
 | Source | [permission_mode.ts](../../../../desktop/renderer/src/core/permission_mode.ts) |
 
 `guardPermissionMode(next, confirm, current?)` returns the grouped mode to
@@ -28,7 +28,27 @@ its live current mode. The app-wide default permission mode is `auto`
 | `PermissionSwitchConfirm` | interface | `export interface PermissionSwitchConfirm {` | PUBLIC |
 | `dialogPermissionConfirm` | function | `export async function dialogPermissionConfirm(info: PermissionSwitchConfirm): Promise<boolean> {` | PUBLIC |
 | `guardPermissionMode` | function | `export async function guardPermissionMode(` | PUBLIC |
+| `SandboxPostureId` | type | `export type SandboxPostureId = "read-only" \| "workspace-write" \| "danger-full-access";` | PUBLIC |
+| `SandboxPostureDef` | interface | `export interface SandboxPostureDef {` | PUBLIC |
+| `SANDBOX_POSTURES` | const | `export const SANDBOX_POSTURES: readonly SandboxPostureDef[] = [` | PUBLIC |
+| `sandboxPostureId` | function | `export function sandboxPostureId(p: string): SandboxPostureId {` | PUBLIC |
+| `sandboxPostureLabel` | function | `export function sandboxPostureLabel(p: string): string {` | PUBLIC |
+| `sandboxPostureIcon` | function | `export function sandboxPostureIcon(p: string): string {` | PUBLIC |
+| `sandboxPostureTone` | function | `export function sandboxPostureTone(p: string): PermissionModeTone {` | PUBLIC |
+| `isDangerousSandboxPosture` | function | `export function isDangerousSandboxPosture(p: string): boolean {` | PUBLIC |
+| `SandboxPostureSwitchConfirm` | interface | `export interface SandboxPostureSwitchConfirm {` | PUBLIC |
+| `dialogSandboxPostureConfirm` | function | `export async function dialogSandboxPostureConfirm(info: SandboxPostureSwitchConfirm): Promise<boolean> {` | PUBLIC |
+| `guardSandboxPosture` | function | `export async function guardSandboxPosture(` | PUBLIC |
 
 ## INTERNAL — non-exported functions
 
 `bypassConfirmInfo`
+
+## Sandbox confinement
+
+`SANDBOX_POSTURES` is the single product-layer catalogue for the three harness
+values (`read-only`, `workspace-write`, `danger-full-access`); unknown stored
+strings normalise to `workspace-write`. `guardSandboxPosture(next, confirm,
+current?)` applies safe postures immediately and requires danger confirmation
+only for a real switch into `danger-full-access`; every sandbox picker routes
+through it.

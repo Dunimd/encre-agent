@@ -39,4 +39,4 @@ happens lazily inside the tool's action handlers, so a machine without
 from ea_tool_presentation.tool import presentation_tool
 from ea_tool_presentation.plugin import create_plugin
 
-__all__ = [presentation_tool, 'create_plugin']
+__all__ = [presentation_tool, "create_plugin"]

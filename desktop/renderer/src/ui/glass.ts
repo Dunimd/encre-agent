@@ -90,6 +90,10 @@ const GLASS_TARGETS: ReadonlyArray<{ selector: string; kind: GlassKind }> = [
   /* Small floating controls. */
   { selector: ".notification-toast", kind: "chrome" },
   { selector: ".selection-action-bar", kind: "chrome" },
+  /* Agent control status/request pill. Floats over the embedded browser
+     webview or the app window; like the media toolbar its painted backdrop is
+     blurred by the compositor even though the sampler reads the host surface. */
+  { selector: ".agent-control-pill", kind: "panel" },
   /* Media overlay chrome — image and video share the same toolbar class.
      These float over PAINTED media, which this sampler cannot read: an `<img>`
      or `<video>` contributes no background colour to the stack, so the

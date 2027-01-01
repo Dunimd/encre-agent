@@ -21,13 +21,12 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_cache_paths`, `_HASH_DIRTY`, `_SHUTTING_DOWN`, `_load_json_cache`, `_guard_scope_active`, `_flush_hash_cache`, `_on_atexit`, `_hash_fingerprint`, `_load_cache`, `_save_cache`
+Do not import these across components: `_cache_paths`, `_load_json_cache`, `_hash_fingerprint`, `_load_cache`, `_save_cache`
 
 ## Module constants
 
 | Name | Value |
 |---|---|
-| `_HASH_DIRTY` | `False` |
 
 ## Module-level functions
 
@@ -35,7 +34,6 @@ Do not import these across components: `_cache_paths`, `_HASH_DIRTY`, `_SHUTTING
 |---|---|---|---|
 | `_cache_paths` | `def _cache_paths() -> tuple[Path, Path]` | Resolve the baseline and hash-memo files through the data root. | INTERNAL |
 | `_load_json_cache` | `def _load_json_cache(path: Path) -> dict[str, Any]` | Load a JSON cache file, returning {} on any failure. | INTERNAL |
-| `_flush_hash_cache` | `def _flush_hash_cache() -> None` | Persist the computed-hash memo to disk when it has new entries. | INTERNAL |
 | `_hash_fingerprint` | `def _hash_fingerprint(files: list[tuple[str, Path]]) -> str` | Cheap validity digest over each file's (relpath, mtime_ns, size). | INTERNAL |
 | `compute_package_hash` | `def compute_package_hash(pkg_dir: Path) -> str` | Digest via ``signing.package_digest``, memoised per process and on disk by fingerprint. | PUBLIC |
 | `_load_cache` | `def _load_cache() -> dict[str, str]` | Load the integrity hash baseline cache (memoised per process). | INTERNAL |

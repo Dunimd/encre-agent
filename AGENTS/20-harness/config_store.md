@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 784 lines |
+| Size | 743 lines |
 | Tag | — |
 | `__all__` | PANEL_SETTING_KEYS, UI_SETTING_KEYS, adapter_flat_view, config_dir, group_path, is_legacy_config_path, legacy_config_path, legacy_settings_path, load_config, load_group, load_settings_file, migrate_legacy, overlay_view, save_config, save_group, save_overlay, save_settings_file, set_plugin_config, delete_plugin_config |
 | Source | [config_store.py](../../harness/encre/config_store.py) |
@@ -57,21 +57,26 @@ Do not import these across components: `_SCHEMA_KEY`, `_SCHEMA_VERSION`, `_INDEP
 | `_MODEL_FIELDS` | `frozenset({'providers', 'models', 'active_model_index', 'model', 'api_key', 'base_url', 'max_tokens', 'backend_type', 'b…` |
 | `_AGENT_FIELDS` | `frozenset({'agents', 'active_agent_index', 'sub_agents', 'system_prompt', 'default_specialty', 'enabled_skills', 'curren…` |
 | `UI_SETTING_KEYS` | `frozenset({'shortcut_send_mode', 'language', 'language_preference', 'sub_agent_language_preference', 'account_display_name', …` |
-| `PANEL_SETTING_KEYS` | `UI_SETTING_KEYS \| frozenset({'fetch_domain_policy', 'fetch_domain_default'})` — every process-global key the settings panel renders; the backend ships exactly this set to the desktop as the `ui_settings` bag of `config_data` / `config_patch` |
+| `PANEL_SETTING_KEYS` | `UI_SETTING_KEYS \| frozenset({'fetch_domain_policy'})` — every process-global key the settings panel renders; the backend ships exactly this set to the desktop as the `ui_settings` bag of `config_data` / `config_patch` |
 | `_INDEPENDENT_GROUPS` | `frozenset({'plugin_config', 'hooks'})` — groups owned by a dedicated store; `save_config` merges into them instead of rewriting |
 
 `UI_SETTING_KEYS` also includes the time-display preferences `timezone`,
-`date_format`, and `time_format` (all `str` in `_UI_KEY_TYPES`), so they persist
-in the encrypted `config/ui.json` overlay and ride the `ui_settings` bag of
-`config_data` / `config_patch`. `device_permissions` is a `dict` in
-`_UI_KEY_TYPES`; `load_settings_file` migrates a legacy
+`date_format`, and `time_format` (all `str` per their `EncreConfig` defaults),
+so they persist in the encrypted `config/ui.json` overlay and ride the
+`ui_settings` bag of `config_data` / `config_patch`. `device_permissions` is a
+`dict` field on `EncreConfig`; `load_settings_file` migrates a legacy
 `device_context_providers` list into that map and removes the old key.
 `UI_SETTING_KEYS` also owns the SSH settings (`ssh_default_user`,
 `ssh_default_port`, `ssh_connect_timeout`, `ssh_command_timeout`,
 `ssh_transfer_timeout`, `ssh_host_key_policy`, `ssh_known_hosts_path`,
 `ssh_default_key_path`, `ssh_hosts`); `encre.capabilities.ssh` reads them back
 through `load_config()`, so settings-panel edits apply to every SSH tool call
-without a restart. `ssh_hosts` is a `dict` in `_UI_KEY_TYPES`.
+without a restart. `ssh_hosts` is a `dict` field on `EncreConfig`.
+
+The UI coercion types are no longer a hand-maintained table: `_ui_key_types()`
+derives them from the `EncreConfig` field defaults (cached in
+`_UI_KEY_TYPES_CACHE`) for every key in `UI_SETTING_KEYS`, so a new
+settings-panel key added to the dataclass is coerced without a second table.
 
 | `_ADAPTER_PREFIX` | `'adapter_'` |
 | `_BORROWED_KEYS` | `frozenset({'permission_settings'})` |
@@ -87,6 +92,7 @@ without a restart. `ssh_hosts` is a `dict` in `_UI_KEY_TYPES`.
 | `is_legacy_config_path` | `def is_legacy_config_path(path: str \| os.PathLike[str] \| None) -> bool` | True when *path* refers to the pre-split config file. | EXPOSED |
 | `_read_encrypted_json` | `def _read_encrypted_json(path: Path) -> dict[str, Any] \| None` | Read and decode an encrypted JSON file, or ``None`` if unusable. | INTERNAL |
 | `_write_encrypted_json` | `def _write_encrypted_json(path: Path, data: dict[str, Any]) -> None` | Encrypt *data* and replace *path* atomically. | INTERNAL |
+| `_ui_key_types` | `def _ui_key_types() -> dict[str, type]` | Return the UI-setting coercion map derived from `EncreConfig` field defaults (cached in `_UI_KEY_TYPES_CACHE`). | INTERNAL |
 | `_coerce_ui` | `def _coerce_ui(key: str, value: Any) -> Any` | Coerce a UI setting to its declared type when one is known. | INTERNAL |
 | `group_of` | `def group_of(key: str) -> str` | Return the group that owns *key*. | PUBLIC |
 | `_read_groups` | `def _read_groups() -> dict[str, dict[str, Any]]` | Read every group file, omitting the empty ones. | INTERNAL |

@@ -32,24 +32,8 @@ size caps so the entrypoint can be injected into model prompts without
 exceeding context limits.
 """
 
-from encre.kernel.services import get_store
+from encre.storage.io import read_text, write_text
 from encre.storage.keys import join_storage_path
-
-
-def _read_file(filepath: str) -> str:
-    """Read a stored text document, returning ``""`` when it is absent."""
-    data = get_store().read(filepath)
-    if not data:
-        return ""
-    try:
-        return data.decode("utf-8").strip()
-    except UnicodeDecodeError:
-        return ""
-
-
-def _write_file(filepath: str, content: str) -> None:
-    """Persist the entrypoint through the store (the store encrypts)."""
-    get_store().write(filepath, content.encode("utf-8"))
 
 
 def load_entrypoint_raw(memory_dir: str) -> dict:
@@ -67,7 +51,7 @@ def load_entrypoint_raw(memory_dir: str) -> dict:
         was_line_truncated, was_byte_truncated.
     """
     file_path = join_storage_path(memory_dir, "MEMORY.md")
-    raw = _read_file(file_path)
+    raw = read_text(file_path).strip()
     if not raw:
         return {
             "content": "",
@@ -106,4 +90,4 @@ def load_entrypoint_raw(memory_dir: str) -> dict:
 def write_entrypoint(memory_dir: str, content: str) -> None:
     """Persist entrypoint content to MEMORY.md through the active store."""
     file_path = join_storage_path(memory_dir, "MEMORY.md")
-    _write_file(file_path, content)
+    write_text(file_path, content)

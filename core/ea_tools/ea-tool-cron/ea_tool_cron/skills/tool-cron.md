@@ -1,7 +1,6 @@
 ---
 name: tool-cron
 description: "Manage Encre Agent scheduled jobs: create a recurring cron job from a prompt, list jobs with next fire times, delete a job by id."
-hidden: true
 context: inline
 ---
 

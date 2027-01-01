@@ -64,6 +64,8 @@ _EXPORTS: dict = {
     "RemoteToolProxy": "encre.plugins.transport",
     "ToolMetadata": "encre.plugins.transport",
     "create_transport": "encre.plugins.transport",
+    "WatchObservation": "encre.watch",
+    "WatchProvider": "encre.watch",
     "GatewayAdapterSpec": "encre.contracts.gateway",
     "Platform": "encre.contracts.gateway",
     "PlatformConfig": "encre.contracts.gateway",

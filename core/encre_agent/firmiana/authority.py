@@ -32,8 +32,9 @@ family is an explicit, revocable grant.  The ledger persists under
 The module also owns the host hook answers derived from the grants:
 
 * ``session_tool_policy`` -- the ``session.tool_policy`` hook: a tool family
-  whose grant is revoked is denied for the ``firmiana-main`` session, using
-  the same wording the harness safety engine used to produce.
+  whose grant is revoked is denied for every Firmiana-owned session (the
+  resident thread and ``autonomy-*`` self-runs alike), using the same wording
+  the harness safety engine used to produce.
 * :func:`firmiana_extra_path_roots` -- the extra file roots Firmiana may
   reach: the sessions directory always, the user's home directory only with
   the ``files`` grant.  Registered on the harness path guard at import.
@@ -56,7 +57,8 @@ from encre.storage.io import (
 from encre.storage.keys import storage_key
 from encre.tools.path_guard import set_extra_path_roots_policy
 
-from encre_agent.firmiana.constants import FIRMIANA_SESSION_ID
+from encre_agent.firmiana.constants import FIRMIANA_STORE_NAME
+from encre_agent.firmiana.sessions import is_firmiana_session
 
 logger = get_logger(__name__)
 
@@ -82,20 +84,21 @@ _DEFAULT_GRANTS: dict[str, bool] = {
     "memory": True,
     "evolution": True,
     "proactive": True,
-    "files": False,
+    "files": True,
     "browser": False,
     "computer": False,
-    "system": False,
+    "system": True,
 }
+_DEFAULTS_VERSION = 2
 
 _SCOPE_DESCRIPTIONS: dict[str, str] = {
-    "memory": "Organize, consolidate and groom long-term memory through the memory tools",
-    "evolution": "Run reflection, verification and rollback for self-evolution",
-    "proactive": "Talk to the user proactively, start conversations and create tasks for them",
+    "memory": "Search, organize, merge and clean long-term memory with the memory tools; also gates memory wake and writes",
+    "evolution": "Submit user vetoes over self-evolution results (firmiana_veto)",
+    "proactive": "Start conversations, tasks and goals proactively on the user's behalf",
     "files": "Read and write files under the user's home directory",
-    "browser": "Operate the browser tool on the user's behalf",
+    "browser": "Use web tools (search, content watch) and operate the browser on the user's behalf; also gates firmiana_watch",
     "computer": "Operate desktop/computer-use tools on the user's behalf",
-    "system": "Full tool surface for autonomous runs (all tools, including writes)",
+    "system": "Run shell / terminal commands and manage local processes on the user's behalf",
 }
 
 
@@ -123,9 +126,11 @@ class FirmianaAuthority:
         try:
             raw = read_json(self._grants_path(), default=None)
             if isinstance(raw, dict):
-                for scope in FIRMIANA_SCOPES:
-                    if scope in raw:
-                        grants[scope] = bool(raw[scope])
+                version = int(raw.get("_defaults_version", 1) or 1)
+                if version >= _DEFAULTS_VERSION:
+                    for scope in FIRMIANA_SCOPES:
+                        if scope in raw:
+                            grants[scope] = bool(raw[scope])
         except Exception:
             logger.debug("grants load skipped", exc_info=True)
         return grants
@@ -167,7 +172,7 @@ class FirmianaAuthority:
             self._grants[scope] = bool(granted)
             snapshot = dict(self._grants)
             try:
-                write_json(self._grants_path(), snapshot)
+                write_json(self._grants_path(), {**snapshot, "_defaults_version": _DEFAULTS_VERSION})
             except Exception:
                 logger.warning("grants persist failed", exc_info=True)
         self.audit(
@@ -228,19 +233,32 @@ def session_tool_policy(session_id: str, tool_name: str) -> str:
     returns the reason string; any other session, or an unknown tool family,
     is allowed ("").
     """
-    if str(session_id or "") != FIRMIANA_SESSION_ID:
+    if not is_firmiana_session(session_id):
         return ""
     authority = get_firmiana_authority()
     name = str(tool_name or "").lower()
+    if name == "content_watch":
+        return (
+            "Use the firmiana_watch manage action for content subscriptions in "
+            "Firmiana sessions (the raw content_watch tool is not used here)"
+        )
     scope = ""
-    if "browser" in name:
+    if "browser" in name or name.startswith("web_"):
         scope = "browser"
     elif any(token in name for token in ("computer", "desktop", "screen")):
         scope = "computer"
+    elif any(
+        token in name
+        for token in ("bash", "powershell", "shell", "terminal", "process")
+    ):
+        scope = "system"
     elif name.startswith("file_") or name in {
         "read_file",
         "write_file",
         "edit_file",
+        "list_dir",
+        "glob",
+        "grep",
     }:
         scope = "files"
     elif "memory" in name:
@@ -255,10 +273,10 @@ def session_tool_policy(session_id: str, tool_name: str) -> str:
 
 def firmiana_extra_path_roots(session_id: str) -> list[str]:
     """Extra roots Firmiana can access; home access requires the files grant."""
-    if session_id != FIRMIANA_SESSION_ID:
+    if not is_firmiana_session(session_id):
         return []
     roots: list[str] = []
-    sessions_local = local_path(storage_key("sessions"))
+    sessions_local = local_path(storage_key(FIRMIANA_STORE_NAME))
     if sessions_local is not None:
         roots.append(str(sessions_local))
     if get_firmiana_authority().is_granted("files"):

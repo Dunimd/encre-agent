@@ -279,16 +279,3 @@ def attach_cache_edits(
                     break
 
     return result
-
-
-def _insert_after_tool_results(
-    content: list[dict[str, Any]], block: CacheEditsBlock
-) -> list[dict[str, Any]]:
-    """Insert a cache_edits block right after the last tool_result block."""
-    new_content = list(content)
-    for j in range(len(new_content) - 1, -1, -1):
-        if new_content[j].get("type") == "tool_result":
-            new_content.insert(j + 1, block.to_block())
-            return new_content
-    new_content.append(block.to_block())
-    return new_content

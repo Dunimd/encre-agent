@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 614 lines |
+| Size | 615 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [workspaces.py](../../../../core/encre_agent/protocol/handlers/workspaces.py) |

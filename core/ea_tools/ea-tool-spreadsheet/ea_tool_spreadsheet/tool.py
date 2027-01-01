@@ -74,7 +74,7 @@ import json
 import os
 from typing import Any
 
-from encre.pluginapi.fs import read_bytes, write_text
+from encre.pluginapi.fs import read_bytes, write_bytes, write_text
 from encre.pluginapi.tools import build_tool
 
 
@@ -137,9 +137,11 @@ async def _handle_csv(action: str, file_path: str, data: str) -> str:
         rows = list(reader)
         header = rows[0] if rows else []
         data_rows = rows[1:] if len(rows) > 1 else []
-        return f"Header: {header}\nRows: {len(data_rows)}\n\n" + "\n".join(
-            " | ".join(f"{c}" for c in row) for row in data_rows[:100]
-        ) + (f"\n... ({len(data_rows) - 100} more rows)" if len(data_rows) > 100 else "")
+        return (
+            f"Header: {header}\nRows: {len(data_rows)}\n\n"
+            + "\n".join(" | ".join(f"{c}" for c in row) for row in data_rows[:100])
+            + (f"\n... ({len(data_rows) - 100} more rows)" if len(data_rows) > 100 else "")
+        )
 
     elif action == "write":
         if not data:
@@ -183,7 +185,7 @@ async def _handle_excel(action: str, file_path: str, sheet_name: str, data: str,
     import openpyxl
 
     if action == "read":
-        wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+        wb = openpyxl.load_workbook(io.BytesIO(read_bytes(file_path)), read_only=True, data_only=True)
         sheet = wb[sheet_name] if sheet_name else wb.active
         rows_data = []
         for row in sheet.iter_rows(values_only=True):
@@ -208,11 +210,13 @@ async def _handle_excel(action: str, file_path: str, sheet_name: str, data: str,
         sheet = wb.active
         for row in new_data:
             sheet.append(row)
-        wb.save(file_path)
+        buf = io.BytesIO()
+        wb.save(buf)
+        write_bytes(file_path, buf.getvalue())
         return f"Written {len(new_data)} rows to {file_path}"
 
     elif action == "list_sheets":
-        wb = openpyxl.load_workbook(file_path, read_only=True)
+        wb = openpyxl.load_workbook(io.BytesIO(read_bytes(file_path)), read_only=True)
         sheets = wb.sheetnames
         wb.close()
         return f"Sheets: {json.dumps(sheets)}"
@@ -252,7 +256,7 @@ spreadsheet_tool = build_tool(
             },
             "data": {
                 "type": "string",
-                "description": "Payload for write: raw CSV text for .csv, or a JSON array of arrays for Excel (e.g. '[[\"a\",1],[\"b\",2]]').",
+                "description": 'Payload for write: raw CSV text for .csv, or a JSON array of arrays for Excel (e.g. \'[["a",1],["b",2]]\').',
             },
             "range": {
                 "type": "string",

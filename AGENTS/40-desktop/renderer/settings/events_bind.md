@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 722 lines |
+| Size | 734 lines |
 | Source | [events_bind.ts](../../../../desktop/renderer/src/settings/events_bind.ts) |
 
 ## Exports

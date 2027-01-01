@@ -302,6 +302,10 @@ ClientMessageType = Literal[
     "firmiana_veto",
     "firmiana_authorize",
     "firmiana_wake",
+    "firmiana_profile",
+    "firmiana_goal",
+    "firmiana_task",
+    "firmiana_watch",
 ]
 
 
@@ -893,6 +897,135 @@ class ClientFirmianaWake:
             reason=str(d.get("reason", "")),
             source=str(d.get("source", "wake_word") or "wake_word"),
             session_id=str(d.get("session_id", FIRMIANA_SESSION_ID) or FIRMIANA_SESSION_ID),
+        )
+
+
+@dataclass
+class ClientFirmianaProfile:
+    """Update Firmiana's conversation style and proactivity.
+
+    Omitted fields stay unchanged.  ``style`` is one of ``balanced``,
+    ``concise``, ``warm``, ``direct``; ``proactivity`` is one of ``quiet``,
+    ``balanced``, ``active``.  Firmiana's display name is a fixed product
+    identity and cannot be changed.  Firmiana is always online and proactive
+    within its restraint gate; there is no paused state.  Answered once with a
+    ``firmiana_profile`` frame carrying the stored profile.
+    """
+
+    type: str = "firmiana_profile"
+    style: str | None = None
+    proactivity: str | None = None
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientFirmianaProfile:
+        """Build a :class:`ClientFirmianaProfile` from a decoded wire frame."""
+        return cls(
+            type="firmiana_profile",
+            style=d.get("style") if "style" in d else None,
+            proactivity=d.get("proactivity") if "proactivity" in d else None,
+        )
+
+
+@dataclass
+class ClientFirmianaGoal:
+    """Mutate Firmiana's long-running goals from the desktop panel.
+
+    ``op`` selects create / update / progress / complete / pause / resume /
+    drop / list.  Answered once with a ``firmiana_goal`` frame carrying the
+    affected goal, the full goal list and the status summary.
+    """
+
+    type: str = "firmiana_goal"
+    op: str = ""
+    goal_id: str = ""
+    title: str | None = None
+    detail: str | None = None
+    next_step: str | None = None
+    progress: Any = None
+    due_at: Any = None
+    note: str | None = None
+    status: str | None = None
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientFirmianaGoal:
+        """Build a :class:`ClientFirmianaGoal` from a decoded wire frame."""
+        return cls(
+            type="firmiana_goal",
+            op=str(d.get("op", "") or "").strip().lower(),
+            goal_id=str(d.get("goal_id", "") or ""),
+            title=d.get("title") if "title" in d else None,
+            detail=d.get("detail") if "detail" in d else None,
+            next_step=d.get("next_step") if "next_step" in d else None,
+            progress=d.get("progress"),
+            due_at=d.get("due_at"),
+            note=d.get("note") if "note" in d else None,
+            status=d.get("status") if "status" in d else None,
+        )
+
+
+@dataclass
+class ClientFirmianaTask:
+    """List or control Firmiana's scheduled tasks from the desktop panel.
+
+    ``op`` is ``list`` (default) or ``pause`` / ``resume`` / ``cancel`` with a
+    ``job_id`` returned by list/create.  Answered once with a ``firmiana_task``
+    frame carrying the updated tasks and summary.
+    """
+
+    type: str = "firmiana_task"
+    op: str = "list"
+    job_id: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientFirmianaTask:
+        """Build a :class:`ClientFirmianaTask` from a decoded wire frame."""
+        return cls(
+            type="firmiana_task",
+            op=str(d.get("op", "list") or "list").strip().lower(),
+            job_id=str(d.get("job_id", "") or ""),
+        )
+
+
+@dataclass
+class ClientFirmianaWatch:
+    """List, add, remove or check Firmiana's content subscriptions.
+
+    ``op`` is one of ``list`` (default), ``templates``, ``add``, ``remove``,
+    ``check`` or ``updates``.  ``add`` accepts either ``template_id`` or
+    ``kind`` + ``target`` (with optional ``params`` / ``name`` / ``interval``
+    / ``notify_policy``).  Answered once with a ``firmiana_watch`` frame
+    carrying the op result plus the refreshed watcher/update snapshot.
+    """
+
+    type: str = "firmiana_watch"
+    op: str = "list"
+    watcher_id: str = ""
+    template_id: str = ""
+    kind: str = ""
+    target: str = ""
+    category: str = ""
+    name: str = ""
+    params: Any = None
+    interval: Any = None
+    notify_policy: str = ""
+    limit: Any = None
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientFirmianaWatch:
+        """Build a :class:`ClientFirmianaWatch` from a decoded wire frame."""
+        return cls(
+            type="firmiana_watch",
+            op=str(d.get("op", "list") or "list").strip().lower(),
+            watcher_id=str(d.get("watcher_id", "") or ""),
+            template_id=str(d.get("template_id", "") or "").strip().lower(),
+            kind=str(d.get("kind", "") or "").strip().lower(),
+            target=str(d.get("target", "") or "").strip(),
+            category=str(d.get("category", "") or "").strip().lower(),
+            name=str(d.get("name", "") or ""),
+            params=d.get("params"),
+            interval=d.get("interval"),
+            notify_policy=str(d.get("notify_policy", "") or ""),
+            limit=d.get("limit"),
         )
 
 
@@ -1940,6 +2073,7 @@ class ClientUpdateAgent:
     specialty: str | None = None
     permission_mode: str | None = None
     max_turns: int | None = None
+    sandbox_posture: str | None = None
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> ClientUpdateAgent:
@@ -1950,6 +2084,7 @@ class ClientUpdateAgent:
             specialty=d.get("specialty"),
             permission_mode=d.get("permission_mode"),
             max_turns=d.get("max_turns"),
+            sandbox_posture=d.get("sandbox_posture"),
         )
 
 
@@ -2079,11 +2214,7 @@ class ClientValidateModel:
     def from_dict(cls, d: dict[str, Any]) -> ClientValidateModel:
         """Build a :class:`ClientValidateModel` from a decoded wire frame."""
         raw_capabilities = d.get("capabilities")
-        capabilities = (
-            [str(node) for node in raw_capabilities if str(node)]
-            if isinstance(raw_capabilities, list)
-            else None
-        )
+        capabilities = [str(node) for node in raw_capabilities if str(node)] if isinstance(raw_capabilities, list) else None
         return cls(
             type="validate_model",
             backend_type=d.get("backend_type", ""),
@@ -2708,6 +2839,68 @@ class ClientLibraryDeleteNode:
         return cls(
             type="library_delete_node",
             id=d.get("id", ""),
+        )
+
+
+@dataclass
+class ClientLibraryRestoreNode:
+    """Restore a recycled library node and its subtree."""
+
+    type: str = "library_restore_node"
+    id: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientLibraryRestoreNode:
+        """Build a :class:`ClientLibraryRestoreNode` from a decoded wire frame."""
+        return cls(
+            type="library_restore_node",
+            id=d.get("id", ""),
+        )
+
+
+@dataclass
+class ClientLibraryPurgeNode:
+    """Permanently delete one recycled library node and its subtree."""
+
+    type: str = "library_purge_node"
+    id: str = ""
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientLibraryPurgeNode:
+        """Build a :class:`ClientLibraryPurgeNode` from a decoded wire frame."""
+        return cls(
+            type="library_purge_node",
+            id=d.get("id", ""),
+        )
+
+
+@dataclass
+class ClientLibraryEmptyTrash:
+    """Permanently delete every recycled library node."""
+
+    type: str = "library_empty_trash"
+
+    @classmethod
+    def from_dict(cls, _d: dict[str, Any]) -> ClientLibraryEmptyTrash:
+        """Build a :class:`ClientLibraryEmptyTrash` from a decoded wire frame."""
+        return cls(type="library_empty_trash")
+
+
+@dataclass
+class ClientLibrarySetFavorite:
+    """Mark or unmark a library node as a favorite."""
+
+    type: str = "library_set_favorite"
+    id: str = ""
+    favorite: bool = False
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> ClientLibrarySetFavorite:
+        """Build a :class:`ClientLibrarySetFavorite` from a decoded wire frame."""
+        return cls(
+            type="library_set_favorite",
+            id=d.get("id", ""),
+            favorite=bool(d.get("favorite", False)),
         )
 
 
@@ -3584,6 +3777,10 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "library_move_node": ClientLibraryMoveNode,
     "library_rename_node": ClientLibraryRenameNode,
     "library_delete_node": ClientLibraryDeleteNode,
+    "library_restore_node": ClientLibraryRestoreNode,
+    "library_purge_node": ClientLibraryPurgeNode,
+    "library_empty_trash": ClientLibraryEmptyTrash,
+    "library_set_favorite": ClientLibrarySetFavorite,
     "library_get_content": ClientLibraryGetContent,
     "library_save_content": ClientLibrarySaveContent,
     "get_memory_list": ClientGetMemoryList,
@@ -3633,6 +3830,10 @@ _CLIENT_MESSAGE_PARSERS: dict[str, type] = {
     "firmiana_veto": ClientFirmianaVeto,
     "firmiana_authorize": ClientFirmianaAuthorize,
     "firmiana_wake": ClientFirmianaWake,
+    "firmiana_profile": ClientFirmianaProfile,
+    "firmiana_goal": ClientFirmianaGoal,
+    "firmiana_task": ClientFirmianaTask,
+    "firmiana_watch": ClientFirmianaWatch,
     "message_feedback": ClientMessageFeedback,
 }
 
@@ -3783,6 +3984,10 @@ ServerMessageType = Literal[
     "firmiana_veto",
     "firmiana_authorize",
     "firmiana_wake",
+    "firmiana_profile",
+    "firmiana_goal",
+    "firmiana_task",
+    "firmiana_watch",
 ]
 
 
@@ -4200,7 +4405,8 @@ def encode_firmiana_message(
         session_id: The Firmiana session the message belongs to.
         text: The message body shown to the user.
         kind: Trigger-source category (``uncertainty_check``,
-            ``memory_followup``, ``conversation``, or ``system``).
+            ``memory_followup``, ``watch_update``, ``task_result``,
+            ``conversation``, or ``system``).
         evidence: Optional structured data backing the message; omitted when
             ``None`` so the frame stays lean.
         ts: Optional timestamp; omitted when ``None``.
@@ -4250,6 +4456,26 @@ def encode_firmiana_authorize(result: dict[str, Any], error: str = "") -> str:
 def encode_firmiana_wake(result: dict[str, Any], error: str = "") -> str:
     """Answer a ``firmiana_wake`` request with the maintenance report."""
     return encode_server_message("firmiana_wake", result=result, error=error)
+
+
+def encode_firmiana_profile(result: dict[str, Any], error: str = "") -> str:
+    """Answer a ``firmiana_profile`` update with the stored behavior profile."""
+    return encode_server_message("firmiana_profile", result=result, error=error)
+
+
+def encode_firmiana_task(result: dict[str, Any], error: str = "") -> str:
+    """Answer a ``firmiana_task`` list/control request."""
+    return encode_server_message("firmiana_task", result=result, error=error)
+
+
+def encode_firmiana_watch(result: dict[str, Any], error: str = "") -> str:
+    """Answer a ``firmiana_watch`` list/manage request."""
+    return encode_server_message("firmiana_watch", result=result, error=error)
+
+
+def encode_firmiana_goal(result: dict[str, Any], error: str = "") -> str:
+    """Answer a ``firmiana_goal`` request with the goal ledger outcome."""
+    return encode_server_message("firmiana_goal", result=result, error=error)
 
 
 def encode_plan_update(plan_items: list[dict[str, Any]]) -> str:

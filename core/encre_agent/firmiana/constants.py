@@ -34,7 +34,27 @@ this package (``core/encre_agent/firmiana``); the harness carries none of it.
 #: keys off this one id.
 FIRMIANA_SESSION_ID = "firmiana-main"
 
+#: Logical store namespace (``<data>/firmiana``) owning Firmiana's own session
+#: trees: the resident ``firmiana-main`` thread and every ``autonomy-*``
+#: self-run record.  Profile, goal, activity, grant and audit files share the
+#: same directory; the session manager ignores those non-session files.
+FIRMIANA_STORE_NAME = "firmiana"
+
+#: Prefix of unattended self-run session ids persisted under the Firmiana
+#: session namespace.
+AUTONOMY_SESSION_PREFIX = "autonomy-"
+
+#: Prefix of Firmiana-origin scheduled-task run session ids persisted under the
+#: Firmiana session namespace (and therefore governed by Firmiana's authority).
+FIRMIANA_TASK_SESSION_PREFIX = "firmiana-task-"
+
 #: The display name shown in session bars and status surfaces.
 FIRMIANA_DISPLAY_NAME = "Firmiana"
 
-__all__ = ["FIRMIANA_DISPLAY_NAME", "FIRMIANA_SESSION_ID"]
+__all__ = [
+    "AUTONOMY_SESSION_PREFIX",
+    "FIRMIANA_DISPLAY_NAME",
+    "FIRMIANA_SESSION_ID",
+    "FIRMIANA_STORE_NAME",
+    "FIRMIANA_TASK_SESSION_PREFIX",
+]

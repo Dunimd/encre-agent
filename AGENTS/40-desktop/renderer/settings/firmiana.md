@@ -1,145 +1,168 @@
 # `desktop/renderer/src/settings/firmiana.ts`
 
-
-
 | Field | Value |
-
 |---|---|
-
-| Size | 1260 lines |
-
+| Size | ~1700 lines |
 | Source | [firmiana.ts](../../../../desktop/renderer/src/settings/firmiana.ts) |
 
+The **Firmiana** settings page (panel id `firmiana`) keeps its skin-accent
+full-width scene and identity header (`.firmiana-settings-scene` bleeding to the
+top and side edges, `.firmiana-id-card` overlapping it with avatar, name, status
+light and four stats), followed by the standard 720px settings column for the
+configuration rows. `mountFirmianaScene` appends the inline SVG dot-matrix snow
+range whose dots reach the top edge; the identity card uses a `feather` lucide
+avatar, has no user-editable name, and contains `#firmiana-open-workbench`
+(`btn-icon` `arrow-up-right`) dispatching `open-firmiana-overlay`. The first
+settings card starts directly under the identity card with no section heading
+(the style and proactivity rows only). There is no pause control:
+Firmiana's proactive contact is permanently on and the product-layer `paused`
+profile state was removed. `updateFirmianaStatusLight` maps the real
+engine/governor state to `online` (running with a live loop or an in-flight run),
+`waiting` (enabled but no execution host yet) or `paused` (autonomy disabled),
+with a localized tooltip; it polls every 10 seconds while the panel is active and
+disconnects through a class-mutation observer when the panel is left. The four
+identity stats come from the same `firmiana_status` frame:
+`#firmiana-stat-long-term` / `#firmiana-stat-buffer` are `engine.long_term` /
+`engine.buffer`, `#firmiana-stat-pending` is `engine.arbitration_pending` falling
+back to `status.pending_tasks?.length`, and `#firmiana-stat-autonomy` is
+`status.governor.autonomy_runs_today` rendered against
+`autonomy_daily_budget` by `updateFirmianaAutonomySummary`.
 
+The page is grouped by purpose using shared `settingsCard`, `settingsItemRow`,
+`settingsItemInfo`, `settingsItemDivider`, `settingsItemControl`,
+`renderDropdown` and toggle components:
 
-The **Firmiana** settings page (panel id `firmiana`). Its header is a skin-accent
-scene that bleeds to the top and side edges of the content surface (the
-`#settings-view` padding is zeroed for this panel) on the plain `--bg-primary`
-paper (no glass backing sheet and no accent halo); `mountFirmianaScene`
-(`./firmiana-scene.ts`) appends an inline SVG dot-matrix snow range
-(`.firmiana-scene-texture`, `currentColor` = `--accent`) generated on one square
-lattice against the banner's live box — faint sky dust (no floating sun
-ornament), a pale far ridge, and four balanced snow peaks spanning left and
-right evenly, with crisp snow-grain faces
-with a continuous snowline-to-rock gradient (whiter base, deeper upper slope,
-no jump ring) and a monotonic vertical radius fade from mid-banner down to the
-bottom edge (lower snow layers lighten row-by-row with no cut-out gap, keeping
-faint dots across the bottom-left avatar/name and bottom-right workbench arrow
-with only gentle local softening; `::after` paper veil ≤26%) — no animation and no redraw
-needed on skin/mode switches. It fades into the page, followed by the Firmiana identity row, a status-light
-dot and live summary from `firmiana_status`. `updateFirmianaStatusLight` maps the
-real engine/governor state to `online` (heartbeat running with a live loop or
-an in-flight run), `waiting` (enabled but no execution host yet) or `paused`
-(autonomy disabled), with a localized tooltip; it polls every 10 seconds while
-the panel is active and disconnects through a class-mutation observer when the
-panel is left. The Firmiana avatar is a two-dot mark: two equal `r=3.4` dots at
-`cx=11` and `cx=21`, `cy=16`, filled with `currentColor`, with no bracket
-corners or middle bar; the same mark (compacted viewBox
-`4.4 6.4 23.2 19.2`) is used by both the panel avatar and the settings nav
-entry (`data-panel="firmiana"`). The card has no text buttons: the workbench
-opens from a bare `arrow-up-right` icon button (`#firmiana-open-workbench`,
-`btn-icon`, third grid column of `.firmiana-id-main`, same row as the avatar
-and name) that dispatches `open-firmiana-overlay`; the former wake button and
-the renderer's `wakeFirmiana` client helper are gone (the `firmiana_wake` WS
-message stays a server capability). All four id-card stats read one
-`firmiana_status` frame: `#firmiana-stat-long-term` / `#firmiana-stat-buffer`
-are `engine.long_term` / `engine.buffer` from `SelfEvolutionEngine.status()`
-(the visibility-filtered `MemoryLayerStore.visible_entries()` split by the
-short-term buffer), `#firmiana-stat-pending` is `engine.arbitration_pending`
-(the same `len(queue.pending())` the veto list iterates), and `自主运行`
-(`#firmiana-stat-autonomy`) is `status.governor.autonomy_runs_today` — today's
-non-`wake`/`speak`/`task`/`verify` records in the persisted work log
-(`runtime/autonomy_runs.json`), rendered against the `autonomy_daily_budget`
-cap the governor itself enforces on a calendar-day window, so a restart no
-longer zeroes it. Content rows open the
-**unchanged** memory graph (`#evo-graph-open` -> `_openMemoryEditor`) and the
-unified **Work Log** editor (locale key
-`settings.evolutionGraph`, renamed from Evolution Graph).
-The remaining sections cover the designated model, the unified autonomy system
-(autonomy, consolidation consolidation, reports and tools share one switch/quiet
-window/budget), and environment awareness plus capability authorization. The
-`settings.firmianaGroupModels` group renders first, directly under the ID card,
-because the evolution model governs every autonomous call.
-All 13 shared config keys are rendered through `settingsItemRow`, the shared
-toggle and `renderDropdown`; `_loadEvolutionConfigImpl` reconciles them from
-`/evolution/config`. Model rows only offer explicit enabled models; an empty
-or stale value is persisted to the first enabled model.
+* **Profile** (no heading): style and proactivity dropdowns whose slots size to
+  their content (no fixed `min-width` gap beside the trigger). The display name
+  is fixed as Firmiana and cannot be edited. Writes use the `firmiana_profile`
+  WS frame with `style`/`proactivity` only; profile dropdowns are bound
+  separately from the evolution dropdown map so `_loadEvolutionConfigImpl`
+  never resets them.
+* **Models** (`settings.firmianaGroupModels`): `decision_model` (arbitration and
+  task decomposition) and `execution_model` (autonomous runs, memory grooming,
+  background execution). Model rows only offer explicit enabled models; an
+  empty or stale value is persisted to the first enabled model. The picker keys
+  options by the model's flat index in `getState().modelConfigs` (a model id is
+  not unique across providers), and `commitEvolutionSelection` translates
+  between option ids and the persisted model-id strings.
+* **Autonomous work** (`settings.firmianaGroupAutonomy`, icon `zap`): all real
+  rows live directly in one `settingsCard` (no advanced disclosure):
+  `autonomy_enabled`, `autonomy_daily_budget`, the quiet window
+  (`autonomy_quiet_start`/`autonomy_quiet_end`, rendered with the shared
+  automation `.time-picker-dropdown` hour-column picker and committed as whole
+  hours), `autonomy_tool_mode` (`readonly`/`write`), `autonomy_idle_after`,
+  `autonomy_max_turns`, `autonomy_tick`, `consolidation_interval_hours` and
+  `autonomy_tool_budget`. Labels describe real behavior: autonomous work is 24/7
+  and never stops for user activity; quiet hours silence only proactive messages;
+  0 budget disables autonomous work.
+* **Permissions & grants** (`firmiana.authorityTitle`, icon `shield`): a single
+  management row (`#firmiana-authority-open`) opening the
+  `_openFirmianaAuthorityEditorImpl` sub-page, mirroring General → device
+  permissions (`_showFormDialog` with `back: true`, `footer: "none"`, standard
+  `settings-card` + `settingsItemRow` + grant toggle rows, no custom ledger
+  chrome). `renderFirmianaAuthority` paints `#firmiana-authority-body` with every
+  real scope (`memory`, `evolution`, `proactive`, `files`, `browser`,
+  `computer`, `system`), localized title/description (`firmiana.scope*Desc`) and
+  `input[data-firmiana-grant-scope]` toggle. App and file awareness are plain
+  sibling `settingsItemRow` rows directly under `computer` and `files`
+  respectively — no custom indent/background. The `files` block also carries a
+  standard management row (`#firmiana-env-file-excludes-open`) that opens the
+  `firmiana-excludes-editor` sub-view (standard `settings-card` +
+  `settingsItemRow` with `settings-item-row--stacked` +
+  `input-wrapper--dialog` + `setting-rich-text` textarea,
+  `env_file_exclude_paths` one path per line, Cancel/Save actions), limiting
+  file-awareness scanning without affecting file read/write tools. The sub-page
+  delegates `change` for grant toggles (`authorizeFirmiana`) and awareness
+  toggles (`_saveEvolutionConfig`), and `click` for opening/closing/saving the
+  excluded-path editor.
+* **Work & records** (`settings.firmianaGroupData`, icon `history`): two
+  `managementRow` entries — **Work log** (`#firmiana-work-log-open`, key
+  `settings.evolutionGraph`) opening `_openEvolutionEditorImpl`, and **Memory
+  graph** (`#evo-graph-open`) opening `_openMemoryEditor`.
 
-The model picker copies the automation **execution model** contract
-(`session/automation.ts`) verbatim: an option id is the model's flat index in
-`getState().modelConfigs`, the label is the model name and the dimmed hint is
-the provider label from `modelProviderDisplayNameImpl`. A model id is *not*
-unique across providers, so keying options by `model_id` collapsed two
-same-named models into one row and selected the wrong provider. `FirmianaField`
-therefore carries the optional `toOptionId` / `fromOptionId` translation used by
-`renderSelect`, and the single `commitEvolutionSelection` helper that both
-`bindEvolutionSelect` and the `_loadEvolutionConfigImpl` reconcile pass bind
-through: the dropdown speaks option ids, while `evolution_model` is still
-persisted (and consumed by the governor, the arbiter and `sub_agent`) as the
-model-id string. Validity checks go through `firmianaModelOptionId`.
+## Workbench dialog (`_openEvolutionEditorImpl`)
 
-`_openEvolutionEditorImpl` renders the **Work Log** view fed by `/evolution/tree`,
-styled by the shared `.evo-*` system in `270-firmiana.css` (skin tokens,
-hairlines, responsive layout; no inline `<style>` block):
+The Work log row opens a sidebar-navigated workbench dialog (`_showFormDialog`
+with `footer: "none"`). The left vertical `.firmiana-wb-sidebar` holds four
+`.firmiana-wb-nav` tab buttons (`data-wb-tab`): **To-do**
+(`firmiana.workbenchTodo`, default), **Subscriptions** (`firmiana.watchesTitle`),
+**Activity** (`firmiana.activityTitle`) and **Work log**
+(`settings.evolutionGraph`). The right `.firmiana-wb-main` holds the four panes
+(`.firmiana-wb-pane`); switching tabs toggles `hidden` and `active` /
+`aria-selected`, refreshes status data, and leaving a trace/session sub-view
+restores the graph view. On narrow dialogs the sidebar collapses to a horizontal
+scroll row.
 
-* `_beliefCard` renders the growth overview as a single soft panel fixed above
-  the work log: an SVG confirmation-rate ring on the left, and on the right
-  three inline metrics (confirmed, corrected, recalled) above a responsive CSS
-  day-column plot for confidence deltas. The plot uses one column per
-  `belief_flow` bucket, so it fills the dialog instead of stretching a fixed
-  viewBox SVG; each column exposes its exact numbers via a title tooltip.
-  Empty states use the shared `emptyState` widget.
-* `renderTimeline` renders the Firmiana work log with no repeated section
-  heading (the dialog title already names it) in the same quiet row language
-  as the automation history view: local-day date groups (`evo-date-group`),
-  borderless rows (`evo-row`) with a 22px circular status icon, title, meta and
-  at most a two-line preview; the whole row opens the trace when a session
-  exists, with no per-row cards, pills or action buttons. `_runKindMeta` /
-  `_runStatusMeta` localize kind and status (including `conversation`,
-  `memory_groom`, `self_directed`, `commitment`, `speak`, `wake`, `task`,
-  `verify`; legacy
-  `DelegationStatus.*` strings are normalized and the status icon/tone picked).
-  `_runRecordText` projects `maintenance` / `arbitration` outcome counters
-  (promoted, merges queued, archived, evicted, queued, applied, arbitrated,
-  dropped, pending) plus `turns` into one record line, while `_runReasonText`
-  turns `memory_groom` diagnostics into one readable line (`_deficitChip`).
-  Linked memories are inline text links (`evo-text-link`) that open
-  `_renderEvolutionTraceImpl`; there is no separate "other memories" section.
-* Sub-views (session trace and memory node trace) hide the graph and the
-  growth overview so only the requested record is shown; `showGraphView`
-  restores both, and the top-bar back arrow returns to the work log.
-* The session view reuses the Data Center trace system: `openSession` mounts
-  the shared `TracePage` (`features/datacenter/trace.ts`) with a `CoreProvider`
-  inside `#evo-session-view` (`embedded: true`, `hideCrumbs: true`, `onTitle`
-  sets the dialog title to the session name), so the compact labelled strip,
-  event stream, detail tabs, copy and collapse all come from the canonical
-  implementation; `destroyTrace` tears it down on back and dialog close, and
-  `.evo-root--session` makes the host fill the dialog height. The old custom
-  transcript renderer and its `.evo-session-*` / `.evo-turn*` / `.evo-entry*` /
-  `.evo-call*` / `.evo-events*` styles and locale keys were removed.
-* `_renderEvolutionTraceImpl` draws the node trace as a vertical stepper
+* **To-do pane** (`#firmiana-wb-todo`): uses the standard settings layout —
+  three `settings-section-title` headings (briefing, goals, scheduled tasks),
+  each followed by its own `settingsCard`. The goals card keeps
+  `#firmiana-goal-input`/`#firmiana-goal-add` above `#firmiana-goals-body`, so
+  multiple goals can be added and listed as flat settings rows. Nested
+  `.model-table` boxes/headers are flattened by `.firmiana-workbench` CSS in
+  `270-firmiana.css`. Briefing/goal/task refreshes come from
+  `loadFirmianaStatus()`; goal and task actions use `goalAction` / `taskAction`.
+* **Subscriptions pane** (`#firmiana-wb-watch`): a compact `.firmiana-wb-head`
+  with an add button (`#firmiana-watch-add-toggle`) revealing
+  `#firmiana-watch-form` `settingsCard`: template dropdown
+  (`#firmiana-watch-template-slot`, rendered with `renderDropdown` and bound via
+  `bindDropdown` from `watchAction("templates")`, options keyed by template id
+  with category hint), target row (`#firmiana-watch-target`) auto-filled and
+  disabled for templates with a built-in target, and an add button
+  (`#firmiana-watch-add`, `watchAction("add")`). The form stays open so several
+  subscriptions can be added in a row. `#firmiana-watches-body` renders every
+  watcher via `renderFirmianaWatches`; each row carries check/remove actions
+  (`data-watch-op`, `watchAction("check"/"remove")`). Template/add failures
+  surface as localized toasts.
+* **Activity pane** (`#firmiana-wb-activity`): `#firmiana-activity-body` inside
+  a standard `settingsCard` under its section heading, refreshed from the
+  unified JSONL activity trail.
+* **Work-log pane** (`#firmiana-wb-log`): the unchanged `#evo-root` view fed by
+  `/evolution/tree` and styled by the shared `.evo-*` system in
+  `270-firmiana.css`.
+
+All list renderers (`renderFirmianaBriefing`, `renderFirmianaTasks`,
+`renderFirmianaWatches`, `renderFirmianaGoals`, `renderFirmianaActivity`) take
+the dialog `overlay` as root and render shared `.model-table` markup
+(`.model-table-row`, `.model-cell-name`, `.model-cell-provider`,
+`.model-cell-actions`, `.model-active-tag`, `.settings-item-desc`) instead of
+bespoke row styles. Watch UI keys exist in every locale file
+(`watchTemplateLabel`, `watchTemplateDesc`, `watchTargetLabel`,
+`watchTargetDesc`, `watchTargetPlaceholder`, `watchesTitle`, `watchesEmpty`,
+`watchAdd`, `watchAddRequired`, `watchAddFailed`, `watchRemove`, `watchCheck`,
+`watchUpdateFailed`, `watchNoTemplates`), along with `workbenchTodo`,
+`groupData`, and the autonomy-off status strings (`lightPaused` / `PausedDesc`).
+
+## Work-log internals
+
+`_openEvolutionEditorImpl` keeps the work-log subsystem fed by
+`/evolution/tree` and styled by `.evo-*` in `270-firmiana.css`:
+
+* `_beliefCard` renders the growth overview: an SVG confirmation-rate ring,
+  confirmed/corrected/recalled metrics and a responsive CSS day-column plot for
+  confidence deltas with per-column numeric tooltips; empty states use
+  `emptyState`.
+* `renderTimeline` renders the work log with local-day groups
+  (`evo-date-group`), borderless rows (`evo-row`) with status icon, title, meta
+  and preview; rows open a session when one exists. `_runKindMeta` /
+  `_runStatusMeta` localize run kind/status, `_runRecordText` projects
+  maintenance/arbitration counters and `_runReasonText` turns memory-groom
+  diagnostics into a readable line. Linked memories (`evo-text-link`) open
+  `_renderEvolutionTraceImpl`.
+* Sub-views hide the graph/growth overview; the header back arrow returns to the
+  work log. `openSession` mounts the shared `TracePage` (`CoreProvider`,
+  `embedded: true`, `hideCrumbs: true`, `onTitle` updates the dialog title) in
+  `#evo-session-view`; `destroyTrace` tears it down on back and close.
+* `_renderEvolutionTraceImpl` draws a node's trace as a vertical stepper
   (produce, arbitrate, consolidate, referenced) under a hairline header with
-  localized origin badges (`_originLabel`).
-* Every work-log locale key exists in all eleven locale files (not only
-  `zh.ts` / `en.ts`), so non-Chinese/English locales no longer fall back.
-
-
+  localized origin badges.
+* The work-log locale keys exist in all eleven locale files.
 
 ## Exports
 
-
-
 | Symbol | Kind | Declaration | Visibility |
-
 |---|---|---|---|
-
 | `renderFirmianaPanelImpl` | function | `export function renderFirmianaPanelImpl(this: any): void {` | PUBLIC |
-
 | `_loadEvolutionConfigImpl` | function | `export async function _loadEvolutionConfigImpl(this: any, panel: HTMLElement): Promise<void> {` | PUBLIC |
-
-| `_saveEvolutionConfigImpl` | function | `export function _saveEvolutionConfigImpl(this: any, key: string, value: unknown): void {` | PUBLIC |
-
+| `_saveEvolutionConfigImpl` | function | `export async function _saveEvolutionConfigImpl(this: any, key: string, value: unknown): Promise<boolean> {` | PUBLIC |
 | `_openEvolutionEditorImpl` | function | `export function _openEvolutionEditorImpl(this: any): void {` | PUBLIC |
-
 | `_renderEvolutionTraceImpl` | function | `export function _renderEvolutionTraceImpl(this: any, panel: HTMLElement, node: Record<string, any>): void {` | PUBLIC |
-

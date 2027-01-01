@@ -1,6 +1,6 @@
 # `harness/encre/capabilities/process/shell_manager.py`
 
-**Purpose** — Background shell manager.  `spawn` resolves the requested terminal through live host probing (`shell_one_shot_argv`) and raises `FileNotFoundError` when no usable shell exists; no platform fallback argv is hardcoded.  It launches every background command through `spawn_confined_shell(launch, cwd=cwd, workspace=workspace)`; `read_new_output` / `kill` / `list_shells` envelopes carry the honest `isolation` and `capabilities` of the spawned process.  `exit_code` is published only after the stdout/stderr drain tasks have flushed, so a fast command's final output is never lost to the exit race.
+**Purpose** — Background shell manager.  `spawn` resolves the requested terminal through live host probing (`shell_one_shot_argv`) and raises `FileNotFoundError` when no usable shell exists; no platform fallback argv is hardcoded.  It launches every background command through `spawn_confined_shell(launch, cwd=cwd, workspace=workspace)`; `read_new_output` / `list_shells` envelopes carry the honest `isolation`, `enforcement` completeness (`full` with OS isolation, `partial` on the degraded path) and `capabilities` of the spawned process.  `exit_code` is published only after the stdout/stderr drain tasks have flushed, so a fast command's final output is never lost to the exit race.
 
 | Field | Value |
 |---|---|
@@ -41,6 +41,7 @@ Visibility: **INTERNAL** · ShellRecord.
 | `reader_tasks` | `list[asyncio.Task]` | `field(default_factory=list)` |
 | `finished_at` | `float \| None` | `None` |
 | `isolation` | `str` | `'none'` |
+| `enforcement` | `str` | `'partial'` |
 | `capabilities` | `dict[str, object]` | `field(default_factory=dict)` |
 | `session_id` | `str` | `''` |
 | `terminal` | `str` | `'auto'` |

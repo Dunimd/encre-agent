@@ -408,11 +408,10 @@ html[data-theme="dark"] .market-hero-brand {
    the tile is only the plate the icon sits on, so the state rides on the
    icon itself and never leaves the tile's bounds.  Square with a soft
    radius, translucent so the tile's white ground reads through (the tile is
-   white in both themes, so the chip needs no theme variable); the glyph is
-   the app's own Disable vocabulary, the same power-off the page menu uses.  It
-   keeps its pointer events so the hover tooltip can carry the word the chip
-   no longer writes out.  Inset (5px / 4px) clears the tile's own corner
-   radius, so the chip never pokes past the rounded frame. */
+   white in both themes, so the chip needs no theme variable).  It keeps its
+   pointer events so the hover tooltip can carry the word the chip no longer
+   writes out.  Inset (5px / 4px) clears the tile's own corner radius, so the
+   chip never pokes past the rounded frame. */
 .market-tile-off {
   position: relative;
 }
@@ -935,3 +934,11 @@ html[data-theme="dark"] .market-hero-brand {
   color: var(--error);
 }
 
+/* The market icon tile stays a white plate in both themes, so its own icon
+   keeps dark ink even when the rest of the app is in dark mode. */
+.market-tile > .lucide {
+  color: #101014;
+}
+[data-theme="dark"] .market-tile > img.plugin-icon[src$=".svg" i] {
+  filter: brightness(0);
+}

@@ -129,8 +129,8 @@ class _Connector(EncrePlugin):
         description="Fake connector",
         source=PluginSource.BUNDLED,
         tier="system-default",
-        permissions=["gateways:register"],
-        provides_gateways=["fake_im"],
+        permissions=["gateways:register", "connectors:register"],
+        contributes={"connectors": [{"kind": "im", "name": "fake_im"}]},
     )
 
     def on_activate(self, context):

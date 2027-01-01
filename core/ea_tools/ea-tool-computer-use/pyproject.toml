@@ -7,7 +7,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ea-tool-computer-use"
-version = "0.6.0"
+version = "0.5.1"
 description = "EA (Encre Agent) — system-default desktop control tool built on the OS accessibility tree."
 readme = "README.md"
 requires-python = ">=3.11"

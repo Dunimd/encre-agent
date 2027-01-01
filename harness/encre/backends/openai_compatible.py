@@ -94,6 +94,22 @@ class OpenAICompatibleBackend(OpenAISSEBackend):
         super().__init__(api_key=api_key, base_url=base_url, model=model, **kwargs)
         self._context_window = context_window
 
+    # ── Capabilities ──────────────────────────────────────────────────
+
+    def supports_native_compaction(self) -> bool:
+        """Probe ``/responses/compact`` lazily on Responses-compatible servers.
+
+        Local vLLM Agentic API and compatible gateways expose the OpenAI
+        standalone compaction endpoint; plain Responses servers do not.  The
+        first compaction attempt is allowed for Responses-protocol endpoints,
+        and a 404/405/501 response flips ``_native_compaction_unavailable`` so
+        later compactions fall straight back to the local summariser.
+        """
+        return (
+            self.protocol == OPENAI_PROTOCOL_RESPONSES
+            and not getattr(self, "_native_compaction_unavailable", False)
+        )
+
     def _thinking_request_param(self) -> dict[str, Any] | None:
         """Generic OpenAI-compatible endpoints only forward ``reasoning_effort``.
 

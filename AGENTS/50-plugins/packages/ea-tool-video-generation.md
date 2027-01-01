@@ -23,5 +23,6 @@
 
 ## Skills
 
-- `tool-generate_video` -> `skills/tool-generate_video.md`
-- `tool-retrieve_video` -> `skills/tool-retrieve_video.md`
+- `tool-generate-video` -> `skills/tool-generate-video.md`
+- `tool-retrieve-video` -> `skills/tool-retrieve-video.md`
+- `byted-seedance-video-generate` -> `skills/byted-seedance-video-generate/SKILL.md` (with `scripts/video_generate.py`)

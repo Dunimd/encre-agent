@@ -1,7 +1,6 @@
 ---
 name: tool-computer
 description: "Desktop automation through the OS accessibility tree: observe a UI as refs, act on a ref, observe again to verify."
-hidden: true
 context: inline
 ---
 

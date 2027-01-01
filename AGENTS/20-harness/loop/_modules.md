@@ -7,6 +7,7 @@
 | [stability_signals.md](stability_signals.md) | Split-out implementation module `stability_signals` (re-exported by its former host module). |
 | [runtime_prompts.md](runtime_prompts.md) | Split-out implementation module `runtime_prompts` (re-exported by its former host module). |
 | [__init__.md](__init__.md) | 0 classes, 0 functions |
+| [approval_state.md](approval_state.md) | Pure permission validation and HITL approval RunState builder. |
 | [background_subagents.md](background_subagents.md) | Background sub-agent lifecycle and completion wake owner. |
 | [commands.md](commands.md) | 1 classes, 0 functions |
 | [context.md](context.md) | 1 classes, 0 functions |

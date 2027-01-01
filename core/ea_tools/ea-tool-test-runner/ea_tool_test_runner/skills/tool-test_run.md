@@ -1,7 +1,6 @@
 ---
 name: tool-test-run
 description: "Run the project's tests with auto-detected pytest, vitest, jest or cargo and return structured per-test pass/fail/skip results."
-hidden: true
 context: inline
 ---
 

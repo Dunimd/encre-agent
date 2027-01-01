@@ -1,19 +1,21 @@
-# Todoist API
+# Todoist
 
-Manages Todoist tasks, projects, sections, labels, and comments through the `td` CLI.
+Manages Todoist tasks, projects, sections, labels, comments, reminders and filters through the official `td` CLI.
 
 ## What it does
 
-A Todoist wrapper around the `td` CLI that covers the full CRUD surface: tasks, projects, sections, labels, and comments. It provides list / create / view / update operations with output formats designed for agents.
+- **Inspect and capture tasks** — `td today`, `td inbox`, `td add`, task list/view with JSON output.
+- **Maintain workspace structure** — projects, sections, labels, comments, reminders and saved filters.
+- **History and reporting** — completed task history, recent activity, stats and pagination.
+- Uses the official Todoist CLI contract: `npm install -g @todoist/cli` provides `td` (the old `@doist/todoist-cli` package is deprecated), browser OAuth `td auth login`, API token `td auth token` / `TODOIST_API_TOKEN`, status `td auth status`, logout `td auth logout`.
 
-## How to use
+## How it works
 
-Trigger it when the user asks to manage Todoist items. First confirm the prerequisites: `td` must be installed and authenticated. If not installed, run `npm install -g @doist/todoist-cli`; if not authenticated, run `td auth login` (OAuth flow). Destructive operations (delete / bulk) require explicit user confirmation before executing. Use the list/create/view/update commands to read and mutate Todoist state.
+- Declares `td` in `requires_bins`; activation bootstraps `@todoist/cli` via npm when missing.
+- Declares the shared CLI auth contract (`kind: "cli"`): browser OAuth or API token, status probe `td auth status`, logout `td auth logout`.
+- Ships the single user-facing `todoist-api` skill (`skills/todoist-api/SKILL.md`) with aliases `todoist`, `td`, `todoist-cli`; no installation or login checks live in the skill body.
+- Registers read/write access to the Todoist CLI config dirs, `td`/`td-*`/`node` process grants, Todoist/Doist hosts, loopback OAuth listener and the documented environment variables.
 
 ## Configuration
 
-Requires the `td` CLI installed and authenticated; Todoist OAuth credentials are stored by the CLI.
-
-## Requirements
-
-Bundled with Encre Agent; the `@doist/todoist-cli` package must be installed via npm.
+Sign in from the plugin configuration card with a browser, or paste a Todoist API token from <https://todoist.com/app/settings/integrations/developer>. Official docs: <https://www.todoist.com/cli> and <https://github.com/todoist/todoist-cli#readme>.

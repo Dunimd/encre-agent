@@ -27,10 +27,12 @@ from __future__ import annotations
 
 Image implementation for the Encre tool system.
 """
+import io
 import json
 import os
 from typing import Any
 
+from encre.pluginapi.fs import file_size, is_file, read_bytes, write_bytes
 from encre.pluginapi.tools import build_tool
 
 
@@ -44,20 +46,20 @@ async def _image_execute(**kwargs: Any) -> str:
     file_path = kwargs.get("file_path", "")
     options = kwargs.get("options", {}) or {}
 
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
 
     try:
         from PIL import ExifTags, Image
 
-        with Image.open(file_path) as img:
+        with Image.open(io.BytesIO(read_bytes(file_path))) as img:
             if action == "info":
                 info = {
                     "file": file_path,
                     "format": img.format,
                     "mode": img.mode,
                     "size": {"width": img.width, "height": img.height},
-                    "file_size_bytes": os.path.getsize(file_path),
+                    "file_size_bytes": file_size(file_path),
                 }
                 exif_data = img.getexif()
                 if exif_data:
@@ -70,6 +72,7 @@ async def _image_execute(**kwargs: Any) -> str:
 
             elif action == "ocr":
                 import pytesseract
+
                 text = pytesseract.image_to_string(img)
                 return text if text.strip() else "(no text detected)"
 
@@ -81,7 +84,9 @@ async def _image_execute(**kwargs: Any) -> str:
                     ext = target_format.lower()
                     output_path = f"{base}_converted.{ext}"
                 converted = img.convert("RGB")
-                converted.save(output_path, format=target_format)
+                buf = io.BytesIO()
+                converted.save(buf, format=target_format)
+                write_bytes(output_path, buf.getvalue())
                 return f"Converted {file_path} to {output_path} (format: {target_format})"
 
             else:
@@ -101,7 +106,7 @@ image_tool = build_tool(
         "pixels/apply filters, or handle PDF pages (use pdf). "
         "Tips: for `convert`, set `options.format` (e.g. 'PNG', 'JPEG') and optionally "
         "`options.output` for a custom output path. "
-        "Pitfalls: OCR requires the pytesseract Python package plus a system-installed "
+        "Pitfalls: OCR requires the bundled pytesseract package plus a system-installed "
         "Tesseract binary; otherwise it returns an install hint."
     ),
     input_schema={

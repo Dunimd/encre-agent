@@ -48,7 +48,8 @@ Usage::
 
 
 import ipaddress
-from typing import ClassVar
+import os
+from typing import Any, ClassVar
 
 from encre import native_api as native
 
@@ -62,6 +63,93 @@ def _compiled_ranges() -> dict:
 
 
 _RANGES = _compiled_ranges()
+
+
+def normalize_domain_policy(patterns: Any) -> dict[str, str]:
+    """Normalise the persisted ``fetch_domain_policy`` table.
+
+    A rule value may be the legacy bare verdict (``"allow"`` / ``"deny"``) or
+    the settings panel's object ``{"verdict": ..., "enabled": bool}``;
+    disabled and malformed rules are dropped.  This is the single normaliser
+    shared by the permission guard and the policy proxy, so both enforce the
+    exact same table.
+    """
+    out: dict[str, str] = {}
+    if not isinstance(patterns, dict):
+        return out
+    for raw_pattern, raw_rule in patterns.items():
+        pattern = str(raw_pattern or "").strip().lower()
+        if not pattern:
+            continue
+        enabled = True
+        if isinstance(raw_rule, str):
+            verdict = raw_rule
+        elif isinstance(raw_rule, dict):
+            verdict = str(raw_rule.get("verdict") or "")
+            raw_enabled = raw_rule.get("enabled", True)
+            enabled = raw_enabled not in (False, 0, "false", "0", "off", "no")
+        else:
+            continue
+        if enabled and verdict in ("allow", "deny"):
+            out[pattern] = verdict
+    return out
+
+
+#: Process-wide fetch domain policy installed by the host/worker.  ``None``
+#: means "not explicitly installed" — fall back to the persisted runtime
+#: configuration so every ``EncreSSRFGuard`` instance enforces the settings
+#: panel's rules without each caller having to wire them up.
+_GLOBAL_FETCH_POLICY: tuple[tuple[str, str], ...] | None = None
+_PERSISTED_FETCH_POLICY: tuple[tuple[str, str], ...] = ()
+_PERSISTED_FETCH_POLICY_STAMP: tuple[int, int] | None = None
+
+
+def set_fetch_domain_policy(policy: Any) -> None:
+    """Install the process-wide fetch domain policy (``fetch_domain_policy``).
+
+    Used by the host when the settings panel saves a patch and by plugin
+    worker processes when the host deploys the policy at activation / sync
+    time.  Passing an empty table explicitly disables rules for this process.
+    """
+    global _GLOBAL_FETCH_POLICY
+    _GLOBAL_FETCH_POLICY = tuple(normalize_domain_policy(policy).items())
+
+
+def _persisted_fetch_domain_policy() -> tuple[tuple[str, str], ...]:
+    """Lazily load ``fetch_domain_policy`` from ``config/runtime.json``.
+
+    Cached by file mtime/size so repeated URL checks do not re-read the
+    encrypted store.  Any storage failure degrades to the cached table.
+    """
+    global _PERSISTED_FETCH_POLICY, _PERSISTED_FETCH_POLICY_STAMP
+    try:
+        from encre import config_store
+        from encre.storage.io import local_path
+
+        stamp: tuple[int, int] | None = None
+        path = local_path(config_store.group_path("runtime", ensure=False))
+        if path is not None:
+            try:
+                st = os.stat(path)
+                stamp = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                stamp = None
+        if stamp is not None and stamp == _PERSISTED_FETCH_POLICY_STAMP:
+            return _PERSISTED_FETCH_POLICY
+        data = config_store.load_group("runtime")
+        table = tuple(normalize_domain_policy(data.get("fetch_domain_policy")).items())
+        _PERSISTED_FETCH_POLICY = table
+        _PERSISTED_FETCH_POLICY_STAMP = stamp
+        return table
+    except Exception:
+        return _PERSISTED_FETCH_POLICY
+
+
+def get_fetch_domain_policy() -> tuple[tuple[str, str], ...]:
+    """Return the active fetch domain policy table for this process."""
+    if _GLOBAL_FETCH_POLICY is not None:
+        return _GLOBAL_FETCH_POLICY
+    return _persisted_fetch_domain_policy()
 
 
 class EncreSSRFGuard:
@@ -101,6 +189,11 @@ class EncreSSRFGuard:
         """Bind the instance-level whitelists handed to the Rust engine."""
         self._whitelist_v4: list[str] = list(self.WHITELIST_V4)
         self._whitelist_v6: list[str] = list(self.WHITELIST_V6)
+        # Scoped egress policy (sandbox / safety engine); the process-wide
+        # fetch_domain_policy is always enforced in addition to this table.
+        self._domain_patterns: tuple[tuple[str, str], ...] = ()
+        self._domain_default = "allow"
+        self._domain_policy_set = False
 
     def _allow_lists(self) -> tuple[list[str], list[str], list[str], list[str]]:
         """The four allow lists the engine expects, in call order."""
@@ -110,24 +203,6 @@ class EncreSSRFGuard:
             self._whitelist_v4,
             self._whitelist_v6,
         )
-
-    def _resolve_hostname(self, hostname: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
-        """Resolve a hostname through the engine's TTL-cached resolver.
-
-        Args:
-            hostname: The hostname or IP literal to resolve.
-
-        Returns:
-            A list of resolved IP addresses. May be empty when resolution
-            fails.
-        """
-        out: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
-        for raw in native.ssrf_resolve_hostname(hostname):
-            try:
-                out.append(ipaddress.ip_address(raw))
-            except ValueError:
-                continue
-        return out
 
     def is_blocked_hostname(self, hostname: str) -> bool:
         """Check if a hostname resolves to a blocked address or internal suffix.
@@ -197,11 +272,10 @@ class EncreSSRFGuard:
                 Values outside these two are ignored.
         """
         self._domain_patterns: tuple[tuple[str, str], ...] = tuple(
-            (str(pat), str(verdict))
-            for pat, verdict in (patterns or {}).items()
-            if str(verdict) in ("allow", "deny")
+            normalize_domain_policy(patterns).items()
         )
         self._domain_default = default if default in ("allow", "deny") else "allow"
+        self._domain_policy_set = True
 
     @staticmethod
     def _domain_matches(pattern: str, host: str) -> bool:
@@ -222,8 +296,11 @@ class EncreSSRFGuard:
     def check_domain(self, url_str: str) -> tuple[bool, str]:
         """Evaluate the domain-level fetch policy for one URL.
 
-        Deny always wins over allow; hosts matching no pattern fall through
-        to the configured default.
+        Two layers are checked: the process-wide ``fetch_domain_policy``
+        configured in the settings panel (always enforced, deny wins) and the
+        optional instance-scoped egress policy installed via
+        :meth:`set_domain_policy` (used by sandbox scopes; deny wins, unmatched
+        hosts fall through to that scope's default).
 
         Args:
             url_str: The URL whose hostname is evaluated.
@@ -232,8 +309,11 @@ class EncreSSRFGuard:
             ``(allowed, reason)`` — ``reason`` explains a deny verdict and is
             empty for allow.
         """
+        global_patterns = get_fetch_domain_policy()
         patterns = getattr(self, "_domain_patterns", ())
-        if not patterns and getattr(self, "_domain_default", "allow") == "allow":
+        scoped = bool(getattr(self, "_domain_policy_set", False))
+        default = getattr(self, "_domain_default", "allow")
+        if not global_patterns and not (scoped and (patterns or default == "deny")):
             return True, ""
         host = ""
         try:
@@ -243,17 +323,18 @@ class EncreSSRFGuard:
             return False, "unparseable URL"
         if not host:
             return False, "URL has no hostname"
-        verdict: str | None = None
-        for pattern, value in patterns:
-            if self._domain_matches(pattern, host):
-                if value == "deny":
-                    return False, f"blocked by fetch domain policy ({pattern})"
-                verdict = "allow"
-        if verdict == "allow":
-            return True, ""
-        default = getattr(self, "_domain_default", "allow")
-        if default == "deny":
-            return False, "blocked by fetch domain default-deny (no allow pattern matched)"
+        for pattern, value in global_patterns:
+            if value == "deny" and self._domain_matches(pattern, host):
+                return False, f"blocked by fetch domain policy ({pattern})"
+        if scoped and (patterns or default == "deny"):
+            matched_allow = False
+            for pattern, value in patterns:
+                if self._domain_matches(pattern, host):
+                    if value == "deny":
+                        return False, f"blocked by egress policy ({pattern})"
+                    matched_allow = True
+            if not matched_allow and default == "deny":
+                return False, "blocked by fetch domain default-deny (no allow pattern matched)"
         return True, ""
 
     def extract_safe_hostname(self, url_str: str) -> str | None:
@@ -288,4 +369,10 @@ def ssrf_redirect_guard(url: str) -> str:
     return url if EncreSSRFGuard().validate_url(url) else ""
 
 
-__all__ = ["EncreSSRFGuard", "ssrf_redirect_guard"]
+__all__ = [
+    "EncreSSRFGuard",
+    "get_fetch_domain_policy",
+    "normalize_domain_policy",
+    "set_fetch_domain_policy",
+    "ssrf_redirect_guard",
+]

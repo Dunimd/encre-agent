@@ -79,6 +79,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from encre.contracts.events import _json_safe
 from encre.contracts.version import EVENT_SCHEMA_VERSION
 from encre.logging_config import get_logger
 
@@ -185,26 +186,6 @@ def _payload_weight(value: Any) -> int:
     return total
 
 
-def _serialise(value: Any) -> Any:
-    """Return a JSON-serialisable version of ``value``.
-
-    Containers are walked recursively; any leaf that does not survive
-    ``json.dumps`` (objects, ``set``, ...) is degraded to its ``repr`` so the
-    ledger can always be persisted without raising.
-    """
-    if value is None or isinstance(value, str | int | float | bool):
-        return value
-    if isinstance(value, dict):
-        return {str(k): _serialise(v) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [_serialise(v) for v in value]
-    try:
-        json.dumps(value)
-    except (TypeError, ValueError, RecursionError):
-        return repr(value)
-    return value
-
-
 #: Fields a :class:`LedgerEvent` carries that
 #: :class:`encre.contracts.events.EventEnvelope` does not.  The envelope parks
 #: unknown keys under ``payload["_extra"]``, so a roundtrip through the wire
@@ -260,7 +241,7 @@ class LedgerEvent:
             "ts": self.ts,
             "kind": self.kind,
             "session_id": self.session_id,
-            "payload": _serialise(self.payload),
+            "payload": _json_safe(self.payload),
             "refs": list(self.refs),
             "event_id": self.event_id,
             "trace_id": self.trace_id,

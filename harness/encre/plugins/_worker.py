@@ -345,7 +345,7 @@ def _guard_policy_kwargs() -> dict[str, Any]:
     """Build ``guard.use_policy`` kwargs for this worker's plugin from env/grants."""
     from types import SimpleNamespace
 
-    from encre.plugins._transport_part import guard_policy_kwargs_for
+    from encre.plugins._transport_core import guard_policy_kwargs_for
 
     plugin_name = _ACTIVE_PLUGIN or os.environ.get("ENCRE_PLUGIN_NAME", "").strip()
     pkg_dir = os.environ.get("ENCRE_PLUGIN_PKG_DIR", "").strip() or os.getcwd()
@@ -528,8 +528,16 @@ class _WorkerContext:
     API does not crash when running sandboxed.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, plugin_name: str = "") -> None:
         self._tools: list[Any] = []
+        # Plugin whose own ``plugin_config/<name>/…`` namespace this context
+        # exposes.  Empty for legacy workers without an activation payload.
+        self._plugin_name = plugin_name
+        # Snapshots handed over by the host at activate time: the plugin's own
+        # config namespace (``plugin_config/<name>/<field>`` flattened) and the
+        # host config keys the plugin holds a ``config_read`` grant for.
+        self._plugin_config: dict[str, Any] = {}
+        self._config_snapshot: dict[str, Any] = {}
         # Controlled resource API (set in _build_worker_context when the
         # plugin name is known).  None for legacy workers.
         self.resources: Any = None
@@ -539,6 +547,54 @@ class _WorkerContext:
         # Activation fails closed when a plugin actually uses one instead of
         # silently accepting a no-op registration.
         self._unsupported: list[str] = []
+
+    def plugin_config_get(self, key: str) -> Any:
+        """Read a value from this plugin's own config namespace."""
+        return self._plugin_config.get(str(key).lstrip("/"))
+
+    def plugin_config_set(self, key: str, value: Any) -> None:
+        """Write a value into this plugin's own config namespace.
+
+        The shared config store is persisted directly (the worker runs under
+        the host storage root).  When the sandbox policy forbids that write,
+        the value still lands in this worker's snapshot so reads stay
+        consistent for the current activation instead of failing the call.
+        """
+        norm = str(key).lstrip("/")
+        self._plugin_config[norm] = value
+        if not self._plugin_name:
+            return
+        try:
+            from encre import config_store
+
+            config_store.set_plugin_config(
+                f"plugin_config/{self._plugin_name}/{norm}", value
+            )
+        except PermissionError as exc:
+            _log_stderr(f"plugin_config_set not persisted for {self._plugin_name}/{norm}: {exc}")
+
+    def _check_grant(self, kind: str, target: str) -> None:
+        from encre import native_api as _native
+
+        if _native.permission_check_plugin_resource(self._plugin_name, kind, target) != "allow":
+            raise PermissionError(
+                f"plugin '{self._plugin_name}' has no {kind} grant for '{target}' "
+                "(declare it under [tool.ea.resources])"
+            )
+
+    def config_get(self, key: str) -> Any:
+        """Engine-gated host configuration read (``config_read`` key glob)."""
+        self._check_grant("config_read", str(key))
+        return self._config_snapshot.get(str(key))
+
+    def config_set(self, key: str, value: Any) -> None:
+        """Engine-gated host configuration write (``config_write = true``)."""
+        self._check_grant("config_write", str(key))
+        from encre.config_store import load_config, save_config
+
+        data = load_config()
+        data[str(key)] = value
+        save_config(data)
 
     def _collector(self, bucket: list[Any] | None = None, unsupported: str = ""):
         target = bucket if bucket is not None else []
@@ -582,8 +638,15 @@ class _WorkerContext:
         return list(self._tools)
 
 
-def _build_worker_context(plugin_name: str = "") -> _WorkerContext:
-    ctx = _WorkerContext()
+def _build_worker_context(
+    plugin_name: str = "",
+    *,
+    plugin_config: dict[str, Any] | None = None,
+    config: dict[str, Any] | None = None,
+) -> _WorkerContext:
+    ctx = _WorkerContext(plugin_name)
+    ctx._plugin_config = dict(plugin_config or {})
+    ctx._config_snapshot = dict(config or {})
     ctx._init_surfaces()
     if plugin_name:
         # Controlled resource access, arbitrated by THIS process's engine
@@ -640,7 +703,16 @@ async def _handle_method(
                 plugin_name, json.dumps(effective_grants, ensure_ascii=False)
             )
         _install_resource_audit()
-        context = _build_worker_context(plugin_name)
+        # Deploy the host fetch domain policy before the plugin can run any
+        # code so every SSRF guard inside this worker enforces the same rules.
+        from encre.ssrf import set_fetch_domain_policy
+
+        set_fetch_domain_policy(params.get("fetch_domain_policy") or {})
+        context = _build_worker_context(
+            plugin_name,
+            plugin_config=params.get("plugin_config") if isinstance(params.get("plugin_config"), dict) else None,
+            config=params.get("config") if isinstance(params.get("config"), dict) else None,
+        )
         with _plugin_guard_scope():
             cb_result = plugin.on_activate(context)
             if inspect.isawaitable(cb_result):
@@ -648,6 +720,12 @@ async def _handle_method(
         state["context"] = context
         state["activated"] = True
         return {"ok": True, "unsupported": list(context._unsupported)}
+
+    if method == "set_fetch_domain_policy":
+        from encre.ssrf import set_fetch_domain_policy
+
+        set_fetch_domain_policy(params.get("policy") or {})
+        return True
 
     if method == "deactivate":
         with _plugin_guard_scope():

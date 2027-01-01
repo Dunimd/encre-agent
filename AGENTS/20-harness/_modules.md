@@ -32,10 +32,10 @@
 | [tracing.md](tracing.md) | 3 classes, 7 functions |
 | [time_format.md](time_format.md) | — |
 | [execution](execution/_modules.md) | Durable cross-process execution ownership. |
-| [_config_encre_part.md](_config_encre_part.md) | 1 classes, 0 functions |
-| [_config_models_part.md](_config_models_part.md) | 7 classes, 8 functions |
-| [_scheduler_crud_part.md](_scheduler_crud_part.md) | 1 classes, 0 functions |
-| [_scheduler_exec_part.md](_scheduler_exec_part.md) | 1 classes, 0 functions |
+| [_config_methods.md](_config_methods.md) | 1 classes, 0 functions |
+| [_config_models.md](_config_models.md) | 7 classes, 8 functions |
+| [_scheduler_crud.md](_scheduler_crud.md) | 1 classes, 0 functions |
+| [_scheduler_exec.md](_scheduler_exec.md) | 1 classes, 0 functions |
 | [a2a](a2a/_modules.md) | Agent-to-Agent protocol: card, client, models, JSON-RPC + SSE server. |
 | [agents](agents/_modules.md) | `agents/` |
 | [backends](backends/_modules.md) | `backends/` |

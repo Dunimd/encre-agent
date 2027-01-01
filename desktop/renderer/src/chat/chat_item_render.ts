@@ -47,7 +47,7 @@ import { renderMarkdown, escapeHtml } from "./chat_markdown.js";
 import { decodeAttachName } from "../features/files.js";
 import { getToolSummary, getToolInlineSummary, getToolBodyText, getAgentName, formatAgentLabel, compactText, isOrchestrationToolCall, toolFileLinkTarget } from "./chat_tool_display.js";
 import { iconFor, labelFor, metaFor, isPluginTool, toolSource, toolIconHtml } from "./tool_meta.js";
-import { isFirmianaMode } from "./firmiana_profile.js";
+import { isFirmianaMode, isTimeExpanded } from "./firmiana_profile.js";
 import { renderPluginError } from "./plugin_error_card.js";
 import { _fmtTokens, fmtSize, subAgentTaskDividers } from "./timeline.js";
 
@@ -83,16 +83,27 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     return `<div class="firmiana-msg-actions"><button class="btn-icon btn-icon--msg msg-reply-btn" data-tooltip="${t("chat.reply")}">${lucideIcon("corner-down-left", "lucide lucide-sm")}</button></div>`;
   }
 
+  /**
+   * Shared time-label markup for the agent header and Firmiana's time divider:
+   * the short form is shown, the full form rides in `data-full`, and the
+   * expanded state comes from the session-level toggle.
+   */
+  function timeToggleHtml(tag: "span" | "div", className: string, short?: string, full?: string): string {
+    if (!short) return "";
+    const fullText = full || short;
+    const expanded = isTimeExpanded(getState().sessionId);
+    const shown = expanded ? fullText : short;
+    return `<${tag} class="${className}${expanded ? " expanded" : ""}" data-short="${escapeHtml(short)}" data-full="${escapeHtml(fullText)}" aria-expanded="${expanded ? "true" : "false"}">${escapeHtml(shown)}</${tag}>`;
+  }
+
   export function renderAIHeaderImpl(this: Chat, item: TimelineItem): string {
     // Firmiana has no agent header: a messenger thread does not name the responder
     // above every turn.
     if (isFirmianaMode()) return "";
     const agentName = t("chat.encreAgent");
-    const short = item.time;
-    const full = (item as { timeFull?: string }).timeFull || short;
     return `<div class="ai-header">
       <span class="ai-name">${agentName}</span>
-      <span class="ai-time" data-short="${escapeHtml(short)}" data-full="${escapeHtml(full)}" aria-expanded="false">${escapeHtml(short)}</span>
+      ${timeToggleHtml("span", "ai-time", item.time, item.timeFull)}
     </div>`;
   }
 
@@ -124,16 +135,6 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
     const author = sep > 0 ? first.slice(0, sep) : "";
     const quote = sep > 0 ? [first.slice(sep + 1), ...quoted.slice(1)].join("\n") : quoted.join("\n");
     return { author, quote, body: lines.slice(i).join("\n") };
-  }
-
-  /**
-   * WeChat-style time divider: the clock form is shown, the full date/weekday
-   * form rides along in `data-full` so a click can swap them in place.  Both
-   * strings are formatted by the timeline with the active locale.
-   */
-  function timeSepHtml(short?: string, full?: string): string {
-    if (!short) return "";
-    return `<div class="firmiana-time-sep" data-short="${escapeHtml(short)}" data-full="${escapeHtml(full || short)}" aria-expanded="false">${escapeHtml(short)}</div>`;
   }
 
   export function renderUserItemImpl(this: Chat, item: TimelineItem): string {
@@ -206,7 +207,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
       const cmdBadge = `<span class="command-chip" data-command="${escapeHtml(cmdName)}">${chipBodyHtml(cmd ? cmd.icon : "wand-2", escapeHtml(cmdLabel))}</span>`;
       // Mode badge is always first; the slash-command chip follows it.
       const bubble = `<div class="user-bubble">${modeBadge}${cmdBadge}${displayContent}</div>`;
-      return `${timeSepHtml(item.timeLabel, (item as { timeFull?: string }).timeFull)}<div class="user-item" data-user-idx="${item.index}">
+      return `${timeToggleHtml("div", "firmiana-time-sep", item.timeLabel, item.timeFull)}<div class="user-item" data-user-idx="${item.index}">
         ${isFirmianaMode() ? `<div class="firmiana-msg-row">${this.firmianaReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
           <button class="btn-icon btn-icon--msg msg-copy-btn" data-tooltip="${t("chat.copy")}">
             ${lucideIcon("copy", "lucide lucide-sm")}
@@ -230,7 +231,7 @@ export function renderItemHTMLImpl(this: Chat, item: TimelineItem): string {
         : (/^\s*<terminal>[\s\S]*<\/terminal>\s*$/.test(bodyText)
           || /^\s*<mode>[\s\S]*<\/mode>\s*$/.test(bodyText)) ? "" : escapeHtml(bodyText);
     const bubble = `<div class="user-bubble">${modeBadge}${termCard}${headCards}${quoteHtml}${contentHtml}</div>`;
-    return `${timeSepHtml(item.timeLabel, (item as { timeFull?: string }).timeFull)}<div class="user-item" data-user-idx="${item.index}">
+    return `${timeToggleHtml("div", "firmiana-time-sep", item.timeLabel, item.timeFull)}<div class="user-item" data-user-idx="${item.index}">
       ${isFirmianaMode() ? `<div class="firmiana-msg-row">${this.firmianaReplyAction()}${bubble}</div>` : `${bubble}<div class="user-actions">
         <button class="btn-icon btn-icon--msg msg-copy-btn" data-tooltip="${t("chat.copy")}">
           ${lucideIcon("copy", "lucide lucide-sm")}

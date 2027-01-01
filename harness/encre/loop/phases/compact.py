@@ -348,6 +348,8 @@ class PhaseCompactMixin:
             window = self.backend.context_window_size()
         except Exception:
             return
+        if getattr(self.backend, "supports_native_compaction", lambda: False)():
+            return
         if not self.compact_engine.should_precompute(
             context_msgs, window,
             getattr(self.config, "max_tokens", 0) or 32_768,
@@ -509,6 +511,7 @@ class PhaseCompactMixin:
             enable_caching=enable_caching,
             session_id=session_id,
             force=force,
+            tools=getattr(turn_ctx, "tools", None),
         )
         if compacted is not None:
             self._apply_compaction_result(

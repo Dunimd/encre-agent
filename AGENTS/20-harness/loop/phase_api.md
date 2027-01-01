@@ -112,6 +112,9 @@ Visibility: **PUBLIC** · Base class for phases that delegate to a method on the
 | `name` | `str` | `''` |
 | `modes` | `frozenset[AgentMode] \| None` | `None` |
 | `scope` | `PhaseScope` | `PhaseScope.TURN` |
+| `finalizes_turn_exit` | `bool` | `False` |
+
+`finalizes_turn_exit=True` opts a phase into runner-driven convergence when a prior phase raises `TurnExit`; `EndOfTurnPhase` sets it so tail bookkeeping still runs once on text-only/cancel exits and same-name replacements are honoured.
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|

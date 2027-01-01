@@ -1,7 +1,6 @@
 ---
 name: tool-lint-format
 description: "Run ruff, eslint+prettier or cargo fmt+clippy over a workspace with auto-detection, returning structured per-file/line/column diagnostics."
-hidden: true
 context: inline
 ---
 

@@ -85,19 +85,19 @@ from encre.plugins.types import PluginManifest, PluginSource, PluginState
 from encre.plugins.types import EncrePlugin  # noqa: F401
 
 
-from ._discovery_common_part import (
+from ._discovery_common import (
     _ENTRY_POINT_GROUP as _ENTRY_POINT_GROUP,
     _EA_ENTRY_POINT_GROUP as _EA_ENTRY_POINT_GROUP,
     _ProcessLazyPlugin as _ProcessLazyPlugin,
 )
-from ._discovery_common_part import _IMPORT_LOCK as _IMPORT_LOCK  # noqa: F401
-from ._discovery_common_part import _EA_PACKAGE_DIR_PREFIXES as _EA_PACKAGE_DIR_PREFIXES  # noqa: F401
-from ._discovery_common_part import _attach_packaged_contributions as _attach_packaged_contributions  # noqa: F401
-from ._discovery_common_part import _is_product_generated as _is_product_generated  # noqa: F401
+from ._discovery_common import _IMPORT_LOCK as _IMPORT_LOCK  # noqa: F401
+from ._discovery_common import _EA_PACKAGE_DIR_PREFIXES as _EA_PACKAGE_DIR_PREFIXES  # noqa: F401
+from ._discovery_common import _attach_packaged_contributions as _attach_packaged_contributions  # noqa: F401
+from ._discovery_common import _is_product_generated as _is_product_generated  # noqa: F401
 
-from ._discovery_ea_part import _PluginDiscoveryEaMixin as _PluginDiscoveryEaMixin
+from ._discovery_ea import _PluginDiscoveryEaMixin as _PluginDiscoveryEaMixin
 
-from ._discovery_loader_part import _PluginDiscoveryLoaderMixin as _PluginDiscoveryLoaderMixin
+from ._discovery_loader import _PluginDiscoveryLoaderMixin as _PluginDiscoveryLoaderMixin
 
 
 logger = get_logger("encre.plugins")

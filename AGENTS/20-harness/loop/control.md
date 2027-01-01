@@ -20,7 +20,7 @@ When restoring a run-state message snapshot, the session's explicit `allow_histo
 
 ## Internal-only symbols
 
-Do not import these across components: `_plugin_hosts_for`, `_resolve_loop_permission`
+Do not import these across components: `_resolve_loop_permission`
 
 - `_resolve_loop_permission` is the shared validation/forwarding helper for `EncreAgent.resolve_permission` and `EncreSDK.resolve_permission`; both callers adapt to the canonical `EncreLoop.resolve_permission(..., rule=...)` contract with no legacy fallback branch in the loop.
 
@@ -50,7 +50,6 @@ Visibility: **PUBLIC** · Mode, permission, command, and review control surface 
 | `_question_event` | `@_question_event.setter def _question_event(value: asyncio.Event \| None) -> None` | Expose the question/answer await event (write accessor). | INTERNAL |
 | `_question_answers` | `@property def _question_answers() -> str \| list[str]` | Expose the accumulated question answers text (read accessor). | INTERNAL |
 | `_question_answers` | `@_question_answers.setter def _question_answers(value: str \| list[str]) -> None` | Expose the accumulated question answers text (write accessor). | INTERNAL |
-| `_wait_for_permission_decision` | `async def _wait_for_permission_decision(tool_name: str) -> bool` | Forward a permission wait to the mode manager. | INTERNAL |
 | `_request_permission` | `async def _request_permission(tool_name: str, *, args: dict[str, Any] \| None=None, tool_call_id: str='', reason: str='', rule: str='', batch: list[dict[str, Any]] \| None=None) -> bool` | Run the full permission request cycle with state tracking. | INTERNAL |
 | `_plugin_permission_verdict` | `async def _plugin_permission_verdict(tool_name: str) -> str` | Ask plugin permission policies for a verdict on *tool_name*. | INTERNAL |
 | `resolve_permission` | `def resolve_permission(decision: bool \| None=None, remember: bool=False, *, rule: str='', approve: bool \| None=None) -> None` | Resolve a pending permission request with the given decision. | PUBLIC |
@@ -77,4 +76,6 @@ Visibility: **PUBLIC** · Mode, permission, command, and review control surface 
 
 ## Core hardening (2026-12-27)
 
-- `resume_approval` validates every supplied `call_id` against pending approvals before mutating state (in-process and cross-process paths); unknown call ids raise `ValueError("unknown call_id")` with no side effects and the run remains resumable. `resolve_permission` and `resume_approval` reject non-boolean decision values with `TypeError`/`ValueError` rather than coercing truthiness.
+- `_resolve_loop_permission` delegates argument validation to `approval_state.resolve_permission_decision`, and `_build_approval_run_state` delegates state construction to `approval_state.build_approval_run_state` (pure helper module covered by `harness/tests/test_loop_approval_state.py`).
+
+- `resume_approval` validates every supplied `call_id` against pending approvals before mutating state (in-process and cross-process paths); unknown call ids raise `ValueError("unknown call_id")` with no side effects and the run remains resumable. `resolve_permission` and `resume_approval` reject non-boolean decision values with `TypeError`/`ValueError` rather than coercing truthiness. Cross-process resumed-tool and orphan-pairing results settle through the shared `tool_execution.complete_tool_call` (with `t=None`, since no live turn exists), keeping transcript, telemetry and `tool_result`/`tool_call_end` events on the single settlement path.

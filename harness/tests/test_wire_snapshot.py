@@ -38,7 +38,7 @@ from encre.events.wire import WIRE_PROTOCOL_VERSION
 
 WIRE_PATH = Path(__file__).resolve().parents[1] / "encre" / "events" / "wire.py"
 
-#: Frozen frame vocabulary at WIRE_PROTOCOL_VERSION 2.
+#: Frozen frame vocabulary at WIRE_PROTOCOL_VERSION 3.
 _SNAPSHOT = frozenset({
     "artifacts_update",
     "assistant_boundary",
@@ -51,6 +51,7 @@ _SNAPSHOT = frozenset({
     "finish",
     "permission_request",
     "plan_update",
+    "prompt_cache",
     "question_request",
     "references_update",
     "retry",

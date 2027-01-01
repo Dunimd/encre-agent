@@ -30,13 +30,14 @@ management, memory) are built-in plugins under
 :mod:`encre.builtin_plugins`: they ship with the harness but are loaded
 through the normal discovery/activation pipeline.
 
-Only the tools the loop itself drives remain here:
+Only the tool the loop itself drives for goal/spec completion remains here:
 
-- ``goal_complete`` -- signals the goal mode that the objective is done;
-- ``submit_review`` -- hands work to the review gate.
+- ``goal_complete`` -- closes the active goal/spec objective and pauses the
+  standing drive (mode management itself stays in :mod:`encre.modes`).
 
-Keeping them out of the plugin pipeline is deliberate: the loop must be able
-to finish a turn even when every plugin is disabled.
+The review submission tool (``submit_review``) is an installable/uninstallable
+EA plugin (``ea-tool-submit-review``); the review card, persistence, spec gate
+and wake-up handling remain in the harness loop.
 """
 
 
@@ -50,7 +51,6 @@ def register_control_tools(tool_registry: Any) -> list[str]:
     list of tool names registered by this call.
     """
     from encre.tools.builtin.goal_complete import goal_complete_tool
-    from encre.tools.builtin.submit_review import submit_review_tool
 
     registered: list[str] = []
     existing = (
@@ -58,7 +58,7 @@ def register_control_tools(tool_registry: Any) -> list[str]:
         if hasattr(tool_registry, "list_tools")
         else set()
     )
-    for tool in (goal_complete_tool, submit_review_tool):
+    for tool in (goal_complete_tool,):
         name = getattr(tool, "name", "")
         if name and name in existing:
             continue

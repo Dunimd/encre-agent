@@ -90,7 +90,6 @@ _EXPORTS = {
     'looks_like_correction': 'encre.memdir.judgment',
     'memory_age_days': 'encre.memdir.age',
     'memory_age_text': 'encre.memdir.system',
-    'memory_freshness_text': 'encre.memdir.system',
     'model_pool_key': 'encre.config',
     'project_scope': 'encre.memdir.layers',
     'provider_pool_key': 'encre.config',

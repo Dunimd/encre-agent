@@ -64,7 +64,7 @@ from encre.loop.phase_api import (
     PhaseOutcome,
     PhaseScope,
 )
-from encre.loop.phase_registry import PhaseRegistry
+from encre.loop.phase_registry import PhaseRegistry, missing_required_phases
 from encre.loop.phases.compact import PhaseCompactMixin
 from encre.loop.phases.end_of_turn import PhaseEndOfTurnMixin
 from encre.loop.phases.execute import PhaseExecuteMixin
@@ -72,9 +72,6 @@ from encre.loop.phases.model import PhaseModelMixin
 from encre.loop.phases.prompt import PhasePromptMixin
 from encre.loop.phases.recovery import PhaseRecoveryMixin
 from encre.loop.phases.tools import PhaseToolsMixin
-from encre.loop.state import (
-    TURN_COMPLETED_EVENT_TYPE,
-)
 from encre.loop.state import (
     LoopState as LoopRunState,
 )
@@ -567,6 +564,12 @@ class EncreLoop(
         # run is in flight take effect on the next run, never mid-turn.
         registry = self.phase_registry or PhaseRegistry()
         pipeline = registry.pipeline(self.mode)
+        missing_phases = missing_required_phases(pipeline)
+        if missing_phases:
+            raise ValueError(
+                "phase pipeline is missing required phase(s): "
+                + ", ".join(missing_phases)
+            )
         run_phases = [p for p in pipeline if p.scope is PhaseScope.RUN]
         turn_phases = [p for p in pipeline if p.scope is PhaseScope.TURN]
 
@@ -654,25 +657,7 @@ class EncreLoop(
             # for every non-crash path (including error exits and user
             # stops) -- from the journal's point of view the turn is over;
             # only a hard process death leaves the last turn open.
-            self._state_mgr.record(
-                TURN_COMPLETED_EVENT_TYPE,
-                {"turn": self.session.turn_count},
-            )
-            # Post-tools checkpoint: when this turn performed write-tool
-            # side effects, persist one explicit checkpoint (at most once
-            # per turn) so a later crash can roll back to a known-good
-            # state that includes this turn's writes.
-            if self._writes_this_turn:
-                self._writes_this_turn = False
-                _pt_label = f"post_tools_{self.session.turn_count}"
-                self.session.checkpoint(_pt_label)
-                await self.hook_system.emit_checkpoint(_pt_label)
-                self.event_stream.publish(
-                    CheckpointCreated(
-                        turn=self.session.turn_count,
-                        label=_pt_label,
-                    )
-                )
+            await self._finish_turn_bookkeeping()
             if _outcome.action is PhaseAction.END_TURN:
                 # A phase requested the historical ``continue``: skip the
                 # remaining phases and start the next turn iteration.
@@ -685,7 +670,7 @@ class EncreLoop(
                 # Converge the turn tail + journal/checkpoint bookkeeping that
                 # a TurnExit from PostStreamPhase skips (normal text-only stop,
                 # error stop, cancel short-circuit).
-                await self._finalize_exit_turn(t)
+                await self._finalize_exit_turn(t, turn_phases)
                 return
 
             # ``_fallback_tried`` is cleared at TURN START (see the per-turn
@@ -701,8 +686,8 @@ class EncreLoop(
         # rollback, and the next API call regardless of the sanitize gateway.
         # Fix the session state HERE (the single convergence point after the
         # while loop) so the persisted history is always self-consistent, not
-        # just papered over at request time. Sanitize (loop.py:2594) remains
-        # as a belt-and-suspenders safety net for any path that slips through.
+        # just papered over at request time. Sanitize remains a belt-and-
+        # suspenders safety net for any path that slips through.
         self._finalize_cancelled_turn()
         if self._pending_review_notice is not None:
             # The review died with the turn -- tell the client, or its card

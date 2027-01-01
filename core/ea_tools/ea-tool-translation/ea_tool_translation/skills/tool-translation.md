@@ -1,7 +1,6 @@
 ---
 name: tool-translation
 description: "Translate text or files, detect a language, or list supported codes via Google, MyMemory or a self-hosted LibreTranslate backend."
-hidden: true
 context: inline
 ---
 

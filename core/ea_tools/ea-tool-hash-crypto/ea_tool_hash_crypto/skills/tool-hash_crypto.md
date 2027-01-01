@@ -1,7 +1,6 @@
 ---
 name: tool-hash-crypto
 description: "Hashes (MD5/SHA1/SHA256/SHA512), HMAC, file checksums, AES encrypt/decrypt (CBC/ECB/CTR/GCM), and base64 encode/decode in one structured tool."
-hidden: true
 context: inline
 ---
 

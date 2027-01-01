@@ -54,19 +54,19 @@ always present regardless of plugin state.
 
 from typing import Any
 
-from encre.builtin_plugins.memory._tool_exec_a_part import (
+from encre.builtin_plugins.memory._tool_exec_read_search import (
     _memory_read_execute,
     _memory_search_execute,
     _memory_update_execute,
 )
-from encre.builtin_plugins.memory._tool_exec_b_part import (
+from encre.builtin_plugins.memory._tool_exec_manage import (
     _memory_fade_execute,
     _memory_link_execute,
     _memory_merge_execute,
     _memory_profile_execute,
     _memory_status_execute,
 )
-from encre.builtin_plugins.memory._tool_helpers_part import (
+from encre.builtin_plugins.memory._tool_helpers import (
     _default_memory_type,
     _get_memory_dir,
     _layer_store,

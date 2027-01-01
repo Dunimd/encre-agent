@@ -17,4 +17,4 @@ existing imports keep working.
 
 | Symbol | Kind | Signature | Purpose |
 |---|---|---|---|
-| `SecondaryToolsMixin` | class | `class SecondaryToolsMixin` | Secondary tool calls requested by executed tools. Records `policy_decision` and executes through `_run_capability` (Capability Gateway timeout/idempotency parity). |
+| `SecondaryToolsMixin` | class | `class SecondaryToolsMixin` | Secondary tool calls requested by executed tools. Prepares `extra_buffers` through the shared `tool_execution.prepare_tool_buffer` helper, records `policy_decision` and executes through `_run_capability` (Capability Gateway timeout/idempotency parity). Spec-mode writes, `goal_complete`, rejected-call and cascade-tombstone settlement, terminal result events, undo/evolution/optimizer effects, and output artifact/reference/plan recording reuse the shared `tool_execution` helpers instead of parallel implementations. |

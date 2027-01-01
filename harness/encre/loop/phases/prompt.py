@@ -208,13 +208,9 @@ class PhasePromptMixin(PromptBuildMixin):
             except Exception:
                 _reg = None
             if _reg is not None:
-                _hosts: list = []
-                _agent_host = getattr(_reg, "agent_host", None)
-                if _agent_host is not None:
-                    _hosts.append(_agent_host)
-                _shared_host = getattr(_reg, "host", None)
-                if _shared_host is not None and _shared_host not in _hosts:
-                    _hosts.append(_shared_host)
+                from encre.plugins.host import plugin_hosts_for
+
+                _hosts = plugin_hosts_for(_reg)
 
                 # Both hosts are recalled CONCURRENTLY when more than one is
                 # wired: their inner providers already run in parallel, so a

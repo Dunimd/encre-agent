@@ -186,7 +186,7 @@ Every tool under `core/ea_tools/ea-tool-*` is an independently installable packa
 | Category | Tools |
 |:------|:------|
 | **Files** | `glob`, `grep`, `apply-patch`, `diff`, `archive` |
-| **Terminal and environment** | `ssh`, `env-manager`, `docker`, `kubectl-skill`, `deploy`, `test-runner`, `lint-format` |
+| **Terminal and environment** | `ssh`, `env-manager`, `docker`, `kubectl`, `deploy`, `test-runner`, `lint-format` |
 | **Web, browser and integration** | `web-fetch`, `browser`, `rest-client`, `github`, `figma`, `feishu`, `slack`, `google-docs` |
 | **Data** | `database`, `spreadsheet`, `json-tool`, `hash-crypto`, `data-analysis` |
 | **Documents and media** | `document`, `pdf`, `presentation`, `image`, `media`, `media-api`, `generate-image`, `chart`, `diagram`, `qr-code` |

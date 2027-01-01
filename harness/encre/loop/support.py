@@ -41,10 +41,11 @@ from typing import Any
 
 from encre.backends.retry import RETRY_BUDGET_SINK, RETRY_NOTICE_SINK
 from encre.compact.engine import extract_user_requirements
+from encre.contracts.delegation import DelegationRequest
 from encre.contracts.events import new_envelope
 from encre.events.retry import RetryObservation
 from encre.logging_config import get_logger
-from encre.utils.loop_helpers import _PROMPT_CACHE_TTL_SECONDS, _WRITE_TOOL_NAMES, tool_call_name
+from encre.utils.loop_helpers import _PROMPT_CACHE_TTL_SECONDS, tool_call_name
 from encre.utils.types import BackendError, BackendEvent
 
 logger = get_logger(__name__)
@@ -295,17 +296,6 @@ class LoopSupportMixin:
         """
         return self._working_set.infer_task_stage(prompt, prepared)
 
-    def _summarize_args(self, args: dict[str, Any]) -> str:
-        """Produce a short human-readable summary of a tool's arguments.
-
-        Args:
-            args: The tool argument mapping to summarise.
-
-        Returns:
-            A condensed string description of the arguments.
-        """
-        return self._working_set._summarize_args(args)
-
     def _refresh_working_set(
         self, prompt: str, prepared: list[dict[str, Any]] | None = None
     ) -> None:
@@ -480,15 +470,17 @@ class LoopSupportMixin:
             "3. What to avoid repeating\n"
         )
         try:
-            result = await self.delegate(
-                prompt=advisor_prompt,
-                system_prompt=role.system_prompt or "",
-                max_turns=2,
-                tool_policy=role.tool_policy or "all",
-                permission_mode=getattr(role, "permission_mode", "") or "",
-                model_index=getattr(role, "model_index", None),
+            result = await self.submit_delegation(
+                DelegationRequest(
+                    prompt=advisor_prompt,
+                    system_prompt=role.system_prompt or "",
+                    max_turns=2,
+                    tool_policy=role.tool_policy or "all",
+                    permission_mode=getattr(role, "permission_mode", "") or "",
+                    model_index=getattr(role, "model_index", None),
+                )
             )
-            content = str(result.get("content", "") or "").strip()
+            content = str(result.content or "").strip()
             if content:
                 # Persist architect guidance as a binding architecture
                 # contract artifact in the workspace (if any).  The contract is
@@ -1103,6 +1095,32 @@ class LoopSupportMixin:
     # input; even a read-only flag on them is not a licence to run mid-stream.
     _STREAMING_PRE_EXECUTE_EXCLUDED = frozenset({"question", "agent", "manage"})
 
+    def _streaming_pre_exec_candidate(
+        self, tool_name: str, args_raw: str | dict[str, Any] | None,
+    ) -> tuple[dict[str, Any], Any] | None:
+        """Resolve a streamed tool call that is eligible for background pre-execution.
+
+        Only read-only, callable, non-excluded tools with valid JSON-object
+        arguments qualify; returns ``(args, tool)`` or ``None``.
+        """
+        if not tool_name or tool_name in self._STREAMING_PRE_EXECUTE_EXCLUDED:
+            return None
+        try:
+            args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if not isinstance(args, dict):
+            return None
+        tool = self.tool_registry.get(tool_name)
+        if tool is None or not self.discovery.is_tool_callable(tool_name):
+            return None
+        try:
+            if not bool(tool.is_readonly(args)):
+                return None
+        except Exception:
+            return None
+        return args, tool
+
     def _should_pre_execute_streaming(
         self, tool_name: str, args_raw: str | dict[str, Any] | None,
     ) -> bool:
@@ -1114,21 +1132,7 @@ class LoopSupportMixin:
         tools are free of that risk and still hide their latency behind the
         rest of the stream.
         """
-        if not tool_name or tool_name in self._STREAMING_PRE_EXECUTE_EXCLUDED:
-            return False
-        try:
-            args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
-        except (json.JSONDecodeError, TypeError):
-            return False
-        if not isinstance(args, dict):
-            return False
-        try:
-            tool = self.tool_registry.get(tool_name)
-            if tool is None or not self.discovery.is_tool_callable(tool_name):
-                return False
-            return bool(tool.is_readonly(args))
-        except Exception:
-            return False
+        return self._streaming_pre_exec_candidate(tool_name, args_raw) is not None
 
     def _store_streaming_tool_result(
         self,
@@ -1206,55 +1210,22 @@ class LoopSupportMixin:
         if int(epoch) != int(getattr(self, "_streaming_tool_epoch", 0)):
             return
         try:
-            args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
-        except (json.JSONDecodeError, TypeError):
-            logger.debug(
-                "skipping %s for %s -- arguments not yet valid JSON",
-                tool_name,
-                client_id,
-            )
-            # This call is not actually being pre-executed, so it must not be
-            # announced as "running" by the tool phase; the normal post-stream
-            # path owns its status frames.
-            self._streaming_tool_clients.discard(client_id)
-            return
-
-        try:
-            # Resolve the tool before consulting the permission engine: an
-            # unknown or inactive call must fail fast without invoking an AI
-            # classifier (which may attempt a network request) for a tool that
-            # can never execute.  The normal prepare phase owns its error.
-            tool = self.tool_registry.get(tool_name)
-            if tool is None:
-                logger.warning(
-                    "unknown tool %s for %s",
-                    tool_name,
-                    client_id,
-                )
-                self._streaming_tool_clients.discard(client_id)
-                return
-            if not self.discovery.is_tool_callable(tool_name):
-                logger.info(
-                    "unregistered tool %s for %s; deferring to normal gate",
-                    tool_name,
-                    client_id,
-                )
-                self._streaming_tool_clients.discard(client_id)
-                return
-            try:
-                readonly = bool(tool.is_readonly(args))
-            except Exception:
-                readonly = False
-            if not readonly:
+            candidate = self._streaming_pre_exec_candidate(tool_name, args_raw)
+            if candidate is None:
                 logger.debug(
-                    "%s for %s is not read-only; deferring to normal execution",
+                    "skipping %s for %s -- not eligible for streaming pre-execution",
                     tool_name,
                     client_id,
                 )
                 self._streaming_tool_clients.discard(client_id)
                 return
+            args, tool = candidate
 
-            from encre.loop.tool_execution import gate_tool_call, normalize_tool_result
+            from encre.loop.tool_execution import (
+                gate_tool_call,
+                normalize_tool_result,
+                spec_write_block_reason,
+            )
 
             # Same canonical gate as post-stream primary/secondary prepare:
             # permission (interactive=False never prompts; non-allow defers to
@@ -1267,36 +1238,20 @@ class LoopSupportMixin:
                 "tool": tool,
                 "skip": False,
             }
-            _mode = self._mode_mgr.run_mode.wire
-            if (
-                _mode == "spec"
-                and self.spec_engine is not None
-                and tool_name in _WRITE_TOOL_NAMES
-                and tool_name not in ("bash", "terminal")
-            ):
-                _md_artifact = tool_name in (
-                    "file_write",
-                    "write_file",
-                    "writeFile",
-                    "file_edit",
-                ) and str(args.get("file_path", "") or "").lower().endswith(".md")
-                if not _md_artifact and not self._mode_mgr.spec_write_allowed(self.spec_engine):
-                    self._store_streaming_tool_result(
-                        client_id,
-                        {
-                            "result": (
-                                "Blocked: Spec mode is active and the specification has not been "
-                                "approved yet. Write tools are disabled. Present the specification "
-                                "for user review first."
-                            ),
-                            "is_error": True,
-                            "latency_ms": 0.0,
-                            "recovery_history": [],
-                            "tool": tool,
-                        },
-                        epoch=epoch,
-                    )
-                    return
+            _spec_msg = spec_write_block_reason(self, tool_name, args)
+            if _spec_msg:
+                self._store_streaming_tool_result(
+                    client_id,
+                    {
+                        "result": _spec_msg,
+                        "is_error": True,
+                        "latency_ms": 0.0,
+                        "recovery_history": [],
+                        "tool": tool,
+                    },
+                    epoch=epoch,
+                )
+                return
 
             gate = await gate_tool_call(
                 self, p, t=None, interactive=False, check_retry_guard=False

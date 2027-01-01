@@ -1,7 +1,6 @@
 ---
 name: tool-agent
 description: "Delegate parallel sub-agents, run a resumable workflow DAG, or work through this session's persistent Team Leader; each runs as a full autonomous session and returns an aggregated result."
-hidden: true
 context: inline
 ---
 

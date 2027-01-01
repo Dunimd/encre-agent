@@ -94,6 +94,7 @@ from encre import EncreConfig
 from encre import SessionSnapshot, project_event, session_snapshot_need
 from encre.logging_config import get_logger
 from encre_agent.protocol.render import renderer_session_messages
+from encre_agent.code_mode import install_code_mode_tool
 import encre_agent.firmiana  # noqa: F401 - registers the Firmiana host hooks before any engine start
 from encre import EncreSDK
 from encre import get_engine_requester, set_engine_requester
@@ -203,6 +204,8 @@ class HeadlessSession:
             stdin: Request stream; defaults to ``sys.stdin``.
             stdout: Response stream; defaults to ``sys.stdout``.
             register_builtins: Register the harness's six builtin tools.
+                The product-layer Code Mode ``run_code`` tool is installed on
+                the SDK registry regardless of this flag.
             **sdk_collaborators: Forwarded verbatim to
                 :class:`encre.sdk.EncreSDK`.
 
@@ -221,6 +224,7 @@ class HeadlessSession:
             register_builtins=register_builtins,
             **sdk_collaborators,
         )
+        install_code_mode_tool(self.sdk.tool_registry)
         self._turn: asyncio.Task[None] | None = None
         self._lines: asyncio.Queue[str | None] = asyncio.Queue()
         self._loop: asyncio.AbstractEventLoop | None = None

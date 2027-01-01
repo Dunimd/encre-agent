@@ -34,6 +34,7 @@ through the single event contract.
 """
 
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass
@@ -126,6 +127,52 @@ class PromptCacheReported:
     changed_kind: str
     tools_changed: bool
     source_fields: tuple[str, ...] = ()
+    first_changed_label: str = ""
+    first_changed_section: str = ""
+    first_changed_block_index: int = -1
+    cache_invalidated: bool = False
+    cache_boundary_breached: bool = False
+    stable_segments: int = 0
+    segment_count: int = 0
+    total_bytes: int = 0
+    cache_read_source: str = ""
+    cache_write_source: str = ""
+    cumulative_hit_rate: float = 0.0
+    cumulative_requests: int = 0
+    cumulative_prompt_tokens_total: int = 0
+    cumulative_cache_read_tokens: int = 0
+    cumulative_cache_creation_tokens: int = 0
+
+    def to_payload(self) -> dict[str, Any]:
+        """Return the JSON-native diagnostic fields shared by wire and telemetry."""
+        return {
+            "turn": self.turn,
+            "model": self.model,
+            "prompt_tokens_total": self.prompt_tokens_total,
+            "cache_read_tokens": self.cache_read_tokens,
+            "cache_creation_tokens": self.cache_creation_tokens,
+            "hit_rate": self.hit_rate,
+            "prefix_hash": self.prefix_hash,
+            "first_changed_index": self.first_changed_index,
+            "first_changed_label": self.first_changed_label,
+            "first_changed_section": self.first_changed_section,
+            "first_changed_block_index": self.first_changed_block_index,
+            "changed_kind": self.changed_kind,
+            "tools_changed": self.tools_changed,
+            "cache_invalidated": self.cache_invalidated,
+            "cache_boundary_breached": self.cache_boundary_breached,
+            "stable_segments": self.stable_segments,
+            "segment_count": self.segment_count,
+            "total_bytes": self.total_bytes,
+            "cache_read_source": self.cache_read_source,
+            "cache_write_source": self.cache_write_source,
+            "cumulative_hit_rate": self.cumulative_hit_rate,
+            "cumulative_requests": self.cumulative_requests,
+            "cumulative_prompt_tokens_total": self.cumulative_prompt_tokens_total,
+            "cumulative_cache_read_tokens": self.cumulative_cache_read_tokens,
+            "cumulative_cache_creation_tokens": self.cumulative_cache_creation_tokens,
+            "source_fields": list(self.source_fields),
+        }
 
 
 @dataclass

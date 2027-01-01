@@ -41,22 +41,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from encre.kernel.services import get_store
+from encre.storage.io import read_text
 from encre.utils.loop_helpers import tool_call_name
 from encre.utils.msg_shape import is_synthetic_user_message
 from encre.logging_config import get_logger
 
 logger = get_logger("encre.session")
-
-
-def _read_text(key: str) -> str | None:
-    """Read one stored document, or ``None`` when the key is absent."""
-    data = get_store().read(key)
-    return None if data is None else data.decode("utf-8")
-
-
-def _write_text(key: str, payload: str) -> None:
-    """Store one UTF-8 document through the active store."""
-    get_store().write(key, payload.encode("utf-8"))
 
 
 def _payload_digest(payload: bytes) -> bytes:
@@ -111,7 +101,7 @@ def load_turn_messages_with_digests(
     messages: list[dict[str, Any]] = []
     digests: dict[str, bytes] = {}
     for key in _turn_keys(dirpath):
-        raw = _read_text(key)
+        raw = read_text(key)
         if not raw:
             continue
         try:
@@ -125,18 +115,12 @@ def load_turn_messages_with_digests(
     return messages, digests
 
 
-def _load_turn_messages(dirpath: str) -> list[dict[str, Any]]:
-    """Load every valid turn file in order as one flat transcript."""
-    messages, _ = load_turn_messages_with_digests(dirpath)
-    return messages
-
-
 def _read_view(dirpath: str) -> tuple[str | None, list[dict[str, Any]]]:
     """Return ``(branch_id, messages)`` carried by ``view.json`` when valid."""
     view_key = str(
         pathlib.PurePosixPath(str(dirpath).replace("\\", "/")) / "view.json"
     )
-    raw = _read_text(view_key)
+    raw = read_text(view_key)
     if not raw:
         return None, []
     try:
@@ -175,7 +159,7 @@ def _active_branch_id(dirpath: str) -> str:
     meta_key = str(
         pathlib.PurePosixPath(str(dirpath).replace("\\", "/")) / "meta.json"
     )
-    raw = _read_text(meta_key)
+    raw = read_text(meta_key)
     if not raw:
         return "br_0001"
     try:

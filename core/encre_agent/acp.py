@@ -61,6 +61,7 @@ from encre.config import EncreConfig
 from encre.contracts.version import HARNESS_VERSION
 from encre.logging_config import get_logger
 from encre.sdk import EncreSDK
+from encre_agent.code_mode import install_code_mode_tool
 from encre.utils.types import (
     BackendError,
     Finish,
@@ -356,10 +357,15 @@ class AcpServer:
 
     def _make_sdk(self, config: EncreConfig) -> Any:
         if self._sdk_factory is not None:
-            return self._sdk_factory(config)
-        return EncreSDK.from_config(
-            config, register_builtins=self._register_builtins
-        )
+            sdk = self._sdk_factory(config)
+        else:
+            sdk = EncreSDK.from_config(
+                config, register_builtins=self._register_builtins
+            )
+        registry = getattr(sdk, "tool_registry", None)
+        if registry is not None:
+            install_code_mode_tool(registry)
+        return sdk
 
     async def _new_session(self, params: dict[str, Any]) -> dict[str, Any]:
         cwd = params.get("cwd")

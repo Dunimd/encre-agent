@@ -1,24 +1,20 @@
 # Pytest Forge
 
-Auto-generates unit tests for Python code.
+Generate runnable pytest smoke tests for Python modules and analyze coverage blind spots.
 
 ## What it does
 
-A unit-test auto-generator with a strictly sequential workflow: it analyzes the target code, applies generation rules, and scores each test on robustness design as a key dimension. It supports two modes:
-
-- **generate + run** (recommended) — generates the tests and runs them, reporting a red/green pass/fail report.
-- **generate only** — generates the tests without running them.
-
-Generation rules are summarized in a quick reference the skill loads as it works.
+- **Generate + run** — parses a Python source file, generates happy/boundary smoke tests for functions and classes, runs pytest, and writes a red/green report.
+- **Coverage gaps** — measures line coverage with `coverage.py` when available (static name matching fallback), ranks uncovered units by risk, and emits a runnable gap-test skeleton.
 
 ## How to use
 
-Trigger it when the user wants unit tests for a Python module. Follow the sequential workflow, and prefer `generate + run` so the tests are immediately validated.
+Trigger when the user wants unit tests for a Python module or wants coverage blind spots identified. Follow the bundled `pytest-forge` skill for the exact commands and workflow.
 
 ## Configuration
 
-None required.
+None required. `pytest` and `coverage` are used when available in the active Python environment; the scripts degrade gracefully instead of crashing when they are missing.
 
 ## Requirements
 
-Bundled with Encre Agent; uses the project's existing pytest setup when running.
+Bundled with Encre Agent; no extra CLI binary or external API is required.

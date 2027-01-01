@@ -13,7 +13,10 @@
 ## Firmiana history exclusion
 
 `_rows_for_sessions()` skips `firmiana-main` by id even when an older index row still
-labels it `normal`, and also excludes the `firmiana` channel.
+labels it `normal`, and also excludes the `firmiana` channel. `_iter_sessions_stores()`
+yields `<data>/firmiana` first, so relocated Firmiana trees (`firmiana-main` and
+`autonomy-*` self-runs) win over legacy copies and are excluded from conversation rows
+by `session_inventory` (Firmiana channel / autonomy origin).
 
 ## Survey ownership
 
@@ -140,7 +143,7 @@ Do not import these across components: `_CACHE_TTL`, `_MAX_ENTRIES`, `_CATEGORY_
 | `_first_user_text` | `def _first_user_text(messages: list[dict[str, Any]]) -> str` | Return the first user message's text, flattened and clipped. | INTERNAL |
 | `_rows_for_subagents` | `def _rows_for_subagents(root: Path) -> list[dict[str, Any]]` | Project every persisted sub-agent run into one table row. | INTERNAL |
 | `_rows_for_autohistory` | `def _rows_for_autohistory(root: Path) -> list[dict[str, Any]]` | Project every settled scheduler firing into one automation-history row. | INTERNAL |
-| `_find_session_dir` | `def _find_session_dir(root: Path, sid: str) -> Path \| None` | Locate one session's directory across every sessions store, including `<data>/sub_agents/<sid>`. | INTERNAL |
+| `_find_session_dir` | `def _find_session_dir(root: Path, sid: str) -> Path \| None` | Locate one session's directory across every sessions store, including `<data>/firmiana/<sid>` (preferred), `<data>/sub_agents/<sid>`, and workspaces. | INTERNAL |
 | `_read_turn_messages` | `def _read_turn_messages(fpath: Path) -> list[dict[str, Any]]` | Read and decode one ``turn_NNNN.json`` file. | INTERNAL |
 | `_message_text` | `def _message_text(content: Any) -> str` | The plain text of a message body (mirrors the search reader). | INTERNAL |
 | `_tool_call_items` | `def _tool_call_items(msg: dict[str, Any]) -> list[dict[str, Any]]` | Project a message's ``tool_calls`` into the trace's wire shape. | INTERNAL |

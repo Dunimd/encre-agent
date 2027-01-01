@@ -90,17 +90,17 @@ from encre.contracts.evolution_lookup import set_evolution_engine_provider
 from encre.logging_config import get_logger
 
 
-from ._engine_profile_part import _SelfEvolutionProfileMixin as _SelfEvolutionProfileMixin
-from ._engine_profile_part import _STABLE_TYPES as _STABLE_TYPES  # noqa: F401
-from ._engine_profile_part import _STABLE_EXEMPT_ORIGIN as _STABLE_EXEMPT_ORIGIN  # noqa: F401
-from ._engine_profile_part import _STABLE_MIN_CONFIDENCE as _STABLE_MIN_CONFIDENCE  # noqa: F401
-from ._engine_profile_part import _STABLE_MIN_CONFIRMATIONS as _STABLE_MIN_CONFIRMATIONS  # noqa: F401
-from ._engine_profile_part import _STABLE_MAX_ENTRIES as _STABLE_MAX_ENTRIES  # noqa: F401
-from ._engine_profile_part import _STABLE_MAX_CHARS as _STABLE_MAX_CHARS  # noqa: F401
-from ._engine_profile_part import _STABLE_ENTRY_CHARS as _STABLE_ENTRY_CHARS  # noqa: F401
-from ._engine_profile_part import _shingles as _shingles  # noqa: F401
+from ._profile_mixin import _SelfEvolutionProfileMixin as _SelfEvolutionProfileMixin
+from ._profile_mixin import _STABLE_TYPES as _STABLE_TYPES  # noqa: F401
+from ._profile_mixin import _STABLE_EXEMPT_ORIGIN as _STABLE_EXEMPT_ORIGIN  # noqa: F401
+from ._profile_mixin import _STABLE_MIN_CONFIDENCE as _STABLE_MIN_CONFIDENCE  # noqa: F401
+from ._profile_mixin import _STABLE_MIN_CONFIRMATIONS as _STABLE_MIN_CONFIRMATIONS  # noqa: F401
+from ._profile_mixin import _STABLE_MAX_ENTRIES as _STABLE_MAX_ENTRIES  # noqa: F401
+from ._profile_mixin import _STABLE_MAX_CHARS as _STABLE_MAX_CHARS  # noqa: F401
+from ._profile_mixin import _STABLE_ENTRY_CHARS as _STABLE_ENTRY_CHARS  # noqa: F401
+from ._profile_mixin import _shingles as _shingles  # noqa: F401
 
-from ._engine_runtime_part import _project_key as _project_key, _SelfEvolutionRuntimeMixin as _SelfEvolutionRuntimeMixin
+from ._runtime_mixin import _project_key as _project_key, _SelfEvolutionRuntimeMixin as _SelfEvolutionRuntimeMixin
 
 
 logger = get_logger(__name__)

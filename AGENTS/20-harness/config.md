@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 741 lines |
+| Size | 743 lines |
 | Tag | — |
 | `__all__` | AgentConfig, EncreConfig, ModelConfig, ProviderConfig, SubAgentConfig, cfg_get, get_env_value, load_env_store, model_pool_key, provider_pool_key, save_env_value |
 | Source | [config.py](../../harness/encre/config.py) |
@@ -235,7 +235,7 @@ Visibility: **EXPOSED**
 | `timezone` | `str` | `'system'` |
 | `date_format` | `str` | `'YYYY-MM-DD'` |
 | `time_format` | `str` | `'24h'` |
-| `default_link_behavior` | `str` | `'ask'` |
+| `default_link_behavior` | `str` | `'system'` |
 | `auto_expand` | `bool` | `True` |
 | `tool_timeline_mode` | `str` | `'standard'` |
 | `sub_agent_auto_open_view` | `bool` | `True` |

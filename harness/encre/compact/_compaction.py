@@ -55,6 +55,7 @@ __all__ = [
     "_SectionValidation",
     "_budget_fallback",
     "_build_compacted",
+    "_build_native_compacted",
     "_build_post_compact_attachments",
     "_fit_text_to_tokens",
     "_estimate_message_tokens",
@@ -65,6 +66,7 @@ __all__ = [
     "_prepare_compact_input",
     "_sanitize_tool_groups",
     "_segmented_rescue",
+    "_split_native_compaction_input",
     "_validate_summary_sections",
     "compact_summary_token_budget",
     "extract_user_requirements",
@@ -77,7 +79,7 @@ COMPACT_MAX_OUTPUT_TOKENS = 16_384   # provider-side cap for the summary respons
 ACTIVE_ARCHIVE_KEEP_IMAGES = 2
 
 
-from encre.compact._compaction_parts import (  # noqa: F401  (re-exported API)
+from encre.compact._compaction_builders import (  # noqa: F401  (re-exported API)
     COMPACT_SUMMARY_TARGET_TOKENS,
     POST_COMPACT_ATTACHMENT_MAX_FILES,
     POST_COMPACT_ATTACHMENT_PER_FILE_TOKENS,
@@ -86,10 +88,12 @@ from encre.compact._compaction_parts import (  # noqa: F401  (re-exported API)
     _PRIMARY_REQUEST_RE,
     _budget_fallback,
     _build_compacted,
+    _build_native_compacted,
     _build_post_compact_attachments,
     _fit_text_to_tokens,
     _keep_recent_for_window,
     _sanitize_tool_groups,
+    _split_native_compaction_input,
     compact_summary_token_budget,
     extract_user_requirements,
 )
@@ -354,24 +358,6 @@ async def _generate_summary(
     # Pair-repair here so every summary/verification call is safe, not just
     # the main-loop requests.
     request_messages = _sanitize_tool_groups(request_messages)
-
-    # Provider-native compaction: when the provider can summarise server-side
-    # (Anthropic compact_20260112 requires >= 50k input tokens), prefer it and
-    # fall back to the local summary call if it returns nothing.
-    if not extra_instruction:
-        try:
-            native = getattr(backend, "native_compact", None)
-            if callable(native) and count_message_tokens(request_messages) >= 50_000:
-                native_summary = await native(
-                    request_messages,
-                    max_tokens=max(512, min(COMPACT_MAX_OUTPUT_TOKENS, int(max_tokens))),
-                )
-                if native_summary and str(native_summary).strip():
-                    cleaned = _ANALYSIS_BLOCK_RE.sub("", str(native_summary)).strip()
-                    if cleaned:
-                        return cleaned
-        except Exception as exc:
-            logger.debug("native compaction skipped: %s", exc)
 
     gateway = ModelGateway(backend)
     async for event in gateway.stream(

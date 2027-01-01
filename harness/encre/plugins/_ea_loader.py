@@ -179,7 +179,7 @@ def bundled_import_guard_kwargs(pkg_dir: Path, plugin_name: str) -> dict[str, An
 
 def untrusted_import_guard_kwargs(pkg: Any, pkg_dir: Path, plugin_name: str) -> dict[str, Any]:
     """Minimal guard scope for a confirmed untrusted EA package's local import."""
-    from encre.plugins._transport_part import guard_policy_kwargs_for
+    from encre.plugins._transport_core import guard_policy_kwargs_for
 
     tool_ea = getattr(pkg, "tool_ea", {}) or {}
     if not isinstance(tool_ea, dict):

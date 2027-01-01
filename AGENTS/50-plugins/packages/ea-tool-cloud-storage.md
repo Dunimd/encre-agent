@@ -26,6 +26,8 @@
 ## Skills
 
 - `tool-cloud-storage` -> `skills/tool-cloud-storage.md` (flat tool guide)
+- `s3` -> `skills/s3/SKILL.md`
+- `cloud` -> `skills/cloud/SKILL.md`
 
 ## Requirements
 

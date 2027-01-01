@@ -28,7 +28,7 @@
  * and the plugin SDK share this module.
  */
 
-import { t } from "../features/i18n.js";
+import { getLocale, t } from "../features/i18n.js";
 import { getState } from "./state.js";
 
 /** Timeline tool-result size. Empty for missing/invalid values. */
@@ -248,6 +248,31 @@ export function formatConfiguredTime(
   if (!Number.isFinite(ms)) return "";
   const prefs = { ...getTimeDisplaySettings(), ...options };
   return formatTimeParts(zonedParts(ms, prefs.timezone), prefs.timeFormat, !!options.seconds);
+}
+
+const weekdayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * Localized weekday name for *ms* in the configured timezone.
+ *
+ * The calendar date is resolved through the same zoned parts as every other
+ * configured formatter (so an invalid/`system` timezone falls back to the OS
+ * zone instead of throwing), then named by the active UI locale.
+ */
+export function formatConfiguredWeekday(ms: number): string {
+  if (!Number.isFinite(ms)) return "";
+  const p = zonedParts(ms, getTimeDisplaySettings().timezone);
+  const locale = getLocale();
+  let formatter = weekdayFormatters.get(locale);
+  if (!formatter) {
+    try {
+      formatter = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" });
+    } catch {
+      formatter = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" });
+    }
+    weekdayFormatters.set(locale, formatter);
+  }
+  return formatter.format(new Date(Date.UTC(p.year, p.month - 1, p.day)));
 }
 
 /** Format a calendar date (year/month/day numbers) in the configured format. */

@@ -64,6 +64,18 @@ def _noop_undo() -> None:
     """Sentinel undo returned when no real registry is attached."""
 
 
+def plugin_hosts_for(registry: Any) -> list[Any]:
+    """Plugin hosts to consult: the agent host first, then the shared one."""
+    hosts: list[Any] = []
+    agent_host = getattr(registry, "agent_host", None)
+    if agent_host is not None:
+        hosts.append(agent_host)
+    shared_host = getattr(registry, "host", None)
+    if shared_host is not None and shared_host not in hosts:
+        hosts.append(shared_host)
+    return hosts
+
+
 async def _invoke_maybe_coro(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     """Invoke *fn*; await the result when the callback returned a coroutine."""
     result = fn(*args, **kwargs)
@@ -187,6 +199,7 @@ class PluginHost:
             "lifecycle": self,
             "broadcast": self,
             "services": self._service_registry,
+            "watch_providers": self,
             "llm": self,
             "memory": self._memory,
         }
@@ -755,6 +768,20 @@ class PluginHost:
         """Register a memory *store*; returns undo."""
         self._memory_stores.append(store)
         return lambda: self._remove_item(self._memory_stores, store)
+
+    # ── watch_providers surface ─────────────────────────────────
+
+    def plugin_register_watch_provider(self, provider: Any, source: str = "") -> _UNDO:
+        """Register a watch *provider* in the shared watch registry; returns undo."""
+        from encre.watch import get_watch_provider_registry
+
+        try:
+            return get_watch_provider_registry().register(provider, source=source)
+        except ValueError as exc:
+            logger.warning(
+                "plugin_register_watch_provider rejected from %r: %s", source, exc
+            )
+            return lambda: None
 
     # ── ws_handlers surface (new) ───────────────────────────────
 

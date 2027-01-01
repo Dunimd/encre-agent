@@ -65,6 +65,28 @@ const EE_TAP_RESET_MS = 3000;
 let _eeTapCount = 0;
 let _eeTapTimer: number = 0;
 
+// Settings panel switch transition: the outgoing panel's fade-out end signal
+// releases the incoming `.panel-enter-pending` hold, so old and new never
+// overlap. One cancel handle owns listener + fallback timer for cleanup.
+let _panelExitTimer = 0;
+let _panelExitCleanup: (() => void) | null = null;
+
+function clearPanelTransition(): void {
+  if (_panelExitTimer) {
+    window.clearTimeout(_panelExitTimer);
+    _panelExitTimer = 0;
+  }
+  _panelExitCleanup?.();
+  _panelExitCleanup = null;
+  // A leaving panel keeps its `.active` class so its own layout rules
+  // (flex column, padding, height, scroll) stay in force for the whole fade.
+  // Cancelling the transition must therefore retire that class as well.
+  document.querySelectorAll<HTMLElement>("#settings-view .settings-panel.leaving")
+    .forEach((panel) => panel.classList.remove("leaving", "active"));
+  document.querySelectorAll<HTMLElement>("#settings-view .settings-panel.panel-enter-pending")
+    .forEach((panel) => panel.classList.remove("panel-enter-pending"));
+}
+
 function isDevModeEnabled(): boolean {
   try {
     return localStorage.getItem(DEV_MODE_STORAGE_KEY) === "1";
@@ -169,24 +191,24 @@ export function openImpl(this: any): void {
   // "general" on first open) so the selected item always matches what is
   // actually shown on screen.
   this.switchPanel(this.currentPanel);
-  document.getElementById("app")?.classList.add("settings-mode");
+  const appEl = document.getElementById("app");
+  const settingsView = document.getElementById("settings-view");
+  const wasOpen = !!appEl?.classList.contains("settings-mode")
+    && !!settingsView
+    && !settingsView.classList.contains("view-leaving")
+    && !settingsView.classList.contains("view-enter-pending");
+  if (!wasOpen) {
+    // Settings is exclusive with the other full-page views; let their shared
+    // sequential transition finish before the settings page fades in.
+    (window as any).__appCloseContentViews?.();
+  }
+  appEl?.classList.add("settings-mode");
   // In compact layout the settings nav is the sidebar root page; land there
   // instead of leaving a content subpage stacked on top of it.
   showCompactRoot();
-  // A close that was still fading out has to be cancelled first, otherwise
-  // its finish() would land after the reopen. `.hidden` stays: settings is
-  // shown purely by `#app.settings-mode`.
-  showViewAnimated(document.getElementById("settings-view"), false);
-  // `#settings-view` is a pre-existing element (in the HTML from
-  // first paint), so `@starting-style` never fires for it.
-  // Animate the enter via inline style instead of relying on
-  // the cascade.
-  const _sv = document.getElementById("settings-view");
-  if (_sv) {
-    (_sv as HTMLElement).style.opacity = "0";
-    void (_sv as HTMLElement).offsetWidth;
-    (_sv as HTMLElement).style.opacity = "";
-  }
+  // `.hidden` stays: settings is shown purely by `#app.settings-mode`.
+  // showViewAnimated handles the clean staged opacity entrance.
+  if (!wasOpen) showViewAnimated(settingsView, false);
   // Entering settings should reveal the app-level sidebar (which carries
   // the settings nav). If it was auto-collapsed by the inner sidebar or a
   // narrow viewport snap, undo that so the settings nav is immediately
@@ -240,25 +262,27 @@ export function updateSidebarNavImpl(this: any): void {
   }
 }
 
-export async function closeImpl(this: any): Promise<void> {
-  // A panel may still hold an unsaved inline editor draft.  Leaving settings
-  // destroys it, so ask first — same contract as the code editor's unsaved-tab
-  // prompt.  Cancelling keeps the settings view (and the draft) exactly as-is.
-  if (typeof this._confirmDiscardEditors === "function" && !(await this._confirmDiscardEditors())) {
-    return;
-  }
-  // The panel fades out through the shared exit motion. `.view-leaving` keeps
-  // it displayed (over the chat) until the opacity transition ends, then the
-  // helper applies `.hidden`.
+function finishClose(this: any): void {
+  // Drop any in-flight panel swap classes/timer before the whole view leaves.
+  clearPanelTransition();
+  // Leaving settings must hand the content slot back immediately: the
+  // settings-mode class is what hides the chat and gives settings the slot, so
+  // keeping it alive across a close animation made the next view wait behind
+  // the leaving settings page (and could race a navigation started while the
+  // dirty prompt was open). Remove the class and snap the page hidden first.
+  const appEl = document.getElementById("app");
   const settingsView = document.getElementById("settings-view");
-  hideViewAnimated(settingsView, { force: true });
-  document.getElementById("app")?.classList.remove("settings-mode");
-  // Leaving settings: shelf everything that belongs to the panel the user was
-  // on (an unanswered unbind confirm, a form draft) so it reappears when
-  // settings is reopened on that same panel, rather than floating above the
-  // chat.
-  swapSurfacePanel(this.currentPanel as string, "");
+  hideViewAnimated(settingsView, { immediate: true, force: true });
+  appEl?.classList.remove("settings-mode");
+  // Leaving settings closes every panel surface and drops every panel shelf:
+  // an inline editor, a full-screen form, a pending confirm/picker or a
+  // shelved draft from an earlier panel hop must never reappear over the next
+  // view. Cancel queued panel dialogs before closing the panel surfaces so no
+  // queued entry is promoted while the switch is in flight.
+  const prevPanel = (this.currentPanel as string) || "";
   setSurfacePanel(null);
+  Dialog.cancelScope("panel");
+  swapSurfacePanel(prevPanel, "");
   delete document.documentElement.dataset.shortcutPanelActive;
   delete document.documentElement.dataset.shortcutRecording;
   (window as any).electronAPI?.setWinKeyCapture?.(false);
@@ -289,6 +313,43 @@ export async function closeImpl(this: any): Promise<void> {
   (window as any).__sessionInner?.restoreSidebarVisibility?.();
 }
 
+export function closeImpl(this: any): boolean | Promise<boolean> {
+  const appEl = document.getElementById("app");
+  if (!appEl?.classList.contains("settings-mode")) return true;
+  // Re-entrant callers (two listeners handling one navigation click, Escape
+  // racing a view switch) share the in-flight close instead of stacking a
+  // second discard prompt.
+  if (this._closePromise) return this._closePromise;
+
+  const finish = (): boolean => {
+    if (typeof this._disposeAllFormDialogs === "function") this._disposeAllFormDialogs();
+    finishClose.call(this);
+    return true;
+  };
+
+  // A panel may still hold an unsaved draft. Leaving settings destroys it, so
+  // ask first — same contract as the code editor's unsaved-tab prompt.
+  // Cancelling keeps the settings view (and the draft) exactly as-is.
+  const dirty = typeof this._dirtyFormEditors === "function" ? this._dirtyFormEditors() : [];
+  if (dirty.length === 0) return finish();
+
+  const name = dirty[0].editor.querySelector(".panel-editor-title-text")?.textContent
+    || dirty[0].editor.querySelector(".toast-title")?.textContent
+    || "";
+  const promise = Dialog.confirm(t("sessionInner.closeUnsavedTitle"), t("sessionInner.closeUnsavedMessage", {
+    name
+  }), {
+    primary: t("sessionInner.discardChanges")
+  }).then((ok: boolean) => {
+    this._closePromise = null;
+    if (!ok) return false;
+    if (!document.getElementById("app")?.classList.contains("settings-mode")) return true;
+    return finish();
+  });
+  this._closePromise = promise;
+  return promise;
+}
+
 /**
  * Best-effort teardown of every transient overlay a settings panel may
  * have created.  We only target overlays that are unconditionally safe
@@ -298,13 +359,9 @@ export function _cleanupTransientOverlaysImpl(this: any): void {
   // Close any still-open dropdown menus so they don't pop up the
   // moment the user moves the mouse.
   document.querySelectorAll(".settings-dropdown.open").forEach((dd) => dd.classList.remove("open"));
-  // Panel-owned surfaces (inline editors, full-screen forms, pending confirms)
-  // are not swept here any more: the scope host shelved them when settings
-  // closed, and a draft editor leaves through its own exit motion rather than
-  // being yanked out of #main-content.
-  // Drop inline form nodes that were inserted into #settings-content-wrap
-  // by a settings panel's edit-mode flow (rare but possible).
-  document.querySelectorAll("#settings-content-wrap .inline-form, #settings-content-wrap .edit-form").forEach((el) => el.remove());
+  // Registered popups/surfaces (inline editors, full-screen forms, pending
+  // confirms, registered dropdowns) are closed by the scope host before this
+  // runs; this only closes any remaining unregistered dropdown node.
 }
 
 export function focusSearchImpl(this: any): void {
@@ -467,14 +524,17 @@ export function switchPanelImpl(this: any, id: PanelId): void {
     this.renderShortcuts();
   }
 
-  // Every floating surface that belongs to a settings panel — an unanswered
-  // unbind confirm, an inline editor draft, a full-screen form — is shelved
-  // and restored by the scope host, exactly like session surfaces follow their
-  // conversation. Must run before currentPanel is overwritten: it doubles as
-  // the outgoing panel key. Re-entering the same panel passes "" so the
-  // restore path still runs.
+  // Every floating surface that belongs to a settings panel is owned by the
+  // scope host: draft editors and full-screen forms shelf across panel hops,
+  // transient confirms/pickers/progress are discarded. Must run before
+  // currentPanel is overwritten: it doubles as the outgoing panel key.
+  // Re-entering the same panel passes "" so the restore path still runs.
   const prevPanel = (this.currentPanel as string) || "";
   setSurfacePanel(id);
+  // A panel hop is a view switch: transient panel dialogs (confirms, pickers,
+  // progress) close instead of surviving and later resurfacing on the panel
+  // they came from. Draft editors stay panel-owned and shelf via `restore: true`.
+  Dialog.cancelScope("panel");
   swapSurfacePanel(prevPanel === id ? "" : prevPanel, id);
   this.currentPanel = id;
   this.modelCreateActive = false;
@@ -483,30 +543,36 @@ export function switchPanelImpl(this: any, id: PanelId): void {
 
   syncSidebarNavActive.call(this);
 
-  // Crossfade the outgoing panel: keep it painted as an absolute overlay
-  // while the incoming panel fades in through @starting-style.
-  document.querySelectorAll<HTMLElement>("#settings-view .settings-panel.leaving")
-    .forEach((panel) => panel.classList.remove("leaving"));
-  document.querySelectorAll<HTMLElement>("#settings-view .settings-panel.active")
-    .forEach((panel) => {
-      if (panel.id === `panel-${id}`) return;
-      panel.classList.remove("active");
+  // Sequential fade: outgoing panels fade out in place first; the incoming
+  // panel is painted synchronously for its data side effects but held
+  // invisible (`.panel-enter-pending`) until the exit finishes, then fades in.
+  // No crossfade overlap means no ghost of the previous page remains.
+  const targetId = `panel-${id}`;
+  const activePanels = Array.from(
+    document.querySelectorAll<HTMLElement>("#settings-view .settings-panel.active"),
+  );
+  const visibleOutgoing = activePanels.filter(
+    (panel) =>
+      panel.id !== targetId
+      && !panel.classList.contains("panel-enter-pending")
+      && !panel.classList.contains("leaving"),
+  );
+  clearPanelTransition();
+  const exitMs = TransitionHelper.step("--duration-fast", 120);
+  const delayIncoming = visibleOutgoing.length > 0 && exitMs > 0;
+  activePanels.forEach((panel) => {
+    if (panel.id === targetId) return;
+    if (delayIncoming && visibleOutgoing.includes(panel)) {
+      // Keep `.active`: the leaving panel must fade in its own settled layout.
       panel.classList.add("leaving");
-      let done = false;
-      const finish = (ev?: Event): void => {
-        if (done) return;
-        if (ev && ev.target !== panel) return;
-        done = true;
-        panel.removeEventListener("animationend", finish);
-        window.clearTimeout(timer);
-        panel.classList.remove("leaving");
-      };
-      const timer = window.setTimeout(finish, TransitionHelper.step("--motion-exit", 120) + 40);
-      panel.addEventListener("animationend", finish);
-    });
+    } else {
+      panel.classList.remove("active");
+    }
+  });
 
   Object.entries(this.panels).forEach(([key, el]) => {
-    el.classList.toggle("active", false);
+    if (el.id === targetId || (delayIncoming && visibleOutgoing.includes(el))) return;
+    el.classList.remove("active");
   });
 
   if (id === "skills") {
@@ -598,6 +664,51 @@ export function switchPanelImpl(this: any, id: PanelId): void {
   // on screen (so a data/locale update keeps them live) and skips the rest
   // until the reader opens them.
   this._paintedPanels.add(id);
+
+  if (delayIncoming) {
+    document.getElementById(targetId)?.classList.add("panel-enter-pending");
+  }
+  if (delayIncoming) {
+    const leaving = Array.from(
+      document.querySelectorAll<HTMLElement>("#settings-view .settings-panel.leaving"),
+    );
+    const pending = Array.from(
+      document.querySelectorAll<HTMLElement>("#settings-view .settings-panel.panel-enter-pending"),
+    );
+    let finished = false;
+    const onExitEnd = (ev: Event): void => {
+      const anim = ev as AnimationEvent;
+      if (anim.animationName !== "settings-panel-leave") return;
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      remaining.delete(target);
+      if (remaining.size === 0) revealIncoming();
+    };
+    const remaining = new Set<HTMLElement>(leaving);
+    const revealIncoming = (): void => {
+      if (finished) return;
+      finished = true;
+      if (_panelExitTimer) {
+        window.clearTimeout(_panelExitTimer);
+        _panelExitTimer = 0;
+      }
+      document.removeEventListener("animationend", onExitEnd, true);
+      _panelExitCleanup = null;
+      // Exit-complete signal: the outgoing panel is fully gone before the
+      // incoming panel is released to fade in.
+      leaving.forEach((panel) => panel.classList.remove("leaving", "active"));
+      pending.forEach((panel) => panel.classList.remove("panel-enter-pending"));
+    };
+    document.addEventListener("animationend", onExitEnd, true);
+    // Fallback covers reduced motion / hidden hosts where animationend never
+    // arrives; it only fires after the stylesheet's exit duration has elapsed.
+    _panelExitTimer = window.setTimeout(revealIncoming, exitMs + 60);
+    _panelExitCleanup = () => {
+      document.removeEventListener("animationend", onExitEnd, true);
+    };
+  } else if (document.querySelector("#settings-view .settings-panel.leaving")) {
+    clearPanelTransition();
+  }
 }
 
 export function showSkillDetailImpl(this: any, skillName: string, isEdit = false): void {

@@ -423,7 +423,7 @@ def test_registry_prunes_dead_receiver_before_matching_key() -> None:
 
 
 def test_discovery_entry_points_cache_lives_in_discovery_module() -> None:
-    from encre.plugins import _discovery_ea_part
+    from encre.plugins import _discovery_ea
     from encre.plugins import discovery as dmod
 
     dmod._ENTRY_POINTS_CACHE = None
@@ -440,5 +440,5 @@ def test_discovery_entry_points_cache_lives_in_discovery_module() -> None:
     reg = PluginRegistry()
     reg.discover_all()
     assert isinstance(dmod._ENTRY_POINTS_CACHE, list)
-    assert "_ENTRY_POINTS_CACHE" not in vars(_discovery_ea_part)
+    assert "_ENTRY_POINTS_CACHE" not in vars(_discovery_ea)
     assert isinstance(dmod._entry_points_in("ea.plugins"), list)

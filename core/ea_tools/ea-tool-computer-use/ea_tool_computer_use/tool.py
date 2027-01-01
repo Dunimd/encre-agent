@@ -919,10 +919,7 @@ async def computer_execute(**params: Any) -> str:
         if category and not is_device_permission_allowed(category):
             return json.dumps(
                 {
-                    "error": (
-                        f"Device permission '{category}' is disabled in "
-                        "Settings > Device Permissions."
-                    ),
+                    "error": (f"Device permission '{category}' is disabled in Settings > Device Permissions."),
                     "code": "POLICY_DENIED",
                     "category": category,
                 },

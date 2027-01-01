@@ -1,6 +1,6 @@
 # `harness/encre/contracts/host_hooks.py`
 
-**Purpose** — Generic capability hook registry a host layer fills (session briefs, tool policy, self-run brief, control surface, manage actions).
+**Purpose** — Generic capability hook registry a host layer fills (session briefs, tool policy, self-run brief, goal/session watch signal, control surface, manage actions).
 
 | Field | Value |
 |---|---|
@@ -21,9 +21,12 @@ provider (one canonical implementation per hook name).
 |---|---|---|
 | `session.prompt_brief` | `(session_id, *, agent_mode, has_stable_profile) -> str` | Extra system-prompt brief for one conversation. |
 | `session.tool_policy` | `(session_id, tool_name) -> str` | Denial reason for one tool call (`""` allows). |
+| `session.storage_root` | `(session_id) -> str` | Logical storage namespace for one session's tree (`""` = default `sessions`). |
+| `session.storage_roots` | `() -> list[str]` | Extra logical namespaces that hold session trees besides `sessions`. |
 | `evolution.self_run_brief` | `() -> str` | Brief prepended to an unattended self-run plan's prompt. |
+| `evolution.watch_due` | `() -> dict \| None` | Host-reported active goals/running agent work: a dict with truthy `due` (plus optional `reason` and counts) asks the proactive governor for a read-only goal/session watch duty on its `autonomy_watch_interval` cadence; `None`/false means nothing to watch. |
 | `evolution.control_surface_session` | `() -> str` | Session id receiving evolution control-request notices. |
-| `manage.host_actions` | `() -> dict[str, dict]` | Extra manage-tool actions (summary/params/handler). |
+| `manage.host_actions` | `() -> dict[str, dict]` | Extra manage-tool actions (summary/params/handler); handlers receive `(loop, kwargs)` and may return a string or an awaitable resolving to one. |
 
 Self-evolution scheduling (`encre.improve.autonomy.governor`) and skill
 verification (`encre.improve.learning`) are harness-internal and need no hook.

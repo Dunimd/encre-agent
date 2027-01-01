@@ -43,6 +43,25 @@ from encre.modes.mode_profiles import AgentMode
 
 logger = get_logger(__name__)
 
+#: Phases the runner's turn lifecycle depends on.  Optional phases
+#: (``pre_model_compact``, ``secondary_tools``, ``post_tool_compact``,
+#: ``session_start``) may be unregistered freely; removing a required phase
+#: fails fast at run start instead of spinning the turn loop.
+REQUIRED_PHASE_NAMES: frozenset[str] = frozenset({
+    "system_prompt",
+    "model",
+    "post_stream",
+    "prepare_tools",
+    "execute_tools",
+    "end_of_turn",
+})
+
+
+def missing_required_phases(phases: list[PhaseProtocol]) -> list[str]:
+    """Return required phase names absent from *phases* (sorted, stable)."""
+    present = {getattr(phase, "name", "") for phase in phases}
+    return [name for name in sorted(REQUIRED_PHASE_NAMES) if name not in present]
+
 
 class PhaseRegistry:
     """Holds the loop's phases keyed by their unique ``name``.

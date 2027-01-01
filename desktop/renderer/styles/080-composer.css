@@ -552,13 +552,16 @@ body.composer-ready.session-view .input-wrapper {
   line-height: 1;
   white-space: nowrap;
   vertical-align: middle;
-  user-select: none;
 }
 
-/* Chips are atomic non-editable islands: their label text can never be
-   selected or copied, in the composer or in transcript bubbles. */
-.prompt-input .mode-chip,
-.prompt-input .command-chip {
+/* Chips are atomic islands: their label text can never be selected or copied,
+   in the composer or in transcript bubbles.  Cover descendants explicitly
+   because selectable surfaces (`.user-bubble`, `.prompt-input`) opt back into
+   text selection, and include the prefixed property Chromium still honors. */
+.mode-chip,
+.mode-chip *,
+.command-chip,
+.command-chip * {
   user-select: none;
   -webkit-user-select: none;
 }

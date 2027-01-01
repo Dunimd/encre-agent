@@ -20,7 +20,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_LEDGER_SCAN`, `_TURN_KINDS`, `_TOOL_CALL_KINDS`, `_MEMORY_WINDOW`, `_MEMORY_WINDOW_BYTES`, `_WEIGHT_MAX_DEPTH`, `_WEIGHT_NODE_GUARD`, `_payload_weight`, `_serialise`, `_HANDLER_FAILURE_THRESHOLD`, `_HandlerEntry`, `_observer_task_done`
+Do not import these across components: `_LEDGER_SCAN`, `_TURN_KINDS`, `_TOOL_CALL_KINDS`, `_MEMORY_WINDOW`, `_MEMORY_WINDOW_BYTES`, `_WEIGHT_MAX_DEPTH`, `_WEIGHT_NODE_GUARD`, `_payload_weight`, `_HANDLER_FAILURE_THRESHOLD`, `_HandlerEntry`, `_observer_task_done`
 
 ## Module constants
 

@@ -52,6 +52,7 @@ import {
   setInputMode,
   clearMessages,
   setSessionId,
+  setActiveWorkspace,
   addAttachments,
   clearQueuedPrompts,
   removeLastMessage,
@@ -70,7 +71,8 @@ import {
 import { Chat, formatAgentLabel, getAgentName } from "./chat/chat.js";
 import { registerQueueSource } from "./chat/queue-panel.js";
 import { registerBackgroundTerminalSource } from "./chat/background-terminals.js";
-import { isFirmianaSession, isFirmianaMode, setFirmianaMode, FIRMIANA_SESSION_ID, FIRMIANA_DISPLAY_NAME } from "./chat/firmiana_profile.js";
+import { isFirmianaSession, isFirmianaMode, setFirmianaMode, getFirmianaDisplayName, FIRMIANA_SESSION_ID } from "./chat/firmiana_profile.js";
+import { loadFirmianaStatus } from "./features/firmiana/firmiana.js";
 import { initTooltip } from "./ui/tooltip.js";
 import { initScrollbarReveal } from "./ui/scrollbar-reveal.js";
 import { initDynamicGlass } from "./ui/glass.js";
@@ -111,7 +113,7 @@ import { pluginMenuSpecs } from "./features/plugin_contributions.js";
 import { initDocks, registerDock, registerDockSource, resetDocks, refreshDocks, setDockOpen, getActiveDockMode, startModeTicker, setConfirmedMode, type ModeRunState } from "./features/pending-dock.js";
 import type { SlashDriveConfig } from "./core/types.js";
 import { escapeHtml } from "./core/text.js";
-import { animateWidthPanelState, readPanelExpandedWidth, hideAnimated, showAnimated, hideViewAnimated, showViewAnimated, removeAnimated } from "./ui/animate.js";
+import { animateWidthPanelState, readPanelExpandedWidth, hideAnimated, showAnimated, hideViewAnimated, removeAnimated } from "./ui/animate.js";
 import { mountPanelEditor, type PanelEditorHandle } from "./ui/panel_editor.js";
 import { resetDemoLabels, isDemoMode, demoTaskName } from "./features/demo_mode.js";
 import { parseJsonArray } from "./core/json.js";
@@ -280,16 +282,34 @@ class App {
     // always invoke the bound method even after hot-reloads.
     (window as any).__appCleanupContentArea = (opts?: { keepAutomationFlag?: boolean }) =>
       this.cleanupContentArea(opts);
-    // Single entry for other modules (search results, etc.) to open a session
-    // through the ordinary sidebar-switch contract (close sibling sidebar
-    // views, reset the transcript, resume the target).
-    (window as any).__appResumeSession = (sid: string) => this.resumeSession(sid);
+    // Single navigation gate: any view switch that leaves settings closes
+    // settings first (awaiting the dirty-discard prompt when needed) and only
+    // runs the action once the close is confirmed. Every module that navigates
+    // outside settings funnels through this or the guarded hooks below.
+    (window as any).__appLeaveSettings = (action: () => void) => this.leaveSettings(action);
+    // Single entry for other modules (search results, sidebar rows, etc.) to
+    // open a session through the ordinary sidebar-switch contract (close
+    // sibling sidebar views, reset the transcript, resume the target).
+    (window as any).__appResumeSession = (sid: string, opts?: { workspace?: string }) =>
+      this.resumeSession(sid, opts);
+    // Single entry for other modules to switch to a workspace (search results,
+    // workspace manager). Same leave-settings gate as session switches.
+    (window as any).__appOpenWorkspace = (path: string) => {
+      if (!path) return;
+      this.leaveSettings(() => {
+        const requestId = crypto.randomUUID();
+        setRequestedSessionId("", requestId);
+        send({ type: "open_workspace", path, request_id: requestId });
+      });
+    };
     // Re-clicking the already-active task row must still close a sidebar
     // overlay (automation page / plugin market) covering that conversation.
     (window as any).__appRevealChatView = () => {
-      this.closeAutomationPage(true);
-      this.market?.close(true);
-      this.syncContentLoading();
+      this.leaveSettings(() => {
+        this.closeAutomationPage(true);
+        this.market?.close(true);
+        this.syncContentLoading();
+      });
     };
     // Session-content loading has one owner: stream's pending-resume phase
     // drives App.syncContentLoading; Chat only decides whether to blank its
@@ -335,6 +355,9 @@ class App {
     (window as any).__appRestoreSidebar = () => this.restoreAppSidebar();
     (window as any).__appSetSidebarCollapsed = (collapsed: boolean) =>
       this.setAppSidebarCollapsed(collapsed);
+    (window as any).__appCloseContentViews = (immediate = false) => {
+      this.closeContentViews(immediate);
+    };
     // The market's "Installed" button hands over to settings' "Plugins" panel: installed
     // management lives there (one list, one set of rules), so the market does
     // not grow a second copy of it.  Exposed as a window hook because the
@@ -507,6 +530,27 @@ this.settings = new Settings();
     requestAnimationFrame(step);
   }
 
+  /**
+   * Run a navigation action only after settings is closed. Synchronous when
+   * there is no dirty draft; when the discard prompt is needed the action runs
+   * only after the user confirms. Cancelling keeps settings open and aborts
+   * the navigation.
+   */
+  public leaveSettings(action: () => void): void {
+    if (!this.settings?.isOpen()) {
+      action();
+      return;
+    }
+    const result = this.settings.close();
+    if (result === true) {
+      action();
+    } else if (result === false) {
+      return;
+    } else {
+      void result.then((closed) => { if (closed) action(); });
+    }
+  }
+
   /** Open Settings at a given destination. Most callers pass a plain
    *  `PanelId`; the `"<panel>-<surface>"` form (currently `assist-browser`)
    *  drills into one auxiliary-surface card inside the Assist panel, where the
@@ -521,7 +565,6 @@ this.settings = new Settings();
       void window.electronAPI?.openSettings?.(panel || "");
       return;
     }
-    this.automationPanel?.hide();
     this.settings.open();
     if (!panel) return;
     const assistPrefix = "assist-";
@@ -893,8 +936,7 @@ this.settings = new Settings();
     // Listen for session switch from tray popup
     if (window.electronAPI) {
       window.electronAPI.onSwitchWorkspace((path: string) => {
-        this.settings.close();
-        void this.workspace.open(path);
+        this.leaveSettings(() => { void this.workspace.open(path); });
       });
       // Quit confirmation: main only sends `quit-request` after the BACKEND
       // confirmed running tasks, so the renderer must always raise the
@@ -916,46 +958,47 @@ this.settings = new Settings();
         });
       });
       window.electronAPI.onSwitchSession((sessionId: string) => {
-        this.settings.close();
-        const st = getState();
-        if (!sessionId || sessionId === st.sessionId) return;
-        const entry =
-          st.allSessions.find((s) => s.session_id === sessionId) ||
-          st.sessionsList.find((s) => s.session_id === sessionId);
-        const isWorkspaceSession = entry?.channel === "workspace";
-        const wsPath: string =
-          (entry && ((entry.metadata?.workspace || (entry.metadata as any)?.workspace_path) as string)) || "";
-        const requestId = crypto.randomUUID();
-        if (isWorkspaceSession && wsPath) {
-          (window as any).__pendingTrayResume = { sessionId, requestId };
-        }
-        if (isWorkspaceSession && st.workspaceMode !== "workspace") {
-          const orig = this.workspace.onModeChange;
-          this.workspace.onModeChange = () => {
-            this.closeSessionInnerSidebar();
+        this.leaveSettings(() => {
+          const st = getState();
+          if (!sessionId || sessionId === st.sessionId) return;
+          const entry =
+            st.allSessions.find((s) => s.session_id === sessionId) ||
+            st.sessionsList.find((s) => s.session_id === sessionId);
+          const isWorkspaceSession = entry?.channel === "workspace";
+          const wsPath: string =
+            (entry && ((entry.metadata?.workspace || (entry.metadata as any)?.workspace_path) as string)) || "";
+          const requestId = crypto.randomUUID();
+          if (isWorkspaceSession && wsPath) {
+            (window as any).__pendingTrayResume = { sessionId, requestId };
+          }
+          if (isWorkspaceSession && st.workspaceMode !== "workspace") {
+            const orig = this.workspace.onModeChange;
+            this.workspace.onModeChange = () => {
+              this.closeSessionInnerSidebar();
+              this.cleanupContentArea({ keepAutomationFlag: false });
+              this.chat.renderForce();
+              this.workspace.onModeChange = orig;
+            };
+            this.workspace.enter();
+          } else if (!isWorkspaceSession && st.workspaceMode === "workspace") {
+            this.workspace.forceExit();
+          } else {
             this.cleanupContentArea({ keepAutomationFlag: false });
-            this.chat.renderForce();
-            this.workspace.onModeChange = orig;
-          };
-          this.workspace.enter();
-        } else if (!isWorkspaceSession && st.workspaceMode === "workspace") {
-          this.workspace.forceExit();
-        } else {
-          this.cleanupContentArea({ keepAutomationFlag: false });
-        }
-        setRequestedSessionId(sessionId, requestId);
-        const _norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
-        const _trayPath = wsPath ? _norm(wsPath) : "";
-        const _activePath = st.activeWorkspace ? _norm(st.activeWorkspace) : "";
-        if (_trayPath && _trayPath !== _activePath) {
-          setSessionId("");
-          send({ type: "open_workspace", path: wsPath, request_id: requestId });
-        } else {
-          setSessionId(sessionId);
-          send({ type: "resume", session_id: sessionId, request_id: requestId });
-          delete (window as any).__pendingTrayResume;
-          this.chat.render();
-        }
+          }
+          setRequestedSessionId(sessionId, requestId);
+          const _norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+          const _trayPath = wsPath ? _norm(wsPath) : "";
+          const _activePath = st.activeWorkspace ? _norm(st.activeWorkspace) : "";
+          if (_trayPath && _trayPath !== _activePath) {
+            setSessionId("");
+            send({ type: "open_workspace", path: wsPath, request_id: requestId });
+          } else {
+            setSessionId(sessionId);
+            send({ type: "resume", session_id: sessionId, request_id: requestId });
+            delete (window as any).__pendingTrayResume;
+            this.chat.render();
+          }
+        });
       });
     }
 
@@ -1141,7 +1184,7 @@ this.settings = new Settings();
     if (!nameEl) return;
     const isAutomationView = !!(window as any).__isAutomationView;
     const rootLabel = isFirmiana
-      ? FIRMIANA_DISPLAY_NAME
+      ? getFirmianaDisplayName()
       : isAutomationView
       ? t("automation.title")
       : (() => {
@@ -2450,11 +2493,11 @@ this.settings = new Settings();
   }
 
   private registerCommandActions(): void {
-    commandActions["settings"] = () => { this.automationPanel.hide(); this.settings.open(); };
-    commandActions["model-management"] = () => { this.automationPanel.hide(); this.settings.open(); this.settings.switchPanel("model"); };
-    commandActions["skills-management"] = () => { this.automationPanel.hide(); this.settings.open(); this.settings.switchPanel("skills"); };
-    commandActions["agent-config"] = () => { this.automationPanel.hide(); this.settings.open(); this.settings.switchPanel("agent"); };
-    commandActions["about"] = () => { this.automationPanel.hide(); this.settings.open(); this.settings.switchPanel("about"); };
+    commandActions["settings"] = () => { this.openSettingsPanel(); };
+    commandActions["model-management"] = () => { this.openSettingsPanel("model"); };
+    commandActions["skills-management"] = () => { this.openSettingsPanel("skills"); };
+    commandActions["agent-config"] = () => { this.openSettingsPanel("agent"); };
+    commandActions["about"] = () => { this.openSettingsPanel("about"); };
     commandActions["theme-dark"] = () => {
       setThemePreference("dark");
       setTheme("dark");
@@ -2535,7 +2578,7 @@ this.settings = new Settings();
           // Every seg tab switches straight to its own mode —clicking the
           // already-active automation tab is a no-op, never a hop back to a
           // previously-visited mode. (Keyboard/tray keep the toggle.)
-          this.modeTransition.switchMode(mode as AppMode);
+          this.leaveSettings(() => this.modeTransition.switchMode(mode as AppMode));
         });
       });
       const syncSegFromState = () => {
@@ -2563,12 +2606,13 @@ this.settings = new Settings();
     });
     const sidebarAgentsBtn = document.getElementById("btn-sidebar-agents");
     sidebarAgentsBtn?.addEventListener("click", () => {
-      if (!this.agents?.isOpen()) {
-        this.closeAutomationPage(true);
-        this.market?.close(true);
-        this.syncContentLoading();
-      }
-      this.agents?.toggle();
+      this.leaveSettings(() => {
+        if (!this.agents?.isOpen()) {
+          this.closeContentViews();
+          this.syncContentLoading();
+        }
+        this.agents?.toggle();
+      });
     });
     const sidebarMarketBtn = document.getElementById("btn-sidebar-market");
     sidebarMarketBtn?.addEventListener("click", () => {
@@ -2607,8 +2651,10 @@ this.settings = new Settings();
     // (default ON when untouched), fully removed from the flow when OFF.
     const firmianaSection = document.getElementById("sidebar-firmiana-section");
     window.addEventListener("open-firmiana-overlay", () => {
-      this.settings.close();
       this.toggleFirmianaOverlay();
+    });
+    window.addEventListener("firmiana-display-name", () => {
+      if (isFirmianaSession(getState().sessionId)) this.updateSessionBarName();
     });
     document.getElementById("btn-sidebar-firmiana")?.addEventListener("click", () => {
       this.toggleFirmianaOverlay();
@@ -2643,24 +2689,25 @@ this.settings = new Settings();
 
     const newTaskBtn = document.querySelector('.nav-item[data-view="chat"]');
     newTaskBtn?.addEventListener("click", () => {
-      // Closing Firmiana already resets to a fresh backend-backed task view
-      // (and closes the other sidebar views through cleanupContentArea).
-      if (isFirmianaSession(getState().sessionId)) {
-        this.closeFirmianaOverlay();
-        return;
-      }
-      setFirmianaMode(false);
-      this.cleanupContentArea({ keepAutomationFlag: false });
-      resetChat();
-      const requestId = crypto.randomUUID();
-      setRequestedSessionId("", requestId);
-      send({ type: "new_session", request_id: requestId });
+      this.leaveSettings(() => {
+        // Closing Firmiana already resets to a fresh backend-backed task view
+        // (and closes the other sidebar views through cleanupContentArea).
+        if (isFirmianaSession(getState().sessionId)) {
+          this.closeFirmianaOverlay();
+          return;
+        }
+        setFirmianaMode(false);
+        this.cleanupContentArea({ keepAutomationFlag: false });
+        resetChat();
+        const requestId = crypto.randomUUID();
+        setRequestedSessionId("", requestId);
+        send({ type: "new_session", request_id: requestId });
+      });
     });
 
     const btnSettingsTrigger = document.getElementById("btn-settings-trigger");
     btnSettingsTrigger?.addEventListener("click", () => {
-      this.automationPanel.hide();
-      this.settings.open();
+      this.openSettingsPanel();
     });
 
     // + button: toggles the More panel (a panel-only dock in #dock-root)
@@ -4735,7 +4782,7 @@ this.settings = new Settings();
     // explicit check below is the safety net for an orphaned detail.
     this.closeAutomationPage(true);
     this.market?.close(true);
-    this.agents?.close();
+    this.agents?.close(true);
     if (this.automation.isDetailVisible()) this.automation.hideDetail();
 
     // ── 1. Sub-agent view + breadcrumb ──────────────────────────────
@@ -4907,7 +4954,7 @@ this.settings = new Settings();
     // running in the background —that wastes GPU and is a security smell.
     const childView = document.getElementById("child-view");
     if (childView) {
-      hideViewAnimated(childView);
+      hideViewAnimated(childView, { immediate: true, force: true });
       childView.innerHTML = "";
     }
 
@@ -5369,13 +5416,14 @@ this.settings = new Settings();
     // The app-wide sub-agent glyph is the broken square (settings sidebar,
     // agent panel, chat strip) —mirrored here, not a second icon.
     const saAgentGlyph = subagentGlyph();
-    // Library node glyphs mirror the settings library tree's per-type icons.
+    // Library leaf glyphs: typed leaves keep their type glyph, everything
+    // else uses the unified library icon.
     const libIcon = (type: string): string =>
       type === "md" ? "file-code"
       : type === "sheet" ? "table"
       : type === "clip" ? "globe"
       : type === "attachment" ? "paperclip"
-      : "file-text";
+      : "library-big";
     let items = "";
     if (kind === "agents") {
       // Real, non-hidden plugin sub-agents only, read through the shared
@@ -5430,11 +5478,12 @@ this.settings = new Settings();
       // pickable, and a leaf that is still loading has no content yet.
       const docTypes = new Set(["doc", "sheet", "clip", "md", "attachment"]);
       const list = (st.libraryTree || []).filter(n =>
-        docTypes.has(n.type) && !!n.name && (n.status || "ready") === "ready"
+        docTypes.has(n.type) && !!n.name && (n.status || "ready") === "ready" &&
+        !(n.deleted_at && n.deleted_at > 0)
       );
       items = list.length
         ? list.map(n => entry("doc", n.name, n.name, lucide(libIcon(n.type)), hint(n.file_type || n.original_url || n.original_path || n.type))).join("")
-        : empty("file-text");
+        : empty("library-big");
     } else if (kind === "attach") {
       // Workspace mode: browse the active workspace's real directory tree
       // (same location shown by the model indicator) directly inside the
@@ -5756,7 +5805,7 @@ this.settings = new Settings();
       : type === "sheet" ? "table"
       : type === "clip" ? "globe"
       : type === "attachment" ? "paperclip"
-      : "file-text";
+      : "library-big";
     if (kind === "skill") {
       const skill = pluginSkillsCatalog(st.skillsList).find(s => s.name === name);
       if (!skill) return undefined;
@@ -5781,7 +5830,8 @@ this.settings = new Settings();
     if (kind === "doc") {
       const docTypes = new Set(["doc", "sheet", "clip", "md", "attachment"]);
       const node = (st.libraryTree || []).find(n =>
-        n.name === name && docTypes.has(n.type) && (n.status || "ready") === "ready"
+        n.name === name && docTypes.has(n.type) && (n.status || "ready") === "ready" &&
+        !(n.deleted_at && n.deleted_at > 0)
       );
       if (!node) return undefined;
       return { id: `doc:${name}`, name, title: name, description: "", icon: libIcon(node.type) };
@@ -5802,7 +5852,7 @@ this.settings = new Settings();
   private bindSearchOverlay(): void {
     const btn = document.getElementById("btn-sidebar-search");
     btn?.addEventListener("click", () => {
-      this.search.open();
+      this.leaveSettings(() => this.search.open());
     });
 
     const overlay = document.getElementById("search-overlay");
@@ -6227,9 +6277,16 @@ this.settings = new Settings();
    * session id up front so the incoming session can never inherit the previous
    * view's DOM or skin.
    */
-  private resumeSession(sid: string, opts?: { prepared?: boolean }): void {
+  private resumeSession(sid: string, opts?: { prepared?: boolean; workspace?: string }): void {
+    if (this.settings.isOpen()) {
+      this.leaveSettings(() => this.resumeSession(sid, opts));
+      return;
+    }
     if (!opts?.prepared) {
       this.cleanupContentArea({ keepAutomationFlag: false });
+      if (opts?.workspace && getState().workspaceMode === "workspace" && opts.workspace !== getState().activeWorkspace) {
+        setActiveWorkspace(opts.workspace);
+      }
       setSessionId(sid);
     }
     setFirmianaMode(sid === FIRMIANA_SESSION_ID);
@@ -6241,6 +6298,19 @@ this.settings = new Settings();
     // The backend pushes the queue snapshot right after this resume, so no
     // separate queue_list round-trip is needed here.
     send({ type: "resume", session_id: sid, request_id: requestId });
+  }
+
+  /** Close every full-page content overlay through the shared sequential
+   *  transition. `immediate` is only for mode/session resets that wipe the
+   *  slot synchronously. */
+  private closeContentViews(immediate = false): void {
+    this.closeAutomationPage(immediate);
+    this.market?.close(immediate);
+    this.agents?.close(immediate);
+    const searchView = document.getElementById("search-view");
+    if (searchView && !searchView.classList.contains("hidden")) {
+      hideViewAnimated(searchView, { immediate });
+    }
   }
 
   /** Closes the automation page synchronously (`immediate`) or with its fade.
@@ -6258,9 +6328,12 @@ this.settings = new Settings();
   /** Opens the automation page as the sole content view: plugin market off,
    *  live / Firmiana conversation left for a fresh new-task view. */
   private openAutomationPage(): void {
+    if (this.settings.isOpen()) {
+      this.leaveSettings(() => this.openAutomationPage());
+      return;
+    }
     if (this.automationPanel.isActive) return;
-    this.market?.close(true);
-    this.agents?.close();
+    this.closeContentViews();
     this.exitSessionForOverlay();
     this.modeTransition.openAutomation();
     this.syncContentLoading();
@@ -6268,13 +6341,16 @@ this.settings = new Settings();
 
   /** Opens/closes the plugin market as the sole content view. */
   private toggleMarketPage(): void {
+    if (this.settings.isOpen()) {
+      this.leaveSettings(() => this.toggleMarketPage());
+      return;
+    }
     if (this.market?.active) {
       this.market.close();
       this.syncContentLoading();
       return;
     }
-    this.closeAutomationPage(true);
-    this.agents?.close();
+    this.closeContentViews();
     this.exitSessionForOverlay();
     this.market?.open();
     this.syncContentLoading();
@@ -6312,6 +6388,10 @@ this.settings = new Settings();
    * out of the task list while still letting it be loaded and streamed.
    */
   private openFirmianaOverlay(): void {
+    if (this.settings.isOpen()) {
+      this.leaveSettings(() => this.openFirmianaOverlay());
+      return;
+    }
     // Closes the automation page / plugin market synchronously and clears the
     // outgoing transcript, so the previous conversation can never remain
     // painted under Firmiana's messenger skin while firmiana-main loads.
@@ -6330,11 +6410,16 @@ this.settings = new Settings();
     // inbound-resume state (blank tape) instead of flashing the welcome screen
     // over the outgoing conversation's slot.
     this.resumeSession(FIRMIANA_SESSION_ID, { prepared: true });
+    void loadFirmianaStatus();
     this.chat.render();
   }
 
   /** Closes Firmiana and leaves a fresh backend-backed normal task view. */
   private closeFirmianaOverlay(): void {
+    if (this.settings.isOpen()) {
+      this.leaveSettings(() => this.closeFirmianaOverlay());
+      return;
+    }
     if (getState().sessionId !== FIRMIANA_SESSION_ID) return;
     setFirmianaMode(false);
     this.cleanupContentArea({ keepAutomationFlag: false });
@@ -6350,6 +6435,10 @@ this.settings = new Settings();
    * idempotent: Firmiana no longer closes on a second activation.
    */
   private toggleFirmianaOverlay(): void {
+    if (this.settings.isOpen()) {
+      this.leaveSettings(() => this.toggleFirmianaOverlay());
+      return;
+    }
     if (isFirmianaSession(getState().sessionId)) {
       if (!isFirmianaMode()) {
         setFirmianaMode(true);
@@ -6369,6 +6458,10 @@ this.settings = new Settings();
    * restore path, which must not kill an existing session.
    */
   private toggleAutomationPage(): void {
+    if (this.settings.isOpen()) {
+      this.leaveSettings(() => this.toggleAutomationPage());
+      return;
+    }
     if (this.automationPanel.isActive) {
       this.modeTransition.closeAutomation();
       return;
@@ -6441,13 +6534,10 @@ this.settings = new Settings();
         this.showEncreNotifications();
       } else if (action === "account") {
         this.closeEncreMenu();
-        this.automationPanel?.hide();
-        this.settings.open();
-        this.settings.switchPanel("account");
+        this.openSettingsPanel("account");
       } else if (action === "settings") {
         this.closeEncreMenu();
-        this.automationPanel?.hide();
-        this.settings.open();
+        this.openSettingsPanel();
       }
     });
   }

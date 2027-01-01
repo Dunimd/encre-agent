@@ -27,7 +27,7 @@ from encre.kernel import services as kernel_services
 from encre.plugins import audit as audit_mod
 from encre.plugins import discovery_cache, ea_scan
 from encre.plugins import integrity as integrity_mod
-from encre.plugins import _transport_part as transport_part
+from encre.plugins import _transport_core as transport_part
 from encre.plugins import transport as transport_mod
 from encre.plugins.activation import _GuardedMethodProxy
 from encre.plugins.ea_scan import TIER_SYSTEM_DEFAULT, TIER_USER, iter_ea_packages
@@ -38,7 +38,6 @@ from encre.plugins.types import EncrePlugin, PluginManifest, PluginSource, Plugi
 from encre.sandbox import guard
 from encre.storage.file_store import FileStore
 from encre.storage.io import write_text as store_write_text
-from encre.storage.memory import MemoryStore
 from encre.tools.registry import ToolRegistry
 
 _LOOP_MARK: contextvars.ContextVar[str] = contextvars.ContextVar("p12_loop_mark", default="none")
@@ -61,7 +60,6 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     kernel_services.set_store(FileStore(root=data_root))
     monkeypatch.setattr(integrity_mod, "_BASELINE_MEM", {})
     monkeypatch.setattr(integrity_mod, "_HASH_MEM", {})
-    monkeypatch.setattr(integrity_mod, "_HASH_DIRTY", False)
     monkeypatch.setattr(ea_scan, "_DEPLOY_CHECKED", True)
     monkeypatch.setattr(ea_scan, "_BUNDLED_SOURCE_PROVIDER", None)
     monkeypatch.setattr(transport_part, "_LOCAL_POLICY_OVERRIDE", None)
@@ -163,7 +161,7 @@ def test_p0_1_unlisted_ea_tier_never_trusted_and_never_imported(
     assert reg._states[name] != PluginState.PENDING
     assert reg._states[name] != PluginState.ACTIVATED
     assert name not in reg._transports
-    from encre.plugins._discovery_common_part import _ProcessLazyPlugin
+    from encre.plugins._discovery_common import _ProcessLazyPlugin
 
     assert isinstance(reg._plugins[name], _ProcessLazyPlugin)
     assert not marker.exists()

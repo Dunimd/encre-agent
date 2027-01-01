@@ -54,6 +54,17 @@ from encre.logging_config import get_logger
 
 logger = get_logger(__name__)
 
+__all__ = [
+    "CodexContext",
+    "apply_codex_config",
+    "approval_policy_to_permission_settings",
+    "build_codex_context",
+    "load_agents_chain",
+    "load_project_config",
+    "load_user_config",
+    "merge_mcp_servers",
+]
+
 _CODEX_HOME_ENV = "CODEX_HOME"
 _DEFAULT_AGENTS_MAX_BYTES = 32768
 
@@ -80,7 +91,7 @@ def _load_toml_nested(path: str | Path) -> dict[str, Any]:
             data = tomllib.load(f)
     except FileNotFoundError:
         return {}
-    except (OSError, tomllib.TOMLDecodeError) as e:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         logger.warning("Failed to parse Codex TOML %s: %s", path, e)
         return {}
     if isinstance(data, dict):
@@ -105,26 +116,12 @@ def _read_text_file(path: str | Path, max_bytes: int | None = None) -> str:
 
 
 @dataclass
-class CodexAgentConfig:
-    """One agent definition from ``agents.<name>`` in a Codex config file."""
-
-    name: str
-    description: str = ""
-    config_file: str = ""
-    nickname_candidates: list[str] = field(default_factory=list)
-
-
-@dataclass
 class CodexContext:
     """Aggregated Codex configuration relevant to an Encre session."""
 
     # Ordered text instruction blocks (closest to cwd last, so they take
     # precedence in the prompt).
     instructions: list[tuple[str, str]] = field(default_factory=list)
-    # Codex agents translated into Encre sub-agents.
-    agents: list[CodexAgentConfig] = field(default_factory=list)
-    # Codex skills.config entries.
-    skill_configs: list[dict[str, Any]] = field(default_factory=list)
     # Codex approval_policy value.
     approval_policy: Any = None
     # Codex mcp_servers mapping.
@@ -210,8 +207,12 @@ def load_agents_chain(
     workspace = Path(workspace_path).resolve()
     root = _find_git_root(workspace) or workspace
 
-    # Determine the leaf directory we should descend to.
-    leaf = Path(cwd).resolve() if cwd else workspace
+    # Determine the leaf directory we should descend to.  A relative ``cwd``
+    # is resolved against the workspace, never the host process directory.
+    leaf = Path(cwd) if cwd else workspace
+    if not leaf.is_absolute():
+        leaf = workspace / leaf
+    leaf = leaf.resolve()
     if not leaf.is_dir():
         leaf = leaf.parent
 
@@ -253,39 +254,7 @@ def load_project_config(workspace_path: str) -> dict[str, Any]:
     return _load_toml_nested(Path(workspace_path) / ".codex" / "config.toml")
 
 
-def _extract_agents(raw: dict[str, Any]) -> list[CodexAgentConfig]:
-    """Extract ``agents.<name>`` blocks from a parsed Codex config."""
-    agents_data = raw.get("agents")
-    if not isinstance(agents_data, dict):
-        return []
-    agents: list[CodexAgentConfig] = []
-    for name, value in agents_data.items():
-        if not isinstance(value, dict):
-            continue
-        agents.append(
-            CodexAgentConfig(
-                name=str(name).strip(),
-                description=str(value.get("description", "")).strip(),
-                config_file=str(value.get("config_file", "")).strip(),
-                nickname_candidates=_coerce_str_list(value.get("nickname_candidates")),
-            )
-        )
-    return agents
-
-
-def _extract_skill_configs(raw: dict[str, Any]) -> list[dict[str, Any]]:
-    """Extract entries from ``skills.config`` or the legacy ``skills`` list."""
-    skills_data = raw.get("skills")
-    if isinstance(skills_data, dict):
-        config = skills_data.get("config")
-        if isinstance(config, list):
-            return [dict(item) for item in config if isinstance(item, dict)]
-    if isinstance(skills_data, list):
-        return [dict(item) for item in skills_data if isinstance(item, dict)]
-    return []
-
-
-def _is_codex_internal_mcp(name: str, raw: dict[str, Any]) -> bool:
+def _is_codex_internal_mcp(raw: dict[str, Any]) -> bool:
     """Whether an ``[mcp_servers.<name>]`` entry is Codex's own plumbing.
 
     The Codex desktop app injects helper MCP servers (its computer-use
@@ -354,7 +323,8 @@ def build_codex_context(
     # Inline instructions from config.toml.
     dev_instructions = merged.get("developer_instructions")
     if isinstance(dev_instructions, str) and dev_instructions.strip():
-        ctx.instructions.append((str(project_cfg_path or user_cfg_path), dev_instructions.strip()))
+        dev_source = project_cfg_path if project_cfg_path.is_file() else user_cfg_path
+        ctx.instructions.append((str(dev_source), dev_instructions.strip()))
 
     model_instructions_file = merged.get("model_instructions_file")
     if isinstance(model_instructions_file, str) and model_instructions_file.strip():
@@ -365,8 +335,6 @@ def build_codex_context(
         if content:
             ctx.instructions.append((str(file_path), content))
 
-    ctx.agents = _extract_agents(merged)
-    ctx.skill_configs = _extract_skill_configs(merged)
     ctx.approval_policy = merged.get("approval_policy")
 
     mcp_data = merged.get("mcp_servers")
@@ -374,7 +342,7 @@ def build_codex_context(
         ctx.mcp_servers = {
             str(name): raw
             for name, raw in mcp_data.items()
-            if isinstance(raw, dict) and not _is_codex_internal_mcp(str(name), raw)
+            if isinstance(raw, dict) and not _is_codex_internal_mcp(raw)
         }
 
     return ctx

@@ -49,7 +49,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_word_split`, `_MEDIA_EXT_ALTERNATION`, `_LOG_UNSAFE_CHARS`, `_normalize_media_tag_path`, `_path_lacks_deliverable_extension`, `_log_safe_path`, `_mask_protected_spans`, `_mask_json_string_media`, `_prefix_within_utf16_limit`, `_event_to_payload`, `_event_from_payload`, `_ssrf_redirect_guard`
+Do not import these across components: `_word_split`, `_MEDIA_EXT_ALTERNATION`, `_LOG_UNSAFE_CHARS`, `_normalize_media_tag_path`, `_path_lacks_deliverable_extension`, `_log_safe_path`, `_mask_protected_spans`, `_mask_json_string_media`, `_event_to_payload`, `_event_from_payload`,
 
 ## Module constants
 

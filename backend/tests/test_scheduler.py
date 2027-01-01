@@ -41,6 +41,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from encre.contracts.delegation import DelegationResult
 from encre.execution import ExecutionStatus
 from encre.scheduler import (
     CronSchedule,
@@ -1279,18 +1280,17 @@ class TestJobCallbacks:
                 """Initialize with an empty recorded session ID."""
                 self.received_session_id = ""
 
-            async def delegate(self, **kwargs):
+            async def submit_delegation(self, request):
                 """Capture the passed session ID, emit a two-message snapshot, and return it."""
-                self.received_session_id = kwargs["session_id"]
-                await kwargs["progress_callback"]([
+                self.received_session_id = request.session_id
+                await request.progress_callback([
                     {"role": "user", "content": "Run report"},
                     {"role": "assistant", "content": "Report complete"},
                 ])
-                return {
-                    "content": "Report complete",
-                    "messages": [],
-                    "session_id": self.received_session_id,
-                }
+                return DelegationResult(
+                    content="Report complete",
+                    session_id=self.received_session_id,
+                )
 
         fake_loop = FakeLoop()
         scheduler = EncreScheduler(durable_path=str(tmp_path / "jobs.json"))

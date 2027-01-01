@@ -81,9 +81,9 @@ class RulesLoader:
             except Exception:
                 logger.debug("Failed to resolve bound plugin registry", exc_info=True)
         try:
-            from encre.agent import _get_shared_plugin_registry_raw
+            from encre.kernel.services import shared_plugin_registry_raw
 
-            return _get_shared_plugin_registry_raw()
+            return shared_plugin_registry_raw()
         except Exception:
             logger.debug("Shared plugin registry unavailable", exc_info=True)
             return None

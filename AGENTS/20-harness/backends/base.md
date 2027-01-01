@@ -17,6 +17,10 @@
 | `format_backend_error` | function | `def format_backend_error(exc: BaseException, prefix: str='') -> str` | Render a backend/HTTP exception into a human-readable message. | PUBLIC |
 | `normalize_usage` | function | `def normalize_usage(raw: dict[str, Any] \| None, *, input_excludes_cache: bool=False) -> dict[str, Any]` | Normalize provider-specific usage fields to the standard key set; `input_tokens_total` is the canonical full prompt count (cache-hit denominator), and duplicate cache-hit/write aliases in one payload are de-duplicated with `max` instead of summed. Covers OpenAI Chat/Responses (`prompt_tokens_details` / `input_tokens_details` cached + cache-write tokens), Anthropic Messages, Google Gemini, AWS Bedrock Converse (`inputTokens` excludes cache reads/writes), DeepSeek, Tencent TokenHub, Kimi/Qwen cache-creation breakdowns, and llama.cpp `timings.cache_n`. | PUBLIC |
 | `BaseBackend` | class | `class BaseBackend` | Abstract base class for LLM provider backends. | PUBLIC |
+| `NativeCompaction` | class | `@dataclass(frozen=True) class NativeCompaction` | Provider-issued replayable compaction checkpoint: readable `summary`, `protocol`, `scope`, replay payload (`block` or `output_items`), `response_id`, `usage`, `meta`; `is_valid()`/`to_record()`. | PUBLIC |
+| `find_native_compaction` | function | `def find_native_compaction(message: Any, *, protocol: str, scope: str) -> dict[str, Any] \| None` | Return a checkpoint message's replay record only when protocol and scope match the active backend. | PUBLIC |
+| `NATIVE_COMPACTION_PROTOCOL_ANTHROPIC` | constant | `'anthropic-messages'` | Protocol tag for signed Anthropic compaction blocks. | PUBLIC |
+| `NATIVE_COMPACTION_PROTOCOL_OPENAI_RESPONSES` | constant | `'openai-responses'` | Protocol tag for OpenAI Responses encrypted compaction windows. | PUBLIC |
 
 ## Module constants
 
@@ -55,6 +59,9 @@ Visibility: **PUBLIC** · Abstract base class for LLM provider backends.
 | `supports_fine_tuning` | `def supports_fine_tuning() -> bool` | Return True if the backend exposes fine-tuning endpoints. | PUBLIC |
 | `supports_realtime` | `def supports_realtime() -> bool` | Return True if the backend exposes a Realtime / WebSocket endpoint. | PUBLIC |
 | `supports_responses_api` | `def supports_responses_api() -> bool` | Return True if the backend implements the OpenAI Responses API. | PUBLIC |
+| `supports_native_compaction` | `def supports_native_compaction() -> bool` | Return True when the provider exposes a server-side compaction API (default False). | PUBLIC |
+| `native_compaction_scope` | `def native_compaction_scope() -> str` | Return the `protocol|provider|base_url` affinity key used to gate checkpoint replay. | PUBLIC |
+| `native_compact` | `async def native_compact(messages: list[dict[str, Any]], *, max_tokens: int=4096, tools: list[dict[str, Any]] \| None=None) -> NativeCompaction \| None` | Compact messages server-side into a replayable checkpoint; None falls back to local summarisation. | PUBLIC |
 | `supports_vision_input` | `def supports_vision_input() -> bool` | Return True if the chat() method can accept image inputs. | PUBLIC |
 | `generate_image` | `async def generate_image(_prompt: str, _model: str \| None=None, _n: int=1, _size: str='1024x1024', _quality: str='standard', _response_format: str='b64_json', _style: str \| None=None, _user: str \| None=None, _extra_params: dict[str, Any] \| None=None) -> ImageGenerationResponse` | Generate one or more images from a text prompt. | PUBLIC |
 | `edit_image` | `async def edit_image(_prompt: str, _image_b64: str, _mask_b64: str \| None=None, _model: str \| None=None, _n: int=1, _size: str='1024x1024', _response_format: str='b64_json', _extra_params: dict[str, Any] \| None=None) -> ImageGenerationResponse` | Edit an image (inpaint) using a prompt and optional mask. | PUBLIC |
@@ -91,6 +98,11 @@ Visibility: **PUBLIC** · Abstract base class for LLM provider backends.
 
 ## Native compaction capability
 
-`native_compact(messages, *, max_tokens=4096)` returns a provider-native
-summary string or `None` (default) when the provider lacks server-side
-compaction; the compact engine falls back to its own summarisation call.
+`NativeCompaction` is the single replayable checkpoint contract shared by all
+providers. `native_compact(messages, *, max_tokens=4096, tools=None)` returns a
+`NativeCompaction` (readable summary plus opaque provider state) or `None` when
+the provider does not advertise `supports_native_compaction()` or the call
+fails; the compact engine then falls back to its own summarisation call.
+`native_compaction_scope()` pins replay to `protocol|provider|base_url` —
+checkpoints from a foreign scope degrade to their readable summary, never
+opaque payloads the active API cannot decode.

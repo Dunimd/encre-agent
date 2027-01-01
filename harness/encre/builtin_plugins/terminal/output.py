@@ -71,6 +71,7 @@ def _envelope(
     interrupted: bool = False,
     timed_out: bool = False,
     isolation: str | None = None,
+    enforcement: str | None = None,
 ) -> str:
     sc, st, ss = _trunc(stdout, max_chars)
     ec, et, es = _trunc(stderr, max_chars)
@@ -108,4 +109,8 @@ def _envelope(
         # Truthful isolation reporting: "none" means no OS confinement was
         # available on this execution path.
         payload["isolation"] = isolation
+        if enforcement is None:
+            enforcement = "full" if isolation not in ("", "none") else "partial"
+    if enforcement is not None:
+        payload["enforcement"] = enforcement
     return dumps(payload)

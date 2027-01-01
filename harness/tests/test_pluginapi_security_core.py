@@ -70,7 +70,6 @@ _PRIVATE_NAMES = (
     "_SUBFACADES",
     "_SUBFACADE_NAMES",
     "_EXPORTS",
-    "_get_workspace",
     "_resolve_loop",
     "__dict__",
     "__builtins__",
@@ -781,7 +780,7 @@ def test_enforce_single_plugin_py_catches_sibling_evil_py(tmp_path: Path) -> Non
 def test_resolver_rejects_underscore_target_attributes() -> None:
     res = importlib.import_module("encre.pluginapi._resolver")
     with pytest.raises(AttributeError):
-        res.resolve_export("m", "pub", {"pub": ("encre.tools.runtime", "_get_workspace")})
+        res.resolve_export("m", "pub", {"pub": ("encre.tools.runtime", "_get_progress_emitter")})
     with pytest.raises(AttributeError):
         res.resolve_export("m", "pub", {"pub": [("encre.tools.runtime", "_current_workspace")]})
 
@@ -821,8 +820,8 @@ def test_runtime_global_context_writers_removed_and_workspace_readers_work() -> 
             getattr(pa.runtime, name)
     import encre.tools.runtime as host_rt
 
-    assert pa.runtime.get_workspace() == host_rt._get_workspace()
-    assert pa.runtime.current_workspace() == host_rt._get_workspace()
+    assert pa.runtime.get_workspace() == host_rt.get_workspace()
+    assert pa.runtime.current_workspace() == host_rt.get_workspace()
 
 
 def test_pure_url_helpers_and_manifest_resolve_via_public_targets() -> None:

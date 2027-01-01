@@ -75,10 +75,9 @@ async def test_undo_stack_single_class_shared_and_functional(tmp_path: Path) -> 
     # New instance loads persisted stack from disk (cross-restart durability).
     stack2 = SessionUndoStack(str(tmp_path / "sess"))
     assert len(stack2._records) >= 1
-    undone = stack2.pop_and_undo() if hasattr(stack2, "pop_and_undo") else None
-    if undone is None:
-        # Use EncreSession.undo() real API if stack method differs.
-        await s.undo()
+    undone = stack2.pop()
+    assert undone is not None
+    assert stack2.restore(undone) is True
     assert fs.read_text(target) == "before"
 
 

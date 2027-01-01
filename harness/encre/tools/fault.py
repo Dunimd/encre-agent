@@ -70,11 +70,11 @@ def utc_timestamp(moment: Any = None) -> str:
 
 
 def _plugin_registry() -> Any:
-    """The live plugin registry, or ``None`` outside a plugin-enabled process."""
+    """The live registry without triggering discovery, or ``None`` if unavailable."""
     try:
-        from encre.agent import _get_shared_plugin_registry
+        from encre.kernel.services import shared_plugin_registry_raw
 
-        return _get_shared_plugin_registry()
+        return shared_plugin_registry_raw()
     except Exception:
         return None
 

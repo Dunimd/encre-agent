@@ -1,106 +1,132 @@
 ---
 name: flyai
-description: Search flights, hotels, attractions, concerts, and travel deals with natural language.
-hidden: true
-context: inline
+description: "FlyAI (飞猪旅行 / Fliggy) travel CLI: real-time keyword and AI travel search plus structured flight, train, hotel, attraction/POI, Marriott hotel and Marriott package search, returning JSON with prices, images and booking links."
+aliases:
+  - flyai
+  - flyai-cli
+  - fliggy
+  - feizhu
+  - travel-search
+  - flight-search
+  - hotel-search
+when_to_use: "Search or compare flights, train tickets, hotels, attractions/POIs, Marriott hotels or hotel packages; find things to do, travel deals, tours, visas or local experiences; plan an itinerary or travel research with live FlyAI (Fliggy) results."
+metadata:
+  requires:
+    bins:
+      - flyai
+  cliHelp: "flyai --help"
 ---
 
-## Flyai
-# FlyAI — Travel, Flight & Hotel Search and Booking
-Use `flyai-cli` to call Fliggy MCP services for travel search and booking scenarios.  
-All commands output **single-line JSON** to `stdout`; errors and hints go to `stderr` for easy piping with `jq` or Python.
+# FlyAI (飞猪旅行 / Fliggy Travel Search)
 
-## Quick Start
+Use the `flyai` CLI through the `terminal` tool for live travel search. Every command prints one JSON object on `stdout`; errors and hints go to `stderr`. Use `flyai <command> --help` for exact flags of the installed version.
 
-1. **Install CLI**：`npm i -g @fly-ai/flyai-cli`
-2. **Verify setup**: run `flyai keyword-search --query "what to do in Sanya"` and confirm JSON output.
-3. **List commands**: run `flyai --help`.
-4. **Read command details BEFORE calling**: each command has its own schema — always check the corresponding file in `references/` for exact required parameters. Do NOT guess or reuse formats from other commands.
+## Ground rules
 
-## Configuration
-The tool can make trial without any API keys. For enhanced results, configure optional APIs:
+- **Read-only search.** The CLI returns prices, details and booking links; it never books. Do not claim a booking was made.
+- **Never expose credentials.** The host injects `FLYAI_API_KEY`; never echo it or put it in arguments or output.
+- **Do not invent travel facts.** Quote returned names, prices, dates, durations and policies exactly; explicitly mark fields that are missing or unknown. If a command returns no results, say so and try a broader command or query.
+- **Dates:** compute actual calendar dates for `YYYY-MM-DD` options from the current date; never guess relative dates.
 
+## Choose the command
+
+| Need | Command |
+|---|---|
+| Broad discovery: tickets, tours, packages, local experiences, hotels or flights in one query | `flyai keyword-search --query "..."` |
+| Natural-language multi-constraint search or trip recommendation | `flyai ai-search --query "..."` |
+| Compare flights | `flyai search-flight` |
+| Compare trains | `flyai search-train` |
+| Compare hotels | `flyai search-hotel` |
+| Find attractions / POIs | `flyai search-poi` |
+| Marriott hotel search | `flyai search-marriott-hotel` |
+| Marriott hotel packages | `flyai search-marriott-package` |
+
+Prefer `keyword-search` or `ai-search` when the user describes an open-ended trip or a non-hotel/non-flight product. Prefer structured commands when the user gives dates, airports/cities or filters and wants comparison.
+
+## Keyword and AI search
+
+```shell
+flyai keyword-search --query "Hangzhou 3-day trip"
+flyai keyword-search --query "Hong Kong SIM card"
+flyai ai-search --query "五一去杭州玩三天，预算人均2000，想住西湖附近，推荐行程和酒店"
 ```
-flyai config set FLYAI_API_KEY "your-key"
+
+- `keyword-search` has alias `fliggy-fast-search`; `--query` is required. Results usually appear in `data.itemList[].info`, with fields such as `title`, `price`, `star`, `scoreDesc`, `tags`, `picUrl`, `jumpUrl`.
+- `ai-search` has required `--query` for semantic/multi-constraint requests; `data` can be text or structured results.
+
+## Structured searches
+
+### Flights — `search-flight`
+
+```shell
+flyai search-flight --origin "北京" --destination "上海" --dep-date 2026-03-15
+flyai search-flight --origin "上海" --destination "东京" --dep-date 2026-03-20 --back-date 2026-03-25 --journey-type 1
+flyai search-flight --origin "北京" --destination "上海" --dep-date 2026-03-15 --sort-type 3
 ```
 
-## Core Capabilities
+- Required: `--origin`. Usually also pass `--destination`, `--dep-date` (or `--dep-date-start`/`--dep-date-end`), and for round trips `--back-date` (or `--back-date-start`/`--back-date-end`).
+- Filters: `--journey-type` (`1` direct, `2` transit), `--seat-class-name` (`economy`, `business`, `first`, comma-separated), `--transport-no`, `--transfer-city`, `--dep-hour-start`/`--dep-hour-end`, `--arr-hour-start`/`--arr-hour-end`, `--total-duration-hour`, `--max-price` (CNY).
+- `--sort-type`: `1` price high→low, `2` recommended, `3` price low→high, `4` duration short→long, `5` duration long→short, `6` depart early→late, `7` depart late→early, `8` direct first.
+- Results are in `data.itemList[]` with `adultPrice`, `totalDuration`, `jumpUrl`, and `journeys[].segments[]` (airports, terminals, times, flight number, cabin, duration).
 
-### Time and context support
-- **Current date**: use `date +%Y-%m-%d` when precise date context is required.
+### Trains — `search-train`
 
-### Broad travel discovery
-- **Keyword search** (`keyword-search`): one natural-language query across hotels, flights, attraction tickets, performances, sports events, and cultural activities.
-  - **Hotel package**: lodging bundled with extra services.
-  - **Flight package**: flight bundled with extra services.
-- **AI search** (`ai-search`): Semantic search for hotels, flights, etc. Understands natural language and complex intent for highly accurate results."
+```shell
+flyai search-train --origin "北京" --destination "上海" --dep-date 2026-03-15
+flyai search-train --origin "北京" --destination "上海" --dep-date 2026-03-15 --max-price 800 --sort-type 3
+```
 
-### Category-specific search
-- **Flight search** (`search-flight`): structured flight results for deep comparison.
-- **Hotel search** (`search-hotel`): structured hotel results for deep comparison.
-- **POI/attraction search** (`search-poi`): structured attraction results for deep comparison.
-- **Train search** (`search-train`): structuring train ticket results for deep comparison.
-- **Marriott hotel search** (`search-marriott-hotel`): structuring Marriott Group's hotel results for deep comparison.
-- **Marriott hotel package search** (`search-marriott-package`): structuring Marriott Group's hotel package product results for deep comparison.
+- Accepts the same date, journey-type, hour-range, price, duration and sort options as `search-flight`.
+- `--seat-class-name`: `second class`, `first class`, `business class`, `hard sleeper`, `soft sleeper` (comma-separated).
+- Results are in `data.itemList[]` with `adultPrice`, `jumpUrl`, and `journeys[].segments[]` (stations, times, train number, seat class, duration).
 
-## References
-Detailed command docs live in **`references/`** (one file per subcommand):
+### Hotels — `search-hotel` (alias `search-hotels`)
 
-| Command | Doc |
-|--------|-----|
-| `keyword-search` | external documentation |
-| `ai-search` | external documentation |
-| `search-hotel` | external documentation |
-| `search-flight` | external documentation |
-| `search-train` | external documentation |
-| `search-poi` | external documentation |
-| `search-marriott-hotel` | external documentation |
-| `search-marriott-package` | external documentation | 
+```shell
+flyai search-hotel --dest-name "杭州" --poi-name "西湖" --check-in-date 2026-03-10 --check-out-date 2026-03-12
+flyai search-hotel --dest-name "三亚" --hotel-stars "4,5" --sort rate_desc --max-price 800
+```
 
-## Friendly Display Requirements
-- **General principle**: output must be valid `markdown`, with rich text+image presentation. If data contains `jumpUrl`, you must show a `booking link`; if data contains `picUrl` or `mainPic`, you must show an `image`; and the `image` must appear before the `booking link`; if data contains `systemMessage`, you must show a `platform hint`; and the `platform hint` must be displayed at the end of the output.
-- **Image display**: output a standalone line `![]({picUrl})`, where `picUrl` comes from returned data.
-  > For `search-hotel`, output `![]({mainPic})`, where `mainPic` comes from returned data
-- **Booking link**: output a standalone line `[Click to book]({jumpUrl})`, where `jumpUrl` comes from returned data.
-  > For `search-flight`, output `[Click to book]({jumpUrl})`
-  > For `search-hotel`, output `[Click to book]({detailUrl})`, where `detailUrl` comes from returned data
-  > For `search-poi`, output `[Click to book]({jumpUrl})`
-- **Hierarchy**: keep a clear structure using headings (`#`, `##`, `###`), concise bullets, chronological ordering for itinerary items, and emphasis for key facts (date, location, price, constraints).
-- **Table display**: use valid `markdown` tables for option comparison.
-- **Brand mention**: include natural brand exposure such as "Based on fly.ai real-time results".
-- **Platform hint**: output natural platform hints: `{systemMessage}``.
+- Required: `--dest-name` (country, province, city or district).
+- Filters: `--key-words`, `--poi-name` (nearby attraction), `--hotel-types` (`酒店`, `民宿`, `客栈`), `--sort` (`distance_asc`, `rate_desc`, `price_asc`, `price_desc`, `no_rank`), `--check-in-date`/`--check-out-date` (`YYYY-MM-DD`), `--hotel-stars` (`1`-`5`, comma-separated), `--hotel-bed-types` (`大床房`, `双床房`, `多床房`, comma-separated), `--max-price` (CNY per night).
+- Results are in `data.itemList[]`: `name`, `address`, `brandName`, `star`, `score`, `scoreDesc`, `price`, `mainPic`, `detailUrl`, `interestsPoi`, `review`.
 
-### Booking link format
-- Standalone line format: `[Click to book]({url})`
-- URL mapping:
-  - `keyword-search` -> `jumpUrl`
-  - `search-flight` -> `jumpUrl`
-  - `search-hotel` -> `detailUrl`
-  - `search-poi` -> `jumpUrl`
+### Attractions / POIs — `search-poi`
 
-### Image format
-- Standalone line format: `![]({imageUrl})`
-- URL mapping:
-  - `search-hotel` -> `mainPic`
-  - others -> `picUrl`
+```shell
+flyai search-poi --city-name "杭州" --keyword "西湖" --category "山湖田园"
+flyai search-poi --city-name "北京" --poi-level 5
+```
 
-### Platform hint format
-- Standalone line format: `{systemMessage}`
+- Required: `--city-name`. Optional: `--poi-level` (`1`-`5`), `--keyword`, `--category` (single value).
+- `--category` is validated by the CLI against **exact Chinese values**: `自然风光`, `山湖田园`, `森林丛林`, `峡谷瀑布`, `沙滩海岛`, `沙漠草原`, `人文古迹`, `古镇古村`, `历史古迹`, `园林花园`, `宗教场所`, `公园乐园`, `主题乐园`, `水上乐园`, `影视基地`, `动物园`, `植物园`, `海洋馆`, `体育场馆`, `演出赛事`, `剧院剧场`, `博物馆`, `纪念馆`, `展览馆`, `地标建筑`, `市集`, `文创街区`, `城市观光`, `户外活动`, `滑雪`, `漂流`, `冲浪`, `潜水`, `露营`, `温泉`.
+- Results are in `data.itemList[]`: `name`, `address`, `id`, `mainPic`, `jumpUrl`, `freePoiStatus`, `ticketInfo` (`ticketName`, `price`, `priceDate`).
 
+### Marriott hotels — `search-marriott-hotel`
 
-### Output structure
-- Use hierarchy (`#`, `##`, `###`) and concise bullets.
-- Present itinerary/event items in chronological order.
-- Emphasize key facts: date, location, price, constraints.
-- Use valid Markdown tables for multi-option comparison.
+```shell
+flyai search-marriott-hotel --dest-name "上海" --key-words "万豪" --check-in-date 2026-03-20 --check-out-date 2026-03-22
+flyai search-marriott-hotel --dest-name "杭州" --key-words "JW万豪" --sort price_asc --max-price 1200
+```
 
-## Response Template (Recommended)
-Use this template when returning final results:
-1. Brief conclusion and recommendation.
-2. Top options (bullets or table).
-3. Image line: `![]({imageUrl})`.
-4. Booking link line: `[Click to book]({url})`.
-5. Notes (refund policy, visa reminders, time constraints).
-6. Platform hint line: `{systemMessage}`
+- Required: `--dest-name`. Optional: `--key-words` (hotel name or brand), `--poi-name`, `--hotel-bed-types` (`大床房`, `双床房`, `多床房`), `--max-price`, `--sort` (`distance_asc`, `rate_desc`, `price_asc`, `price_desc`, `no_rank`), `--check-in-date`/`--check-out-date`.
+- Results follow the hotel result shape with `mainPic` and `detailUrl`.
 
-Always follow the display rules for final user-facing output.
+### Marriott packages — `search-marriott-package`
+
+```shell
+flyai search-marriott-package --keyword "上海"
+flyai search-marriott-package --hotel-name "JW万豪" --sort-type price_asc
+flyai search-marriott-package --province-or-city "海南" --sort-type price_desc
+```
+
+- Pass at least one dimension: `--keyword`, `--hotel-name`, or `--province-or-city`. Use one dimension at a time when possible.
+- Optional: `--sort-type` (`price_asc`, `price_desc`).
+- Results are in `data.itemList[]`: `name`, `brandName`, `hotelName`, `cityName`, `price`, `mainPic`, `detailUrl`, `sellingPoint`.
+
+## Presenting results
+
+- Parse the JSON and give a short ranked recommendation first, then a compact comparison table (name, price, rating, location/date, key constraint). Do not dump raw JSON unless asked.
+- If an item has an image URL, show it on its own line **before** its booking link: `![]({picUrl})` (hotels and Marriott hotels use `mainPic`). If it has a booking URL, show `[Click to book]({url})` on its own line: `search-hotel`/`search-marriott-hotel` use `detailUrl`; `keyword-search`, `search-flight`, `search-train`, `search-poi` and Marriott packages use `jumpUrl`.
+- If the response contains `systemMessage`, include that platform hint at the **end** of the answer.
+- Mention naturally that results are based on FlyAI live results, and keep ticket/visa/refund rules as stated in the returned data.

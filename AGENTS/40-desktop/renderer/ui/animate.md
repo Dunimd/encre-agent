@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 381 lines |
+| Size | 528 lines |
 | Source | [animate.ts](../../../../desktop/renderer/src/ui/animate.ts) |
 
 ## Exports
@@ -15,7 +15,7 @@
 | `removeAnimated` | function | `export function removeAnimated(` | PUBLIC |
 | `hideViewAnimated` | function | `export function hideViewAnimated(el: Element \| null \| undefined, options?: { force?: boolean; immediate?: boolean; onHidden?: () => void }): void` | PUBLIC |
 
-`hideViewAnimated` keeps the outgoing view painted through its opacity fade by default. `immediate: true` skips the fade (cancels any older `.view-leaving` sequence and applies `.hidden` synchronously) for content-slot hand-offs between mutually exclusive views; `force` lets a caller snap a view that is not logically open but still fading.
+`hideViewAnimated` and `showViewAnimated` run one strictly sequential full-page transition for every slot view (`#search-view`, `#agents-view`, `#settings-view`, `#automation-view`, `#market-view`, `#child-view`): the outgoing view gets `.view-leaving` and fades to the solid `#main-body.view-swapping::before` backdrop; after its exit finishes `.hidden` lands, `onHidden` runs, and only then are any `.view-enter-pending` incoming views released for their opacity entrance. `#main-body.view-swapping` stays up through both fades so pages never crossfade or paint over the base chat; once the last page is gone `#main-content.view-base-enter` fades the chat chrome back in. Per-element sequence numbers plus stored exit/enter cancel handles make rapid switches cancel stale timers/listeners without leaving classes or inline opacity behind. `immediate: true` (or hiding a view that is still pending its entrance) applies `.hidden` synchronously for content-slot hand-offs; `force` lets a caller snap a view that is not logically open but still fading. `showViewAnimated(..., false)` handles views such as `#settings-view` that keep `.hidden` permanently and are displayed by an ancestor mode class.
 | `showViewAnimated` | function | `export function showViewAnimated(el: Element \| null \| undefined, removeHidden = true): void {` | PUBLIC |
 | `CollapseAxis` | type | `export type CollapseAxis = "block" \| "inline";` | PUBLIC |
 | `setCollapsed` | function | `export function setCollapsed(host: HTMLElement, collapsed: boolean, axis: CollapseAxis = "block"): void {` | PUBLIC |

@@ -92,8 +92,8 @@ from ._openai_sse_common import (
     _REASONING_FIELD_NAMES as _REASONING_FIELD_NAMES,
 )
 
-from ._openai_sse_part1 import (
-    _OpenAISSEBackend_Part1 as _OpenAISSEBackend_Part1,
+from ._openai_sse_messages import (
+    _OpenAISSEMessagesMixin as _OpenAISSEMessagesMixin,
     _coerce_openai_content as _coerce_openai_content,
     _extract_reasoning_text as _extract_reasoning_text,
     _responses_content_parts as _responses_content_parts,
@@ -104,9 +104,9 @@ from ._openai_sse_part1 import (
     sanitize_openai_messages as sanitize_openai_messages,
 )
 
-from ._openai_sse_part2 import _OpenAISSEBackend_Part2 as _OpenAISSEBackend_Part2
+from ._openai_sse_chat import _OpenAISSEChatMixin as _OpenAISSEChatMixin
 
-from ._openai_sse_part3 import _OpenAISSEBackend_Part3 as _OpenAISSEBackend_Part3
+from ._openai_sse_stream import _OpenAISSEStreamMixin as _OpenAISSEStreamMixin
 
 _extract_reasoning_text.__module__ = 'encre.backends.openai_sse'
 _coerce_openai_content.__module__ = 'encre.backends.openai_sse'
@@ -118,9 +118,9 @@ _responses_content_parts.__module__ = 'encre.backends.openai_sse'
 responses_input_items.__module__ = 'encre.backends.openai_sse'
 
 class OpenAISSEBackend(
-    _OpenAISSEBackend_Part1,
-    _OpenAISSEBackend_Part2,
-    _OpenAISSEBackend_Part3,
+    _OpenAISSEMessagesMixin,
+    _OpenAISSEChatMixin,
+    _OpenAISSEStreamMixin,
     MultimodalMixin,
     BaseBackend,
 ):

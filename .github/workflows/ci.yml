@@ -127,6 +127,12 @@ jobs:
       - name: Architecture budget gate
         run: python harness/tools/arch_check.py
 
+      - name: Function complexity ratchet gate
+        run: python harness/tools/complexity_check.py
+
+      - name: Documentation contract gate
+        run: python harness/tools/doc_check.py
+
       - name: Async blocking-call gate
         run: python harness/tools/async_block_check.py
 
@@ -148,7 +154,7 @@ jobs:
         if: matrix.python == '3.14'
         run: |
           mkdir -p harness/benchmarks/records
-          python harness/benchmarks/bench_runtime.py --json harness/benchmarks/records/last.json
+          python harness/benchmarks/bench_runtime.py --check --json harness/benchmarks/records/last.json
 
       - name: Upload benchmark record
         if: matrix.python == '3.14'

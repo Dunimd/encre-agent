@@ -130,6 +130,13 @@ export class Workspace {
   /** Opens a workspace from an external entry point, such as the tray. */
   public async open(path: string): Promise<void> {
     if (!path || this._transitioning) return;
+    if (document.getElementById("app")?.classList.contains("settings-mode")) {
+      const leave = (window as any).__appLeaveSettings as ((action: () => void) => void) | undefined;
+      if (leave) {
+        leave(() => { void this.open(path); });
+        return;
+      }
+    }
     if (!this.isInWorkspaceMode) {
       this.pendingWorkspacePath = path;
       await this.enterWorkspaceMode();
@@ -267,6 +274,13 @@ export class Workspace {
   /** Switch the active workspace (used when already in Workspace mode). */
   private activate(path: string): void {
     if (this._exiting || this._transitioning || !this.isInWorkspaceMode) return;
+    if (document.getElementById("app")?.classList.contains("settings-mode")) {
+      const leave = (window as any).__appLeaveSettings as ((action: () => void) => void) | undefined;
+      if (leave) {
+        leave(() => this.activate(path));
+        return;
+      }
+    }
     setActiveWorkspace(path);
     // NO sessions-list seed here: the backend's workspace snapshot spans EVERY
     // workspace (it is never filtered by the active one), so switching
@@ -284,9 +298,19 @@ export class Workspace {
   async openFolder(): Promise<void> {
     const folderPath = await window.electronAPI?.pickDirectory();
     if (!folderPath) return;
-    const requestId = crypto.randomUUID();
-    setRequestedSessionId("", requestId);
-    send({ type: "open_workspace", path: folderPath, request_id: requestId });
+    const sendOpen = () => {
+      const requestId = crypto.randomUUID();
+      setRequestedSessionId("", requestId);
+      send({ type: "open_workspace", path: folderPath, request_id: requestId });
+    };
+    if (document.getElementById("app")?.classList.contains("settings-mode")) {
+      const leave = (window as any).__appLeaveSettings as ((action: () => void) => void) | undefined;
+      if (leave) {
+        leave(sendOpen);
+        return;
+      }
+    }
+    sendOpen();
   }
 }
 
@@ -326,6 +350,7 @@ interface SettingsFormState {
   models: string[];
   systemPrompt: string;
   permissionMode: string;
+  sandboxPosture: string;
   language: string;
   /** Icon picked in this dialog but not uploaded yet (saved with the form). */
   pendingIcon: string;
@@ -370,7 +395,7 @@ export class WorkspaceManager {
    *  binder resolves ids document-wide — a fixed id would make one instance's
    *  picker unbindable. */
   private readonly uid = Math.random().toString(36).slice(2, 8);
-  private dropdownId(kind: "perm" | "lang"): string {
+  private dropdownId(kind: "perm" | "sbx" | "lang"): string {
     return `wsmgr-${this.uid}-${kind}`;
   }
 
@@ -844,6 +869,7 @@ export class WorkspaceManager {
     const savedPrompt = prior ? prior.systemPrompt : (cached?.system_prompt || "");
     // The picker normalises an unknown stored mode to "inherit".
     const savedPermission = prior ? prior.permissionMode : String(cached?.permission_mode || "inherit");
+    const savedSandbox = prior ? prior.sandboxPosture : String(cached?.sandbox_posture || "inherit");
     const savedLanguage = prior ? prior.language : ((LOCALES as readonly string[]).includes(rawLanguage) ? rawLanguage : "inherit");
     // An icon picked in this dialog is staged on the preview node and only
     // uploaded with Save, so Cancel leaves the stored icon untouched.
@@ -894,6 +920,12 @@ export class WorkspaceManager {
         ${modelFormLabel("")}${this.esc(t("workspace.defaultPermission"))}</label>
         <div class="model-form-dropdown-row">
           ${permissionPickerHtml(this.dropdownId("perm"), savedPermission)}
+        </div>
+      </div>
+      <div class="model-form-row">
+        ${modelFormLabel("")}${this.esc(t("workspace.defaultSandboxPosture"))}</label>
+        <div class="model-form-dropdown-row">
+          ${permissionPickerHtml(this.dropdownId("sbx"), savedSandbox)}
         </div>
       </div>
       ${row(
@@ -949,6 +981,7 @@ export class WorkspaceManager {
       models: readTargetModelSelection(body, w.id),
       systemPrompt: body.querySelector<HTMLTextAreaElement>("#wsmgr-system-prompt")?.value || "",
       permissionMode: pickerValue(this.dropdownId("perm")),
+      sandboxPosture: pickerValue(this.dropdownId("sbx")),
       language: picked(this.dropdownId("lang")),
       pendingIcon: body.querySelector<HTMLElement>("#wsmgr-icon-preview")?.dataset.pendingIcon || "",
     };
@@ -1010,7 +1043,13 @@ export class WorkspaceManager {
 
     // The two pickers keep their own state (the option list of the permission
     // picker is built on open), so Save reads their current values back.
-    bindPermissionPicker(container, this.dropdownId("perm"));
+    bindPermissionPicker(container, this.dropdownId("perm"), "", {
+      extra: [{ id: "inherit", labelKey: "workspace.inheritGlobal", icon: "globe" }],
+    });
+    bindPermissionPicker(container, this.dropdownId("sbx"), "", {
+      kind: "sandbox",
+      extra: [{ id: "inherit", labelKey: "workspace.inheritGlobal", icon: "globe" }],
+    });
     bindDropdownImpl(this.dropdownId("lang"), () => {});
 
     // Target-model selection: wire up the widget, but do NOT persist on
@@ -1232,6 +1271,8 @@ export class WorkspaceManager {
     // plain dropdown, the trigger for the permission picker).
     const permission = container.querySelector<HTMLElement>(`#${this.dropdownId("perm")}-trigger`)
       ?.getAttribute("data-value") || "inherit";
+    const sandbox = container.querySelector<HTMLElement>(`#${this.dropdownId("sbx")}-trigger`)
+      ?.getAttribute("data-value") || "inherit";
     const language = container.querySelector<HTMLElement>(`#${this.dropdownId("lang")}-dropdown .settings-dropdown-item.selected`)
       ?.getAttribute("data-value") || "inherit";
     // A null value deletes the key on the backend, which is exactly the
@@ -1246,6 +1287,7 @@ export class WorkspaceManager {
         models_enabled: on,
         system_prompt: systemPrompt || null,
         permission_mode: permission === "inherit" ? null : permission,
+        sandbox_posture: sandbox === "inherit" ? null : sandbox,
         language: language === "inherit" ? null : language,
       },
     });

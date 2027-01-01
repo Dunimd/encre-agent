@@ -65,7 +65,7 @@ class _ComputerPlugin(EncrePlugin):
         display_name="Computer Use",
         # Icon key resolved against the frontend icon font.
         icon="mouse-pointer-click",
-        version="0.6.0",
+        version="0.5.1",
         description=(
             "EA (Encre Agent) system-default tools: computer. Drives desktop "
             "applications on Windows, macOS and Linux through the OS "

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.telemetry` |
-| Size | 1058 lines |
+| Size | 1082 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [recorder.py](../../../harness/encre/telemetry/recorder.py) |
@@ -23,7 +23,7 @@
 
 Do not import these across components: `_usage_cache_stats`, `_compute_cost_usd`, `_redact_strings`
 
-Secret redaction is centralized in `encre.safety.redact_text` (see `safety/_safety_rules_part.py`); this module only applies it to persisted telemetry payloads.
+Secret redaction is centralized in `encre.safety.redact_text` (see `safety/_rules.py`); this module only applies it to persisted telemetry payloads.
 
 ## Classes
 
@@ -81,11 +81,12 @@ Visibility: **PUBLIC** · Per-session telemetry collector with encrypted JSONL p
 | `record_permission_decision` | `def record_permission_decision(tool_name: str, effect: str, source: str, matched_rule: str='') -> None` | Record one permission decision for a tool call. | PUBLIC |
 | `record_context_breakdown` | `def record_context_breakdown(sections: dict[str, int]) -> None` | Record the per-section token breakdown of a compiled context. | PUBLIC |
 | `record_context_usage` | `def record_context_usage(usage: dict[str, Any]) -> None` | Record the per-request context-usage composition. | PUBLIC |
+| `record_prompt_cache` | `def record_prompt_cache(report: dict[str, Any]) -> None` | Record one prompt-cache diagnostic report (`event: "prompt_cache"`) and keep it for `get_summary()`. | PUBLIC |
 | `record_turn` | `def record_turn(turn_number: int, event_count: int, latency_ms: float, compact_triggered: bool=False, token_usage: dict[str, int] \| None=None, model: str='', channel: str='') -> None` | Record one completed agent turn with latency, tokens, and cost; a turn without a model inherits the session's last known model. | PUBLIC |
 | `record_retry` | `def record_retry(attempt: int, error_type: str, error_detail: str, delay_s: float) -> None` | Record a backend retry event. | PUBLIC |
 | `get_summary` | `def get_summary() -> dict[str, Any]` | Aggregate all in-memory records into a session summary dict. | PUBLIC |
 | `flush` | `def flush() -> dict[str, Any]` | Write a final ``session_summary`` event and return the summary. | PUBLIC |
-| `reset` | `def reset() -> None` | Clear all in-memory records and reset session-start time. | PUBLIC |
+| `reset` | `def reset() -> None` | Clear all in-memory records (including `prompt_cache_reports`) and reset session-start time. | PUBLIC |
 | `restore_session_cost_from_jsonl` | `def restore_session_cost_from_jsonl() -> float` | Recompute this session's cumulative cost from its JSONL log. | PUBLIC |
 | `_cumulative_path` | `@staticmethod def _cumulative_path() -> str` | Return the absolute path to the cumulative counter JSON file. | INTERNAL |
 | `_load_cumulative` | `@staticmethod def _load_cumulative() -> dict[str, Any]` | Load the persistent cumulative counter file, applying defaults; legacy files get `total_cache_input_tokens` seeded from recorded totals. | INTERNAL |

@@ -41,8 +41,12 @@ Usage::
     python benchmarks/bench_runtime.py               # human-readable
     python benchmarks/bench_runtime.py --json out    # machine record
     python benchmarks/bench_runtime.py --compare a.json b.json
+    python benchmarks/bench_runtime.py --check       # threshold gate (CI)
 
-Exit code is always 0 (this is a measurement tool, not a gate).
+Without ``--check`` the exit code is always 0 (a measurement tool).  With
+``--check`` it exits 1 when any benchmark is missing/skipped/errored or
+crosses its threshold in ``THRESHOLDS`` (generous regression guards, not
+micro-optimisation targets).
 """
 
 
@@ -147,6 +151,76 @@ def _bench_session_roundtrip() -> dict[str, object]:
     return {"metric": "ms", "value": {"save": round(dt_save, 2), "load": round(dt_load, 2)}}
 
 
+# Regression-guard thresholds.  Deliberately generous so slow shared CI
+# runners do not flake; they catch order-of-magnitude regressions only.
+THRESHOLDS: dict[str, dict[str, object]] = {
+    "import_cold": {"max": 2.0},
+    "import_leaf": {"max": 2.0},
+    "ledger_append": {"min": 1_000.0},
+    "tokens_est": {"min": 500.0},
+    "session_roundtrip": {
+        "fields": {
+            "save": {"max": 5_000.0},
+            "load": {"max": 5_000.0},
+        }
+    },
+}
+
+
+def _threshold_violation(label: str, value: object, rule: dict[str, object]) -> str | None:
+    """Return a human-readable violation for one numeric value, or None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return f"{label}: non-numeric value {value!r}"
+    if "min" in rule and value < float(rule["min"]):  # type: ignore[arg-type]
+        return f"{label}: {value} < min {rule['min']}"
+    if "max" in rule and value > float(rule["max"]):  # type: ignore[arg-type]
+        return f"{label}: {value} > max {rule['max']}"
+    return None
+
+
+def evaluate_gate(
+    record: dict[str, object],
+    thresholds: dict[str, dict[str, object]] | None = None,
+) -> list[str]:
+    """Evaluate a benchmark record against *thresholds*.
+
+    Returns the list of gate failures (empty means pass).  Missing, skipped
+    or errored benchmarks count as failures: a gate must not silently pass
+    when a required measurement did not run.
+    """
+    rules = THRESHOLDS if thresholds is None else thresholds
+    results = record.get("results")
+    results = results if isinstance(results, dict) else {}
+    failures: list[str] = []
+    for name, rule in rules.items():
+        entry = results.get(name)
+        if not isinstance(entry, dict):
+            failures.append(f"{name}: missing result")
+            continue
+        value = entry.get("value")
+        if value is None:
+            detail = entry.get("skipped") or entry.get("error") or "no value"
+            failures.append(f"{name}: measurement unavailable ({detail})")
+            continue
+        if "fields" in rule:
+            fields = rule["fields"]
+            if not isinstance(value, dict):
+                failures.append(f"{name}: expected per-field metrics, got {value!r}")
+                continue
+            for field, subrule in fields.items():  # type: ignore[union-attr]
+                if field not in value:
+                    failures.append(f"{name}.{field}: missing metric")
+                    continue
+                problem = _threshold_violation(f"{name}.{field}", value[field], subrule)  # type: ignore[index]
+                if problem:
+                    failures.append(problem)
+            continue
+        problem = _threshold_violation(name, value, rule)
+        if problem:
+            failures.append(problem)
+    return failures
+
+
 BENCHES = {
     "import_cold": _bench_import_cold,
     "import_leaf": _bench_import_leaf,
@@ -201,6 +275,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--json", metavar="PATH", help="write the machine record here")
     ap.add_argument("--compare", nargs=2, metavar=("A", "B"),
                     help="compare two previously saved JSON records")
+    ap.add_argument("--check", action="store_true",
+                    help="exit 1 when any benchmark misses its threshold")
     args = ap.parse_args(argv)
 
     if args.compare:
@@ -210,12 +286,28 @@ def main(argv: list[str]) -> int:
 
     record = run_all()
     print(_fmt(record))
+    exit_code = 0
+    if args.check:
+        failures = evaluate_gate(record)
+        record["gate"] = {
+            "enabled": True,
+            "passed": not failures,
+            "failures": failures,
+            "thresholds": THRESHOLDS,
+        }
+        if failures:
+            exit_code = 1
+            print("\nbenchmark gate FAILED:")
+            for failure in failures:
+                print(f"  - {failure}")
+        else:
+            print("\nbenchmark gate OK")
     if args.json:
         Path(args.json).write_text(
             json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8"
         )
         print(f"\nrecord written: {args.json}")
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

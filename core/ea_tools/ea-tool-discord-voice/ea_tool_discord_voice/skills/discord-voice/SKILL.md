@@ -1,10 +1,10 @@
 ---
 name: discord-voice
-description: Use Discord voice channels with Encre Agent — join or leave a channel, switch voice reply modes, tune the ambient/speech mixer, and troubleshoot the ffmpeg + Opus + DAVE audio path.
+description: "Control Discord voice channels with Encre Agent: join or leave a channel, choose voice reply modes (on, tts, off), tune the ambient/speech mixer, and troubleshoot voice playback or listening."
 aliases: [discord-voice, discord-tts, voice-chat]
+when_to_use: "User asks to join or leave a Discord voice channel, enable TTS or voice replies, change voice mode, tune voice_fx mixer settings, or fix no-sound/voice issues on Discord"
 argument_hint: "What voice channel or conversation you want to set up"
 user_invocable: true
-hidden: true
 metadata:
   requires:
     bins:
@@ -14,49 +14,38 @@ metadata:
 
 # Discord Voice
 
-Voice channel support for Encre Agent lives in the `ea-connector-discord`
-connector; this package is the guidance skill for it. The connector joins a
-voice channel, plays the agent's spoken replies into it, decodes inbound audio
-for the listen path, and mixes an optional ambient bed under speech.
+Encre's Discord connector handles voice channels for the linked text channel.
+Use this skill when the user wants the bot to join or leave a Discord voice
+channel, change how replies are spoken, tune the mixer, or troubleshoot voice
+audio.
 
-## Prerequisites
+## Commands
 
-- `DISCORD_BOT_TOKEN` set in the environment; the Discord connector enabled in
-  the gateway.
-- Bot permissions: **Connect**, **Speak**, **Use Voice Activity**.
-- Python packages from the connector's `all` extra: `discord.py>=2.3`,
-  `PyNaCl>=1.5` (voice transport), plus `numpy` for the mixer and optional
-  `davey` for DAVE end-to-end decryption.
-- An Opus library loadable by `discord.py` (`discord.opus.load_opus(...)`); the
-  gateway logs "Opus codec not found — voice channel playback disabled" when it
-  is missing.
-- `ffmpeg` is provisioned automatically when missing; if playback still fails
-  because it is unavailable, report that instead of claiming playback works.
+Voice is controlled with `/voice` in the linked Discord text channel:
 
-## Slash commands
-
-The connector registers a `/voice` slash command with these modes:
-
-| Mode | Effect |
+| Command | Effect |
 |---|---|
-| `/voice join` (alias `/voice channel`) | Join the invoker's voice channel (or move to it). |
+| `/voice join` (alias `/voice channel`) | Join the invoker's voice channel, or move to it. |
 | `/voice leave` | Leave the voice channel. |
 | `/voice on` | Voice reply to Discord voice messages. |
 | `/voice tts` | Voice reply to all messages (TTS in the channel). |
 | `/voice off` | Text only; keeps the bot connected in the channel. |
 | `/voice status` | Show the current mode. |
 
-`/voice` is forwarded to the gateway command router, so it behaves the same as
-typing the command in the linked text channel.
+Typical sequence: `/voice join`, then `/voice on` or `/voice tts`; use
+`/voice off` to silence spoken replies without disconnecting, and
+`/voice leave` to disconnect.
 
-## Configuration (`config.yaml`)
+## Mixer settings
 
-Voice effects live under `discord.voice_fx` (behavioural settings, not secrets);
-the feature is off until opted in.
+Mixer behavior is configured in `config.yaml` under `discord.voice_fx`
+(behavioural settings, not secrets). The mixer is off until
+`discord.voice_fx.enabled` is `true`; changes take effect after the Discord
+connector reloads its config (restart or reconnect).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `discord.voice_fx.enabled` | `false` | Install the continuous mixer on join. |
+| `enabled` | `false` | Install the continuous mixer on join. |
 | `ambient_enabled` | `true` | Play the idle "thinking" bed. |
 | `ambient_path` | `""` | Custom ambient loop file; empty synthesises a pad. |
 | `ambient_gain` | `0.18` | Ambient bed loudness (0..1). |
@@ -65,40 +54,33 @@ the feature is off until opted in.
 | `ack_enabled` | `true` | Speak a short acknowledgement on the first tool call. |
 | `ack_phrases` | list of 5 phrases | Candidate acknowledgement lines. |
 
-Secrets stay in environment variables: `DISCORD_BOT_TOKEN` (required); TTS
-speech is produced by the configured text-to-speech tool, not by a provider
-configured in this skill.
+Bot credentials stay in the Discord connector configuration
+(`DISCORD_BOT_TOKEN`); TTS speech comes from the configured text-to-speech
+tool, not from this skill.
 
-## How it works
+## Behavior and limits
 
-1. **Join** — connect to the channel, start `VoiceReceiver` (RTP decrypt via
-   NaCl transport + DAVE E2EE when a `davey` session exists, Opus decode per
-   SSRC, 1.5 s silence marks the end of an utterance, 0.5 s minimum).
-2. **Listen** — completed utterances are converted from 48 kHz stereo PCM to
-   16 kHz mono WAV with `ffmpeg` and forwarded to the transcript hook; the
-   allowlist check runs before forwarding.
-3. **Reply** — an audio reply is decoded to PCM and layered over the ambient
-   bed (ambient ducks), or played one-shot via `FFmpegPCMAudio` when the mixer
-   is disabled.
-4. **Idle** — the bot leaves after 300 s without voice activity
-   (`VOICE_TIMEOUT = 300`); speech and playback re-arm the timer, and the timer
-   is skipped while the mode is `off`.
+- The bot leaves after 300 s without voice activity; spoken replies, heard
+  speech, and playback re-arm the timer. Under `/voice off` the inactivity
+  timer is skipped so the bot stays connected.
+- One voice channel per guild at a time (Discord voice connection rule).
+- Inbound transcription needs the connector's transcript hook; without it the
+  bot still decodes voice audio but starts no agent turn.
+- Bot permissions in the target voice channel: **View Channel**, **Connect**,
+  **Speak**, and **Use Voice Activity** (`USE_VAD`). View Channel is required
+  to join a voice channel.
 
 ## Troubleshooting
 
-- **Nothing audible**: confirm the bot has Connect + Speak, is not server
-  muted, and `ffmpeg` is installed; check gateway logs for Opus load warnings.
-- **Bot joins then leaves**: the 300 s inactivity timer fired — speak or send
-  audio, or keep the channel active.
-- **`ffmpeg` missing**: report that playback is unavailable; never narrate a
-  successful join/playback that did not happen.
-- **Voice mode does nothing**: verify `DISCORD_BOT_TOKEN`, the connector, and
-  that the channel's linked text channel is allowed by the connector policy.
-
-## Limitations
-
-- One voice channel per guild at a time.
-- Inbound transcription depends on the connector's transcript hook; without it
-  the receiver still decodes audio but no agent turn is started.
-- Discord voice is configured through the Discord connector, not installed as
-  a standalone extension.
+- **Nothing audible**: confirm View Channel + Connect + Speak and that the bot
+  is not server muted; check whether another member or the bot itself is
+  deafened.
+- **Bot joins then leaves**: the 300 s inactivity timeout fired. Speak or send
+  voice audio, set `/voice on` or `/voice tts`, or use `/voice off` to keep the
+  bot connected silently.
+- **Voice replies missing**: confirm the Discord connector is enabled with a
+  valid bot token and that the channel's linked text channel is allowed by the
+  connector policy.
+- **Audio stack unavailable**: if the host reports `ffmpeg` or the Opus library
+  missing, say that voice playback/listening is unavailable; never claim a
+  successful join or playback that did not happen.

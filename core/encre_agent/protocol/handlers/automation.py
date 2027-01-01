@@ -130,6 +130,12 @@ class AutomationHandlers:
     # reuse these builders, so a settings refresh and a scheduled-job broadcast
     # can never disagree about the same job.
 
+    @staticmethod
+    def _is_firmiana_job(job: Any) -> bool:
+        """True for scheduled jobs owned by the Firmiana personal-agent surface."""
+        meta = getattr(job, "metadata", None)
+        return isinstance(meta, dict) and str(meta.get("origin") or "") == "firmiana"
+
     def _build_automation_jobs(self) -> list[dict[str, Any]]:
         """Serialise every scheduled job definition into a response payload.
 
@@ -155,6 +161,8 @@ class AutomationHandlers:
         jobs = self._scheduler.list_jobs()
         job_list: list[dict[str, Any]] = []
         for j in jobs:
+            if self._is_firmiana_job(j):
+                continue
             job_list.append(
                 {
                     "id": j.id,
@@ -351,6 +359,8 @@ class AutomationHandlers:
         history: list[dict[str, Any]] = []
         for execution in self._scheduler.get_execution_history():
             job = job_map.get(execution.job_id)
+            if job is not None and self._is_firmiana_job(job):
+                continue
             entry: dict[str, Any] = {
                 "id": execution.entry_id,
                 "job_id": execution.job_id,
@@ -415,6 +425,8 @@ class AutomationHandlers:
             within one broadcast. Result text is truncated at 2000 characters so
             a single verbose run cannot stall the socket.
         """
+        if self._is_firmiana_job(job):
+            return
         history = self._build_automation_history()
 
         # Result data for frontend display: pull messages from the sub-agent
@@ -512,6 +524,8 @@ class AutomationHandlers:
             the loop rather than mid-iteration, since removing from the registry
             while iterating it would skip entries.
         """
+        if self._is_firmiana_job(job):
+            return
         if not event_data:
             event_data = {}
         states = [s for s in self._connections_state.states() if s.ws is not None]
@@ -624,6 +638,9 @@ class AutomationHandlers:
         if self._scheduler is None:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
             return
+        if self._is_firmiana_job(self._scheduler.get_job(msg.job_id)):
+            await self._send(ws, "error", message="Firmiana tasks are managed through Firmiana", code="firmiana_managed")
+            return
         ok = self._scheduler.cancel(msg.job_id)
         if ok:
             await self._send(ws, "automation_job_cancelled", job_id=msg.job_id)
@@ -653,6 +670,9 @@ class AutomationHandlers:
         self._touch_active_session()
         if self._scheduler is None:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
+            return
+        if self._is_firmiana_job(self._scheduler.get_job(msg.job_id)):
+            await self._send(ws, "error", message="Firmiana tasks are managed through Firmiana", code="firmiana_managed")
             return
         running = self._scheduler.toggle_job(msg.job_id)
         if running is not None:
@@ -688,6 +708,9 @@ class AutomationHandlers:
         self._touch_active_session()
         if self._scheduler is None:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
+            return
+        if self._is_firmiana_job(self._scheduler.get_job(msg.job_id)):
+            await self._send(ws, "error", message="Firmiana tasks are managed through Firmiana", code="firmiana_managed")
             return
         workspace = (msg.workspace or "").strip()
         permission_mode = (msg.permission_mode or "").strip()
@@ -727,6 +750,9 @@ class AutomationHandlers:
         self._touch_active_session()
         if self._scheduler is None:
             await self._send(ws, "error", message="Scheduler not available", code="no_scheduler")
+            return
+        if self._is_firmiana_job(self._scheduler.get_job(msg.job_id)):
+            await self._send(ws, "error", message="Firmiana tasks are managed through Firmiana", code="firmiana_managed")
             return
         ok = self._scheduler.delete_job(msg.job_id)
         if ok:

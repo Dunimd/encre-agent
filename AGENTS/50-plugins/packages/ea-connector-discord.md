@@ -21,7 +21,7 @@ The adapter is split into responsibility-focused mixin modules composed by
 | `_outbound.py` | outbound mixin | Text and media delivery, chunking |
 | `_gating.py` | gating mixin | DM/group authorization and mention policy |
 | `_interactions.py` | interactions mixin | Approval prompts, clarify and component interactions |
-| `_views.py` | view classes | Discord UI views and modals |
+| `_views.py` | view classes | Discord UI views and modals; `ExecApprovalView` resolves the live agent loop's pending permission through `encre.pluginapi.gateway.resolve_gateway_approval` |
 | `_slash.py` | slash-command mixin | Application command registration and dispatch |
 | `_backfill.py` | backfill mixin | Missed-message recovery |
 | `_reactions.py` | reactions mixin | Reaction handling |

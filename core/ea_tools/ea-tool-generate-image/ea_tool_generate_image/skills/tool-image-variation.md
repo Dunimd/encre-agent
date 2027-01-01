@@ -1,7 +1,6 @@
 ---
 name: tool-image-variation
 description: "Generate alternative versions of an existing image, keeping the subject and varying the details; no prompt."
-hidden: true
 context: inline
 ---
 

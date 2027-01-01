@@ -23,12 +23,12 @@
 
 from __future__ import annotations
 
-__doc__ = """EA data-analysis tool plugin.
+__doc__ = """EA data-analysis skill plugin.
 
-This plugin registers the ``data-analysis`` tool with the Encre Agent plugin
-system. The tool inspects and queries tabular files (Excel/CSV) through an
-in-process SQL engine, producing schema descriptions, statistical summaries
-and exported results without requiring a running database server.
+Registers the ``data-analysis`` skill for inspecting and querying Excel/CSV
+files through an in-process DuckDB engine. Third-party dependencies are declared
+in the package metadata and provisioned by the plugin system, not by the skill
+script at runtime.
 """
 
 
@@ -36,15 +36,7 @@ from encre.pluginapi import SkillPlugin
 
 
 def create_plugin() -> SkillPlugin:
-    """Build and return the plugin instance.
-
-    This is the entry point the plugin loader calls to instantiate the tool.
-    A new ``_SkillPlugin`` is created on every call so the loader can treat the
-    result as an isolated, reusable plugin object.
-
-    Returns:
-        An ``EncrePlugin`` that exposes the data-analysis tool.
-    """
+    """Build and return the plugin instance."""
     return _SkillPlugin()
 
 

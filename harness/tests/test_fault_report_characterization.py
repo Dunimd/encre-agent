@@ -29,7 +29,12 @@ recovery lever an agent has), degrades gracefully when plugin metadata is
 missing, and never invents contact channels the plugin did not declare.
 """
 
-from encre.tools.fault import FAULT_MARKER, MODEL_FACING_CONTACT, describe_fault
+from encre.tools.fault import (
+    FAULT_MARKER,
+    MODEL_FACING_CONTACT,
+    annotate_tool_fault,
+    describe_fault,
+)
 
 
 def test_minimal_fault_report_still_names_recovery():
@@ -75,3 +80,22 @@ def test_missing_tool_name_degrades_not_crashes():
     out = describe_fault("")
     assert "tool: unknown" in out
     assert out.startswith(FAULT_MARKER)
+
+
+def test_annotate_uses_raw_registry_without_triggering_discovery(monkeypatch):
+    import encre.kernel.services as services
+
+    seen: list[str] = []
+
+    monkeypatch.setattr(
+        services,
+        "shared_plugin_registry_raw",
+        lambda: seen.append("raw") or None,
+    )
+
+    def _discover() -> None:
+        raise AssertionError("fault annotation must not trigger plugin discovery")
+
+    monkeypatch.setattr(services, "shared_plugin_registry", _discover)
+    assert annotate_tool_fault("boom", tool_name="plugin_tool", is_error=True) == "boom"
+    assert seen == ["raw"]

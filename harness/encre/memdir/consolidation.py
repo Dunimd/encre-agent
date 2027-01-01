@@ -79,7 +79,7 @@ from ._consolidation_common import (
     logger as logger,
 )
 
-from ._consolidation_part1 import (
+from ._consolidation_pass import (
     ConsolidationPass as ConsolidationPass,
     _belief_flow as _belief_flow,
     _config_path as _config_path,
@@ -90,7 +90,7 @@ from ._consolidation_part1 import (
     save_evolution_config as save_evolution_config,
 )
 
-from ._consolidation_part2 import evolution_snapshot as evolution_snapshot, evolution_tree as evolution_tree
+from ._evolution_reports import evolution_snapshot as evolution_snapshot, evolution_tree as evolution_tree
 
 _config_path.__module__ = 'encre.memdir.consolidation'
 load_evolution_config.__module__ = 'encre.memdir.consolidation'

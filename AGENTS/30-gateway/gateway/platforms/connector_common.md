@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.gateway.platforms` |
-| Size | 639 lines |
+| Size | 637 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [connector_common.py](../../../../core/encre_agent/gateway/platforms/connector_common.py) |

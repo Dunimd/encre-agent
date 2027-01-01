@@ -640,7 +640,7 @@ class TestGoalPolicyExecution:
                 """Initialize the capture list."""
                 self.requests = []
 
-            async def delegate(self, request):
+            async def submit_delegation(self, request):
                 """Replay events through the callback the executor supplied."""
                 self.requests.append(request)
                 await request.event_callback(TextDelta(text="working "))

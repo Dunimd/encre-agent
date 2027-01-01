@@ -1,7 +1,6 @@
 ---
 name: tool-chart
 description: "Render line/bar/scatter/pie/histogram/area/heatmap charts with matplotlib to a PNG file or an inline base64 image."
-hidden: true
 context: inline
 ---
 

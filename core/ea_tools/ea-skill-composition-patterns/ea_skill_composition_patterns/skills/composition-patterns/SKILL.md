@@ -7,7 +7,6 @@ aliases:
   - no-boolean-props
 argument_hint: Component or component library to refactor
 user_invocable: true
-hidden: true
 ---
 
 # React Composition Patterns

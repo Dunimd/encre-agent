@@ -278,6 +278,8 @@ async def _bash_execute(**kwargs: Any) -> str:
                 "cwd": rec.cwd,
                 "started_at": rec.started_at,
                 "terminal": terminal,
+                "isolation": getattr(rec, "isolation", "none"),
+                "enforcement": getattr(rec, "enforcement", "partial"),
                 "summary": f"background shell started as {rec.id}",
                 "hint": "Use bash_output with this id to read output.",
             },
@@ -365,6 +367,7 @@ async def _bash_execute(**kwargs: Any) -> str:
             interrupted=shot.interrupted,
             timed_out=shot.timed_out,
             isolation="none",
+            enforcement="partial",
         )
     except Exception as exc:
         return dumps(
@@ -388,6 +391,8 @@ async def _bash_execute(**kwargs: Any) -> str:
         max_chars,
         interrupted=bool(result.get("interrupted")),
         timed_out=bool(result.get("timed_out")),
+        isolation=str(result.get("isolation") or "none"),
+        enforcement=result.get("enforcement"),
     )
 
 

@@ -53,6 +53,11 @@ def render(ctx: dict[str, Any]) -> None:
         marker = series.get("marker") or "o"
         style = series.get("style", "-")
         ax.plot(
-            x_data[:len(vals)], vals, style,
-            label=lbl or None, marker=marker, markersize=5, linewidth=2,
+            x_data[: len(vals)],
+            vals,
+            style,
+            label=lbl or None,
+            marker=marker,
+            markersize=5,
+            linewidth=2,
         )

@@ -26,7 +26,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_redact_phone_free_text`
+Do not import these across components: None
 
 ## Module constants
 

@@ -39,7 +39,9 @@ class _VideoGenerationPlugin(EncrePlugin):
         display_name="Video Generation",
         icon="square-play",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: generate_video, retrieve_video.",
+        description=(
+            "Generate and retrieve videos through the active model backend, including optional local scripts for ByteDance Seedance jobs."
+        ),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -47,11 +49,29 @@ class _VideoGenerationPlugin(EncrePlugin):
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "media"],
+        tags=[
+            "system-default",
+            "tools",
+            "media",
+            "video",
+            "generate",
+            "retrieve",
+            "seedance",
+            "sora",
+        ],
         provides_tools=["generate_video", "retrieve_video"],
-        provides_skills=["tool-generate_video", "tool-retrieve_video"],
+        provides_skills=[
+            "tool-generate-video",
+            "tool-retrieve-video",
+            "byted-seedance-video-generate",
+        ],
         activation_events=[],
         permissions=["tools:register", "skills:register"],
+        resources={
+            "network": ["*"],
+            "file_read": ["**"],
+            "file_write": ["**"],
+        },
     )
 
     def get_tools(self) -> list:

@@ -458,7 +458,7 @@ def test_local_transport_awaits_async_tools(tmp_path: Path) -> None:
 def test_resource_options_drive_manifest_and_guard_policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Disabling a plugin resource switch removes it from the canonical
     effective manifest and from the live Python guard policy."""
-    from encre.plugins._transport_part import guard_policy_kwargs_for
+    from encre.plugins._transport_core import guard_policy_kwargs_for
     from encre.plugins.options import (
         manifest_with_resource_options,
         set_option_enabled,
@@ -534,7 +534,7 @@ def test_cli_grants_require_process_spawn_and_apply_manifest_env(tmp_path: Path,
 
     manifests = [governed, undeclared, user]
     monkeypatch.setattr(
-        "encre.plugins.registry.get_shared_plugin_registry_raw",
+        "encre.plugins.registry.get_shared_plugin_registry",
         lambda: _Registry(manifests),
     )
 
@@ -571,8 +571,8 @@ def test_terminal_manager_passes_manifest_env_and_keys_sessions_by_env(tmp_path:
         isolation = "appcontainer"
         capabilities: dict = {}
 
-    async def _fake_spawn(argv, cwd=None, workspace=None, grants=None, env=None):
-        captured.update(argv=argv, cwd=cwd, workspace=workspace, grants=grants, env=env)
+    async def _fake_spawn(argv, cwd=None, workspace=None, grants=None, env=None, posture=None):
+        captured.update(argv=argv, cwd=cwd, workspace=workspace, grants=grants, env=env, posture=posture)
         return _FakeProc()
 
     monkeypatch.setattr(tm, "spawn_confined_shell", _fake_spawn)

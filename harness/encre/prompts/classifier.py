@@ -676,29 +676,6 @@ def _looks_social(text: str) -> bool:
     return _hit(text, _SOCIAL_MARKERS) or _hit(text, _CONVERSATIONAL_SHAPES)
 
 
-def _is_conversational(query: str) -> bool:
-    """Heuristic: greetings and small talk carry no domain request.
-
-    Kept for existing call sites.  Length alone never made a message a task,
-    and length alone must not make one a greeting.
-    """
-    stripped = (query or "").strip()
-    if not stripped:
-        return True
-    text = stripped.lower()
-    if len(stripped) <= 3 or _hit(text, _SOCIAL_MARKERS):
-        return True
-    if _hit(text, _PRODUCTION_MARKERS) or _hit(text, _INSPECTION_MARKERS):
-        return False
-    if _hit(text, _CONVERSATIONAL_SHAPES):
-        return True
-    return (
-        not _hit(text, _DOMAIN_KEYWORDS["coding"])
-        and not _hit(text, _DOMAIN_KEYWORDS["research"])
-        and not _hit(text, _DOMAIN_KEYWORDS["data"])
-    )
-
-
 def classify_intents(query: str) -> list[str]:
     """Classify a user query into domain intents for prompt assembly.
 

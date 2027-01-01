@@ -31,13 +31,11 @@ from encre.modes.goal import ACTIVE as _GOAL_ACTIVE
 from encre.modes.goal import DONE as _GOAL_DONE
 from encre.modes.goal import ActiveGoal
 from encre.utils.loop_helpers import (
-    _SUMMARY_INTERVAL_TURNS,
     _TASK_STAGES,
     _WORKING_SET_ARTIFACT_LIMIT,
     _WORKING_SET_REFERENCE_LIMIT,
     _WORKING_SET_TOOL_LIMIT,
     _WRITE_TOOL_NAMES,
-    _args_summary,
 )
 
 logger = get_logger(__name__)
@@ -188,9 +186,6 @@ class WorkingSetManager:
 
         return pick("id"), pick("text") or pick("description"), pick("status")
 
-    def _summarize_args(self, args: dict[str, Any]) -> str:
-        return _args_summary(args)
-
     def refresh_working_set(self, prompt: str, prepared: list[dict[str, Any]] | None = None) -> None:
         self._staged_prepared = list(prepared) if prepared else []
         self._session._last_prompt = prompt
@@ -232,24 +227,6 @@ class WorkingSetManager:
 
     # ── Turn summaries ──────────────────────────────────────────────
 
-    def build_turn_summary(self, turn_num: int, outcome: str, detail: str = "") -> dict[str, Any]:
-        return {
-            "turn": turn_num,
-            "outcome": outcome[:80],
-            "detail": detail[:400],
-            "timestamp": time.time(),
-        }
-
-    def maybe_write_turn_summary(self, outcome: str, detail: str = "") -> None:
-        turn = self._session.turn_count
-        if turn == 0:
-            return
-        if turn % _SUMMARY_INTERVAL_TURNS == 0:
-            summary = self.build_turn_summary(turn, outcome, detail)
-            summaries = list(self._state_mgr.turn_summaries)
-            summaries.append(summary)
-            self._state_mgr.turn_summaries = summaries
-
     def maybe_record_turn_summary(
         self,
         prompt: str,
@@ -273,9 +250,6 @@ class WorkingSetManager:
             "timestamp": time.time(),
         })
         self._state_mgr.turn_summaries = summaries
-
-    def get_turn_summaries(self) -> list[dict[str, Any]]:
-        return list(self._state_mgr.turn_summaries)
 
     def build_turn_summary_prompt(self) -> str:
         summaries = self._state_mgr.turn_summaries
@@ -301,16 +275,7 @@ class WorkingSetManager:
             f"\"{stage} mode\"."
         )
 
-    # ── Delegate history ────────────────────────────────────────────
-
-    def record_delegate(self, sub_agent_id: str, task: str) -> None:
-        history = list(self._state_mgr.delegate_history)
-        history.append({
-            "sub_agent_id": sub_agent_id,
-            "task": task[:200],
-            "timestamp": time.time(),
-        })
-        self._state_mgr.delegate_history = history
+    # ── Sub-agent handoff ───────────────────────────────────────────
 
     def record_sub_agent_handoff(self, sub_agent_id: str, handoff: dict[str, Any]) -> None:
         """Record the structured handoff returned by a finished sub-agent.
@@ -351,21 +316,3 @@ class WorkingSetManager:
         the working-set prompt.
         """
         self._state_mgr.sub_agent_next_actions = []
-
-    # ── Stuck-event tracking ────────────────────────────────────────
-
-    def record_stuck_event(self, event: dict[str, Any]) -> None:
-        events = list(self._state_mgr.stuck_events)
-        events.append(event)
-        self._state_mgr.stuck_events = events
-
-    def get_stuck_events(self) -> list[dict[str, Any]]:
-        return list(self._state_mgr.stuck_events)
-
-    # ── Tool semantics ──────────────────────────────────────────────
-
-    def get_tool_semantics(self) -> dict[str, Any]:
-        return dict(self._state_mgr.tool_semantics)
-
-    def set_tool_semantics(self, semantics: dict[str, Any]) -> None:
-        self._state_mgr.tool_semantics = semantics

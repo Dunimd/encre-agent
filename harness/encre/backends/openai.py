@@ -127,6 +127,13 @@ class OpenAIBackend(OpenAISSEBackend):
     def supports_responses_api(self) -> bool:
         return True
 
+    def supports_native_compaction(self) -> bool:
+        """OpenAI's ``/responses/compact`` exists on the Responses protocol."""
+        return (
+            self.protocol == OPENAI_PROTOCOL_RESPONSES
+            and not getattr(self, "_native_compaction_unavailable", False)
+        )
+
     def supports_realtime(self) -> bool:
         return True
 

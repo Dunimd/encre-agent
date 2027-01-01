@@ -25,8 +25,9 @@ from __future__ import annotations
 
 __doc__ = """Built-in plugins shipped with the harness.
 
-These eight capability families (file read/write/edit, terminal, web search,
-plugin management, plugin API discovery, memory) are plugins like any other:
+These nine capability families (file read/write/edit, terminal, web
+search, plugin management, plugin API discovery, memory, content watch) are
+plugins like any other:
 each has a manifest, depends only on :mod:`encre.pluginapi`, and is loaded
 through the normal discovery/activation pipeline.  They differ only in
 distribution: they ship inside ``encre-harness``, are marked ``tier="mandatory"`` (cannot be
@@ -39,8 +40,10 @@ The built-in web search speaks to Exa's MCP endpoint inside
 implementation detail and is deliberately NOT a plugin (no MCP
 ``provides_connectors`` entry, no generated connector package).
 
-The loop's own control tools (``goal_complete`` / ``submit_review``) are NOT
-plugins and stay in :mod:`encre.tools.builtin`.
+The loop's own completion control tool (``goal_complete``) is NOT a plugin
+and stays in :mod:`encre.tools.builtin`.  The review submission tool
+(``submit_review``) is the installable ``ea-tool-submit-review`` plugin; the
+review workflow and mode management stay in the harness loop.
 """
 
 
@@ -59,6 +62,7 @@ _PLUGIN_MODULES: tuple[str, ...] = (
     "manage",
     "plugin_api",
     "memory",
+    "content_watch",
 )
 
 #: Plugin names owned by the harness.  These ship inside the wheel / frozen

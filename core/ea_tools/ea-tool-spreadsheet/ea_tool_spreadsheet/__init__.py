@@ -40,4 +40,4 @@ installing ``openpyxl``.
 from ea_tool_spreadsheet.tool import spreadsheet_tool
 from ea_tool_spreadsheet.plugin import create_plugin
 
-__all__ = [spreadsheet_tool, 'create_plugin']
+__all__ = [spreadsheet_tool, "create_plugin"]

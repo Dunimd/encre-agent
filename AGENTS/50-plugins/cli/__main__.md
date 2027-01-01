@@ -40,12 +40,6 @@ Do not import these across components: `_fail`, `_host_python`, `_ensure_pytools
 | `UI_OUTPUT` | `'ui/plugin.js'` |
 | `UI_INLINE_MAX` | `512 * 1024` |
 | `_UI_ROW_TYPES` | `{'toggle', 'select', 'text', 'number', 'textarea', 'color', 'button'}` |
-| `_PYPROJECT_TMPL` | `'[build-system]\nrequires = ["setuptools>=68", "wheel"]\nbuild-backend = "setuptools.build_meta"\n\n[project]\nname = "{…` |
-| `_PLUGIN_PY` | `'"""{title} — Encre Agent plugin."""\n\nfrom __future__ import annotations\n\n# Import ONLY from the frozen plugin SDK: …` |
-| `_PLUGIN_PY_BACKEND` | `'"""{title} — Encre Agent backend plugin (deep host integration)."""\n\nfrom __future__ import annotations\n\nfrom typin…` |
-| `_README_TMPL` | `'# {dist}\n\nEncre Agent plugin `{name}`, built with `encre-plugin`.\n\n- `encre-plugin build` — policy check + wheel/sd…` |
-| `_UI_ENTRY_TMPL` | `'import {{ definePluginUi }} from "../vendor/encre-plugin-ui-sdk/index.js";\n\n// Runs inside the host\'s sandboxed work…` |
-| `_UI_README_TMPL` | `'# {title} UI\n\n`src/index.ts` is compiled by `encre-plugin build` into `../plugin.js`.\n\n- Import controls from `vend…` \|
 | `REGISTRY_URL` | `'https://github.com/mf2023/ea-cwh.git'` |
 
 `_PLUGIN_PY_BACKEND` scaffolds a plugin that registers `"plugin_ui_action"` (UI actions

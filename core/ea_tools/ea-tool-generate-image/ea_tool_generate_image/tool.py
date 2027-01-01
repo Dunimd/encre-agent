@@ -38,6 +38,7 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
 
+from encre.pluginapi.fs import is_file, read_bytes
 from encre.pluginapi.tools import build_tool
 from encre.pluginapi.web import fetch_bytes
 
@@ -91,8 +92,8 @@ async def _read_image_b64(image: str) -> str:
     if value.startswith(("http://", "https://")):
         return base64.b64encode(await fetch_bytes(value, timeout=30)).decode("ascii")
     path = Path(value)
-    if path.is_file():
-        return base64.b64encode(path.read_bytes()).decode("ascii")
+    if is_file(path):
+        return base64.b64encode(read_bytes(path)).decode("ascii")
     return value
 
 

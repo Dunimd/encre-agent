@@ -379,7 +379,7 @@ from encre.sdk import EncreSDK
 from encre.safety.engine import EncreSafetyEngine
 import encre.loop.runner
 import encre.model_gateway
-import encre.plugins._discovery_loader_part
+import encre.plugins._discovery_loader
 
 assert EncreSDK is not None and EncreSafetyEngine is not None
 print("NO_PTH_CORE_IMPORT_OK")

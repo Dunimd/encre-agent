@@ -29,9 +29,9 @@ The harness owns the generic capabilities (including the self-evolution
 autonomy governor and skill verification, which are harness-internal and need
 no hook).  Every Firmiana answer that depends on the product layer -- the
 session prompt brief, the session tool policy, the unattended self-run brief,
-the control-surface session and the manage-tool host actions -- is registered
-here when the product layer loads this package.  Installation is idempotent
-and runs once per process.
+the control-surface session, the goal/session watch duty and the manage-tool
+host actions -- is registered here when the product layer loads this package.
+Installation is idempotent and runs once per process.
 """
 
 import threading
@@ -40,7 +40,9 @@ from typing import Any
 from encre.contracts.host_hooks import register_host_hook
 
 from encre_agent.firmiana import authority as _authority  # noqa: F401 - registers the path policy
+from encre_agent.firmiana import oversight
 from encre_agent.firmiana import persona
+from encre_agent.firmiana import sessions as _sessions
 
 __all__ = ["install_host_hooks"]
 
@@ -64,8 +66,11 @@ def install_host_hooks() -> None:
         _INSTALLED = True
     register_host_hook("session.prompt_brief", persona.session_brief)
     register_host_hook("session.tool_policy", _authority.session_tool_policy)
+    register_host_hook("session.storage_root", _sessions.session_storage_root)
+    register_host_hook("session.storage_roots", _sessions.session_storage_roots)
     register_host_hook("evolution.self_run_brief", persona.self_run_brief)
     register_host_hook("evolution.control_surface_session", _control_surface_session)
+    register_host_hook("evolution.watch_due", oversight.watch_due)
     register_host_hook("manage.host_actions", _manage_host_actions)
 
 

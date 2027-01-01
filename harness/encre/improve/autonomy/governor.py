@@ -46,9 +46,12 @@ Priority order per tick (the user always wins):
 3. **Consolidation window** -- :meth:`ConsolidationPass.maybe_run` carries its
    own periodic-floor and idle-drive gating; the governor only provides the
    clock.
-4. **Autonomy duty** -- the proactive governor's pure-math plan (idle gate,
-   budget gate, EWMA admission, duty selection) executed through the one
-   delegation path in ``AgentMode.IDLE``.
+4. **Autonomy duty** -- the proactive governor's pure-math plan (budget gate,
+   EWMA admission, duty selection) executed through the one delegation path
+   in ``AgentMode.IDLE``.  Background work is always-on: it is bounded by its
+   own in-flight flag and the daily budget, NOT by user conversation activity
+   or quiet hours.  Unrequested speech is restrained separately by the
+   product-layer report gate.
 
 Tool policy is derived from the shared evolution config
 (``autonomy_tool_mode``): ``memory_groom`` runs get the memory tools only,
@@ -58,8 +61,9 @@ concept (persona, grants, product surfaces) lives here.
 Isolation: self-runs go through the delegation engine as isolated child
 loops with a per-request ``AgentMode.IDLE`` override -- user-initiated
 turns share none of this path, none of its failure modes and none of its
-tool budget.  The governor yields whenever any live loop reports a turn in
-flight.
+tool budget.  The governor prefers an idle host loop (the host control
+surface when present) and may still use an isolated delegation slot when
+the user keeps working, so continuous use never starves the personal agent.
 """
 
 import asyncio
@@ -72,6 +76,7 @@ from typing import Any
 from encre.logging_config import get_logger
 from encre.storage.io import read_json, write_json
 from encre.storage.keys import storage_key
+from encre.utils.loop_helpers import loop_session_id
 from encre.time_format import local_day_key
 
 logger = get_logger(__name__)
@@ -102,6 +107,8 @@ class AutonomyGovernor:
         self._engine = engine
         self._task: asyncio.Task[None] | None = None
         self._stop: asyncio.Event | None = None
+        self._wake: asyncio.Event | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._last_commitment_scan = 0.0
         self._skill_verifiers: list[Any] = []
         # Round-robin cursor over execution hosts, so several live
@@ -127,15 +134,44 @@ class AutonomyGovernor:
             return
         if self._task is not None and not self._task.done():
             return
+        self._loop = asyncio.get_running_loop()
         self._stop = asyncio.Event()
-        self._task = asyncio.get_running_loop().create_task(self._heartbeat())
+        self._wake = asyncio.Event()
+        self._task = self._loop.create_task(self._heartbeat())
         logger.info("heartbeat started")
+
+    def wake(self) -> bool:
+        """Request an immediate heartbeat evaluation instead of waiting for the tick.
+
+        Thread-safe and idempotent: sets the wake event on the governor's
+        event loop (via ``call_soon_threadsafe`` when called from another
+        thread).  Returns ``True`` when a started heartbeat was woken, ``False``
+        before start / after stop / when the loop is no longer running.
+        """
+        wake = self._wake
+        loop = self._loop
+        if wake is None or loop is None or loop.is_closed() or not loop.is_running():
+            return False
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        try:
+            if running is loop:
+                wake.set()
+            else:
+                loop.call_soon_threadsafe(wake.set)
+        except RuntimeError:
+            return False
+        return True
 
     async def stop(self) -> None:
         """Stop the heartbeat (cooperative; safe to call twice)."""
         event = self._stop
         task = self._task
         self._task = None
+        self._loop = None
+        self._wake = None
         if event is not None:
             event.set()
         if task is not None:
@@ -236,15 +272,30 @@ class AutonomyGovernor:
             return
         while True:
             stop_event = self._stop
+            wake_event = self._wake
             if stop_event is None:
                 return
+            waiters: list[asyncio.Task[bool]] = [asyncio.create_task(stop_event.wait())]
+            if wake_event is not None:
+                waiters.append(asyncio.create_task(wake_event.wait()))
             try:
-                await asyncio.wait_for(stop_event.wait(), timeout=proactive.tick_seconds)
-                return
-            except TimeoutError:
-                continue
+                _done, pending = await asyncio.wait(
+                    waiters,
+                    timeout=proactive.tick_seconds,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
             except asyncio.CancelledError:
+                for waiter in waiters:
+                    waiter.cancel()
                 raise
+            for waiter in pending:
+                waiter.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            if stop_event.is_set():
+                return
+            if wake_event is not None and wake_event.is_set():
+                wake_event.clear()
             try:
                 await self._tick()
             except asyncio.CancelledError:
@@ -288,23 +339,21 @@ class AutonomyGovernor:
                     exc_info=True,
                 )
 
-        # 4. Autonomy duty -- the user turn always wins, so the gates run
-        #    only when every live loop is idle.
+        # 4. Autonomy duty -- always-on background work.  User conversation
+        #    activity never vetoes it; the user turn still wins resources via
+        #    execution-host preference, while an isolated delegation slot is
+        #    available even when the user keeps working.  Only the governor's
+        #    own in-flight guard / budget / duty cadence limit it.
         proactive.heartbeat_maintenance()
-        if self._any_turn_in_flight():
-            return
         # A self-run needs a live loop that owns a delegation engine.  Planning
         # without one only burns a daily budget slot before failing, so the
         # availability gate runs first.
-        if not any(
-            getattr(loop, "delegation", None) is not None
-            for loop in self._live_loops()
-        ):
+        if not any(getattr(loop, "delegation", None) is not None for loop in self._live_loops()):
             return
         plan = proactive.plan(
             self._graph_entries(),
-            turn_in_flight=False,
             memory_groom=self._memory_groom_assessment(),
+            watch_due=self._watch_due(),
         )
         if plan is None:
             return
@@ -471,35 +520,69 @@ class AutonomyGovernor:
                 loops.append(loop)
         return loops
 
+    @staticmethod
+    def _loop_busy(loop: Any) -> bool:
+        """True when one live loop reports a non-idle lifecycle state."""
+        try:
+            state_machine = getattr(loop, "state_manager", None)
+            state_machine = getattr(state_machine, "loop_state", None)
+            state = getattr(state_machine, "state", None)
+            return state is not None and state not in ("idle", "stopped")
+        except Exception:
+            logger.debug("exception suppressed", exc_info=True)
+            return False
+
     def _any_turn_in_flight(self) -> bool:
-        """True while ANY live loop runs a user turn (the governor yields)."""
-        # Loop lifecycle states are string-valued; compare against the terminal
-        # non-busy values directly instead of importing loop concrete classes.
-        for loop in self._live_loops():
-            try:
-                state_machine = getattr(loop, "state_manager", None)
-                state_machine = getattr(state_machine, "loop_state", None)
-                state = getattr(state_machine, "state", None)
-                if state is not None and state not in ("idle", "stopped"):
-                    return True
-            except Exception:
-                logger.debug("exception suppressed", exc_info=True)
-        return False
+        """True while ANY live loop runs a turn (diagnostic; no longer a veto)."""
+        return any(self._loop_busy(loop) for loop in self._live_loops())
 
     def _execution_loop(self) -> Any:
-        """Next live loop with a delegation engine, rotating between them.
+        """Pick the best live loop that owns a delegation engine.
 
-        Several workspaces can be live at once; a newest-first pick would
-        starve every older one, so the cursor advances on each self-run.
+        Preference order: idle host control-surface loop (the resident personal
+        agent), any idle loop (rotating), the control-surface loop even when
+        the user is chatting with it (delegation runs an isolated child
+        session), then any remaining loop by rotation.  Continuous user work
+        therefore never starves background duties.
         """
         loops = [
             loop for loop in self._live_loops() if getattr(loop, "delegation", None) is not None
         ]
         if not loops:
             return None
+        surface = self._control_surface()
+        surface_loops = [loop for loop in loops if surface and loop_session_id(loop) == surface]
+        idle_surface = [loop for loop in surface_loops if not self._loop_busy(loop)]
+        if idle_surface:
+            return idle_surface[0]
+        idle_loops = [loop for loop in loops if not self._loop_busy(loop)]
+        if idle_loops:
+            cursor = self._loop_cursor % len(idle_loops)
+            self._loop_cursor = cursor + 1
+            return idle_loops[cursor]
+        if surface_loops:
+            return surface_loops[0]
         cursor = self._loop_cursor % len(loops)
         self._loop_cursor = cursor + 1
         return loops[cursor]
+
+    @staticmethod
+    def _watch_due() -> dict[str, Any] | None:
+        """Ask the host whether active goals or running work need a watch.
+
+        Generic host hook ``evolution.watch_due``; no provider means no watch
+        duty (the base names no product concept).
+        """
+        try:
+            from encre.contracts.host_hooks import call_host_hook
+
+            raw = call_host_hook("evolution.watch_due", default=None)
+        except Exception:
+            logger.debug("watch_due host hook failed", exc_info=True)
+            return None
+        if isinstance(raw, dict) and bool(raw.get("due")):
+            return raw
+        return None
 
     def _builtin_skill_check(self, skill_id: str, reason: str) -> None:
         """Fallback verify duty when no :class:`SkillVerifier` is registered.
@@ -593,7 +676,7 @@ class AutonomyGovernor:
             logger.warning("no live loop can host the self-run")
             return
         autonomy_session_id = f"autonomy-{uuid.uuid4().hex}"
-        parent_session_id = str(getattr(getattr(loop, "session", None), "id", "") or "")
+        parent_session_id = loop_session_id(loop)
         origin_metadata = {
             "origin": "autonomy",
             "origin_run": autonomy_session_id,
@@ -620,26 +703,26 @@ class AutonomyGovernor:
         maintenance: dict[str, int] = {}
         drained: dict[str, int] = {}
 
-        evolution_model = ""
+        execution_model = ""
         try:
             from encre.memdir.consolidation import resolve_evolution_model
 
-            evolution_model = resolve_evolution_model()
+            execution_model = resolve_evolution_model("execution_model")
         except Exception:
-            evolution_model = ""
+            execution_model = ""
 
         # Autonomous work is deny-by-default per duty at the tool layer too:
         # a memory review keeps the memory tools only; other plans run
         # read-only unless the shared evolution config grants ``write``.
         tool_policy = self._plan_tool_policy(plan.kind)
 
-        result = await loop.delegation.delegate(
+        result = await loop.submit_delegation(
             DelegationRequest(
                 prompt=run_plan.prompt,
                 max_turns=plan.max_turns,
                 session_id=autonomy_session_id,
                 origin_metadata=origin_metadata,
-                model=evolution_model,
+                model=execution_model,
                 tool_policy=tool_policy,
                 mode=AgentMode.IDLE,
             )
@@ -731,12 +814,12 @@ class AutonomyGovernor:
         ``memory_groom`` runs carry the memory tools only; every other plan
         runs read-only unless ``autonomy_tool_mode`` is ``write``.
         """
-        mode = "off"
+        mode = "readonly"
         try:
             from encre.memdir.consolidation import load_evolution_config
 
             cfg = load_evolution_config() or {}
-            mode = str(cfg.get("autonomy_tool_mode", "off") or "off").strip().lower()
+            mode = str(cfg.get("autonomy_tool_mode", "readonly") or "readonly").strip().lower()
         except Exception:
             logger.debug("evolution config unavailable", exc_info=True)
         if str(kind or "") == "memory_groom":

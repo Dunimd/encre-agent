@@ -54,6 +54,17 @@ def _otlp_kind(span_kind: str) -> Any:
     return SpanKind.CLIENT if span_kind == "CLIENT" else SpanKind.INTERNAL
 
 
+def _end_span(span: Any, end_ns: int | None) -> None:
+    """End *span* with the standard optional ``end_time`` keyword."""
+    if not end_ns:
+        span.end()
+        return
+    try:
+        span.end(end_time=end_ns)
+    except TypeError:
+        span.end()
+
+
 class TelemetrySpanSubscriber:
     """Translate domain span events into OpenTelemetry SDK spans."""
 
@@ -109,12 +120,7 @@ class TelemetrySpanSubscriber:
         if span is None:
             return
         try:
-            span.end(end_time=end_ns) if end_ns else span.end()
-        except TypeError:
-            try:
-                span.end()
-            except Exception as exc:
-                logger.debug("turn span end failed: %s", exc)
+            _end_span(span, end_ns)
         except Exception as exc:
             logger.debug("turn span end failed: %s", exc)
 
@@ -185,21 +191,12 @@ class TelemetrySpanSubscriber:
             if ctx is not None:
                 kw["context"] = ctx
             span = tracer.start_span(name, **kw)
-            try:
-                if attrs:
-                    span.set_attributes(attrs)
-                if attrs.get("error"):
-                    from opentelemetry.trace import Status, StatusCode
+            if attrs:
+                span.set_attributes(attrs)
+            if attrs.get("error"):
+                from opentelemetry.trace import Status, StatusCode
 
-                    span.set_status(Status(StatusCode.ERROR, str(attrs.get("exception.message") or "error")))
-                if end_ns is not None:
-                    try:
-                        span.end(end_time=end_ns)
-                        return
-                    except TypeError as exc:
-                        logger.debug("end(end_time) unsupported, fallback: %s", exc)
-                span.end()
-            except TypeError:
-                span.end()
+                span.set_status(Status(StatusCode.ERROR, str(attrs.get("exception.message") or "error")))
+            _end_span(span, end_ns)
         except Exception as exc:
             logger.debug("on trace_span failed: %s", exc)

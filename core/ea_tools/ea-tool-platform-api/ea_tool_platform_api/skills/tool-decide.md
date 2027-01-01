@@ -1,7 +1,6 @@
 ---
 name: tool-decide
 description: "Evaluate typed questions (predicate, choice, score) against a state string using a decision model (OpenAI Decisions, System One on Ollama/llama.cpp, LM Studio)."
-hidden: true
 context: inline
 ---
 

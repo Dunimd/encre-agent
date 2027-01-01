@@ -406,6 +406,7 @@ class PluginContext:
     ui_contributions: _UIContributionsApi
     gateway_adapters: _GatewayAdaptersApi
     memory_stores: _MemoryStoresApi
+    watch_providers: _WatchProvidersApi
     ws_handlers: _WSHandlersApi
     http_routes: _HTTPRoutesApi
     lifecycle: _LifecycleApi
@@ -475,6 +476,30 @@ fs: _FsApi
 
 #: ``from encre.pluginapi import triggers`` — trigger registry / subscriptions.
 triggers: Any
+
+#: ``from encre.pluginapi import watch`` — watch provider contracts.
+watch: Any
+
+class WatchObservation:
+    """One observation returned by a watch provider's ``poll``."""
+    fingerprint: str
+    summary: str
+    state: dict[str, Any]
+    def __init__(self, fingerprint: str, summary: str = ..., state: dict[str, Any] = ...) -> None: ...
+
+class WatchProvider:
+    """Base contract for a plugin-contributed watch source."""
+    kind: str
+    label: str
+    description: str
+    target_label: str
+    params_schema: dict[str, Any]
+    def validate(self, target: str, params: dict[str, Any]) -> None: ...
+    async def poll(self, *, target: str, params: dict[str, Any], state: dict[str, Any]) -> WatchObservation: ...
+
+class _WatchProvidersApi:
+    """``context.watch_providers`` — register watch providers (declares ``watch:register``)."""
+    def register(self, provider: WatchProvider) -> Callable[[], None]: ...
 
 class EncrePlugin:
     """Plugin base class.  Override the hooks you need."""

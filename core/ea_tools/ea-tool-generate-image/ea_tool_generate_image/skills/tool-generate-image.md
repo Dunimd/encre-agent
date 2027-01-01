@@ -1,7 +1,6 @@
 ---
 name: tool-generate-image
 description: "Generate original images from a text prompt with the backend's image model; returns one or more rendered images."
-hidden: true
 context: inline
 ---
 

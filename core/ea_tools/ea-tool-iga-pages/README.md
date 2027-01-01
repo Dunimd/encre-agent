@@ -1,24 +1,21 @@
 # IGA Pages
 
-One-click deploys frontend, full-stack, and AI-Agent apps to Volcengine IGA with online preview links.
+Deploys and manages websites, full-stack web apps, APIs and AI agents through the official Volcengine IGA CLI (`iga`).
 
 ## What it does
 
-Deploys an app to Volcengine IGA (Integrated Gateway Application) in one step, producing an online preview link. It supports two flows:
+- **Pages projects** — deploy websites, full-stack apps, API routes and static sites; link existing projects; run local dev and production builds.
+- **Agents projects** — deploy and manage `iga agents` projects, templates and sandbox-enabled AI agents.
+- **Operations** — list, preview, inspect, logs, environment variables and integrations for both project types.
+- Uses the official CLI contract: `npm install -g @iga-pages/cli` provides `iga`, browser OAuth `iga login`, device-code `iga login --remote`, Access Key `iga login --accessKey --secretKey`, status `iga whoami`, logout `iga logout`.
 
-- **New project** — scaffold the project, then deploy it.
-- **Existing project** — deploy a project already linked to IGA.
+## How it works
 
-All commands must run from the project root.
-
-## How to use
-
-Authenticate first: a local IDE opens the browser for an OAuth flow (wait for success); remote/headless SSH or CI environments must instead get an AK/SK pair from the Volcengine IAM console. Then run the new-project or existing-project flow. For unsupported frameworks (Nuxt, Remix, Astro), inform the user rather than guessing.
+- Declares `iga` in `requires_bins`; activation bootstraps `@iga-pages/cli` via npm when missing.
+- Declares the shared CLI auth contract (`kind: "cli"`): browser OAuth, remote device code or IAM Access Key/Secret Key; status prefers the local `~/.iga/auth.json` credential file and falls back to `iga whoami`.
+- Ships the single user-facing `iga-pages` skill (`skills/iga-pages/SKILL.md`) with aliases `iga`, `iga-pages-cli`, `iga-cli`, `volcengine-pages`; no installation or login checks live in the skill body.
+- Registers Volcengine IAM/STS/OpenAPI/OAuth hosts, local dev and OAuth listeners, `~/.iga/**`, Node package-manager caches, `iga`/Node/git helpers and the documented environment allow-list.
 
 ## Configuration
 
-Requires Volcengine IGA credentials (OAuth for local IDE; AK/SK from the IAM console for headless/CI).
-
-## Requirements
-
-Bundled with Encre Agent; requires a Volcengine account with IGA enabled.
+Sign in from the plugin configuration card with a browser, a device code, or a Volcengine IAM Access Key pair. Official CLI guide: <https://docs.volcengine.com/docs/station-wide-acceleration/iga-pages-cli-guide?lang=zh>.

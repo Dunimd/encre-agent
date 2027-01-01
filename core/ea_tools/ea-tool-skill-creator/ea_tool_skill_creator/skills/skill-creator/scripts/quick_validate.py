@@ -54,13 +54,13 @@ def validate_skill(skill_path):
     if not skill_md.exists():
         return False, "SKILL.md not found"
 
-    # Read and validate frontmatter
-    content = skill_md.read_text()
-    if not content.startswith('---'):
+    # Read and validate frontmatter (accept CRLF and UTF-8 on every platform)
+    content = skill_md.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if not content.startswith("---"):
         return False, "No YAML frontmatter found"
 
     # Extract frontmatter
-    match = re.match(r'^---\n(.*?)\n---', content, re.DOTALL)
+    match = re.match(r"^---\n(.*?)\n---", content, re.DOTALL)
     if not match:
         return False, "Invalid frontmatter format"
 
@@ -74,8 +74,14 @@ def validate_skill(skill_path):
     except yaml.YAMLError as e:
         return False, f"Invalid YAML in frontmatter: {e}"
 
-    # Define allowed properties
-    ALLOWED_PROPERTIES = {'name', 'description', 'license', 'allowed-tools', 'metadata', 'compatibility'}
+    # Allowed properties cover both the baseline skill spec and the extra
+    # fields recognized by Encre's skill registry.
+    ALLOWED_PROPERTIES = {
+        "name", "description", "license", "allowed-tools", "allowed_tools",
+        "metadata", "compatibility", "status", "aliases", "when_to_use",
+        "argument_hint", "model", "disable_model_invocation", "user_invocable",
+        "hidden", "auto_activate", "context", "resources",
+    }
 
     # Check for unexpected properties (excluding nested keys under metadata)
     unexpected_keys = set(frontmatter.keys()) - ALLOWED_PROPERTIES

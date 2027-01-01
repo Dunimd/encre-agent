@@ -2,7 +2,6 @@
 name: chargeback-assistant
 description: Use this skill whenever a user wants to dispute a charge, file a chargeback, contest a transaction, or fight an unauthorized payment.
 user_invocable: true
-hidden: true
 context: inline
 ---
 

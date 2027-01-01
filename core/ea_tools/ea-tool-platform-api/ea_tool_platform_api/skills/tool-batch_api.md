@@ -1,7 +1,6 @@
 ---
 name: tool-batch-api
 description: "Create, retrieve or list asynchronous Batch API jobs that process a JSONL of requests offline at lower cost within a 24h window."
-hidden: true
 context: inline
 ---
 

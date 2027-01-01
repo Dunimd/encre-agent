@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent` |
-| Size | 798 lines |
+| Size | 765 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [headless.py](../../core/encre_agent/headless.py) |
@@ -56,7 +56,7 @@ Visibility: **PUBLIC** · One agent runtime speaking the JSONL protocol on a pai
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
-| `__init__` | `def __init__(config: EncreConfig \| None=None, *, tools: Any=None, mode: Any=None, stdin: TextIO \| None=None, stdout: TextIO \| None=None, register_builtins: bool=True, **sdk_collaborators: Any) -> None` | Build the runtime and bind the request/response streams. | PUBLIC |
+| `__init__` | `def __init__(config: EncreConfig \| None=None, *, tools: Any=None, mode: Any=None, stdin: TextIO \| None=None, stdout: TextIO \| None=None, register_builtins: bool=True, **sdk_collaborators: Any) -> None` | Build the runtime and bind the request/response streams; installs the product-layer `run_code` tool on `self.sdk.tool_registry`. | PUBLIC |
 | `session_id` | `@property def session_id() -> str` | Return the id of the session this process serves. | PUBLIC |
 | `_write` | `def _write(message: dict[str, Any]) -> None` | Write one response frame as a single JSON line. | INTERNAL |
 | `_emit_error` | `def _emit_error(code: str, message: str) -> None` | Write an ``error`` frame. | INTERNAL |

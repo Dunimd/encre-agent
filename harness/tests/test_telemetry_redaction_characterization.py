@@ -24,12 +24,12 @@ from __future__ import annotations
 
 Locks the CURRENT behavior of `_compute_cost_usd` in
 `telemetry/recorder.py` plus the canonical `redact_text` / `_shannon_entropy`
-implementations in `safety/_safety_rules_part.py`.
+implementations in `safety/_rules.py`.
 """
 
 
 from encre.safety import redact_text
-from encre.safety._safety_rules_part import _shannon_entropy
+from encre.safety._rules import _shannon_entropy
 from encre.telemetry.recorder import _compute_cost_usd
 
 

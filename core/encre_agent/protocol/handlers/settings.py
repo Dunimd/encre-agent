@@ -68,6 +68,7 @@ import os
 from typing import Any
 
 from encre import AgentConfig, ModelConfig
+from encre.capabilities.process.sandbox import parse_sandbox_posture
 from encre import ProviderConfig
 from encre import config_store, load_config, load_user_commands
 from encre_agent.keybinds import save_keybinds
@@ -251,7 +252,7 @@ class SettingsHandlers:
         # Domain policy changes re-arm the local policy proxy too: the proxy
         # must see the same table the permission layer enforces.  They do NOT
         # require a backend rebuild (only proxy/network keys do).
-        _domain_policy_keys = {"fetch_domain_policy", "fetch_domain_default"}
+        _domain_policy_keys = {"fetch_domain_policy"}
         _proxy_reapply_keys = _network_proxy_keys | (
             _domain_policy_keys & set(msg.config.keys())
         )
@@ -473,6 +474,23 @@ class SettingsHandlers:
         # permission_settings all hit disk in one pass, so a partially
         # updated config can never be saved.
         self._persist_config(session)
+        if "fetch_domain_policy" in _applied_panel_values:
+            # Make the just-saved domain table binding process-wide at once
+            # (in-process guards, egress scopes and plugin workers), instead
+            # of waiting for a restart or the next mtime poll.
+            try:
+                from encre.ssrf import set_fetch_domain_policy
+
+                set_fetch_domain_policy(_applied_panel_values["fetch_domain_policy"])
+                from encre.plugins.registry import get_shared_plugin_registry_raw
+
+                sync = getattr(
+                    get_shared_plugin_registry_raw(), "sync_fetch_domain_policy", None
+                )
+                if callable(sync):
+                    sync(_applied_panel_values["fetch_domain_policy"])
+            except Exception as exc:
+                logger.warning("fetch domain policy sync failed: %s", exc)
         if _plugin_patch:
             for pkey, pvalue in _plugin_patch.items():
                 config_store.set_plugin_config(pkey, pvalue)
@@ -492,9 +510,6 @@ class SettingsHandlers:
                 # live session here rather than duplicating a store.
                 proxy_settings["fetch_domain_policy"] = getattr(
                     session.agent.config, "fetch_domain_policy", {}
-                )
-                proxy_settings["fetch_domain_default"] = getattr(
-                    session.agent.config, "fetch_domain_default", "allow"
                 )
                 apply_network_proxy(proxy_settings)
             except Exception as exc:
@@ -1692,6 +1707,18 @@ class SettingsHandlers:
             msg: The :class:`ClientUpdateAgent` request; every field is
                 optional.
         """
+        posture = ""
+        if msg.sandbox_posture is not None and msg.sandbox_posture:
+            try:
+                posture = parse_sandbox_posture(msg.sandbox_posture).value
+            except ValueError:
+                await self._send(
+                    ws,
+                    "error",
+                    message=f"Unknown sandbox posture: {msg.sandbox_posture!r}",
+                    code="bad_request",
+                )
+                return
         info = self._get_or_create_session()
         self._manager.touch(info.session_id)
         if msg.system_prompt is not None:
@@ -1715,6 +1742,10 @@ class SettingsHandlers:
                 info.agent.config.max_turns = max_turns
                 if not self._workspace_path:
                     self._default_config.max_turns = max_turns
+        if posture:
+            info.agent.loop.set_sandbox_posture(posture)
+            if not self._workspace_path:
+                self._default_config.sandbox_posture = posture
         info.agent.loop.clear_prompt_cache()
         self._persist_config(info)
         # A workspace-bound session inherits these fields from the project
@@ -1736,6 +1767,8 @@ class SettingsHandlers:
                 ws_patch["permission_mode"] = msg.permission_mode
             if msg.max_turns is not None and msg.max_turns >= 0:
                 ws_patch["max_turns"] = msg.max_turns
+            if posture:
+                ws_patch["sandbox_posture"] = posture
             if ws_patch:
                 try:
                     await asyncio.to_thread(
@@ -1757,6 +1790,7 @@ class SettingsHandlers:
                 "specialty": info.agent.config.default_specialty,
                 "permission_mode": info.agent.config.permission_mode,
                 "max_turns": info.agent.config.max_turns,
+                "sandbox_posture": info.agent.config.sandbox_posture,
             },
         )
 

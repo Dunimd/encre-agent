@@ -28,7 +28,7 @@
 | `list_session_messages` | function | `def list_session_messages(session_id: str, *, unread_only: bool = False, limit: int = 50) -> list[dict[str, Any]]` | Read the newest window of incoming cross-session messages (oldest-first in unread mode). | EXPOSED |
 | `mark_session_messages_read` | function | `def mark_session_messages_read(session_id: str, message_ids: list[str] \| None = None) -> int` | Stamp `read_at` on matching incoming messages; returns how many changed. | EXPOSED |
 | `list_session_targets` | function | `def list_session_targets(current_session_id: str = "") -> list[dict[str, Any]]` | Enumerate other persisted sessions under `<data>/sessions/` as valid recipients, newest first. | EXPOSED |
-| `session_messages_path` | function | `def session_messages_path(session_id: str) -> Path` | Path of `<data>/sessions/<session_id>/messages.json`, inside the owning session directory. | EXPOSED |
+| `session_messages_path` | function | `def session_messages_path(session_id: str) -> Path` | Path of `<session root>/<session_id>/messages.json` (default `<data>/sessions`, host-routed via `session.storage_root`), inside the owning session directory. | EXPOSED |
 | `build_peer_tools` | function | `def build_peer_tools(entry: RosterEntry, domain: PeerDialogueDomain) -> list` | Peer-facing tools; the sender identity is the closure-bound roster id. | EXPOSED |
 | `receipt_text` | function | `def receipt_text(receipt: dict) -> str` |  | EXPOSED |
 | `build_orchestrator_tools` | function | `def build_orchestrator_tools(domain: PeerDialogueDomain) -> list` | Moderation + observation tools for the MAIN agent. Jurisdiction: | EXPOSED |

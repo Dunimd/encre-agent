@@ -523,7 +523,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   clearLogs: (): Promise<{ success: boolean }> => ipcRenderer.invoke("clearLogs"),
 
   setWinKeyCapture: (enabled: boolean): Promise<void> => ipcRenderer.invoke("setWinKeyCapture", enabled),
-  setPreventSleep: (enabled: boolean): Promise<{ success: boolean; error?: string }> =>
+  setPreventSleep: (enabled: boolean): Promise<{ success: boolean; active?: boolean; error?: string }> =>
     ipcRenderer.invoke("setPreventSleep", enabled),
 
   onRestartProgress: (callback: (data: { progress: number }) => void): (() => void) => {

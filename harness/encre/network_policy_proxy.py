@@ -248,11 +248,10 @@ class PolicyProxy:
         self._lock = threading.Lock()
 
     def set_policy(self, patterns: dict[str, str] | None, default: str = "allow") -> None:
+        from encre.ssrf import normalize_domain_policy
+
         with self._lock:
-            self._patterns = tuple(
-                (str(p), str(v)) for p, v in (patterns or {}).items()
-                if v in ("allow", "deny")
-            )
+            self._patterns = tuple(normalize_domain_policy(patterns).items())
             self._default = default if default in ("allow", "deny") else "allow"
 
     def check(self, host: str) -> tuple[bool, str]:

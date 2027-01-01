@@ -148,13 +148,9 @@ class PhaseModelMixin(ModelTurnMixin):
             _plugin_registry = _get_shared_plugin_registry_raw()
         except Exception:
             return
-        _plugin_hosts = []
-        _agent_host = getattr(_plugin_registry, "agent_host", None)
-        if _agent_host is not None:
-            _plugin_hosts.append(_agent_host)
-        _shared_host = getattr(_plugin_registry, "host", None)
-        if _shared_host is not None and _shared_host not in _plugin_hosts:
-            _plugin_hosts.append(_shared_host)
+        from encre.plugins.host import plugin_hosts_for
+
+        _plugin_hosts = plugin_hosts_for(_plugin_registry)
         if not _plugin_hosts:
             return
         _extra_msgs: list[dict] = []
@@ -251,7 +247,7 @@ class PhaseModelMixin(ModelTurnMixin):
         profile = self._model_profile()
         if not profile.is_light:
             return False
-        from encre.backends.model_profiles import ModelTier, resolve_model_profile
+        from encre.backends.model_profiles import ModelTier
 
         current = str(getattr(self.backend, "model", "") or self.config.model or "")
         best: tuple[int, Any] | None = None

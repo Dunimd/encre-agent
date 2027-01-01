@@ -95,12 +95,12 @@ The package-name prefix decides the plugin kind (single source of truth:
 
 | Kind | Prefix | Meaning | Bundled count |
 |---|---|---|---|
-| `skill` | `ea-skill-*` | Pure skill package (SKILL.md and references only) | 65 |
+| `skill` | `ea-skill-*` | Pure skill package (SKILL.md and references only) | 58 |
 | `connector` | `ea-connector-*` | IM gateway adapters, MCP servers and sub-agents | 24 |
-| `tool` | `ea-tool-*` | Agent tools: tool functions, CLI + skill, skill bundles, UI helpers | 117 |
+| `tool` | `ea-tool-*` | Agent tools: tool functions, CLI + skill, skill bundles, UI helpers | 100 |
 | `core` | `ea-plugin-*` | Core plugins applied to the agent base, product layer or desktop | 0 |
 
-Total bundled packages: 205. Market shelves and packaging conversion use the same
+Total bundled packages: 182. Market shelves and packaging conversion use the same
 mapping (unified `connector` contributions with `connector_kind` `im`/`mcp` package as
 `ea-connector-<im|mcp>-*`, `agent` contributions as `ea-connector-agent-*`, `skill` as
 `ea-skill-*`, `rule` as `ea-plugin-rule-*`).
@@ -135,15 +135,24 @@ declare the engine `resources` they actually use (`network` for IM adapters plus
 `network` for URL servers or `process_spawn` for stdio commands). Connector authorization
 previews and the plugin manager read the same plugin permission vocabulary and labels.
 
-Environment provisioning: `manifest.bootstrap` is the general environment-initialisation
-step list (CLI installation is one case via `requires_bins` + `binaries` + `when:
-"bin_missing:<bin>"`; `when: "always"` steps run on activation even without `requires_bins`
-so a package can prepare cloud/local environments). `encre.plugins.bootstrap.ensure_plugin_requirements`
-runs off the activation path; untrusted `tier="user"` packages never execute bootstrap
-commands. `manifest.bin_probes` lets a developer override the CLI version probe with a
-command string, argv list, or `{"command": ..., "pattern": "regex"}`. Skills advertise the
-same requirement via frontmatter `metadata.requires.bins` / `metadata.cliHelp`, parsed
-into `BundledSkillDefinition.requires_bins` / `cli_help`.
+Environment provisioning: every standard EA package is self-contained, and its
+third-party dependencies are installed automatically by the plugin system
+(`encre.plugins.package_deps.install_package_dependencies`): Python
+`[project].dependencies` / `requirements*.txt` via pip, Node/TypeScript
+`package.json` via npm, and Rust `Cargo.toml` via cargo fetch. Explicit installs
+run this pass before discovery/activation and reject the install on failure;
+already-deployed packages self-heal on activation off the activation path.
+`manifest.bootstrap` remains the general environment-initialisation step list
+(CLI installation is one case via `requires_bins` + `binaries` + `when:
+"bin_missing:<bin>"`; `when: "always"` steps run on activation even without
+`requires_bins` so a package can prepare cloud/local environments).
+`encre.plugins.bootstrap.ensure_plugin_requirements` runs off the activation
+path; untrusted `tier="user"` packages never execute bootstrap commands.
+`manifest.bin_probes` lets a developer override the CLI version probe with a
+command string, argv list, or `{"command": ..., "pattern": "regex"}`. Skills
+advertise the same requirement via frontmatter `metadata.requires.bins` /
+`metadata.cliHelp`, parsed into `BundledSkillDefinition.requires_bins` /
+`cli_help`.
 
 Authentication: `manifest.auth` declares the login/credential contract (`kind`, `fields`,
 `env`, `status`, `apply`, `logout`, or `connector` delegation). Encrypted copies live in

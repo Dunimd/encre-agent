@@ -5,7 +5,7 @@
  * The Encre Agent project belongs to the Dunimd Team.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
- * You may not use this file except in compliance with the License.
+ * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
@@ -21,575 +21,734 @@
  */
 
 /**
- * Knowledge library panel: the space → folder → typed leaf tree with its
- * sidebar, breadcrumbs and drag-to-move, the markdown leaf edit/preview
- * toggle, the rendering of doc / sheet / clip / attachment leaves and the
- * debounced save scheduling that pushes leaf content back to the backend.
- *
- * Every function receives the settings panel instance as `this` and reads
- * its library state fields (`_libSelectedId`, `_libExpanded`, `_libSaveTimer`,
- * `_libMdText`, `_libMdMode`) plus its shared helpers (escaping, form
- * dialogs, panel editor guard) from it.
+ * Knowledge library settings panel: a full-bleed file browser over the
+ * library tree.  The top bar owns the recent / my files / favorites tabs
+ * (plus the recycle bin while open) on the left and the search / filter /
+ * sort / view / upload / new / more controls on the right.  Opening a leaf
+ * (or a folder in My files) swaps the tab bar for the pinned crumb band, the
+ * same pattern the plugin page uses; the body renders either a list/grid
+ * table or the selected leaf's viewer.
+ * Favorites, recycle-bin state and timestamps are persisted by the backend
+ * manifest and flow through the `library_*` WebSocket protocol.
  */
-import { getState, setLibraryContent, openRoutedLink } from "../core/state.js";
+
+import { getState, setLibraryContent, openRoutedLink, showToast } from "../core/state.js";
 import { send } from "../core/ws.js";
-import { isDemoMode, demoItemName } from "../features/demo_mode.js";
-import { t } from "../features/i18n.js";
 import { Dialog } from "../ui/dialog.js";
-import { beginHtml5DragVisual, finishDragVisual } from "../ui/drag.js";
+import { t } from "../features/i18n.js";
+import { formatBytes, formatConfiguredDate } from "../core/format.js";
+import { escapeHtml } from "../core/text.js";
 import { renderMarkdown } from "../chat/chat.js";
 import { handleMarkdownContentClick } from "../chat/chat_markdown.js";
-import { iconButton } from "../ui/icon-button.js";
-import { modelEmpty, lucideIcon, settingsCard, spinnerHtml } from "../ui/primitives.js";
-import { isDataLoading } from "../core/data-load.js";
-import { crumbsHtml, bindCrumbs, renderCrumbs, type CrumbLevel } from "../ui/crumbs.js";
+import {
+  emptyCenter,
+  emptyTitle,
+  lucideIcon,
+  spinnerHtml,
+} from "../ui/primitives.js";
+import { renderCrumbs, type CrumbLevel } from "../ui/crumbs.js";
+import type { LibraryNode } from "../core/types.js";
 
-/** Lucide icon per library node type. */
-export function _libIconImpl(this: any, type: string): string {
-    switch (type) {
-      case "space": return "book-marked";
-      case "folder": return "folder";
-      case "doc": return "file-text";
-      case "sheet": return "table";
-      case "clip": return "globe";
-      case "md": return "file-code";
-      case "attachment": return "paperclip";
-      default: return "file";
-    }
+type LibraryTab = "recent" | "mine" | "favorites" | "trash";
+type LibraryView = "list" | "grid";
+type LibrarySort = "default" | "newest" | "oldest" | "nameAsc" | "nameDesc";
+
+const LEAF_TYPES = new Set(["doc", "sheet", "clip", "md", "attachment"]);
+const BRANCH_TYPES = new Set(["space", "folder"]);
+const NEW_ITEMS = [
+  { kind: "space", icon: "library-big", label: "libSpace" },
+  { kind: "folder", icon: "folder", label: "libFolder" },
+  { kind: "doc", icon: "file-text", label: "libDoc" },
+  { kind: "sheet", icon: "table", label: "libSheet" },
+  { kind: "md", icon: "file-code", label: "libMd" },
+  { kind: "clip", icon: "globe", label: "libClip" },
+  { kind: "attachment", icon: "paperclip", label: "libAttachment" },
+] as const;
+
+const state = {
+  tab: "recent" as LibraryTab,
+  view: "list" as LibraryView,
+  filter: "all",
+  sort: "default" as LibrarySort,
+  query: "",
+  folderId: "",
+  selectedId: "",
+  requestedId: "",
+  mdMode: "preview" as "preview" | "edit",
+  saveTimer: null as ReturnType<typeof setTimeout> | null,
+  saving: "",
+};
+
+function isTrashed(n: LibraryNode): boolean {
+  return (n.deleted_at || 0) > 0;
+}
+
+function activeNodes(nodes: LibraryNode[]): LibraryNode[] {
+  return nodes.filter((n) => !isTrashed(n));
+}
+
+function nodeName(n: LibraryNode): string {
+  return n.name || (n.type === "space" ? t("settings.libDefaultSpace") : t("settings.libUntitled"));
+}
+
+function nodeIcon(type: string): string {
+  switch (type) {
+    case "space": return "library-big";
+    case "folder": return "folder";
+    case "doc": return "file-text";
+    case "sheet": return "table";
+    case "clip": return "globe";
+    case "md": return "file-code";
+    case "attachment": return "paperclip";
+    default: return "file";
   }
+}
 
-/** Display name fallback chain: name → default space → untitled. */
-export function _libDisplayNameImpl(this: any, n: import("../core/types.js").LibraryNode): string {
-    if (n.name) return isDemoMode() ? demoItemName("Doc", n.id || n.name) : n.name;
-    if (n.type === "space") return t("settings.libDefaultSpace");
-    return t("settings.libUntitled");
+function formatDate(ts: number | undefined): string {
+  if (!ts || !Number.isFinite(ts)) return t("settings.libraryModifiedUnknown");
+  return formatConfiguredDate(ts * 1000);
+}
+
+function resolvePath(nodes: LibraryNode[], id: string): LibraryNode[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const path: LibraryNode[] = [];
+  const seen = new Set<string>();
+  let cur = byId.get(id);
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    path.unshift(cur);
+    cur = cur.parent_id ? byId.get(cur.parent_id) : undefined;
   }
+  return path;
+}
 
-export function _libFormatSizeImpl(this: any, size: number | undefined): string {
-    const s = size || 0;
-    if (s > 1024 * 1024) return (s / 1024 / 1024).toFixed(1) + " MB";
-    if (s > 1024) return (s / 1024).toFixed(1) + " KB";
-    return s + " B";
+function targetParentId(): string {
+  return state.tab === "mine" ? state.folderId : "";
+}
+
+function resetToTab(tab: LibraryTab): void {
+  state.tab = tab;
+  state.selectedId = "";
+  state.requestedId = "";
+  state.query = "";
+  if (tab !== "mine") state.folderId = "";
+}
+
+function sortLabel(): string {
+  switch (state.sort) {
+    case "newest": return t("settings.librarySortNewest");
+    case "oldest": return t("settings.librarySortOldest");
+    case "nameAsc": return t("settings.librarySortNameAsc");
+    case "nameDesc": return t("settings.librarySortNameDesc");
+    default: return t("settings.librarySortDefault");
   }
+}
 
-/** Group tree nodes by parent id, each list sorted by order. */
-export function _libChildrenMapImpl(this: any, nodes: import("../core/types.js").LibraryNode[]): Map<string, import("../core/types.js").LibraryNode[]> {
-    const map = new Map<string, import("../core/types.js").LibraryNode[]>();
-    for (const n of nodes) {
-      const key = n.parent_id || "";
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(n);
+function matchesFilter(n: LibraryNode): boolean {
+  if (state.filter === "all") return true;
+  if (state.filter === "folder") return BRANCH_TYPES.has(n.type);
+  return n.type === state.filter;
+}
+
+function sortNodes(list: LibraryNode[], branchesFirst = false): LibraryNode[] {
+  return [...list].sort((a, b) => {
+    if (branchesFirst) {
+      const ab = BRANCH_TYPES.has(a.type) ? 0 : 1;
+      const bb = BRANCH_TYPES.has(b.type) ? 0 : 1;
+      if (ab !== bb) return ab - bb;
     }
-    for (const list of map.values()) {
-      list.sort((a, b) => a.order - b.order || a.created_at - b.created_at);
+    if (state.sort === "newest") return (b.created_at || 0) - (a.created_at || 0);
+    if (state.sort === "oldest") return (a.created_at || 0) - (b.created_at || 0);
+    if (state.sort === "nameAsc") return nodeName(a).localeCompare(nodeName(b));
+    if (state.sort === "nameDesc") return nodeName(b).localeCompare(nodeName(a));
+    if (state.tab === "trash") return (b.deleted_at || 0) - (a.deleted_at || 0);
+    // My files: backend sibling order (`order`, then `created_at`).
+    // Recent: newest first, since `order` is only local to each parent.
+    if (branchesFirst) {
+      if ((a.order ?? 0) !== (b.order ?? 0)) return (a.order ?? 0) - (b.order ?? 0);
+      return (a.created_at || 0) - (b.created_at || 0);
     }
-    return map;
+    return (b.created_at || 0) - (a.created_at || 0);
+  });
+}
+
+function visibleNodes(nodes: LibraryNode[]): LibraryNode[] {
+  const q = state.query.trim().toLowerCase();
+  const active = activeNodes(nodes);
+  let list: LibraryNode[] = [];
+  if (state.tab === "trash") {
+    const deletedIds = new Set(nodes.filter(isTrashed).map((n) => n.id));
+    list = nodes.filter((n) => isTrashed(n) && !(n.parent_id && deletedIds.has(n.parent_id)));
+  } else if (state.tab === "favorites") {
+    list = active.filter((n) => LEAF_TYPES.has(n.type) && !!n.favorite && (n.status || "ready") === "ready");
+  } else if (state.tab === "mine") {
+    list = active.filter((n) => (n.parent_id || "") === state.folderId);
+  } else {
+    list = active.filter((n) => LEAF_TYPES.has(n.type) && (n.status || "ready") === "ready");
   }
+  list = list.filter((n) => matchesFilter(n));
+  if (q) list = list.filter((n) => nodeName(n).toLowerCase().includes(q));
+  return sortNodes(list, state.tab === "mine");
+}
 
-/** The parent a "new node" action should target, based on the selection. */
-export function _libTargetParentIdImpl(this: any): string {
-    const st = getState();
-    const sel = st.libraryTree.find((n) => n.id === this._libSelectedId);
-    if (!sel) return "";
-    if (sel.type === "space" || sel.type === "folder") return sel.id;
-    return sel.parent_id || "";
-  }
+function totalBytes(nodes: LibraryNode[]): number {
+  return activeNodes(nodes).reduce((sum, n) => sum + (typeof n.size === "number" && n.size > 0 ? n.size : 0), 0);
+}
 
-export function renderLibraryImpl(this: any): void {
-    if (this._panelEditorActive("library")) return;
-    const st = getState();
-    const tFn = t;
-    const nodes = st.libraryTree;
+function searchBoxHtml(): string {
+  const value = escapeHtml(state.query);
+  return `
+    <div class="market-search library-search">
+      ${lucideIcon("search")}
+      <input type="text" id="lib-search" class="market-search-input" value="${value}"
+        placeholder="${escapeHtml(t("settings.librarySearch"))}" autocomplete="off" spellcheck="false">
+    </div>`;
+}
 
-    // Drop a selection whose node no longer exists (deleted elsewhere).
-    if (this._libSelectedId && !nodes.some((n) => n.id === this._libSelectedId)) {
-      this._libSelectedId = "";
-    }
-    // First paint: auto-expand every space so the tree is visible at once.
-    if (this._libExpanded === null) {
-      this._libExpanded = new Set(nodes.filter((n) => n.type === "space").map((n) => n.id));
-    }
+function iconHtml(type: string, cls = "library-type-icon"): string {
+  return lucideIcon(nodeIcon(type), `lucide ${cls} library-type-${type}`);
+}
 
-    const children = this._libChildrenMap(nodes);
-    const sel = nodes.find((n) => n.id === this._libSelectedId) || null;
-    const newItems = this._libNewItems(tFn);
-
-    const html = `
-      <div class="settings-section-title">
-        ${lucideIcon("book-marked", "lucide section-title-icon")} ${tFn("settings.library")}
-        <div class="settings-dropdown-wrap doc-add-dropdown flex-spacer" id="lib-add-dropdown-wrap">
-          <button class="btn-icon" id="lib-add-trigger" type="button" data-tooltip="${tFn("settings.libNew")}">
-            ${lucideIcon("plus")}
+function rowMenuHtml(n: LibraryNode, trashed = false): string {
+  if (trashed) {
+    return `
+      <div class="settings-dropdown-wrap library-row-menu">
+        <button type="button" class="btn-icon library-row-menu-btn" data-lib-action="row-menu" data-id="${escapeHtml(n.id)}" title="${escapeHtml(t("settings.libraryMore"))}">
+          <i data-lucide="ellipsis" class="lucide"></i>
+        </button>
+        <div class="settings-dropdown library-row-dropdown">
+          <button type="button" class="settings-dropdown-item" data-lib-action="restore" data-id="${escapeHtml(n.id)}">
+            <span class="settings-dropdown-item-glyph">${lucideIcon("rotate-ccw")}</span>
+            <span class="settings-dropdown-item-label">${escapeHtml(t("settings.libraryRestore"))}</span>
           </button>
-          <div class="settings-dropdown" id="lib-add-dropdown">
-            ${newItems.map((it: { action: string; icon: string; label: string }) => `
-            <div class="settings-dropdown-item" data-action="${it.action}">
-              <i data-lucide="${it.icon}" class="lucide" style="width:14px;height:14px"></i>
-              <span>${it.label}</span>
-            </div>`).join("")}
-          </div>
+          <div class="settings-dropdown-divider"></div>
+          <button type="button" class="settings-dropdown-item library-danger-item" data-lib-action="purge" data-id="${escapeHtml(n.id)}">
+            <span class="settings-dropdown-item-glyph">${lucideIcon("trash-2")}</span>
+            <span class="settings-dropdown-item-label">${escapeHtml(t("settings.libraryPurge"))}</span>
+          </button>
         </div>
-      </div>
-      ${settingsCard(" library-shell")}
-        <aside class="library-sidebar">
-          <div class="library-tree" id="library-tree">${this._renderLibTreeHtml(children, "", 0)}</div>
-        </aside>
-        <section class="library-content">
-          <div class="library-crumb-row">
-            <div class="library-crumbs" id="library-crumbs">${this._renderLibCrumbs(sel)}</div>
-            <div class="library-crumb-actions" id="library-crumb-actions">${this._renderLibCrumbActions(sel, tFn)}</div>
-          </div>
-          <div class="library-view" id="library-view">${this._renderLibContent(sel, children)}</div>
-        </section>
       </div>`;
-
-    this.panels.library.innerHTML = html;
-
-    if (typeof (window as any).lucide !== "undefined") {
-      (window as any).lucide.createIcons({ root: this.panels.library });
-    }
-    // The crumb buttons are plain markup; the click handlers come from the
-    // shared grammar, bound once the bar is in the DOM.
-    const crumbBar = document.getElementById("library-crumbs");
-    if (crumbBar) _libBindCrumbsImpl.call(this, crumbBar, sel);
-    this._bindLibraryInteractions();
   }
-
-/** The "New" dropdown entries, one per library node type. */
-export function _libNewItemsImpl(this: any, tFn: any): Array<{ action: string; icon: string; label: string }> {
-    return [
-      { action: "space", icon: "book-marked", label: tFn("settings.libSpace") },
-      { action: "folder", icon: "folder", label: tFn("settings.libFolder") },
-      { action: "doc", icon: "file-text", label: tFn("settings.libDoc") },
-      { action: "sheet", icon: "table", label: tFn("settings.libSheet") },
-      { action: "md", icon: "file-code", label: tFn("settings.libMd") },
-      { action: "clip", icon: "globe", label: tFn("settings.libClip") },
-      { action: "attachment", icon: "paperclip", label: tFn("settings.libAttachment") },
-    ];
-  }
-
-export function _renderLibTreeHtmlImpl(this: any, children: Map<string, import("../core/types.js").LibraryNode[]>, parentId: string, depth: number): string {
-    const kids = children.get(parentId) || [];
-    if (kids.length === 0 && depth === 0) {
-      if (isDataLoading("library")) return modelEmpty(spinnerHtml());
-      return modelEmpty(lucideIcon("book-marked") + `<span>${t("settings.noDocuments")}</span>`);
-    }
-    let html = "";
-    for (const n of kids) {
-      const isBranch = n.type === "space" || n.type === "folder";
-      const expanded = this._libExpanded!.has(n.id);
-      const loading = n.status === "loading";
-      html += `
-        <div class="lib-tree-item${this._libSelectedId === n.id ? " selected" : ""}${isBranch ? " branch" : ""}" data-node-id="${n.id}" draggable="true" style="--lib-depth:${depth}">
-          <span class="lib-twist" data-action="lib-toggle">${isBranch ? `<i data-lucide="${expanded ? "chevron-down" : "chevron-right"}" class="lucide"></i>` : ""}</span>
-          <i data-lucide="${this._libIcon(n.type)}" class="lucide lib-type-icon"></i>
-          <span class="lib-tree-name">${this._escapeHtml(this._libDisplayName(n))}</span>
-          ${loading ? spinnerHtml() : ""}
-        </div>`;
-      if (isBranch && expanded) {
-        html += this._renderLibTreeHtml(children, n.id, depth + 1);
-      }
-    }
-    return html;
-  }
-
-/** Breadcrumb chain from the library root down to the selection.
- *
- * Uses the app's shared crumb grammar (`ui/crumbs.ts`) instead of a local
- * `.lib-crumb` element, so the library bar matches the session bar, the data
- * center and the market page: same `/` separators, same hover/current
- * treatment, same truncation + tooltip. Each node keeps its type glyph
- * through `CrumbLevel.icon`. The handlers are bound after insertion (see
- * `_libBindCrumbs`), which is why the levels are built here and reused. */
-export function _libCrumbLevelsImpl(this: any, sel: import("../core/types.js").LibraryNode | null): CrumbLevel[] {
-    const st = getState();
-    const chain: import("../core/types.js").LibraryNode[] = [];
-    let cur = sel;
-    while (cur) {
-      chain.unshift(cur);
-      cur = st.libraryTree.find((n) => n.id === cur!.parent_id) || null;
-    }
-    const root: CrumbLevel = { label: t("settings.library") };
-    if (sel) root.onActivate = () => this._libSelect("");
-    const levels: CrumbLevel[] = [root];
-    chain.forEach((n, i) => {
-      const lvl: CrumbLevel = { label: this._libDisplayName(n), icon: this._libIcon(n.type) };
-      // The tail level is "you are here" -- not a navigation target.
-      if (i < chain.length - 1) lvl.onActivate = () => this._libSelect(n.id);
-      levels.push(lvl);
-    });
-    return levels;
-  }
-
-export function _renderLibCrumbsImpl(this: any, sel: import("../core/types.js").LibraryNode | null): string {
-    return crumbsHtml(_libCrumbLevelsImpl.call(this, sel));
-  }
-
-/** Wire the crumb buttons after the bar's markup landed in the DOM. */
-export function _libBindCrumbsImpl(this: any, el: HTMLElement, sel: import("../core/types.js").LibraryNode | null): void {
-    bindCrumbs(el, _libCrumbLevelsImpl.call(this, sel));
-  }
-
-export function _renderLibCrumbActionsImpl(this: any, sel: import("../core/types.js").LibraryNode | null, tFn: any): string {
-    if (!sel) return "";
-    return `
-      <button class="btn-icon" data-action="lib-rename" data-tooltip="${tFn("settings.libRename")}">${lucideIcon("pencil")}</button>
-      ${iconButton({ attrs: { "data-action": "lib-delete" }, tooltip: tFn("settings.delete") })}`;
-  }
-
-/** Right pane body for the selected node (or the empty state). */
-export function _renderLibContentImpl(this: any, sel: import("../core/types.js").LibraryNode | null, children: Map<string, import("../core/types.js").LibraryNode[]>): string {
-    if (!sel) {
-      if (isDataLoading("library")) return modelEmpty(spinnerHtml());
-      return modelEmpty(lucideIcon("book-marked") + `<span>${t("settings.libEmpty")}</span>`);
-    }
-    if (sel.type === "space" || sel.type === "folder") {
-      const kids = children.get(sel.id) || [];
-      if (kids.length === 0) {
-        return modelEmpty(lucideIcon(this._libIcon(sel.type)) + `<span>${t("settings.libSpaceEmpty")}</span>`);
-      }
-      const rows = kids.map((n) => `
-        <div class="lib-pane-item" data-node-id="${n.id}">
-          <i data-lucide="${this._libIcon(n.type)}" class="lucide lib-type-icon"></i>
-          <span class="lib-tree-name">${this._escapeHtml(this._libDisplayName(n))}</span>
-          ${n.status === "loading" ? spinnerHtml() : `<span class="skill-desc-text">${this._libFormatSize(n.size)}</span>`}
-        </div>`).join("");
-      return `<div class="lib-pane-list">${rows}</div>`;
-    }
-
-    // Leaf: content is only rendered once loaded (library_content arrives async).
-    const st = getState();
-    const loaded = st.libraryContent && st.libraryContent.id === sel.id ? st.libraryContent.content : null;
-    if (sel.status === "loading" || loaded === null) {
-      return modelEmpty(spinnerHtml());
-    }
-    const content = loaded;
-
-    if (sel.type === "doc") {
-      return `
-        <div class="lib-editor-head">
-          <div class="lib-doc-toolbar">
-            <button class="btn-icon" data-cmd="bold" data-tooltip="${t("settings.fmtBold")}">${lucideIcon("bold")}</button>
-            <button class="btn-icon" data-cmd="italic" data-tooltip="${t("settings.fmtItalic")}">${lucideIcon("italic")}</button>
-            <button class="btn-icon" data-cmd="underline" data-tooltip="${t("settings.fmtUnderline")}">${lucideIcon("underline")}</button>
-            <button class="btn-icon" data-cmd="formatBlock:&lt;h1&gt;" data-tooltip="${t("settings.fmtH1")}">${lucideIcon("heading-1")}</button>
-            <button class="btn-icon" data-cmd="formatBlock:&lt;h2&gt;" data-tooltip="${t("settings.fmtH2")}">${lucideIcon("heading-2")}</button>
-            <button class="btn-icon" data-cmd="insertUnorderedList" data-tooltip="${t("settings.fmtUl")}">${lucideIcon("list")}</button>
-            <button class="btn-icon" data-cmd="insertOrderedList" data-tooltip="${t("settings.fmtOl")}">${lucideIcon("list-ordered")}</button>
-            <button class="btn-icon" data-cmd="formatBlock:&lt;blockquote&gt;" data-tooltip="${t("settings.fmtQuote")}">${lucideIcon("quote")}</button>
-            <button class="btn-icon" data-cmd="formatBlock:&lt;pre&gt;" data-tooltip="${t("settings.fmtCode")}">${lucideIcon("code")}</button>
-            <button class="btn-icon" data-cmd="removeFormat" data-tooltip="${t("settings.fmtClear")}">${lucideIcon("eraser")}</button>
-          </div>
-          <span class="lib-save-state" id="lib-save-state"></span>
-        </div>
-        <div class="lib-doc-body" id="lib-doc-body" contenteditable="true">${content}</div>`;
-    }
-
-    if (sel.type === "md") {
-      const previewActive = this._libMdMode === "preview";
-      const body = previewActive
-        ? `<div class="msg-text md-reader-content">${renderMarkdown(content)}</div>`
-        : `<textarea class="lib-md-editor" id="lib-md-editor" spellcheck="false">${this._escapeHtml(content)}</textarea>`;
-      return `
-        <div class="lib-editor-head">
-          <div class="lib-md-toggle">
-            <button class="btn-icon${previewActive ? " active" : ""}" data-md-mode="preview" data-tooltip="${t("settings.libPreview")}">${lucideIcon("eye")}</button>
-            <button class="btn-icon${previewActive ? "" : " active"}" data-md-mode="edit" data-tooltip="${t("settings.libEdit")}">${lucideIcon("pencil")}</button>
-          </div>
-          <span class="lib-save-state" id="lib-save-state"></span>
-        </div>
-        <div class="lib-md-wrap" id="lib-md-wrap">${body}</div>`;
-    }
-
-    if (sel.type === "sheet") {
-      let rows: string[][] = [];
-      try {
-        rows = (JSON.parse(content).rows || []) as string[][];
-      } catch {
-        rows = [["", "", ""]];
-      }
-      const body = rows.map((row) => `
-        <tr>${row.map((cell) => `<td contenteditable="plaintext-only">${this._escapeHtml(cell)}</td>`).join("")}</tr>`).join("");
-      return `
-        <div class="lib-editor-head">
-          <div class="lib-sheet-actions">
-            <button class="btn-add-model-top" data-action="lib-add-row">${lucideIcon("plus", "lucide", "width:14px;height:14px")}<span>${t("settings.libAddRow")}</span></button>
-            <button class="btn-add-model-top" data-action="lib-add-col">${lucideIcon("plus", "lucide", "width:14px;height:14px")}<span>${t("settings.libAddCol")}</span></button>
-          </div>
-          <span class="lib-save-state" id="lib-save-state"></span>
-        </div>
-        <div class="lib-sheet-wrap"><table class="lib-sheet-grid" id="lib-sheet-grid"><tbody>${body}</tbody></table></div>`;
-    }
-
-    if (sel.type === "clip") {
-      const src = sel.original_url || "";
-      return `
-        <div class="lib-source-row">
-          ${lucideIcon("globe", "lucide", "width:14px;height:14px")}
-          <span class="lib-source-link" data-url="${this._escapeHtml(src)}">${this._escapeHtml(src)}</span>
-        </div>
-        <div class="msg-text md-reader-content">${renderMarkdown(content)}</div>`;
-    }
-
-    // attachment
-    return `
-      <div class="lib-source-row">
-        ${lucideIcon("paperclip", "lucide", "width:14px;height:14px")}
-        <span class="skill-desc-text">${this._escapeHtml(sel.original_path || "")} · ${this._libFormatSize(sel.size)}</span>
+  return `
+    <div class="settings-dropdown-wrap library-row-menu">
+      <button type="button" class="btn-icon library-row-menu-btn" data-lib-action="row-menu" data-id="${escapeHtml(n.id)}" title="${escapeHtml(t("settings.libraryMore"))}">
+        <i data-lucide="ellipsis" class="lucide"></i>
+      </button>
+      <div class="settings-dropdown library-row-dropdown">
+        <button type="button" class="settings-dropdown-item" data-lib-action="open" data-id="${escapeHtml(n.id)}">
+          <span class="settings-dropdown-item-glyph">${lucideIcon("external-link")}</span>
+          <span class="settings-dropdown-item-label">${escapeHtml(t("settings.libraryOpen"))}</span>
+        </button>
+        <button type="button" class="settings-dropdown-item" data-lib-action="favorite" data-id="${escapeHtml(n.id)}">
+          <span class="settings-dropdown-item-glyph">${lucideIcon(n.favorite ? "star-off" : "star")}</span>
+          <span class="settings-dropdown-item-label">${escapeHtml(t(n.favorite ? "settings.libraryUnfavorite" : "settings.libraryFavorite"))}</span>
+        </button>
+        <button type="button" class="settings-dropdown-item" data-lib-action="rename" data-id="${escapeHtml(n.id)}">
+          <span class="settings-dropdown-item-glyph">${lucideIcon("pencil")}</span>
+          <span class="settings-dropdown-item-label">${escapeHtml(t("settings.libRename"))}</span>
+        </button>
+        <div class="settings-dropdown-divider"></div>
+        <button type="button" class="settings-dropdown-item library-danger-item" data-lib-action="delete" data-id="${escapeHtml(n.id)}">
+          <span class="settings-dropdown-item-glyph">${lucideIcon("trash-2")}</span>
+          <span class="settings-dropdown-item-label">${escapeHtml(t("settings.deleteDoc"))}</span>
+        </button>
       </div>
-      ${content ? `<pre class="lib-att-preview">${this._escapeHtml(content)}</pre>` : modelEmpty(`<span>${t("settings.libBinaryFile")}</span>`)}`;
-  }
+    </div>`;
+}
 
-/** Re-render only the right pane (crumbs + content) for the selection. */
-export function _renderLibPaneImpl(this: any): void {
-    const st = getState();
-    const sel = st.libraryTree.find((n) => n.id === this._libSelectedId) || null;
-    const crumbs = document.getElementById("library-crumbs");
-    if (crumbs) {
-      renderCrumbs(crumbs, _libCrumbLevelsImpl.call(this, sel));
-      if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: crumbs });
-      }
+function listHtml(list: LibraryNode[]): string {
+  if (!list.length) {
+    const message = state.tab === "trash"
+      ? t("settings.libraryEmptyTrash")
+      : state.tab === "favorites"
+        ? t("settings.libraryEmptyFavorites")
+        : state.query.trim()
+          ? t("settings.libraryEmptySearch")
+          : state.tab === "mine"
+            ? t("settings.libraryEmptyFolder")
+            : t("settings.noDocuments");
+    return emptyCenter(lucideIcon("library-big") + emptyTitle(message));
+  }
+  const trashedView = state.tab === "trash";
+  const rows = list.map((n) => {
+    const loading = n.status === "loading";
+    const trashed = isTrashed(n);
+    return `
+      <div class="model-table-row library-row" data-lib-action="${trashed ? "noop" : "node"}" data-id="${escapeHtml(n.id)}" data-type="${escapeHtml(n.type)}">
+        <div class="model-table-cell library-cell-title">
+          <span class="library-row-icon">${iconHtml(n.type)}</span>
+          <span class="library-row-name" title="${escapeHtml(nodeName(n))}">${escapeHtml(nodeName(n))}</span>
+          ${n.favorite && !trashed ? lucideIcon("star", "lucide library-row-star") : ""}
+          ${loading ? `<span class="library-row-status">${escapeHtml(t("settings.libraryLoading"))}</span>` : ""}
+        </div>
+        <div class="model-table-cell library-cell-date">${escapeHtml(formatDate(n.created_at))}</div>
+        <div class="model-table-cell library-cell-date">${escapeHtml(formatDate(n.updated_at || n.created_at))}</div>
+        <div class="model-table-cell library-cell-actions">${rowMenuHtml(n, trashedView || trashed)}</div>
+      </div>`;
+  }).join("");
+  return `
+    <div class="settings-card library-table-card">
+      <div class="model-table library-table">
+        <div class="model-table-header library-table-header">
+          <div class="library-cell-title">${escapeHtml(t("settings.libraryColTitle"))}</div>
+          <div class="library-cell-date">${escapeHtml(t("settings.libraryColCreated"))}</div>
+          <div class="library-cell-date">${escapeHtml(t("settings.libraryColModified"))}</div>
+          <div class="library-cell-actions"></div>
+        </div>
+        ${rows}
+      </div>
+    </div>`;
+}
+
+function gridHtml(list: LibraryNode[]): string {
+  if (!list.length) return listHtml(list);
+  const cards = list.map((n) => {
+    const branch = BRANCH_TYPES.has(n.type);
+    const trashed = isTrashed(n);
+    const meta = n.status === "loading"
+      ? t("settings.libraryLoading")
+      : branch
+        ? t("settings.libFolder")
+        : formatDate(n.updated_at || n.created_at);
+    return `
+      <div class="library-grid-card" data-lib-action="${trashed ? "noop" : "node"}" data-id="${escapeHtml(n.id)}" data-type="${escapeHtml(n.type)}">
+        <div class="library-grid-top">
+          <div class="library-grid-icon">${iconHtml(n.type, "library-grid-glyph")}</div>
+          ${rowMenuHtml(n, trashed)}
+        </div>
+        <div class="library-grid-name" title="${escapeHtml(nodeName(n))}">
+          ${escapeHtml(nodeName(n))}
+          ${n.favorite && !trashed ? lucideIcon("star", "lucide library-row-star") : ""}
+        </div>
+        <div class="library-grid-meta">${escapeHtml(meta)}</div>
+      </div>`;
+  }).join("");
+  return `<div class="library-grid">${cards}</div>`;
+}
+
+function parseSheet(content: string): string[][] {
+  try {
+    const parsed = JSON.parse(content || "");
+    if (parsed && Array.isArray(parsed.rows)) {
+      return parsed.rows.map((row: unknown) =>
+        Array.isArray(row) ? row.map((cell) => String(cell ?? "")) : [""]
+      );
     }
-    const actions = document.getElementById("library-crumb-actions");
-    if (actions) {
-      actions.innerHTML = this._renderLibCrumbActions(sel, t);
-      if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: actions });
-      }
-    }
-    const view = document.getElementById("library-view");
-    if (view) {
-      view.innerHTML = this._renderLibContent(sel, this._libChildrenMap(st.libraryTree));
-      if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: view });
-      }
-      this._libMdText = st.libraryContent && st.libraryContent.id === this._libSelectedId ? st.libraryContent.content : "";
-      this._libMdMode = "preview";
-    }
+  } catch {
+    /* malformed body: fall back to the backend's default 3x3 grid */
   }
+  return [["", "", ""], ["", "", ""], ["", "", ""]];
+}
 
-/** Select a tree node: highlight + refresh pane, load leaf content. */
-export function _libSelectImpl(this: any, nodeId: string): void {
-    this._libSelectedId = nodeId;
-    document.querySelectorAll("#library-tree .lib-tree-item").forEach((el) => {
-      el.classList.toggle("selected", el.getAttribute("data-node-id") === nodeId);
-    });
-    const st = getState();
-    const node = st.libraryTree.find((n) => n.id === nodeId) || null;
-    if (node && node.type !== "space" && node.type !== "folder") {
-      // Invalidate cached content so the pane shows loading until fresh data.
-      setLibraryContent(null);
-      this._renderLibPane();
-      send({ type: "library_get_content", id: nodeId } as any);
-      return;
-    }
-    this._renderLibPane();
+function serializeSheet(grid: Element): string {
+  const rows = Array.from(grid.querySelectorAll("tr")).map((tr) =>
+    Array.from(tr.querySelectorAll("td")).map((td) => td.textContent || "")
+  );
+  return JSON.stringify({ rows });
+}
+
+function detailHtml(node: LibraryNode): string {
+  const st = getState();
+  const loaded = st.libraryContent && st.libraryContent.id === node.id;
+  const content = loaded ? st.libraryContent!.content : "";
+  const pending = node.status === "loading";
+  const loading = pending || !loaded;
+  const title = nodeName(node);
+  const saveState = state.saving === node.id
+    ? t("settings.libSaving")
+    : t("settings.libSaved");
+  const actions: string[] = [];
+  if (node.type === "md") {
+    actions.push(`
+      <button type="button" class="library-detail-toggle" data-lib-action="md-toggle">
+        ${lucideIcon(state.mdMode === "preview" ? "pencil" : "eye", "lucide")}
+        <span>${escapeHtml(t(state.mdMode === "preview" ? "settings.libEdit" : "settings.libPreview"))}</span>
+      </button>`);
   }
-
-/** Debounced save of leaf content back to the backend. */
-export function _libScheduleSaveImpl(this: any, nodeId: string, content: string): void {
-    if (this._libSaveTimer) clearTimeout(this._libSaveTimer);
-    const stateEl = document.getElementById("lib-save-state");
-    if (stateEl) stateEl.textContent = t("settings.libSaving");
-    this._libSaveTimer = setTimeout(() => {
-      this._libSaveTimer = null;
-      send({ type: "library_save_content", id: nodeId, content } as any);
-      const el = document.getElementById("lib-save-state");
-      if (el) el.textContent = t("settings.libSaved");
-    }, 900);
+  if (node.type === "sheet") {
+    actions.push(`
+      <button type="button" class="library-detail-toggle" data-lib-action="sheet-add-row">${escapeHtml(t("settings.libAddRow"))}</button>
+      <button type="button" class="library-detail-toggle" data-lib-action="sheet-add-col">${escapeHtml(t("settings.libAddCol"))}</button>`);
   }
-
-/** Collect the current sheet grid from the DOM as a row matrix. */
-export function _libCollectSheetImpl(this: any): string[][] {
-    const grid = document.getElementById("lib-sheet-grid");
-    if (!grid) return [];
-    const rows: string[][] = [];
-    grid.querySelectorAll("tr").forEach((tr) => {
-      const row: string[] = [];
-      tr.querySelectorAll("td").forEach((td) => row.push((td as HTMLElement).textContent || ""));
-      rows.push(row);
-    });
-    return rows;
+  const header = `
+    <div class="library-detail-head">
+      <span class="library-detail-icon">${iconHtml(node.type)}</span>
+      <span class="library-detail-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
+      <span class="library-save-state" id="lib-save-state">${escapeHtml(saveState)}</span>
+      ${actions.length ? `<div class="library-detail-actions">${actions.join("")}</div>` : ""}
+    </div>`;
+  let body = "";
+  if (loading) {
+    body = emptyCenter(spinnerHtml() + emptyTitle(t("settings.libraryLoading")));
+  } else if (node.type === "md") {
+    body = state.mdMode === "edit"
+      ? `<textarea id="lib-md-editor" class="library-md-editor" spellcheck="false">${escapeHtml(content)}</textarea>`
+      : `<div class="md-reader-content library-md-preview" data-lib-markdown>${renderMarkdown(content || "")}</div>`;
+  } else if (node.type === "doc") {
+    const tools = [
+      ["bold", "bold", "fmtBold"], ["italic", "italic", "fmtItalic"],
+      ["underline", "underline", "fmtUnderline"], ["formatBlock", "h1", "fmtH1"],
+      ["formatBlock", "h2", "fmtH2"], ["insertUnorderedList", "ul", "fmtUl"],
+      ["insertOrderedList", "ol", "fmtOl"], ["formatBlock", "quote", "fmtQuote"],
+      ["formatBlock", "pre", "fmtCode"], ["removeFormat", "", "fmtClear"],
+    ];
+    body = `
+      <div class="library-doc-toolbar">
+        ${tools.map(([cmd, arg, key]) => `
+          <button type="button" class="btn-icon library-fmt-btn" data-lib-action="exec" data-cmd="${cmd}" data-arg="${arg}" title="${escapeHtml(t("settings." + key))}">
+            ${lucideIcon(key === "fmtH1" ? "heading-1" : key === "fmtH2" ? "heading-2" : key === "fmtUl" ? "list" : key === "fmtOl" ? "list-ordered" : key === "fmtQuote" ? "quote" : key === "fmtCode" ? "code" : key === "fmtClear" ? "remove-formatting" : key === "fmtBold" ? "bold" : key === "fmtItalic" ? "italic" : key === "fmtUnderline" ? "underline" : "type", "lucide")}
+          </button>`).join("")}
+      </div>
+      <div class="lib-doc-body library-doc-body" id="lib-doc-body" contenteditable="true" spellcheck="false">${content}</div>`;
+  } else if (node.type === "sheet") {
+    const rows = parseSheet(content);
+    const cols = Math.max(1, ...rows.map((r) => r.length));
+    body = `
+      <div class="library-sheet-wrap">
+        <table class="lib-sheet-grid library-sheet-grid" id="lib-sheet-grid">
+          <tbody>
+            ${rows.map((row) => `<tr>${Array.from({ length: cols }, (_, i) => `<td contenteditable="plaintext-only">${escapeHtml(row[i] || "")}</td>`).join("")}</tr>`).join("")}
+          </tbody>
+        </table>
+      </div>`;
+  } else if (node.type === "clip") {
+    const link = node.original_url
+      ? `<div class="library-source-row">${lucideIcon("link", "lucide")}<a class="library-source-link" href="${escapeHtml(node.original_url)}" data-lib-action="open-url" data-url="${escapeHtml(node.original_url)}">${escapeHtml(node.original_url)}</a></div>`
+      : "";
+    body = `${link}<div class="md-reader-content library-md-preview" data-lib-markdown>${renderMarkdown(content || "")}</div>`;
+  } else if (node.type === "attachment") {
+    const meta = [node.original_path, typeof node.size === "number" ? formatBytes(node.size) : "", node.file_type || ""]
+      .filter(Boolean).join(" · ");
+    body = `
+      ${meta ? `<div class="library-attachment-meta">${escapeHtml(meta)}</div>` : ""}
+      <pre class="lib-att-preview library-att-preview">${escapeHtml(content || t("settings.libBinaryFile"))}</pre>`;
+  } else {
+    body = `<div class="md-reader-content library-md-preview">${renderMarkdown(content || "")}</div>`;
   }
+  return `<div class="library-detail" data-id="${escapeHtml(node.id)}" data-type="${escapeHtml(node.type)}">${header}${body}</div>`;
+}
 
-/**
- * Bind the library panel's delegated events.
- *
- * All listeners attach to the persistent containers (#library-tree,
- * #library-crumbs, #library-crumb-actions, #library-view), so partial
- * refreshes that only swap innerHTML never need re-binding.
- */
-export function _bindLibraryInteractionsImpl(this: any): void {
-    const tree = document.getElementById("library-tree");
-    if (!tree) return;
+function bodyHtml(): string {
+  const st = getState();
+  const nodes: LibraryNode[] = st.libraryTree || [];
+  if (state.selectedId) {
+    const node = nodes.find((n) => n.id === state.selectedId);
+    if (node && LEAF_TYPES.has(node.type) && !isTrashed(node)) return detailHtml(node);
+    state.selectedId = "";
+  }
+  const list = visibleNodes(nodes);
+  return state.view === "grid" ? gridHtml(list) : listHtml(list);
+}
 
-    // New-node dropdown (direct bind: these elements are recreated per render).
-    const trigger = document.getElementById("lib-add-trigger");
-    const dropdown = document.getElementById("lib-add-dropdown");
-    trigger?.addEventListener("click", (e) => {
-      e.stopPropagation();
-      dropdown?.classList.toggle("open");
-    });
-    dropdown?.addEventListener("click", (e) => {
-      const item = (e.target as HTMLElement).closest(".settings-dropdown-item") as HTMLElement | null;
-      if (!item) return;
-      dropdown.classList.remove("open");
-      this._libHandleNew(item.getAttribute("data-action") || "");
-    });
+function bindCrumbsIfAny(panel: HTMLElement): void {
+  const el = panel.querySelector("#lib-crumbs");
+  if (!el) return;
+  const host = (panel as any)._libHost;
+  const nodes: LibraryNode[] = getState().libraryTree || [];
+  const selected = state.selectedId ? nodes.find((n) => n.id === state.selectedId) : undefined;
+  const rerender = () => renderLibraryImpl.call(host);
+  const levels: CrumbLevel[] = [];
 
-    // Tree: select / toggle / drag-move (all delegated on the container).
-    tree.addEventListener("click", (e) => {
-      const item = (e.target as HTMLElement).closest(".lib-tree-item") as HTMLElement | null;
-      if (!item) return;
-      const id = item.getAttribute("data-node-id") || "";
-      const twist = (e.target as HTMLElement).closest('[data-action="lib-toggle"]');
-      if (twist) {
-        if (this._libExpanded!.has(id)) this._libExpanded!.delete(id);
-        else this._libExpanded!.add(id);
-        this.refreshLibraryTree();
-        return;
-      }
-      this._libSelect(id);
-    });
-    let libDropTarget: HTMLElement | null = null;
-    const clearLibDropTarget = () => {
-      libDropTarget?.classList.remove("ea-drop-target");
-      libDropTarget = null;
-    };
-    const markLibDropTarget = (el: HTMLElement) => {
-      if (libDropTarget === el) return;
-      clearLibDropTarget();
-      el.classList.add("ea-drop-target");
-      libDropTarget = el;
-    };
-    tree.addEventListener("dragstart", (e) => {
-      const item = (e.target as HTMLElement).closest(".lib-tree-item") as HTMLElement | null;
-      if (!item) return;
-      clearLibDropTarget();
-      const dt = (e as DragEvent).dataTransfer;
-      if (dt) {
-        dt.setData("text/plain", `lib-node:${item.getAttribute("data-node-id") || ""}`);
-        dt.effectAllowed = "move";
-      }
-      beginHtml5DragVisual(e as DragEvent, item, {
-        kind: "row",
-        radius: "var(--radius-sm)",
+  if (selected && LEAF_TYPES.has(selected.type) && !isTrashed(selected)) {
+    if (state.tab === "mine") {
+      levels.push({
+        label: t("settings.libraryAllFiles"),
+        icon: "library-big",
+        onActivate: () => { state.selectedId = ""; state.folderId = ""; rerender(); },
       });
-    });
-    tree.addEventListener("dragover", (e) => {
-      const item = (e.target as HTMLElement).closest(".lib-tree-item") as HTMLElement | null;
-      if (!item) {
-        clearLibDropTarget();
-        return;
-      }
-      const st = getState();
-      const node = st.libraryTree.find((n) => n.id === item.getAttribute("data-node-id"));
-      if (!node || (node.type !== "space" && node.type !== "folder")) {
-        clearLibDropTarget();
-        return;
-      }
-      e.preventDefault();
-      const dt = (e as DragEvent).dataTransfer;
-      if (dt) dt.dropEffect = "move";
-      markLibDropTarget(item);
-    });
-    tree.addEventListener("dragleave", (e) => {
-      const item = (e.target as HTMLElement).closest(".lib-tree-item");
-      if (!item) return;
-      const related = (e as DragEvent).relatedTarget as Node | null;
-      if (!related || !item.contains(related)) {
-        if (libDropTarget === item) clearLibDropTarget();
-        else item.classList.remove("ea-drop-target");
-      }
-    });
-    tree.addEventListener("drop", (e) => {
-      const item = (e.target as HTMLElement).closest(".lib-tree-item") as HTMLElement | null;
-      if (!item) return;
-      e.preventDefault();
-      clearLibDropTarget();
-      const raw = (e as DragEvent).dataTransfer?.getData("text/plain") || "";
-      if (!raw.startsWith("lib-node:")) {
-        finishDragVisual(null);
-        return;
-      }
-      const draggedId = raw.slice("lib-node:".length);
-      const targetId = item.getAttribute("data-node-id") || "";
-      const settleRect = item.getBoundingClientRect();
-      finishDragVisual(settleRect);
-      if (draggedId === targetId) return;
-      send({ type: "library_move_node", id: draggedId, parent_id: targetId, index: 9999 } as any);
-    });
-    tree.addEventListener("dragend", clearLibDropTarget);
-
-    // Rename / delete for the current selection.
-    document.getElementById("library-crumb-actions")?.addEventListener("click", (e) => {
-      const btn = (e.target as HTMLElement).closest("[data-action]") as HTMLElement | null;
-      if (!btn) return;
-      const action = btn.getAttribute("data-action");
-      const st = getState();
-      const sel = st.libraryTree.find((n) => n.id === this._libSelectedId);
-      if (!sel) return;
-      if (action === "lib-rename") {
-        this._showDocNameDialog(this._libDisplayName(sel), (name: string) => {
-          send({ type: "library_rename_node", id: sel.id, name } as any);
-        }, t);
-      } else if (action === "lib-delete") {
-        Dialog.confirm(t("settings.deleteDoc"), t("settings.libConfirmDelete", { name: this._libDisplayName(sel) }), { scope: "panel" }).then((ok) => {
-          if (ok) send({ type: "library_delete_node", id: sel.id } as any);
+      for (const n of resolvePath(nodes, selected.parent_id)) {
+        levels.push({
+          label: nodeName(n),
+          icon: n.type === "folder" ? "folder" : "library-big",
+          onActivate: () => { state.tab = "mine"; state.selectedId = ""; state.folderId = n.id; rerender(); },
         });
       }
+    } else {
+      const rootLabel = state.tab === "favorites"
+        ? t("settings.libraryTabsFavorites")
+        : t("settings.libraryTabsRecent");
+      const rootIcon = state.tab === "favorites" ? "star" : "library-big";
+      levels.push({
+        label: rootLabel,
+        icon: rootIcon,
+        onActivate: () => { state.selectedId = ""; rerender(); },
+      });
+    }
+    levels.push({ label: nodeName(selected), icon: nodeIcon(selected.type) });
+  } else if (state.tab === "mine") {
+    const path = resolvePath(nodes, state.folderId);
+    if (path.length) {
+      levels.push({
+        label: t("settings.libraryAllFiles"),
+        icon: "library-big",
+        onActivate: () => { state.folderId = ""; rerender(); },
+      });
+    } else {
+      levels.push({ label: t("settings.libraryAllFiles"), icon: "library-big" });
+    }
+    path.forEach((n, idx) => {
+      const tail = idx === path.length - 1;
+      levels.push(tail
+        ? { label: nodeName(n), icon: n.type === "folder" ? "folder" : "library-big" }
+        : {
+            label: nodeName(n),
+            icon: n.type === "folder" ? "folder" : "library-big",
+            onActivate: () => { state.folderId = n.id; rerender(); },
+          });
     });
+  }
+  renderCrumbs(el as HTMLElement, levels);
+}
 
-    // Pane interactions: navigation, editors, toolbar, sheet ops.
-    const view = document.getElementById("library-view");
-    if (!view) return;
-    view.addEventListener("mousedown", (e) => {
-      // Keep the text selection alive when clicking a format button.
-      if ((e.target as HTMLElement).closest("[data-cmd]")) e.preventDefault();
+function refreshIcons(root: HTMLElement): void {
+  const lucide = (window as any).lucide;
+  if (lucide?.createIcons) lucide.createIcons({ root });
+}
+
+function scheduleSave(id: string, content: string): void {
+  if (state.saveTimer) clearTimeout(state.saveTimer);
+  state.saving = id;
+  const indicator = document.getElementById("lib-save-state");
+  if (indicator) indicator.textContent = t("settings.libSaving");
+  state.saveTimer = setTimeout(() => {
+    state.saveTimer = null;
+    state.saving = "";
+    send({ type: "library_save_content", id, content } as any);
+    setLibraryContent({ id, content });
+    const el = document.getElementById("lib-save-state");
+    if (el) el.textContent = t("settings.libSaved");
+  }, 900);
+}
+
+function readEditorContent(node: LibraryNode): string | null {
+  if (node.type === "md") {
+    const ta = document.getElementById("lib-md-editor") as HTMLTextAreaElement | null;
+    return ta ? ta.value : null;
+  }
+  if (node.type === "doc") {
+    const ed = document.getElementById("lib-doc-body");
+    return ed ? ed.innerHTML : null;
+  }
+  if (node.type === "sheet") {
+    const grid = document.getElementById("lib-sheet-grid");
+    return grid ? serializeSheet(grid) : null;
+  }
+  return null;
+}
+
+function pickFile(accept: string): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = accept;
+    input.style.display = "none";
+    document.body.appendChild(input);
+    input.addEventListener("change", () => {
+      const file = input.files?.[0] || null;
+      input.remove();
+      resolve(file);
     });
-    view.addEventListener("click", (e) => {
-      const el = e.target as HTMLElement;
-      // Markdown preview (md/clip leaves): shared delegate owns the code-copy
-      // button and every anchor inside the rendered body.
-      const mdContent = el.closest(".md-reader-content") as HTMLElement | null;
-      if (mdContent) {
-        if (handleMarkdownContentClick(mdContent, e, {})) return;
+    input.addEventListener("cancel", () => { input.remove(); resolve(null); });
+    input.click();
+  });
+}
+
+function filePathOf(file: File): string {
+  return (window as any).webUtils?.getPathForFile?.(file) || (file as any).path || "";
+}
+
+async function promptName(defaultName: string): Promise<string | null> {
+  const value = await Dialog.prompt(t("settings.docName"), "", {
+    defaultValue: defaultName,
+    placeholder: t("settings.docNamePlaceholder"),
+    scope: "panel",
+  });
+  if (value == null) return null;
+  return value.trim() || defaultName;
+}
+
+async function uploadFiles(): Promise<void> {
+  const file = await pickFile(".md,.markdown,.txt,.pdf,.docx,.doc,.xls,.xlsx,.csv,.png,.jpg,.jpeg,.gif,.webp,.json");
+  if (!file) return;
+  const path = filePathOf(file);
+  if (!path) {
+    showToast(t("settings.documentError"), "", "error");
+    return;
+  }
+  const name = await promptName(file.name);
+  if (!name) return;
+  send({ type: "library_add_file", parent_id: targetParentId(), name, file_path: path } as any);
+}
+
+async function handleNew(kind: string): Promise<void> {
+  if (kind === "md" || kind === "attachment") {
+    const file = await pickFile(kind === "md" ? ".md,.markdown" : "*/*");
+    if (!file) return;
+    const path = filePathOf(file);
+    if (!path) return;
+    const name = await promptName(file.name);
+    if (!name) return;
+    send({ type: "library_add_file", parent_id: targetParentId(), name, file_path: path } as any);
+    return;
+  }
+  if (kind === "clip") {
+    const values = await Dialog.promptFields(t("settings.addDocFromUrl"), [
+      { label: t("settings.docName"), placeholder: t("settings.docNamePlaceholder"), required: true },
+      { label: "URL", placeholder: t("settings.docUrlPlaceholder"), required: true },
+    ], { scope: "panel" });
+    if (!values) return;
+    const name = values[0].trim();
+    const url = values[1].trim();
+    if (!name || !url) return;
+    send({ type: "library_add_clip", parent_id: targetParentId(), name, url } as any);
+    return;
+  }
+  const defaultName = kind === "space" ? t("settings.libSpace")
+    : kind === "folder" ? t("settings.libFolder")
+    : kind === "doc" ? t("settings.libDoc") : t("settings.libSheet");
+  const name = await promptName(defaultName);
+  if (!name) return;
+  send({
+    type: "library_create_node",
+    parent_id: kind === "space" ? "" : targetParentId(),
+    node_type: kind,
+    name,
+  } as any);
+}
+
+function openLeaf(panel: HTMLElement, id: string): void {
+  const nodes: LibraryNode[] = getState().libraryTree || [];
+  const node = nodes.find((n) => n.id === id);
+  if (!node || isTrashed(node)) return;
+  if (state.saveTimer) {
+    clearTimeout(state.saveTimer);
+    state.saveTimer = null;
+  }
+  if (BRANCH_TYPES.has(node.type)) {
+    state.tab = "mine";
+    state.folderId = node.id;
+    state.selectedId = "";
+    state.requestedId = "";
+    state.query = "";
+    renderLibraryImpl.call((panel as any)._libHost);
+    return;
+  }
+  state.selectedId = id;
+  state.requestedId = "";
+  renderLibraryImpl.call((panel as any)._libHost);
+}
+
+async function renameNode(id: string): Promise<void> {
+  const nodes: LibraryNode[] = getState().libraryTree || [];
+  const node = nodes.find((n) => n.id === id);
+  if (!node) return;
+  const name = await promptName(nodeName(node));
+  if (!name) return;
+  send({ type: "library_rename_node", id, name } as any);
+}
+
+async function deleteNode(id: string): Promise<void> {
+  const nodes: LibraryNode[] = getState().libraryTree || [];
+  const node = nodes.find((n) => n.id === id);
+  if (!node) return;
+  const ok = await Dialog.confirm(
+    t("settings.deleteDoc"),
+    t("settings.libConfirmDelete", { name: nodeName(node) }),
+    { scope: "panel" },
+  );
+  if (!ok) return;
+  if (state.selectedId === id) {
+    state.selectedId = "";
+    state.requestedId = "";
+  }
+  send({ type: "library_delete_node", id } as any);
+}
+
+async function purgeNode(id: string): Promise<void> {
+  const nodes: LibraryNode[] = getState().libraryTree || [];
+  const node = nodes.find((n) => n.id === id);
+  if (!node) return;
+  const ok = await Dialog.confirm(
+    t("settings.libraryPurge"),
+    t("settings.libraryConfirmPurge", { name: nodeName(node) }),
+    { scope: "panel" },
+  );
+  if (!ok) return;
+  send({ type: "library_purge_node", id } as any);
+}
+
+async function emptyTrash(): Promise<void> {
+  const ok = await Dialog.confirm(
+    t("settings.libraryEmptyTrashAction"),
+    t("settings.libraryConfirmEmptyTrash"),
+    { scope: "panel" },
+  );
+  if (!ok) return;
+  send({ type: "library_empty_trash" } as any);
+}
+
+function bindPanel(panel: HTMLElement, host: any): void {
+  (panel as any)._libHost = host;
+  panel.onclick = (ev) => {
+    const target = ev.target as HTMLElement;
+    const actionEl = target.closest<HTMLElement>("[data-lib-action]");
+    const action = actionEl?.getAttribute("data-lib-action");
+    const id = actionEl?.getAttribute("data-id") || "";
+    const nodes: LibraryNode[] = getState().libraryTree || [];
+
+    if (action === "tab") {
+      resetToTab(actionEl!.getAttribute("data-tab") as LibraryTab);
+      renderLibraryImpl.call(host);
+      return;
+    }
+    if (action === "trash") {
+      resetToTab("trash");
+      renderLibraryImpl.call(host);
+      return;
+    }
+    if (action === "upload") {
+      void uploadFiles();
+      return;
+    }
+    if (action === "new") {
+      document.querySelectorAll(".settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      void handleNew(actionEl!.getAttribute("data-kind") || "");
+      return;
+    }
+    if (action === "filter") {
+      state.filter = actionEl!.getAttribute("data-filter") || "all";
+      document.querySelectorAll(".settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      renderLibraryImpl.call(host);
+      return;
+    }
+    if (action === "sort") {
+      state.sort = (actionEl!.getAttribute("data-sort") || "default") as LibrarySort;
+      document.querySelectorAll(".settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      renderLibraryImpl.call(host);
+      return;
+    }
+    if (action === "view") {
+      state.view = (actionEl!.getAttribute("data-view") || "list") as LibraryView;
+      renderLibraryImpl.call(host);
+      return;
+    }
+    if (action === "md-toggle") {
+      const node = nodes.find((n) => n.id === state.selectedId);
+      if (node) {
+        const content = readEditorContent(node);
+        const st = getState();
+        if (content != null && st.libraryContent?.id === node.id) setLibraryContent({ id: node.id, content });
+        state.mdMode = state.mdMode === "preview" ? "edit" : "preview";
+        renderLibraryImpl.call(host);
       }
-      const cmdBtn = el.closest("[data-cmd]") as HTMLElement | null;
-      if (cmdBtn) {
-        const raw = cmdBtn.getAttribute("data-cmd") || "";
-        const sep = raw.indexOf(":");
-        const cmd = sep === -1 ? raw : raw.slice(0, sep);
-        const val = sep === -1 ? undefined : raw.slice(sep + 1).replace("&lt;", "<").replace("&gt;", ">");
-        document.execCommand(cmd, false, val);
-        const body = document.getElementById("lib-doc-body");
-        if (body && this._libSelectedId) this._libScheduleSave(this._libSelectedId, body.innerHTML);
-        return;
-      }
-      const mdBtn = el.closest("[data-md-mode]") as HTMLElement | null;
-      if (mdBtn) {
-        const editor = document.getElementById("lib-md-editor") as HTMLTextAreaElement | null;
-        if (editor) this._libMdText = editor.value;
-        this._libMdMode = (mdBtn.getAttribute("data-md-mode") as "preview" | "edit") || "preview";
-        this._renderLibPane();
-        return;
-      }
-      const paneItem = el.closest(".lib-pane-item") as HTMLElement | null;
-      if (paneItem) {
-        this._libSelect(paneItem.getAttribute("data-node-id") || "");
-        return;
-      }
-      const sourceLink = el.closest(".lib-source-link") as HTMLElement | null;
-      if (sourceLink) {
-        openRoutedLink(sourceLink.getAttribute("data-url") || "");
-        return;
-      }
-      const actionBtn = el.closest("[data-action]") as HTMLElement | null;
-      if (actionBtn && actionBtn.getAttribute("data-action") === "lib-add-row") {
-        const grid = document.getElementById("lib-sheet-grid");
-        if (grid) {
-          const cols = grid.querySelector("tr")?.querySelectorAll("td").length || 3;
+      return;
+    }
+    if (action === "sheet-add-row" || action === "sheet-add-col") {
+      const grid = document.getElementById("lib-sheet-grid");
+      if (grid) {
+        if (action === "sheet-add-row") {
+          const first = grid.querySelector("tr");
+          const cols = first ? first.querySelectorAll("td").length : 3;
           const tr = document.createElement("tr");
           for (let i = 0; i < cols; i++) {
             const td = document.createElement("td");
@@ -597,176 +756,307 @@ export function _bindLibraryInteractionsImpl(this: any): void {
             tr.appendChild(td);
           }
           grid.querySelector("tbody")?.appendChild(tr);
-          if (this._libSelectedId) this._libScheduleSave(this._libSelectedId, JSON.stringify({ rows: this._libCollectSheet() }));
-        }
-      } else if (actionBtn && actionBtn.getAttribute("data-action") === "lib-add-col") {
-        const grid = document.getElementById("lib-sheet-grid");
-        if (grid) {
+        } else {
           grid.querySelectorAll("tr").forEach((tr) => {
             const td = document.createElement("td");
             td.setAttribute("contenteditable", "plaintext-only");
             tr.appendChild(td);
           });
-          if (this._libSelectedId) this._libScheduleSave(this._libSelectedId, JSON.stringify({ rows: this._libCollectSheet() }));
+        }
+        const node = nodes.find((n) => n.id === state.selectedId);
+        if (node) {
+          const content = readEditorContent(node);
+          if (content != null) scheduleSave(node.id, content);
         }
       }
-    });
-    view.addEventListener("input", (e) => {
-      const el = e.target as HTMLElement;
-      if (!this._libSelectedId) return;
-      if (el.id === "lib-doc-body") {
-        this._libScheduleSave(this._libSelectedId, el.innerHTML);
-      } else if (el.id === "lib-md-editor") {
-        this._libMdText = (el as HTMLTextAreaElement).value;
-        this._libScheduleSave(this._libSelectedId, this._libMdText);
-      } else if (el.closest(".lib-sheet-grid")) {
-        this._libScheduleSave(this._libSelectedId, JSON.stringify({ rows: this._libCollectSheet() }));
+      return;
+    }
+    if (action === "exec") {
+      ev.preventDefault();
+      const cmd = actionEl!.getAttribute("data-cmd") || "";
+      const arg = actionEl!.getAttribute("data-arg") || "";
+      document.execCommand(cmd, false, arg);
+      const node = nodes.find((n) => n.id === state.selectedId);
+      if (node) {
+        const content = readEditorContent(node);
+        if (content != null) scheduleSave(node.id, content);
       }
-    });
-  }
+      return;
+    }
+    if (action === "open") {
+      document.querySelectorAll(".settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      openLeaf(panel, id);
+      return;
+    }
+    if (action === "favorite") {
+      document.querySelectorAll(".settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      const node = nodes.find((n) => n.id === id);
+      if (!node) return;
+      send({ type: "library_set_favorite", id, favorite: !node.favorite } as any);
+      return;
+    }
+    if (action === "rename") {
+      document.querySelectorAll(".settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      void renameNode(id);
+      return;
+    }
+    if (action === "delete") {
+      document.querySelectorAll(".settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      void deleteNode(id);
+      return;
+    }
+    if (action === "restore") {
+      document.querySelectorAll(".settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      send({ type: "library_restore_node", id } as any);
+      return;
+    }
+    if (action === "purge") {
+      document.querySelectorAll(".settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      void purgeNode(id);
+      return;
+    }
+    if (action === "empty-trash") {
+      void emptyTrash();
+      return;
+    }
+    if (action === "open-url") {
+      ev.preventDefault();
+      const url = actionEl!.getAttribute("data-url") || "";
+      void openRoutedLink(url, url);
+      return;
+    }
+    if (action === "row-menu") {
+      const wrap = actionEl!.closest<HTMLElement>(".library-row-menu");
+      const menu = wrap?.querySelector<HTMLElement>(".library-row-dropdown");
+      if (!wrap || !menu) return;
+      const wasOpen = menu.classList.contains("open");
+      document.querySelectorAll(".settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      if (wasOpen) return;
+      const rect = actionEl!.getBoundingClientRect();
+      menu.style.position = "fixed";
+      menu.style.left = `${Math.max(8, rect.right - 190)}px`;
+      menu.style.top = `${rect.bottom + 4}px`;
+      menu.classList.add("open");
+      ev.stopPropagation();
+      return;
+    }
+    if (action === "node") {
+      if (target.closest(".library-row-menu") || target.closest(".library-row-dropdown")) return;
+      if (target.closest("[data-lib-action='open-url']")) return;
+      openLeaf(panel, id);
+      return;
+    }
+    if (action === "noop") {
+      const wrap = target.closest(".settings-dropdown-wrap");
+      if (!wrap) document.querySelectorAll(".library-page .settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      return;
+    }
+    if (target.closest("[data-lib-markdown]")) {
+      const md = target.closest("[data-lib-markdown]") as HTMLElement;
+      handleMarkdownContentClick(md, ev as MouseEvent, {});
+      return;
+    }
+    const wrap = target.closest(".settings-dropdown-wrap");
+    if (!wrap) document.querySelectorAll(".library-page .settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+  };
 
-/** Dispatch a "New" dropdown action for the target parent. */
-export function _libHandleNewImpl(this: any, action: string): void {
-    if (!action) return;
-    const parentId = this._libTargetParentId();
-    if (action === "space") {
-      this._showDocNameDialog("", (name: string) => {
-        send({ type: "library_create_node", parent_id: "", node_type: "space", name } as any);
-      }, t);
-      return;
-    }
-    if (action === "folder" || action === "doc" || action === "sheet") {
-      this._showDocNameDialog("", (name: string) => {
-        send({ type: "library_create_node", parent_id: parentId, node_type: action, name } as any);
-      }, t);
-      return;
-    }
-    if (action === "md" || action === "attachment") {
-      const input = document.createElement("input");
-      input.type = "file";
-      if (action === "md") {
-        input.accept = ".md,.markdown,.txt";
+  panel.oninput = (ev) => {
+    const target = ev.target as HTMLElement;
+    if (target.id === "lib-search") {
+      state.query = (target as HTMLInputElement).value;
+      const body = document.getElementById("library-body");
+      if (body) {
+        body.innerHTML = bodyHtml();
+        refreshIcons(body);
       }
-      input.addEventListener("change", () => {
-        const file = input.files?.[0];
-        if (!file) return;
-        const path = (window as any).webUtils?.getPathForFile?.(file) || (file as any).path || "";
-        if (!path) return;
-        this._showDocNameDialog(file.name, (name: string) => {
-          send({ type: "library_add_file", parent_id: parentId, name, file_path: path } as any);
-        }, t);
-      });
-      input.click();
       return;
     }
-    if (action === "clip") {
-      this._showDocUrlDialog(parentId);
+    const nodes: LibraryNode[] = getState().libraryTree || [];
+    const node = nodes.find((n) => n.id === state.selectedId);
+    if (!node) return;
+    if (target.id === "lib-md-editor" || target.closest("#lib-doc-body") || target.closest("#lib-sheet-grid")) {
+      const content = readEditorContent(node);
+      if (content != null) scheduleSave(node.id, content);
     }
-  }
+  };
 
-/** Public: the backend pushed a new library tree. Refresh sidebar + crumbs
- * only — the content editor must never be rebuilt while the user types. */
-export function refreshLibraryTreeImpl(this: any): void {
-    if (!this.panels.library || !document.getElementById("library-tree")) {
-      this.renderLibrary();
-      return;
+  panel.onkeydown = (ev) => {
+    if (ev.key === "Escape") {
+      document.querySelectorAll(".library-page .settings-dropdown.open").forEach((d) => d.classList.remove("open"));
     }
-    const st = getState();
-    if (this._libSelectedId && !st.libraryTree.some((n) => n.id === this._libSelectedId)) {
-      this._libSelectedId = "";
-    }
-    const children = this._libChildrenMap(st.libraryTree);
-    const treeEl = document.getElementById("library-tree");
-    if (treeEl) {
-      treeEl.innerHTML = this._renderLibTreeHtml(children, "", 0);
-      if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: treeEl });
-      }
-    }
-    // Selection highlight after the tree re-render.
-    document.querySelectorAll("#library-tree .lib-tree-item").forEach((el) => {
-      el.classList.toggle("selected", el.getAttribute("data-node-id") === this._libSelectedId);
-    });
-    const sel = st.libraryTree.find((n) => n.id === this._libSelectedId) || null;
-    const crumbs = document.getElementById("library-crumbs");
-    if (crumbs) {
-      renderCrumbs(crumbs, _libCrumbLevelsImpl.call(this, sel));
-      if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: crumbs });
-      }
-    }
-    const actions = document.getElementById("library-crumb-actions");
-    if (actions) {
-      actions.innerHTML = this._renderLibCrumbActions(sel, t);
-      if (typeof (window as any).lucide !== "undefined") {
-        (window as any).lucide.createIcons({ root: actions });
-      }
-    }
-    // With no selection the right pane mirrors the empty/loading tree state;
-    // repaint it when the tree snapshot lands so the spinner never lingers.
-    if (!sel) {
-      const view = document.getElementById("library-view");
-      if (view) {
-        view.innerHTML = this._renderLibContent(sel, children);
-        if (typeof (window as any).lucide !== "undefined") {
-          (window as any).lucide.createIcons({ root: view });
-        }
-      }
-    }
-    // A pending leaf that just turned ready may need its pane spinner cleared.
-    if (sel && sel.type !== "space" && sel.type !== "folder") {
-      const view = document.getElementById("library-view");
-      if (view && view.querySelector(".ea-spinner") && sel.status === "ready") {
+  };
+}
+
+export function renderLibraryImpl(this: any): void {
+  const panel: HTMLElement | null = this?.panels?.library || document.getElementById("panel-library");
+  if (!panel) return;
+  const nodes: LibraryNode[] = getState().libraryTree || [];
+  if (state.selectedId) {
+    const sel = nodes.find((n) => n.id === state.selectedId);
+    if (!sel || !LEAF_TYPES.has(sel.type) || isTrashed(sel)) {
+      state.selectedId = "";
+      state.requestedId = "";
+    } else if (sel.status === "loading") {
+      state.requestedId = "";
+    } else {
+      const st = getState();
+      const loaded = st.libraryContent && st.libraryContent.id === sel.id;
+      if (loaded) {
+        state.requestedId = "";
+      } else if (state.requestedId !== sel.id) {
+        state.requestedId = sel.id;
         send({ type: "library_get_content", id: sel.id } as any);
       }
     }
   }
-
-/** Public: the requested leaf content arrived. Fill the pane if still wanted. */
-export function refreshLibraryContentImpl(this: any): void {
-    const st = getState();
-    if (!st.libraryContent || st.libraryContent.id !== this._libSelectedId) return;
-    const view = document.getElementById("library-view");
-    if (!view) return;
-    this._renderLibPane();
+  if (state.tab === "mine" && state.folderId) {
+    const folder = nodes.find((n) => n.id === state.folderId);
+    if (!folder || !BRANCH_TYPES.has(folder.type) || isTrashed(folder)) state.folderId = "";
   }
+  const used = formatBytes(totalBytes(nodes));
+  const tabs: { id: LibraryTab; label: string }[] = [
+    { id: "recent", label: t("settings.libraryTabsRecent") },
+    { id: "mine", label: t("settings.libraryTabsMine") },
+    { id: "favorites", label: t("settings.libraryTabsFavorites") },
+  ];
+  if (state.tab === "trash") tabs.push({ id: "trash", label: t("settings.libraryTrash") });
 
-export function _showDocNameDialogImpl(this: any, defaultName: string, onConfirm: (name: string) => void, tFn: any): void {
-    // Routed through the shared form entry so this dialog inherits the panel
-    // embedding (isolated draft + unsaved-changes guard) and the standard
-    // Cancel / Confirm footer, instead of hand-rolling its own overlay.
-    const bodyHtml = `
-      <div class="input-wrapper input-wrapper--dialog">
-        <input id="dialog-doc-name" value="${this._escapeHtml(defaultName)}" placeholder="${tFn("settings.docNamePlaceholder")}" style="width:100%;border:none;outline:none;background:transparent;color:var(--text-primary);font-family:inherit;font-size:13px">
-      </div>`;
-    const { overlay, close } = this._showFormDialog(tFn("settings.docName"), bodyHtml, false);
+  const newItems = NEW_ITEMS.map((item) => `
+    <button type="button" class="settings-dropdown-item" data-lib-action="new" data-kind="${item.kind}">
+      <span class="settings-dropdown-item-glyph">${lucideIcon(item.icon)}</span>
+      <span class="settings-dropdown-item-label">${escapeHtml(t("settings." + item.label))}</span>
+    </button>`).join("");
 
-    const input = overlay.querySelector("#dialog-doc-name") as HTMLInputElement;
-    input?.focus();
-    input?.select();
+  const filterItems = [
+    ["all", t("settings.libraryFilterAll")],
+    ["doc", t("settings.libDoc")],
+    ["sheet", t("settings.libSheet")],
+    ["md", t("settings.libMd")],
+    ["clip", t("settings.libClip")],
+    ["attachment", t("settings.libAttachment")],
+    ["folder", t("settings.libraryFilterFolder")],
+  ].map(([id, label]) => `
+    <button type="button" class="settings-dropdown-item${state.filter === id ? " selected" : ""}" data-lib-action="filter" data-filter="${id}">
+      <span class="settings-dropdown-item-label">${escapeHtml(label)}</span>
+      ${state.filter === id ? lucideIcon("check", "lucide") : ""}
+    </button>`).join("");
 
-    // Cancel is already wired by the shared shell.
-    overlay.querySelector("#dialog-form-ok")?.addEventListener("click", () => {
-      onConfirm(input?.value?.trim() || defaultName);
-      close();
+  const sortItems: [LibrarySort, string][] = [
+    ["default", t("settings.librarySortDefault")],
+    ["newest", t("settings.librarySortNewest")],
+    ["oldest", t("settings.librarySortOldest")],
+    ["nameAsc", t("settings.librarySortNameAsc")],
+    ["nameDesc", t("settings.librarySortNameDesc")],
+  ];
+  const sortMenu = sortItems.map(([id, label]) => `
+    <button type="button" class="settings-dropdown-item${state.sort === id ? " selected" : ""}" data-lib-action="sort" data-sort="${id}">
+      <span class="settings-dropdown-item-label">${escapeHtml(label)}</span>
+      ${state.sort === id ? lucideIcon("check", "lucide") : ""}
+    </button>`).join("");
+
+  const tabsHtml = tabs.map((tab) => `
+    <button type="button" class="library-tab${state.tab === tab.id ? " active" : ""}" data-lib-action="tab" data-tab="${tab.id}">
+      ${escapeHtml(tab.label)}
+    </button>`).join("");
+
+  const emptyTrashBtn = state.tab === "trash"
+    ? `<button type="button" class="btn-add-model-top library-tool-btn library-trash-empty" data-lib-action="empty-trash">
+        ${lucideIcon("trash-2", "lucide")}<span>${escapeHtml(t("settings.libraryEmptyTrashAction"))}</span>
+      </button>`
+    : "";
+
+  const isDetail = !!state.selectedId;
+  const showFolderCrumb = !isDetail && state.tab === "mine" && !!state.folderId;
+  const crumbBar = isDetail || showFolderCrumb
+    ? `<div class="library-page-bar"><div class="library-crumb-slot" id="lib-crumbs"></div></div>`
+    : "";
+  const topbar = isDetail ? "" : `
+    <div class="library-topbar">
+      <div class="library-tabs">
+        ${tabsHtml}
+      </div>
+      <div class="library-topbar-actions">
+        ${searchBoxHtml()}
+        <div class="settings-dropdown-wrap library-filter-wrap">
+          <button type="button" class="btn-icon${state.filter !== "all" ? " active" : ""}" data-lib-toggle-dropdown="lib-filter-menu" data-tooltip="${escapeHtml(t("settings.libraryFilter"))}" aria-label="${escapeHtml(t("settings.libraryFilter"))}">
+            ${lucideIcon("filter")}
+          </button>
+          <div class="settings-dropdown library-filter-menu" id="lib-filter-menu">${filterItems}</div>
+        </div>
+        <div class="settings-dropdown-wrap library-sort-wrap">
+          <button type="button" class="library-tool-select" data-lib-toggle-dropdown="lib-sort-menu" title="${escapeHtml(t("settings.librarySort"))}">
+            ${lucideIcon("arrow-up-down", "lucide")}
+            <span class="library-tool-select-label">${escapeHtml(sortLabel())}</span>
+            ${lucideIcon("chevron-down", "lucide library-chevron")}
+          </button>
+          <div class="settings-dropdown library-sort-menu" id="lib-sort-menu">${sortMenu}</div>
+        </div>
+        <div class="seg library-view-seg" role="tablist" aria-label="${escapeHtml(t("settings.libraryView"))}">
+          <button type="button" class="seg-item${state.view === "list" ? " active" : ""}" role="tab" aria-selected="${state.view === "list"}" data-lib-action="view" data-view="list" title="${escapeHtml(t("settings.libraryListView"))}">
+            ${lucideIcon("list", "lucide seg-icon")}
+          </button>
+          <button type="button" class="seg-item${state.view === "grid" ? " active" : ""}" role="tab" aria-selected="${state.view === "grid"}" data-lib-action="view" data-view="grid" title="${escapeHtml(t("settings.libraryGridView"))}">
+            ${lucideIcon("layout-grid", "lucide seg-icon")}
+          </button>
+        </div>
+        ${emptyTrashBtn}
+        <button type="button" class="btn-icon" data-lib-action="upload" data-tooltip="${escapeHtml(t("settings.libraryUpload"))}" aria-label="${escapeHtml(t("settings.libraryUpload"))}">
+          ${lucideIcon("upload")}
+        </button>
+        <div class="settings-dropdown-wrap library-new-wrap">
+          <button type="button" class="btn-icon" data-lib-toggle-dropdown="lib-new-menu" data-tooltip="${escapeHtml(t("settings.libNew"))}" aria-label="${escapeHtml(t("settings.libNew"))}">
+            ${lucideIcon("plus")}
+          </button>
+          <div class="settings-dropdown library-new-menu" id="lib-new-menu">${newItems}</div>
+        </div>
+        <div class="settings-dropdown-wrap library-more-wrap">
+          <button type="button" class="btn-icon" id="lib-more-trigger" data-lib-toggle-dropdown="lib-more-menu" data-tooltip="${escapeHtml(t("settings.libraryMore"))}" aria-label="${escapeHtml(t("settings.libraryMore"))}">
+            ${lucideIcon("ellipsis")}
+          </button>
+          <div class="settings-dropdown library-more-menu" id="lib-more-menu">
+            <div class="settings-dropdown-item library-storage-row">
+              <span class="settings-dropdown-item-glyph">${lucideIcon("hard-drive")}</span>
+              <span class="settings-dropdown-item-label">${escapeHtml(t("settings.libraryStorage"))}</span>
+              <span class="settings-dropdown-item-hint">${escapeHtml(t("settings.libraryUsed", { size: used }))}</span>
+            </div>
+            <div class="settings-dropdown-divider"></div>
+            <button type="button" class="settings-dropdown-item" data-lib-action="trash">
+              <span class="settings-dropdown-item-glyph">${lucideIcon("trash-2")}</span>
+              <span class="settings-dropdown-item-label">${escapeHtml(t("settings.libraryTrash"))}</span>
+              <span class="settings-dropdown-item-hint">${escapeHtml(t("settings.libraryViewTrash"))}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+
+  const page = document.createElement("div");
+  page.className = "library-page";
+  page.innerHTML = `${topbar}${crumbBar}<div class="library-body" id="library-body">${bodyHtml()}</div>`;
+
+  panel.innerHTML = "";
+  panel.appendChild(page);
+  refreshIcons(panel);
+  bindCrumbsIfAny(panel);
+  bindPanel(panel, this);
+
+  // Dropdown toggles inside the toolbar.
+  panel.querySelectorAll<HTMLElement>("[data-lib-toggle-dropdown]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const id = btn.getAttribute("data-lib-toggle-dropdown") || "";
+      const menu = document.getElementById(id);
+      if (!menu) return;
+      const wasOpen = menu.classList.contains("open");
+      document.querySelectorAll(".library-page .settings-dropdown.open").forEach((d) => d.classList.remove("open"));
+      if (wasOpen) return;
+      menu.classList.add("open");
+      const wrap = btn.closest(".settings-dropdown-wrap");
+      if (wrap) {
+        menu.style.position = "";
+        menu.style.left = "";
+        menu.style.top = "";
+      }
     });
-  }
-
-export function _showDocUrlDialogImpl(this: any, parentId: string): void {
-    const bodyHtml = `
-      <input class="toast-input" id="dialog-doc-name-input" placeholder="${t("settings.docNamePlaceholder")}">
-      <input class="toast-input" id="dialog-doc-url-input" placeholder="${t("settings.docUrlPlaceholder")}" style="margin-top:8px">`;
-    const { overlay, close } = this._showFormDialog(t("settings.addDocFromUrl"), bodyHtml, false);
-
-    const nameInput = overlay.querySelector("#dialog-doc-name-input") as HTMLInputElement;
-    const urlInput = overlay.querySelector("#dialog-doc-url-input") as HTMLInputElement;
-    urlInput?.focus();
-
-    overlay.querySelector("#dialog-form-ok")?.addEventListener("click", () => {
-      const name = nameInput?.value?.trim() || "";
-      const url = urlInput?.value?.trim() || "";
-      if (!url) return;
-      send({ type: "library_add_clip", parent_id: parentId, name, url } as any);
-      close();
-    });
-  }
+  });
+}

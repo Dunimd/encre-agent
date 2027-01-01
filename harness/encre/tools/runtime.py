@@ -50,6 +50,7 @@ from encre.capabilities._loop_context import resolve_loop as resolve_loop
 from encre.capabilities._loop_context import set_active_loop as set_active_loop
 from encre.capabilities._loop_context import set_parent_loop as set_parent_loop
 from encre.logging_config import get_logger
+from encre.utils.loop_helpers import loop_session_id
 
 logger = get_logger(__name__)
 
@@ -58,7 +59,7 @@ def get_loop_cancel_event() -> Any:
     """Return the active loop's cancel event, or ``None`` when unset.
 
     The event is raised by the host when the user hits Stop / pauses the turn.
-    Long-running tools (``bash``) watch it via :func:`_get_loop_cancel_event`
+    Long-running tools (``bash``) watch it via :func:`get_loop_cancel_event`
     so they can abort promptly even when the surrounding task is not itself
     cancelled (e.g. the whole turn is torn down instead of the per-tool task).
     """
@@ -66,11 +67,6 @@ def get_loop_cancel_event() -> Any:
     if loop is None:
         return None
     return getattr(loop, "_cancel_event", None)
-
-
-def _get_loop_cancel_event() -> Any:
-    """Alias kept for symmetry with ``_get_progress_emitter``."""
-    return get_loop_cancel_event()
 
 
 # ---------------------------------------------------------------------------
@@ -81,13 +77,8 @@ _bash_abort_events: dict[str, asyncio.Event] = {}
 
 
 def get_session_id() -> str:
-    loop = _resolve_loop()
-    if loop is None:
-        return ""
-    session = getattr(loop, "session", None)
-    if session is None:
-        return ""
-    return getattr(session, "id", "") or ""
+    """Return the active loop's session id, or ``""`` when unavailable."""
+    return loop_session_id(_resolve_loop())
 
 
 def get_bash_abort_event(session_id: str) -> asyncio.Event | None:
@@ -122,7 +113,7 @@ def reset_workspace(token: contextvars.Token) -> None:
     _current_workspace.reset(token)
 
 
-def _get_workspace() -> str | None:
+def get_workspace() -> str | None:
     """Return the current sandbox workspace path (set by the loop per turn)."""
     return _current_workspace.get()
 
@@ -472,13 +463,13 @@ async def submit_delegation(request: Any) -> Any:
             )
 
     loop = resolve_loop()
-    delegation = getattr(loop, "delegation", None) if loop is not None else None
-    if delegation is None:
+    submit = getattr(loop, "submit_delegation", None) if loop is not None else None
+    if not callable(submit):
         return DelegationResult(
             status=DelegationStatus.FAILED,
             content="Error: delegation engine is unavailable on the active session.",
         )
-    result = await delegation.delegate(request)
+    result = await submit(request)
     if loop is not None and request is not None:
         metadata = getattr(getattr(loop, "session", None), "metadata", None) or {}
         team_id = str(metadata.get("team_id") or "")

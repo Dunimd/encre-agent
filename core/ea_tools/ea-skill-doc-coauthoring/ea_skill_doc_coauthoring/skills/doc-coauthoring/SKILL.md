@@ -7,7 +7,6 @@ aliases:
   - spec-writing
 argument_hint: "[the document to co-author]"
 user_invocable: true
-hidden: true
 context: inline
 ---
 

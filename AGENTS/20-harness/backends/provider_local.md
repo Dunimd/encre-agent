@@ -16,6 +16,13 @@ generated text. The model is supplied by the caller (no built-in model).
 
 Key members: `chat`, `_ensure_model`, `_stream_generate`, `context_window_size`, `aclose`.
 
+## Native compaction
+
+In-process Hugging Face Transformers inference exposes no server-side compaction
+API, so `LocalBackend` keeps `supports_native_compaction() == False` and
+compaction always uses the canonical local summariser (via the model's own
+`chat()` method).
+
 ## `LocalBackend` members
 
 | Member | Signature | Purpose |

@@ -7,7 +7,7 @@
 | Package | `harness.encre.contracts` |
 | Size | 195 lines |
 | Tag | — |
-| `__all__` | DelegationHandle, DelegationKind, DelegationRequest, DelegationResult, DelegationStatus |
+| `__all__` | DelegationHandle, DelegationKind, DelegationRequest, DelegationResult, DelegationStatus, SubagentProvider |
 | Source | [delegation.py](../../../harness/encre/contracts/delegation.py) |
 
 ## Exposed / public API
@@ -19,6 +19,7 @@
 | `DelegationRequest` | class | `class DelegationRequest` | Everything the delegation engine needs to run one unit of work. | EXPOSED |
 | `DelegationResult` | class | `class DelegationResult` | Normalised outcome of one delegation, whatever mechanism ran it. | EXPOSED |
 | `DelegationHandle` | class | `class DelegationHandle` | Identity and state of one in-flight (or finished) delegation. | EXPOSED |
+| `SubagentProvider` | class | `class SubagentProvider(Protocol)` | Async executor protocol for `PROVIDER` delegations. | EXPOSED |
 
 ## Classes
 
@@ -30,6 +31,7 @@ Visibility: **EXPOSED** · What kind of executor a delegation is routed to.
 |---|---|---|
 | `AGENT` | `"agent"` | In-process child loop (`SubAgentRunner`). |
 | `EXTERNAL_CLI` | `"external_cli"` | External agent CLI (`SubAgentBundle`). |
+| `PROVIDER` | `"provider"` | Named async provider registered on the engine (`provider`, `provider_options`). |
 
 ### `DelegationStatus` (str, Enum)
 
@@ -67,6 +69,7 @@ Visibility: **EXPOSED** · Everything the delegation engine needs to run one uni
 | `mode` | `Any` | Per-request agent mode override (`None` inherits). |
 | `isolated` | `bool` | Run the child in a temporary worktree bound to the child `config.workspace` (no process-wide chdir) and sync changed files back against a baseline. |
 | `name` / `command` / `timeout_s` / `env_allowlist` / `cwd` / `max_output_chars` | — | `EXTERNAL_CLI` only. |
+| `provider` / `provider_options` | `str` / `dict[str, Any]` | `PROVIDER` only: registered provider name and its settings. |
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
@@ -107,3 +110,11 @@ Visibility: **EXPOSED** · Identity and state of one in-flight (or finished) del
 | `error` | `str` | Raw launch/claim failure reason, retained so `wait()` can surface it when no backing task was created. |
 | `task` | `Any` | Backing `asyncio.Task` (engine-private). |
 | `request` | `DelegationRequest \| None` | Originating request. |
+
+### `SubagentProvider`
+
+Visibility: **EXPOSED** · Async executor for `DelegationKind.PROVIDER` requests.
+
+| Member | Signature | Purpose | Visibility |
+|---|---|---|---|
+| `run` | `async def run(request: DelegationRequest) -> DelegationResult` | Execute the request and return a normalized delegation result. | PUBLIC |

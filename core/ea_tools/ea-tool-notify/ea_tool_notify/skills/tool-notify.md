@@ -1,7 +1,6 @@
 ---
 name: tool-notify
 description: "Send an out-of-band notification through connected IM connectors, a generic webhook, or a native desktop toast."
-hidden: true
 context: inline
 ---
 

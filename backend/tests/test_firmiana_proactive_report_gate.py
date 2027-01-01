@@ -23,7 +23,7 @@ from __future__ import annotations
 """Characterization + unit tests for the Firmiana restraint path.
 
 Locks the behavior of encre_agent/firmiana/gate.py (the ProactiveReportGate
-restraint math: quiet hours, daily budget, min-gap, and the idle gate) and
+restraint math: quiet hours, daily budget, min-gap, with no idle gate) and
 encre_agent/firmiana/bus.py (commitment due / arbitration verdict -> evidence
 report -> gated surface emit).
 """
@@ -51,31 +51,27 @@ def _quiet(monkeypatch, in_quiet: bool):
     monkeypatch.setattr(gate_mod, "_in_quiet_hours", lambda *_a, **_k: in_quiet)
 
 
-def test_report_allowed_when_idle(monkeypatch):
+def test_report_allowed_within_restraint(monkeypatch):
     _cfg(monkeypatch, {})
     _quiet(monkeypatch, False)
-    monkeypatch.setattr(ProactiveReportGate, "_user_idle", lambda _self: True)
     assert ProactiveReportGate().allow("memory_followup", now=1000.0) is True
 
 
 def test_master_switch_off_blocks(monkeypatch):
     _cfg(monkeypatch, {"autonomy_enabled": False})
     _quiet(monkeypatch, False)
-    monkeypatch.setattr(ProactiveReportGate, "_user_idle", lambda _self: True)
     assert ProactiveReportGate().allow("memory_followup", now=1000.0) is False
 
 
 def test_quiet_hours_block(monkeypatch):
     _cfg(monkeypatch, {})
     _quiet(monkeypatch, True)
-    monkeypatch.setattr(ProactiveReportGate, "_user_idle", lambda _self: True)
     assert ProactiveReportGate().allow("memory_followup", now=1000.0) is False
 
 
 def test_daily_budget_exhausted(monkeypatch):
     _cfg(monkeypatch, {"autonomy_daily_budget": 1})
     _quiet(monkeypatch, False)
-    monkeypatch.setattr(ProactiveReportGate, "_user_idle", lambda _self: True)
     gate = ProactiveReportGate()
     gate.record(now=1000.0)
     # Window cap 1 already charged -> the next message is refused.
@@ -88,27 +84,24 @@ def test_min_gap_too_soon_then_ok(monkeypatch):
         {"autonomy_daily_budget": 100},
     )
     _quiet(monkeypatch, False)
-    monkeypatch.setattr(ProactiveReportGate, "_user_idle", lambda _self: True)
     gate = ProactiveReportGate()
     gate.record(now=1000.0)
     assert gate.allow("memory_followup", now=1100.0) is False  # 100s < 900s
     assert gate.allow("memory_followup", now=2000.0) is True  # 1000s >= 900s
 
 
-def test_every_kind_is_idle_gated(monkeypatch):
-    """Unrequested reports only speak when the user is away; no kind is exempt."""
+def test_every_kind_is_admitted(monkeypatch):
+    """Every report kind uses the same restraint checks; none is idle-gated."""
     _cfg(monkeypatch, {})
     _quiet(monkeypatch, False)
-    monkeypatch.setattr(ProactiveReportGate, "_user_idle", lambda _self: False)
     gate = ProactiveReportGate()
     for kind in ("memory_followup", "uncertainty_check", "conversation"):
-        assert gate.allow(kind, now=1000.0) is False
+        assert gate.allow(kind, now=1000.0) is True
 
 
 def test_bus_emits_when_allowed(monkeypatch):
     _cfg(monkeypatch, {})
     _quiet(monkeypatch, False)
-    monkeypatch.setattr(ProactiveReportGate, "_user_idle", lambda _self: True)
     sent: list[dict] = []
     monkeypatch.setattr(
         bus_mod, "emit_firmiana_report", lambda payload: sent.append(payload) or True
@@ -153,7 +146,6 @@ def test_bus_ignores_other_kinds(monkeypatch):
 def test_bus_records_only_on_emit(monkeypatch):
     _cfg(monkeypatch, {})
     _quiet(monkeypatch, False)
-    monkeypatch.setattr(ProactiveReportGate, "_user_idle", lambda _self: True)
     # emit fails -> budget/min-gap must NOT be charged.
     monkeypatch.setattr(bus_mod, "emit_firmiana_report", lambda _payload: False)
     bus = ProactiveReportBus()
@@ -194,7 +186,7 @@ def test_memory_followup_builder_drops_empty():
     assert build_memory_followup_report(entry, stage=0) is None
 
 
-def test_memory_followup_routed_and_idle_gated(monkeypatch):
+def test_memory_followup_routed_without_idle_gate(monkeypatch):
     _cfg(monkeypatch, {})
     _quiet(monkeypatch, False)
     entry = SimpleNamespace(content="a promise", metadata={}, id="c-3")
@@ -203,16 +195,13 @@ def test_memory_followup_routed_and_idle_gated(monkeypatch):
     sent: list[dict] = []
     monkeypatch.setattr(bus_mod, "emit_firmiana_report", lambda p: sent.append(p) or True)
     bus = ProactiveReportBus()
-    # User is idle -> the B-class report is admitted.
-    monkeypatch.setattr(ProactiveReportGate, "_user_idle", lambda _self: True)
     bus._emit_gated(report, "memory_followup")
     assert len(sent) == 1
     assert sent[0]["kind"] == "memory_followup"
-    # User active -> idle gate refuses it.
-    monkeypatch.setattr(ProactiveReportGate, "_user_idle", lambda _self: False)
+    # A second independent bus emits too: user activity is not a silence gate.
     bus2 = ProactiveReportBus()
     bus2._emit_gated(report, "memory_followup")
-    assert len(sent) == 1  # unchanged
+    assert len(sent) == 2
 
 
 # ── uncertainty check (self-evolution asks the user) ─────────────────────────
@@ -258,8 +247,7 @@ def test_bus_routes_arbitration_to_uncertainty(monkeypatch):
     _quiet(monkeypatch, False)
     sent: list[dict] = []
     monkeypatch.setattr(bus_mod, "emit_firmiana_report", lambda p: sent.append(p) or True)
-    # uncertainty_check is idle-gated: only admitted while the user is idle.
-    monkeypatch.setattr(ProactiveReportGate, "_user_idle", lambda _self: True)
+    # uncertainty_check uses the same restraint gate as every other report.
     bus = ProactiveReportBus()
     event = SimpleNamespace(
         kind="arbitration_verdict",

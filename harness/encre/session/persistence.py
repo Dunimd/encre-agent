@@ -64,13 +64,12 @@ from encre.session.persistence_helpers import (  # noqa: F401  (re-exported API)
     _inject_orphan_tool_tombstones,
     _is_persisted_tombstone,
     _payload_digest,
-    _read_text,
     _turn_keys,
-    _write_text,
     load_transcript_messages,
     load_transcript_with_digests,
     summarize_transcript as _summarize_transcript,
 )
+from encre.storage.io import read_text, write_text
 
 
 
@@ -387,7 +386,7 @@ class SessionPersistence(SessionExportMixin):
         meta_path = d / "meta.json"
         session = cls(config)
         session.store_key = str(d)
-        raw = _read_text(str(meta_path))
+        raw = read_text(str(meta_path), default=None)
         if raw is not None:
             raw = raw.strip()
             try:
@@ -444,7 +443,7 @@ class SessionPersistence(SessionExportMixin):
         # rewrites turn files, so the view (reduced model context) lives only
         # here; the full history above is intact and always reloaded.
         view_path = d / "view.json"
-        raw = _read_text(str(view_path))
+        raw = read_text(str(view_path), default=None)
         if raw is not None:
             try:
                 view = json.loads(raw.strip())
@@ -457,7 +456,7 @@ class SessionPersistence(SessionExportMixin):
         # Restore the pre-write file snapshots so a rollback after a reload
         # still has the content to put back.
         snap_path = d / "snapshots.json"
-        raw = _read_text(str(snap_path))
+        raw = read_text(str(snap_path), default=None)
         if raw is not None:
             try:
                 snaps = json.loads(raw.strip())
@@ -471,7 +470,7 @@ class SessionPersistence(SessionExportMixin):
         # Restore the turn-resume checkpoint: a surviving marker means the
         # previous process died mid-turn; the loop's turn start consumes it.
         resume_path = d / "turn_resume.json"
-        raw = _read_text(str(resume_path))
+        raw = read_text(str(resume_path), default=None)
         if raw is not None:
             try:
                 resume = json.loads(raw.strip())
@@ -482,7 +481,7 @@ class SessionPersistence(SessionExportMixin):
         # Restore the legacy pre-compaction archive (older sessions whose
         # compactions still physically replaced branch messages).
         archive_path = d / "archive.json"
-        raw = _read_text(str(archive_path))
+        raw = read_text(str(archive_path), default=None)
         if raw is not None:
             try:
                 archived = json.loads(raw.strip())
@@ -541,7 +540,7 @@ class SessionPersistence(SessionExportMixin):
         import json as _json
         try:
             meta_path = dirpath / "meta.json" if isinstance(dirpath, pathlib.PurePosixPath) else pathlib.PurePosixPath(str(dirpath).replace("\\", "/")) / "meta.json"
-            raw = _read_text(str(meta_path))
+            raw = read_text(str(meta_path), default=None)
             if raw is None:
                 return fallback
             raw = raw.strip()
@@ -571,7 +570,7 @@ class SessionPersistence(SessionExportMixin):
     def read_meta(dirpath: str) -> dict[str, Any] | None:
         """Read session meta from a turn directory."""
         mp = pathlib.PurePosixPath(str(dirpath).replace("\\", "/")) / "meta.json"
-        raw = _read_text(str(mp))
+        raw = read_text(str(mp), default=None)
         if raw is None:
             return None
         try:
@@ -582,7 +581,7 @@ class SessionPersistence(SessionExportMixin):
     def _save_meta_file(self, dirpath: pathlib.PurePath) -> None:
         payload = json.dumps(self.to_meta_dict(), ensure_ascii=False, separators=(",", ":"))
         # Fail closed: the store encrypts before persisting metadata.
-        _write_text(str(dirpath / "meta.json"), payload)
+        write_text(str(dirpath / "meta.json"), payload)
 
     def _save_summary_db(self, dirpath: pathlib.PurePath, *, messages: list[dict[str, Any]] | None = None) -> None:
         """Write summary-panel data and the encrypted transcript mirror into ``session.db``.

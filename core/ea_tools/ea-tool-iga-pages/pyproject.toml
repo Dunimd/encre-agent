@@ -8,17 +8,28 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ea-tool-iga-pages"
 version = "0.5.1"
-description = "EA (Encre Agent) system-default tool: iga-pages."
+description = "EA (Encre Agent) — system-default Volcengine IGA Pages CLI (iga) deployment tool and skill."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
+    { name = "Volcengine" },
     { name = "Dunimd Team", email = "dunimd@outlook.com" },
 ]
 keywords = [
     "ea",
     "agent",
     "tool",
+    "iga",
     "iga-pages",
+    "iga-pages-cli",
+    "iga-cli",
+    "volcengine",
+    "dcdn",
+    "pages",
+    "agents",
+    "cli",
+    "deploy",
+    "hosting",
     "system-default",
 ]
 classifiers = [

@@ -166,7 +166,7 @@ A plugin may replace a provider through `context.services.register(name, provide
 | **Policy** | `tools/path_guard.py`, `tools/validation.py`, `tools/tool_ui.py` (UI metadata) |
 | **External** | `tools/mcp.py` (`MCPClient`), `tools/mcp_manager.py` (`MCPManager`, `MCPServerSpec`) |
 | **Built-in packages** | `builtin_plugins/`: 9 packages — `content_watch`, `file_edit`, `file_read`, `file_write`, `manage`, `memory`, `plugin_api`, `terminal`, `web_search` — exposing 22 tools |
-| **Control tools** | `tools/builtin/`: `goal_complete`, `submit_review` |
+| **Control tools** | `tools/builtin/`: `goal_complete`; `submit_review` ships as the installable `ea-tool-submit-review` plugin |
 
 Built-in file, shell and web tools are declared as ordinary plugin packages in `builtin_plugins/`, not as privileged code paths. They pass through the same registry, the same permission gate and the same UI metadata as third-party tools.
 

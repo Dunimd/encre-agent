@@ -16,7 +16,7 @@ is skipped instead of taking the whole tool surface down.
 
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
-| `BUILTIN_PLUGIN_NAMES` | constant | `tuple[str, ...]` | Names reserved for harness-shipped built-in plugins (the eight registered tools plus `ea-tool-content-watch`); the EA package scanner skips them. | EXPOSED |
+| `BUILTIN_PLUGIN_NAMES` | constant | `tuple[str, ...]` | Names reserved for the nine harness-shipped built-in plugins (including `ea-tool-content-watch`); the EA package scanner skips them. | EXPOSED |
 | `is_builtin_plugin_name` | function | `def is_builtin_plugin_name(name: str) -> bool` | True when *name* is reserved for a harness-shipped built-in plugin. | EXPOSED |
 | `iter_builtin_plugins` | function | `def iter_builtin_plugins() -> list[Any]` | Instantiate the built-in plugins (lazy imports keep this cheap). | EXPOSED |
 
@@ -24,11 +24,14 @@ is skipped instead of taking the whole tool surface down.
 
 | Name | Value |
 |---|---|
-| `_PLUGIN_MODULES` | `('file_read', 'file_write', 'file_edit', 'terminal', 'web_search', 'manage', 'plugin_api', 'memory')` |
+| `_PLUGIN_MODULES` | `('file_read', 'file_write', 'file_edit', 'terminal', 'web_search', 'manage', 'plugin_api', 'memory', 'content_watch')` |
 
 Built-in plugins are `hidden=True`, `source=PluginSource.MANDATORY`, `tier="mandatory"`:
 they register in-process, are never scanned as EA packages, never appear in
-market/installed surfaces, and cannot be enabled, disabled or uninstalled.
+user-facing plugin surfaces, and cannot be enabled, disabled or uninstalled.
+The loop completion tool `goal_complete` stays in `encre.tools.builtin`;
+`submit_review` is the installable/uninstallable `ea-tool-submit-review`
+plugin, while review handling and mode management stay in the harness loop.
 
 Built-in web search is a normal tool plugin backed by
 `encre.search.manager.EncreSearchManager`, which calls Exa's MCP endpoint

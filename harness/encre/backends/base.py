@@ -49,6 +49,7 @@ BackendEvent types emitted by chat()
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass, field
 from typing import Any
 from encre.utils.types import (
     AudioResult,
@@ -75,14 +76,97 @@ from ._base_common import _USAGE_STANDARD_KEYS as _USAGE_STANDARD_KEYS
 from ._base_common import format_backend_error as format_backend_error
 from ._base_common import normalize_usage as normalize_usage
 
-from ._base_part1 import _BaseBackend_Part1 as _BaseBackend_Part1
+from ._base_capabilities import _BaseCapabilitiesMixin as _BaseCapabilitiesMixin
 
-from ._base_part2 import _BaseBackend_Part2 as _BaseBackend_Part2
+from ._base_services import _BaseServicesMixin as _BaseServicesMixin
 
 format_backend_error.__module__ = 'encre.backends.base'
 normalize_usage.__module__ = 'encre.backends.base'
 
-class BaseBackend(_BaseBackend_Part1, _BaseBackend_Part2, ABC):
+#: Protocol identifiers stored on provider-native compaction checkpoints.
+NATIVE_COMPACTION_PROTOCOL_ANTHROPIC = "anthropic-messages"
+NATIVE_COMPACTION_PROTOCOL_OPENAI_RESPONSES = "openai-responses"
+
+
+@dataclass(frozen=True)
+class NativeCompaction:
+    """Opaque payload returned by a provider's server-side compaction API.
+
+    Native compaction replaces old conversation state with provider-issued
+    material that must be replayed verbatim on later requests:
+
+    * Anthropic on-demand compaction returns one signed ``compaction`` block
+      (``block``) that must sit first in the next request's ``messages``.
+    * OpenAI Responses compaction returns encrypted checkpoint output items
+      (``output_items``) that must be appended to the next request's
+      ``input``.
+
+    ``summary`` carries human-readable text when the provider supplies one
+    (Anthropic); it is used as a degraded fallback if the active provider
+    cannot replay the checkpoint.  ``protocol`` and ``scope`` pin replay to
+    the provider/API that issued it.
+    """
+
+    summary: str
+    protocol: str
+    scope: str
+    block: dict[str, Any] | None = None
+    output_items: tuple[dict[str, Any], ...] = ()
+    response_id: str = ""
+    usage: dict[str, Any] | None = None
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    def is_valid(self) -> bool:
+        """Return True when the result contains replayable provider state."""
+        return bool(self.block) or bool(self.output_items)
+
+    def to_record(self) -> dict[str, Any]:
+        """Serialise to the plain dict persisted on the checkpoint message."""
+        record: dict[str, Any] = {
+            "protocol": self.protocol,
+            "scope": self.scope,
+        }
+        if self.summary:
+            record["summary"] = self.summary
+        if self.block:
+            record["block"] = dict(self.block)
+        if self.output_items:
+            record["output_items"] = [dict(item) for item in self.output_items]
+        if self.response_id:
+            record["response_id"] = self.response_id
+        if self.usage:
+            record["usage"] = dict(self.usage)
+        if self.meta:
+            record["meta"] = dict(self.meta)
+        return record
+
+
+def find_native_compaction(
+    message: Any,
+    *,
+    protocol: str,
+    scope: str,
+) -> dict[str, Any] | None:
+    """Return the replay record on *message* when it belongs to this backend.
+
+    Returns ``None`` for ordinary messages, foreign-protocol checkpoints, and
+    checkpoints issued by another provider/endpoint scope.  Callers then fall
+    back to the message's textual content instead of sending opaque material
+    the active API would reject.
+    """
+    if not isinstance(message, dict) or not scope:
+        return None
+    record = message.get("native_compaction")
+    if not isinstance(record, dict):
+        return None
+    if record.get("protocol") != protocol:
+        return None
+    if str(record.get("scope") or "") != scope:
+        return None
+    return record
+
+
+class BaseBackend(_BaseCapabilitiesMixin, _BaseServicesMixin, ABC):
     """Abstract base class for LLM provider backends.
 
     Every backend in the ``encre.backends`` package extends this class and
@@ -152,17 +236,42 @@ class BaseBackend(_BaseBackend_Part1, _BaseBackend_Part2, ABC):
         """
         ...
 
+    def supports_native_compaction(self) -> bool:
+        """Return True when the provider exposes a server-side compaction API."""
+        return False
+
+    def native_compaction_scope(self) -> str:
+        """Return the provider/API affinity key for native compaction replay.
+
+        Checkpoints are only replayed when a backend resolves to the same
+        scope, so a session switched to another provider or endpoint falls
+        back to the checkpoint's readable summary (or a truthful note) rather
+        than sending material the new API cannot decode.
+        """
+        profile = getattr(self, "profile", None)
+        provider_name = getattr(profile, "name", "") if profile is not None else ""
+        if not provider_name:
+            provider_fn = getattr(self, "provider_name", None)
+            provider_name = provider_fn() if callable(provider_fn) else type(self).__name__
+        protocol = str(getattr(self, "protocol", "") or "")
+        base_url = str(
+            getattr(self, "api_base_url", "") or getattr(self, "base_url", "") or ""
+        ).rstrip("/")
+        return f"{protocol}|{provider_name}|{base_url}"
+
     async def native_compact(
         self,
         messages: list[dict[str, Any]],
         *,
         max_tokens: int = 4096,
-    ) -> str | None:
-        """Provider-native compaction summary, when the provider supports it.
+        tools: list[dict[str, Any]] | None = None,
+    ) -> NativeCompaction | None:
+        """Compact *messages* server-side into a replayable checkpoint.
 
-        Returns the summary text produced server-side, or ``None`` when the
-        provider has no native compaction (callers then fall back to the
-        regular model-summarised compaction path).
+        Providers that implement this seam return a :class:`NativeCompaction`
+        whose opaque state is replayed on subsequent requests.  Returning
+        ``None`` lets the caller fall back to the canonical local summary
+        path; the base implementation advertises no native capability.
         """
         return None
 

@@ -1,7 +1,6 @@
 ---
 name: tool-apply-patch
 description: "Apply a unified git-style diff across multiple files atomically; all hunks validate before anything is written."
-hidden: true
 context: inline
 ---
 

@@ -83,6 +83,9 @@ class LibraryNode:
         content_path: str = "",
         file_type: str = "",
         size: int = 0,
+        updated_at: float = 0.0,
+        favorite: bool = False,
+        deleted_at: float = 0.0,
     ) -> None:
         self.id = id
         self.parent_id = parent_id
@@ -90,6 +93,9 @@ class LibraryNode:
         self.name = name
         self.order = order
         self.created_at = created_at
+        self.updated_at = float(updated_at) or float(created_at)
+        self.favorite = bool(favorite)
+        self.deleted_at = float(deleted_at)
         self.status = status
         self.original_url = original_url
         self.original_path = original_path
@@ -106,6 +112,9 @@ class LibraryNode:
             "name": self.name,
             "order": self.order,
             "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "favorite": self.favorite,
+            "deleted_at": self.deleted_at,
         }
         if self.type in _LIBRARY_CONTENT_TYPES:
             d.update({
@@ -121,13 +130,17 @@ class LibraryNode:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> LibraryNode:
         """Reconstruct a :class:`LibraryNode` from manifest JSON."""
+        created = float(d.get("created_at", 0.0))
         return cls(
             id=str(d.get("id", "")),
             parent_id=str(d.get("parent_id", "")),
             type=str(d.get("type", "folder")),
             name=str(d.get("name", "")),
             order=int(d.get("order", 0)),
-            created_at=float(d.get("created_at", 0.0)),
+            created_at=created,
+            updated_at=float(d.get("updated_at", 0.0)) or created,
+            favorite=bool(d.get("favorite", False)),
+            deleted_at=float(d.get("deleted_at", 0.0)),
             status=str(d.get("status", "ready")),
             original_url=str(d.get("original_url", "")),
             original_path=str(d.get("original_path", "")),
@@ -307,11 +320,31 @@ class EncreLibraryManager:
 
     # ── Tree internals ────────────────────────────────────────────────
 
-    def _children_of(self, parent_id: str) -> list[LibraryNode]:
+    def _children_of(self, parent_id: str, include_deleted: bool = False) -> list[LibraryNode]:
         """Return the children of ``parent_id`` ordered by their ``order``."""
-        kids = [n for n in self._nodes.values() if n.parent_id == parent_id]
+        kids = [
+            n for n in self._nodes.values()
+            if n.parent_id == parent_id and (include_deleted or n.deleted_at <= 0)
+        ]
         kids.sort(key=lambda n: (n.order, n.created_at, n.id))
         return kids
+
+    def _subtree(self, node_id: str) -> list[LibraryNode]:
+        """Return ``node_id`` and every descendant, regardless of trash state."""
+        out: list[LibraryNode] = []
+        stack = [node_id]
+        seen: set[str] = set()
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            node = self._nodes.get(cur)
+            if node is None:
+                continue
+            out.append(node)
+            stack.extend(n.id for n in self._nodes.values() if n.parent_id == cur)
+        return out
 
     def _next_order(self, parent_id: str) -> int:
         """Return the next sibling order value under ``parent_id``."""
@@ -336,11 +369,13 @@ class EncreLibraryManager:
         parent = self._nodes.get(parent_id)
         if parent is None or parent.type not in ("space", "folder"):
             raise ValueError("Parent must be an existing space or folder")
+        if parent.deleted_at > 0:
+            raise ValueError("Parent is in the recycle bin")
 
     # ── Public tree API ───────────────────────────────────────────────
 
     def nodes(self) -> list[dict[str, Any]]:
-        """Return every tree node for the panel (already plain dicts)."""
+        """Return every tree node, including recycle-bin entries, as dicts."""
         return [n.to_dict() for n in self._nodes.values()]
 
     def get(self, node_id: str) -> dict[str, Any] | None:
@@ -360,13 +395,14 @@ class EncreLibraryManager:
             raise ValueError(f"Unsupported node type: {node_type}")
         self._require_parent(parent_id)
         node_id = uuid.uuid4().hex[:12]
+        now = time.time()
         if node_type == "doc":
             content_path = f"{node_id}.html"
             body = "<p></p>"
             write_stored_text(self._key("files", content_path), body)
             node = LibraryNode(
                 id=node_id, parent_id=parent_id, type=node_type, name=name,
-                order=self._next_order(parent_id), created_at=time.time(),
+                order=self._next_order(parent_id), created_at=now, updated_at=now,
                 content_path=content_path, file_type=".html",
                 size=len(body.encode("utf-8")),
             )
@@ -376,14 +412,14 @@ class EncreLibraryManager:
             write_stored_text(self._key("files", content_path), grid)
             node = LibraryNode(
                 id=node_id, parent_id=parent_id, type=node_type, name=name,
-                order=self._next_order(parent_id), created_at=time.time(),
+                order=self._next_order(parent_id), created_at=now, updated_at=now,
                 content_path=content_path, file_type=".json",
                 size=len(grid.encode("utf-8")),
             )
         else:
             node = LibraryNode(
                 id=node_id, parent_id=parent_id, type=node_type, name=name,
-                order=self._next_order(parent_id), created_at=time.time(),
+                order=self._next_order(parent_id), created_at=now, updated_at=now,
             )
         self._nodes[node_id] = node
         self._save()
@@ -408,10 +444,11 @@ class EncreLibraryManager:
             write_stored_bytes(self._key("files", content_path), read_fs_bytes(src))
         except Exception:
             content_path = ""
+        now = time.time()
         node = LibraryNode(
             id=node_id, parent_id=parent_id, type=node_type,
             name=name or src.stem, order=self._next_order(parent_id),
-            created_at=time.time(), original_path=str(src.resolve()),
+            created_at=now, updated_at=now, original_path=str(src.resolve()),
             content_path=content_path, file_type=ext, size=size,
         )
         self._nodes[node_id] = node
@@ -424,10 +461,11 @@ class EncreLibraryManager:
         node_id = uuid.uuid4().hex[:12]
         parsed = urlparse(url)
         ext = Path(url.split("?")[0].split("#")[0]).suffix.lower() or ".html"
+        now = time.time()
         node = LibraryNode(
             id=node_id, parent_id=parent_id, type="clip",
             name=name or parsed.netloc, order=self._next_order(parent_id),
-            created_at=time.time(), status="loading",
+            created_at=now, updated_at=now, status="loading",
             original_url=url, file_type=ext,
         )
         self._nodes[node_id] = node
@@ -444,6 +482,7 @@ class EncreLibraryManager:
         node.content_path = content_path
         node.status = "ready"
         node.size = len(text.encode("utf-8"))
+        node.updated_at = time.time()
         self._save()
         return node.to_dict()
 
@@ -456,6 +495,8 @@ class EncreLibraryManager:
         node = self._nodes.get(node_id)
         if node is None:
             raise ValueError("Node not found")
+        if node.deleted_at > 0:
+            raise ValueError("Node is in the recycle bin")
         self._require_parent(new_parent_id)
         if new_parent_id and self._is_descendant(new_parent_id, node_id):
             raise ValueError("Cannot move a node into its own subtree")
@@ -475,30 +516,84 @@ class EncreLibraryManager:
         node = self._nodes.get(node_id)
         if node is None:
             raise ValueError("Node not found")
+        if node.deleted_at > 0:
+            raise ValueError("Node is in the recycle bin")
         node.name = name.strip()
+        node.updated_at = time.time()
         self._save()
         return node.to_dict()
 
     def delete(self, node_id: str) -> bool:
-        """Delete a node and its whole subtree (leaf body files included)."""
+        """Move a node and its subtree into the recycle bin (soft delete)."""
+        node = self._nodes.get(node_id)
+        if node is None or node.deleted_at > 0:
+            return False
+        now = time.time()
+        for n in self._subtree(node_id):
+            n.deleted_at = now
+        self._save()
+        return True
+
+    def restore(self, node_id: str) -> dict[str, Any] | None:
+        """Restore a recycled node (and its subtree) back into the tree."""
+        node = self._nodes.get(node_id)
+        if node is None or node.deleted_at <= 0:
+            return None
+        for n in self._subtree(node_id):
+            n.deleted_at = 0.0
+        cur = self._nodes.get(node.parent_id) if node.parent_id else None
+        while cur is not None and cur.deleted_at > 0:
+            cur.deleted_at = 0.0
+            cur = self._nodes.get(cur.parent_id) if cur.parent_id else None
+        self._save()
+        return node.to_dict()
+
+    def _hard_delete(self, node_id: str) -> bool:
+        """Permanently remove a node, its subtree and their body files."""
         node = self._nodes.get(node_id)
         if node is None:
             return False
-        doomed = [node_id]
-        while doomed:
-            cur = doomed.pop()
-            n = self._nodes.get(cur)
-            if n is None:
-                continue
-            doomed.extend(c.id for c in self._children_of(cur))
+        for n in self._subtree(node_id):
             if n.content_path:
                 try:
                     delete_stored(self._key("files", n.content_path))
                 except Exception:
                     logger.debug("exception suppressed", exc_info=True)
-            del self._nodes[cur]
+            self._nodes.pop(n.id, None)
         self._save()
         return True
+
+    def purge(self, node_id: str) -> bool:
+        """Permanently delete a recycled node and its subtree."""
+        node = self._nodes.get(node_id)
+        if node is None or node.deleted_at <= 0:
+            return False
+        return self._hard_delete(node_id)
+
+    def empty_trash(self) -> int:
+        """Permanently delete every recycled node; returns the removed count."""
+        doomed = [n for n in self._nodes.values() if n.deleted_at > 0]
+        if not doomed:
+            return 0
+        count = len(doomed)
+        for n in doomed:
+            if n.content_path:
+                try:
+                    delete_stored(self._key("files", n.content_path))
+                except Exception:
+                    logger.debug("exception suppressed", exc_info=True)
+            self._nodes.pop(n.id, None)
+        self._save()
+        return count
+
+    def set_favorite(self, node_id: str, favorite: bool) -> dict[str, Any] | None:
+        """Mark or unmark an active library node as a favorite."""
+        node = self._nodes.get(node_id)
+        if node is None or node.deleted_at > 0:
+            return None
+        node.favorite = bool(favorite)
+        self._save()
+        return node.to_dict()
 
     # ── Content ───────────────────────────────────────────────────────
 
@@ -507,6 +602,8 @@ class EncreLibraryManager:
         node = self._nodes.get(node_id)
         if node is None:
             raise ValueError("Node not found")
+        if node.deleted_at > 0:
+            raise ValueError("Node is in the recycle bin")
         if node.type not in _LIBRARY_CONTENT_TYPES:
             raise ValueError("Node has no content")
         if not node.content_path:
@@ -531,6 +628,8 @@ class EncreLibraryManager:
         node = self._nodes.get(node_id)
         if node is None:
             raise ValueError("Node not found")
+        if node.deleted_at > 0:
+            raise ValueError("Node is in the recycle bin")
         if node.type not in _LIBRARY_CONTENT_TYPES:
             raise ValueError("Node has no content")
         if not node.content_path:
@@ -539,6 +638,7 @@ class EncreLibraryManager:
         node.size = len(content.encode("utf-8"))
         if node.status != "ready":
             node.status = "ready"
+        node.updated_at = time.time()
         self._save()
         return node.to_dict()
 

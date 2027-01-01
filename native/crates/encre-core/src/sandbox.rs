@@ -2504,6 +2504,19 @@ mod win {
             return false;
         }
 
+        // The DACL survives across process restarts, but the in-memory memo
+        // above does not.  Re-running SetNamedSecurityInfoW on an already
+        // granted tree re-propagates the inheritable ACE across the whole
+        // interpreter/site-packages install on every launch (tens of
+        // seconds); skip when the trustee already holds the requested rights.
+        // (Inherit=false takes the handle-based fast path above.)
+        if sid_effective_rights(old_dacl, sid) & access == access {
+            unsafe {
+                LocalFree(descriptor as *mut c_void);
+            }
+            return true;
+        }
+
         let mut entry: EXPLICIT_ACCESS_W = unsafe { std::mem::zeroed() };
         entry.grfAccessPermissions = access;
         entry.grfAccessMode = GRANT_ACCESS;

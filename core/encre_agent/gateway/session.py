@@ -751,20 +751,37 @@ class SessionStore:
             The existing agent session id, or ``None`` when this conversation
             has no routing row yet (first message from this chat).
         """
-        key = build_session_key(source)
+        return self.get_by_key(build_session_key(source))
+
+    def get_by_key(self, session_key: str) -> str | None:
+        """Look up the agent session_id bound to a precomputed session key.
+
+        Connector callbacks (approval buttons, reactions) receive only the
+        opaque ``session_key`` rather than the originating ``SessionSource``;
+        this is the single lookup path they use to reach the live agent loop.
+
+        Args:
+            session_key: Canonical routing key produced by
+                :func:`build_session_key`.
+
+        Returns:
+            The bound agent session id, or ``None`` when unmapped.
+        """
+        if not session_key:
+            return None
         now = time.time()
         with self._lock:
             conn = self._connect()
             cur = conn.execute(
                 "SELECT session_id FROM session_routing WHERE session_key = ?",
-                (key,),
+                (session_key,),
             )
             row = cur.fetchone()
             if row is None:
                 return None
             conn.execute(
                 "UPDATE session_routing SET last_active = ? WHERE session_key = ?",
-                (now, key),
+                (now, session_key),
             )
             conn.commit()
             return str(row[0])

@@ -82,7 +82,11 @@ class _PresentationPlugin(EncrePlugin):
         display_name="Presentation",
         icon="presentation",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: presentation.",
+        description=(
+            "Read, create, and edit PowerPoint (.pptx) presentations with "
+            "python-pptx: slides, titles, bullet bodies, tables, metadata, "
+            "and text extraction for Markdown conversion."
+        ),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -90,9 +94,19 @@ class _PresentationPlugin(EncrePlugin):
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "office"],
-        provides_tools=['presentation'],
-        provides_skills=["tool-presentation"],
+        tags=[
+            "system-default",
+            "tool",
+            "office",
+            "presentation",
+            "powerpoint",
+            "pptx",
+            "python-pptx",
+            "slides",
+            "deck",
+        ],
+        provides_tools=["presentation"],
+        provides_skills=["tool-presentation", "pptx"],
         activation_events=[],
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.
@@ -101,6 +115,7 @@ class _PresentationPlugin(EncrePlugin):
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={
+            "file_read": ["**"],
             "file_write": ["**"],
         },
     )

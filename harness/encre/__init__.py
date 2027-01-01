@@ -315,6 +315,7 @@ _LAZY_IMPORTS: dict[str, tuple[str, str]] = {
     "create_tool_progress": ("encre.utils.types", "create_tool_progress"),
     "create_tool_result": ("encre.utils.types", "create_tool_result"),
     "declared_multimodal_kinds": ("encre.backends.multimodal", "declared_multimodal_kinds"),
+    "multimodal_kinds_from_capabilities": ("encre.backends.multimodal", "multimodal_kinds_from_capabilities"),
     "decode_bytes": ("encre.capabilities._encoding", "decode_bytes"),
     "default_mcp_config_path": ("encre.tools.mcp_manager", "default_mcp_config_path"),
     "delegate": ("encre.delegation", "delegate"),

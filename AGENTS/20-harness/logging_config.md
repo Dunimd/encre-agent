@@ -14,7 +14,7 @@
 |---|---|---|---|
 | `setup_logging` | function | `def setup_logging(level: str='INFO', json_format: bool=False, log_file: str='', rotation: str \| None='10 MB', retention: str \| None='7 days', intercept_stdlib: bool=True, console: bool=True) -> None` | Configure the unified loguru pipeline (stderr sink, optional rotating file sink, stdlib interception, native Rust sink). Idempotent: calling again replaces every prior handler/sink. |
 | `get_logger` | function | `def get_logger(name: str='encre') -> Any` | Return a `_LoguruCompat` logger bound to the canonical name (`encre.*`, `encre_agent.*`, else `encre.plugin.*`). |
-| `canonical_logger_name` | function | `def canonical_logger_name(name: str) -> str` | Canonicalize a logger name; `encre`/`encre_agent` namespaces are preserved, other names become `encre.plugin.<name>`. |
+| `canonical_logger_name` | function | `def canonical_logger_name(name: str) -> str` | Canonicalize a logger name; `encre`/`third_party` and other dotted namespaces are preserved, `ea_*` plugin names become `encre.plugin.<name>`. |
 | `log_context` | context manager | `def log_context(**fields: Any) -> Iterator[None]` | Bind structured fields (`session_id`, `request_id`, `ws_id`, `turn_id`, `tool`, `plugin`, `platform`, `duration_ms`, `error_code`, `scope`, `event`) to every record emitted inside the block (ContextVar, explicit `extra=` wins). |
 | `logger` | constant | `get_logger('encre')` | Module-level convenience logger. |
 

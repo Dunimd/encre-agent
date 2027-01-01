@@ -1,159 +1,261 @@
 ---
 name: pubmed-edirect
-description: Search and retrieve literature from PubMed using NCBI's EDirect command-line tools. ⚠️ Advanced skill requiring manual installation.
-user_invocable: true
-hidden: true
-context: inline
+description: "NCBI EDirect CLI (esearch, efetch, elink, efilter, einfo, esummary, epost, xtract, transmute, rchive, nquire) for PubMed/PMC biomedical literature and Entrez database search, citation links, sequence/protein/gene retrieval and XML/JSON field extraction."
+aliases:
+  - pubmed-edirect
+  - pubmed
+  - edirect
+  - ncbi
+  - entrez
+  - eutils
+  - e-utilities
+  - pubmed-search
+  - literature-search
+  - biomedical-literature
+when_to_use: "Search or retrieve PubMed/PMC articles, abstracts, PMIDs, metadata or citation links; query NCBI Entrez databases such as gene, nuccore, protein, taxonomy, snp, mesh, structure or pubchem; fetch sequences in FASTA/GenBank or XML; extract fields from PubMed or Entrez records with xtract."
+metadata:
+  requires:
+    bins:
+      - esearch
+      - efetch
+      - elink
+      - efilter
+      - einfo
+      - esummary
+      - epost
+      - xtract
+      - transmute
+      - rchive
+      - nquire
+  cliHelp: "esearch -help"
 ---
-# PubMed EDirect Skill
 
-Search and retrieve literature from PubMed using NCBI's EDirect command-line tools.
+# PubMed EDirect (NCBI Entrez Direct)
 
-## ⚠️ Security Advisory
+Use NCBI EDirect commands through the `terminal` tool. EDirect is a composable Unix pipeline toolkit: search, link, filter or post produce an Entrez message on stdout, and `efetch` / `xtract` / `transmute` consume that message through pipes. Run `esearch -help`, `efetch -help`, `elink -help`, `xtract -help` or another command with `-help` when exact flags are needed.
 
-**Important**: This skill requires installation of external command-line tools. The installation process involves:
+## Ground rules
 
-1. **External script execution**: Downloading and executing installation scripts from the official NCBI FTP server
-2. **System modifications**: Adding directories to your PATH environment variable
-3. **Permission requirements**: May require installation of Perl modules and dependencies
+- **Do not reinstall or configure EDirect from this skill.** The host installs EDirect, provides `NCBI_API_KEY`, and enforces readiness. Never edit PATH, download installers, or write credential files from a command.
+- **Never print or echo `NCBI_API_KEY`.** The host injects it into the environment; refer to it only as an environment variable if needed.
+- **Keep queries narrow and outputs readable.** Bound retrieval with `efetch -start <first> -stop <last>` (1-based, inclusive) unless the user asks for a full dataset. EDirect 27 `esearch` does not accept `-retmax` or `-retstart`; narrow broad topics with field/date filters instead. Parse records with `xtract` or format filters before printing; do not dump large XML/JSON streams into the reply.
+- **Report only retrieved facts.** Quote PMIDs, PMCIDs, accessions, titles, authors, journals, dates, DOIs and counts from command output; never invent missing metadata. If a search returns zero records or an NCBI error, say so and show the error or broaden the query.
+- **Respect NCBI etiquette.** Prefer one EDirect pipeline over many separate requests; EDirect handles batching and retries internally. Do not bypass rate limits or retry loops with shell loops.
 
-**Before installation, you must**:
-1. Review the installer script content after downloading
-2. Confirm the source is trustworthy (official `ftp.ncbi.nlm.nih.gov` domain)
-3. Validate in a test environment
-4. Understand all commands that will be executed
+## Choose the command
 
-## Overview
+| Need | Command |
+|---|---|
+| Search a database or build an Entrez history message | `esearch -db <database> -query "<query>"` |
+| Retrieve full records, abstracts, summaries, FASTA or XML | `efetch -db <database> ... -format <format>` |
+| Fetch document summaries by ID | `esummary -db <database> -id <uid>` |
+| Find related records, linked databases or citations | `elink -db <database> -target <database> ...` |
+| Filter results by organism, source, country, etc. | `efilter -organism <name> ...` |
+| Inspect databases, fields or links | `einfo -db <database>` |
+| Upload a UID list to the Entrez history server | `epost -db <database> -id <uids>` |
+| Extract XML/JSON fields into rows or tables | `xtract -pattern <node> -element <fields>` |
+| Convert or extract nucleotide/protein subsequences | `transmute -cds2prot ...` or `transmute -extract ...` |
+| Manage local record archives | `rchive ...` |
+| Request a URL or list an FTP directory | `nquire -get <url>` or `nquire -lst <url>` |
 
-This skill provides access to PubMed and other NCBI databases through the official EDirect (Entrez Direct) utilities. EDirect is a suite of programs that provide access to the NCBI's suite of interconnected databases (publication, sequence, structure, gene, variation, expression, etc.) from Unix terminals.
+Databases commonly used with EDirect include `pubmed` (literature), `pmc` (full text), `gene`, `nuccore` (nucleotide), `protein`, `taxonomy`, `snp`, `mesh`, `structure`, `pubchem` and `clinvar`. Use `einfo -dbs` or `einfo -db <database>` to inspect supported names and fields.
 
-**Note: This is a local installation skill** – all tools run directly on your system without Docker or containerization. Follow the [INSTALL.md](INSTALL.md) guide for local setup.
+## Search and retrieve literature
 
-## Structure
-
-The skill is organized into the following files:
-
-- **`INSTALL.md`** - Installation and configuration guide
-- **`BASICS.md`** - Basic usage and common commands
-- **`ADVANCED.md`** - Advanced techniques and complex queries
-- **`EXAMPLES.md`** - Practical usage examples
-- **`REFERENCE.md`** - Quick reference (field qualifiers, formats, etc.)
-- **`OPENCLAW_INTEGRATION.md`** - Encre-specific usage guide
-- **`scripts/`** - Useful terminal scripts for common tasks
-
-## Quick Start
-
-1. **Read the installation guide**: Review [INSTALL.md](INSTALL.md) for secure installation steps
-2. **Manually install EDirect**:
-   ```shell
-   # Step 1: Download the script
-   wget -q https://ftp.ncbi.nlm.nih.gov/entrez/entrezdirect/install-edirect.sh
-   
-   # Step 2: Review content (important for security)
-   less install-edirect.sh
-   
-   # Step 3: Execute installation
-   ./install-edirect.sh
-   ```
-3. **Verify installation**:
-   ```shell
-   esearch -db pubmed -query "test" -retmax 1
-   ```
-4. **Explore examples**: Check [EXAMPLES.md](EXAMPLES.md)
-
-## Core Tools
-
-The skill provides access to EDirect tools through Encre's `exec` capability:
-
-- `esearch` - Search databases
-- `efetch` - Retrieve records
-- `elink` - Find related records
-- `efilter` - Filter results
-- `xtract` - Extract data from XML
-- `einfo` - Get database information
-
-## Databases Supported
-
-EDirect supports numerous NCBI databases including:
-
-- `pubmed` - Biomedical literature
-- `pmc` - PubMed Central full-text articles
-- `gene` - Gene information
-- `nuccore` - Nucleotide sequences
-- `protein` - Protein sequences
-- `mesh` - Medical Subject Headings
-- And many more...
-
-## Key Features
-
-- **Command-line access** to NCBI databases
-- **Pipeline architecture** using Unix pipes
-- **Structured data extraction** with XML parsing
-- **Batch processing** capabilities
-- **Cross-database linking** between records
-
-## Getting Help
-
-- Use `-help` with any EDirect command: `esearch -help`
-- Consult the [official documentation](https://www.ncbi.nlm.nih.gov/books/NBK179288/)
-- Check troubleshooting in installation guide
-
-## Included Scripts
-
-The `scripts/` directory contains ready-to-use terminal scripts:
-
-### `batch_fetch_abstracts.sh`
-
-Fetch abstracts for a list of PMIDs with error handling and rate limiting.
+### Search PubMed with esearch
 
 ```shell
-./scripts/batch_fetch_abstracts.sh pmids.txt abstracts/ 0.5
+esearch -db pubmed -query "CRISPR[TIAB] AND cancer[TIAB] AND 2025:2026[PDAT]"
+esearch -db pubmed -query "Garber ED [AUTH] AND PNAS [JOUR]" |
+  efetch -format docsum -start 1 -stop 20
+esearch -db pubmed -query "metformin[TIAB] AND diabetes[TIAB]" -mindate 2024 -maxdate 2026 -datetype PDAT |
+  efetch -format docsum -start 1 -stop 30
 ```
 
-### `search_export_csv.sh`
-
-Search PubMed and export results to CSV with metadata.
+- `-db` and `-query` are required. Search field tags include `[TIAB]`, `[AUTH]`, `[JOUR]`, `[PDAT]`, `[MH]`, `[DOI]` and `[ACCN]`; combine terms with `AND`, `OR`, `NOT` and parentheses.
+- Ordering and date limits: `-sort <choice>`, `-mindate YYYY/MM/DD`, `-maxdate YYYY/MM/DD` or `-reldate <days>`, with `-datetype` such as `PDAT`, `MDAT` or `EDAT`. PubMed sort choices include `Relevance`, `Pub Date`, `First Author`, `Journal`, `Last Author`, `Title` and `Recently Added` (see `esearch -help`).
+- `esearch` emits an Entrez message (`ENTREZ_DIRECT`) with `Count`, `Db`, `Step` and, where the backend returns them, history/query fields; pipe it to `efetch`, `elink`, `efilter` or `xtract`. Subset retrieval belongs on `efetch` via `-start <first> -stop <last>`; `esearch` itself has no `-retmax` or `-retstart` option in EDirect 27.
+- For PubMed, EDirect resolves the full matching UID set before `efetch` fetches records, so keep broad queries specific (terms, organism, date range) even when requesting a small `-start`/`-stop` subset.
+- Count results with:
 
 ```shell
-./scripts/search_export_csv.sh "CRISPR [TIAB]" 100 results.csv
+esearch -db pubmed -query "long COVID[TIAB]" | xtract -pattern ENTREZ_DIRECT -element Count
 ```
 
-### `publication_trends.sh`
-
-Analyze publication trends over time with visualization.
+### Retrieve records with efetch
 
 ```shell
-./scripts/publication_trends.sh "machine learning" 2010 2023 trends.csv
+# PubMed XML for the first 5 hits from esearch
+esearch -db pubmed -query "single-cell RNA-seq[TIAB] AND liver[TIAB]" |
+  efetch -format xml -start 1 -stop 5
+
+# Document summaries for a bounded search
+esearch -db pubmed -query "CRISPR[TIAB] AND cancer[TIAB]" |
+  efetch -format docsum -start 1 -stop 20
+
+# Direct record retrieval by known PMID
+efetch -db pubmed -id 31452104,31600197 -format docsum
+efetch -db pubmed -id 31452104 -format abstract
+efetch -db pubmed -id 31452104 -format medline
 ```
 
-## Security Best Practices
+- `efetch` accepts a database and records either through stdin from `esearch`/`elink`/`esummary`, or directly with `-db`, `-id` (UIDs or accession), and `-input <file>`.
+- Output is controlled by `-format` and `-mode`: common PubMed formats include `-format docsum`, `-format abstract`, `-format medline` and `-format xml`; sequence databases support formats such as `-format fasta`, `-format gbc` (GenBank) and `-format gb`. `-format docsum -mode json` or `-format docsum:json` returns JSON summaries.
+- `esummary -db <database> -id <uid>` is a shorthand for `efetch -format docsum` and returns the `DocumentSummarySet` XML.
+- For sequence ranges use `-seq_start`, `-seq_stop` and `-strand`; for subset retrieval use `-start <first> -stop <last>` (1-based, inclusive). EDirect resolves the full UID set from `esearch` before fetching, so keep the upstream query focused when using a small subset.
 
-### 1. Script Review
+### Extract fields with xtract
+
 ```shell
-# Always download first and review scripts
-wget -q SOURCE_URL -O script.sh
-less script.sh  # or cat script.sh | head -50
-# Execute only after review
-./script.sh
+esearch -db pubmed -query "CRISPR[TIAB] AND cancer[TIAB]" |
+  efetch -format docsum -start 1 -stop 20 |
+  xtract -pattern DocumentSummary -element Id PubDate Source Title Name
 ```
 
-### 2. Environment Isolation
-- Running in Docker containers provides isolation
-- Use virtual machines for testing
-- Set up dedicated user accounts
+- `xtract -pattern <record-node> -element <field...>` emits one line per matching record; nested elements are located by name, so `Name` under `Author` appears for each author.
+- Refine layout or selection with `-sep`, `-tab`, `-pfx`, `-sfx`, `-group`, `-block`, `-deq`, `-outline`, `-select`, `-equals`, `-numeric`, `-upper`, `-lower`, `-tag`, `-att`, `-cls` and `-end`.
+- Extract article fields from full PubMed XML:
 
-### 3. Least Privilege
-- Do not run as root
-- Set appropriate file permissions
-- Use dedicated directories for data
+```shell
+esearch -db pubmed -query "CRISPR[TIAB] AND cancer[TIAB]" |
+  efetch -format xml -start 1 -stop 10 |
+  xtract -pattern PubmedArticle -element PMID ArticleTitle AbstractText
+```
 
-### 4. Network Controls
-- Configure firewall rules
-- Use proxies for controlled access
-- Monitor network traffic
+- `xtract -outline 3` on an XML record shows the available element hierarchy; use it before writing complex extraction expressions.
 
-## Notes
+## Link, filter and inspect databases
 
-**Important**: This skill requires manual installation and configuration. All installation steps require explicit user confirmation and execution.
+### elink: related records and citations
 
-This skill provides command-line access to NCBI databases through local installation of EDirect tools.
+```shell
+# PubMed papers related to a publication
+efetch -db pubmed -id 31452104 -format docsum |
+  elink -db pubmed -related |
+  efetch -format docsum |
+  xtract -pattern DocumentSummary -element Id Title
+
+# Cross-database links: PubMed articles to genes
+esearch -db pubmed -query "lycopene cyclase" |
+  elink -target gene |
+  efetch -format docsum -start 1 -stop 5 |
+  xtract -pattern DocumentSummary -element Id Name Description
+
+# Citation links: references (-cites) or citing papers (-cited)
+efetch -db pubmed -id 31600197 -format docsum | elink -db pubmed -cites
+efetch -db pubmed -id 31600197 -format docsum | elink -db pubmed -cited
+```
+
+- Options: `-target <database>` for cross-database links, `-related` for same-database neighbors, `-name <link-name>` to restrict links, and `-cmd <choice>` for alternate output (`uid`, `neighbor`, `score`, `acheck`, `ncheck`, `lcheck`, `llinks`, `llibs`, `prlinks`); `elink -help` lists the exact choices.
+- `-cited` and `-cites` use the NIH Open Citation Collection; do not claim exhaustive citation coverage.
+- Chain `elink` with `efilter`, `efetch` and `xtract` as shown in the official examples:
+
+```shell
+esearch -db pubmed -query "lycopene cyclase" |
+  elink -related |
+  elink -target protein |
+  efilter -organism rodents -source refseq |
+  efetch -format docsum |
+  xtract -pattern DocumentSummary -element AccessionVersion Title
+```
+
+### efilter, einfo and epost
+
+```shell
+# Filter linked records
+esearch -db pubmed -query "lycopene cyclase" |
+  elink -target protein |
+  efilter -organism rodents -source refseq |
+  efetch -format docsum
+
+# Inspect a database
+einfo -db pubmed
+einfo -db pubmed -fields
+
+# Put a small UID list on the history server for later steps
+epost -db pubmed -id 31452104,31600197
+```
+
+- `efilter` applies organism, source and other Entrez filters to a pipeline message; the same shortcuts can be passed directly to `esearch`.
+- `epost` emits an Entrez message carrying the history handle; pipe it into `efetch` or `elink` instead of repeating IDs.
+
+## Sequences, genes, structures and other databases
+
+```shell
+# Nucleotide record by accession (FASTA)
+efetch -db nuccore -id NM_000518.5 -format fasta
+
+# Search nucleotide records and fetch a bounded range
+esearch -db nuccore -query "NM_000518.5[ACCN]" |
+  efetch -format fasta
+
+# Protein sequence
+efetch -db protein -id NP_000509.1 -format fasta
+
+# Gene summaries
+esearch -db gene -query "BRCA1[GENE] AND human[ORGN]" |
+  efetch -format docsum -start 1 -stop 5 |
+  xtract -pattern DocumentSummary -element Id Name Description Chromosome
+
+# Taxonomy record
+efetch -db taxonomy -id 9606 -format xml
+```
+
+- Use `[ACCN]` for accessions, `[GENE]` for gene symbols and `[ORGN]` for organism names.
+- EDirect search examples: `esearch -db nuccore -query "MatK [GENE] AND NC_0:NC_999999999 [PACC]"`.
+- Sequence translation and subsequence extraction:
+
+```shell
+efetch -db nuccore -id NM_000518.5 -format fasta |
+  transmute -cds2prot -gcode 1 -all
+```
+
+- `transmute` options seen in official examples include `-cds2prot`, `-gcode`, `-all`, `-extract`, `-1-based`, `-loc <start..stop>`, `-every` and `-trim`; run `transmute -help` for the installed version.
+
+## Pipelines for common tasks
+
+### Batch abstracts for a list of PMIDs
+
+```shell
+efetch -db pubmed -id 31452104,31600197 -format abstract
+```
+
+For many IDs, write them one per line in the workspace and pass `-input <file>` to `efetch` or `epost`; keep the batch below NCBI limits and let EDirect batch the request.
+
+### Latest reviews on a topic
+
+```shell
+esearch -db pubmed -query "machine learning[TIAB] AND diagnosis[TIAB] AND review[PT] AND 2024:2026[PDAT]" |
+  efetch -format docsum -start 1 -stop 10 |
+  xtract -pattern DocumentSummary -element Id PubDate Source Title Name
+```
+
+### Follow linked records across databases
+
+```shell
+esearch -db pubmed -query "lycopene cyclase" |
+  elink -target protein |
+  efilter -organism rodents -source refseq |
+  efetch -format docsum -start 1 -stop 5 |
+  xtract -pattern DocumentSummary -element AccessionVersion Title
+```
+
+### Request an external JSON endpoint with nquire
+
+```shell
+nquire -get "https://mygene.info/v3/gene/2652"
+```
+
+- `nquire -get <url>` fetches an HTTP URL and prints the response; `nquire -lst <ftp-url>` lists FTP directories. Prefer native EDirect commands (`esearch`/`efetch`/`elink`) when one exists.
+
+### Local archives with rchive
+
+`rchive` and the companion `archive-*` scripts build local Entrez archives for offline work. For normal online literature or sequence requests, use `esearch` / `efetch`; run `rchive -help` only when the user explicitly asks to build or query a local archive.
+
+## Handling results
+
+- Prefer structured output (`-format docsum`, `-format docsum -mode json`, or `-format xml`) and narrow with `xtract` before returning results.
+- Keep full XML/JSON in workspace files when it is large; report the file path and a concise summary with key PMIDs/accessions.
+- Use `esearch` `Count` to report how many records matched; do not confuse the returned subset (`efetch -start`/`-stop`) with the total count.
+- If EDirect returns an error or no records, inspect stderr, verify the database name and query syntax with `einfo`, and retry once with a broader query rather than fabricating records.
+- For current date-dependent queries ("recent", "last year"), compute actual dates from the current date instead of guessing.

@@ -54,6 +54,7 @@ the storage seam ``encre.storage.io`` (ciphertext at rest).
 
 
 import os
+import re
 import statistics
 import threading
 import time
@@ -82,13 +83,59 @@ APP_POLL_SECONDS = 60.0
 STYLE_WINDOW = 200
 
 
-def _evolution_dir() -> str:
-    """The encrypted state namespace shared by all evolution subsystems."""
-    return "memory/evolution"
-
-
 def _evolution_path(name: str) -> str:
     return storage_key("memory", "evolution", name)
+
+
+def _normalize_path(raw: str) -> str:
+    value = str(raw or "").strip().strip('"').strip("'")
+    if not value:
+        return ""
+    value = os.path.expandvars(os.path.expanduser(value))
+    try:
+        return os.path.normcase(os.path.abspath(value))
+    except Exception:
+        return ""
+
+
+def _excluded_path(path: str, excludes: list[str]) -> bool:
+    candidate = _normalize_path(path)
+    if not candidate:
+        return False
+    for raw in excludes:
+        root = _normalize_path(raw)
+        if not root:
+            continue
+        if root.endswith(os.sep):
+            if candidate.startswith(root):
+                return True
+        elif candidate == root or candidate.startswith(root + os.sep):
+            return True
+    return False
+
+
+def _lnk_target_path(lnk_path: str) -> str:
+    """Best-effort extraction of a Windows shortcut's local target path."""
+    try:
+        with open(lnk_path, "rb") as handle:
+            data = handle.read(262144)
+    except OSError:
+        return ""
+    for match in re.finditer(rb"[A-Za-z]:\\[^\x00\r\n\"<>|*?]{1,500}", data):
+        raw = match.group()
+        try:
+            text = raw.decode("mbcs", errors="ignore").strip()
+        except LookupError:
+            text = raw.decode("utf-8", errors="ignore").strip()
+        if text:
+            return text
+    for match in re.finditer(
+        rb"(?:[A-Za-z]\x00:\x00\\\x00(?:[^\x00]\x00){1,500})", data
+    ):
+        text = match.group().decode("utf-16le", errors="ignore").strip()
+        if text:
+            return text
+    return ""
 
 
 # ---------------------------------------------------------------------------
@@ -341,10 +388,17 @@ class EnvironmentObserver:
             cfg = load_evolution_config()
             self._app_enabled = bool(cfg.get("env_app_scan", False))
             self._files_enabled = bool(cfg.get("env_file_scan", False))
+            raw_excludes = cfg.get("env_file_exclude_paths") or []
+            if isinstance(raw_excludes, str):
+                raw_excludes = re.split(r"[\r\n,;]+", raw_excludes)
+            self._file_excludes = [
+                str(item).strip() for item in raw_excludes if str(item).strip()
+            ]
         except Exception:
             logger.debug("exception suppressed", exc_info=True)
             self._app_enabled = False
             self._files_enabled = False
+            self._file_excludes = []
 
     def _save(self) -> None:
         """Persist rhythm state (failure logged only)."""
@@ -391,13 +445,23 @@ class EnvironmentObserver:
         if not os.path.isdir(recent_dir):
             return
         try:
-            names = {
+            entries = [
                 n
                 for n in os.listdir(recent_dir)
                 if n.lower().endswith(".lnk") and not n.startswith("~")
-            }
+            ]
         except OSError:
             return
+        excludes = list(getattr(self, "_file_excludes", []) or [])
+        names = set()
+        for name in entries:
+            target = _lnk_target_path(os.path.join(recent_dir, name))
+            if target:
+                if excludes and _excluded_path(target, excludes):
+                    continue
+                names.add(name)
+            elif not excludes:
+                names.add(name)
         seen: dict[str, Any] = self._state.setdefault("recent_files", {})
         seen["_day"] = today
         for name in names:

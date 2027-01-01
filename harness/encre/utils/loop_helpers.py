@@ -214,7 +214,9 @@ def _summarize_verify_result(tool: str, result: str, passed: bool) -> str:
     shell envelope.  This is best-effort: any parse failure falls back to a
     generic pass/fail tag so the ledger never breaks the loop.
     """
-    text = (result or "").strip()
+    from encre.utils.text import unwrap_tool_output
+
+    text = unwrap_tool_output(result).strip()
     try:
         data = json.loads(text)
     except Exception:
@@ -420,21 +422,6 @@ def _args_summary(args: dict[str, Any]) -> str:
         return json.dumps(args, ensure_ascii=False)[:600]
     except Exception:
         return str(args)[:600]
-
-
-def _turn_to_message_index(
-    messages: list[dict[str, Any]],
-    target_turn: int,
-) -> int | None:
-    if target_turn <= 0:
-        return 0
-    seen = 0
-    for i, m in enumerate(messages):
-        if m.get("role") == "assistant":
-            seen += 1
-            if seen == target_turn:
-                return i
-    return None
 
 
 def _permission_reason(tool_name: str) -> str:
@@ -742,6 +729,11 @@ def _infer_tool_semantics(tool_name: str, tool: Any) -> dict[str, str]:
         "retryability": retryability,
         "safe_fallback": safe_fallback,
     }
+
+
+def loop_session_id(loop: Any) -> str:
+    """Return *loop*'s session id, or ``""`` when unavailable."""
+    return str(getattr(getattr(loop, "session", None), "id", "") or "")
 
 
 def tool_call_name(tc: Any, default: str = "") -> str:

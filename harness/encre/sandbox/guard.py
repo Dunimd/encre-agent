@@ -290,7 +290,7 @@ _BOUNDARY_MARKER = "__encre_sandbox_boundary__"
 #: host callers above them may be attributed to the invoked plugin code.
 _TRANSPORT_PREFIXES: tuple[str, ...] = (
     "encre.plugins.transport",
-    "encre.plugins._transport_part",
+    "encre.plugins._transport_core",
     "encre.plugins._worker",
 )
 #: Verified in-tree plugin loader modules whose runtime registration calls are
@@ -832,7 +832,7 @@ def _boundary_kind(frame: Any) -> str:
     name = code.co_name
     qualname = getattr(code, "co_qualname", name)
     # ``LocalTransport`` methods may live on its private mixin in
-    # ``_transport_part`` (mixin split), so identify ``self`` via MRO names as
+    # ``_transport_core`` (mixin split), so identify ``self`` via MRO names as
     # well as module/qualname so callback boundaries never lose recognition.
     self_names = _mro_class_names(frame.f_locals.get("self"))
     is_local_transport = "LocalTransport" in self_names or (
@@ -1271,13 +1271,6 @@ def _is_sensitive_secret_dir(path: Any) -> bool:
     return False
 
 
-def _within_plugin_root(text: str, policy: GuardPolicy) -> bool:
-    if not policy.plugin_root:
-        return False
-    real = _fs._normalise(text)
-    return _fs._within(real, _fs._normalise(policy.plugin_root))
-
-
 def _check_read(path: Any, event: str) -> None:
     """Deny plugin-scope reads of host credential files anywhere on disk."""
     if path is None or isinstance(path, int):
@@ -1560,13 +1553,6 @@ def _build_private_guard_env() -> dict[str, Any]:
             clone.__defaults__ = remap(clone.__defaults__)
 
     return pg
-
-
-def _build_private_audit_hook(env: dict[str, Any] | None = None) -> Any:
-    """Return the sealed audit-hook callable from a private guard snapshot."""
-    if env is None:
-        env = _build_private_guard_env()
-    return env["_audit"]
 
 
 class _GuardTaskMeta(type):

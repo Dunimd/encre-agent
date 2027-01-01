@@ -16,8 +16,8 @@ The agent calls `image` with `action`, `image_path`, and the target format/setti
 
 ## Configuration
 
-Optional dependencies: `Pillow` (imaging), `pytesseract` + the Tesseract binary (OCR).
+Python dependencies declared in `pyproject.toml`: `Pillow>=10.0` and `pytesseract>=0.3.10`, installed automatically with the plugin package. OCR also needs the system Tesseract binary (and `TESSERACT_CMD` if it is not on `PATH`).
 
 ## Requirements
 
-Bundled with Encre Agent; `Pillow` is required for all actions and `pytesseract`/Tesseract for OCR.
+Bundled with Encre Agent; Python dependencies are installed automatically with the package. OCR requires a system Tesseract installation.

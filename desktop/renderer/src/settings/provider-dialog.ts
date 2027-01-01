@@ -160,6 +160,21 @@ const CAPABILITY_GROUPS: CapabilityGroupDef[] = [
 
 const CAPABILITY_ORDER: string[] = CAPABILITY_GROUPS.flatMap((group) => group.items.map((item) => item.id));
 const SELECTABLE_CAPABILITY_IDS = new Set(CAPABILITY_ORDER);
+// Per-model media verdicts derived by probing the image node once. They are
+// stored beside the selectable nodes so each model keeps its own input
+// surface; the provider checklist still unions only selectable nodes.
+const MULTIMODAL_MEDIA_NODES: readonly string[] = [
+  "multimodal_input_pdf",
+  "multimodal_input_audio",
+  "multimodal_input_video",
+];
+function _storedCapabilityNodes(selectedNodes: readonly string[]): string[] {
+  if (!selectedNodes.includes("multimodal_input")) return [...selectedNodes];
+  return [...selectedNodes, ...MULTIMODAL_MEDIA_NODES];
+}
+function _isStoredCapabilityNode(node: string): boolean {
+  return SELECTABLE_CAPABILITY_IDS.has(node) || MULTIMODAL_MEDIA_NODES.includes(node);
+}
 
 /** Selected capability nodes in stable catalogue order. */
 function _selectedCapabilityNodes(capabilities: Record<string, string>): string[] {
@@ -257,7 +272,7 @@ function _metaProbeResult(m: import("../core/types.js").ProviderModelMeta): Prob
   // not lose their declaration when another row/item is saved incrementally.
   const capabilities: Record<string, string> = {};
   for (const [node, verdict] of Object.entries(m.capabilities || {})) {
-    if (SELECTABLE_CAPABILITY_IDS.has(node) && (verdict === "supported" || verdict === "unsupported")) {
+    if (_isStoredCapabilityNode(node) && (verdict === "supported" || verdict === "unsupported")) {
       capabilities[node] = verdict;
     }
   }
@@ -288,7 +303,10 @@ function _buildValidatedModel(r: { model_id: string; name: string; enabled: bool
     ? r.detail.context_window
     : probedWindow > 0 ? probedWindow
       : r.detail.context_window > 0 ? r.detail.context_window : DEFAULT_CONTEXT_WINDOW;
-  const modelCapabilities = _selectedVerdicts(result, CAPABILITY_ORDER);
+  const modelCapabilities = _selectedVerdicts(
+    result,
+    _storedCapabilityNodes(CAPABILITY_ORDER),
+  );
   const visionVerdict = modelCapabilities.multimodal_input;
   return {
     name: r.name || r.model_id,
@@ -1311,7 +1329,7 @@ export function renderProviderDialogImpl(this: any, editIdx?: number): void {
           };
           const selectedVerdicts = _selectedVerdicts(
             { capabilities: mergedCapabilities, multimodal_support: merged.multimodal_support },
-            selectedCapabilityNodes,
+            _storedCapabilityNodes(selectedCapabilityNodes),
           );
           merged.capabilities = {
             ...selectedVerdicts,

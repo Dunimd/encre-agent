@@ -64,6 +64,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from encre_agent.attachments import acompose_turn_input
 from encre_agent.model_selection import apply_target_models
 from encre import PromptLoader
 from encre_agent.server.session_manager import SessionState
@@ -344,7 +345,7 @@ class SubmitBacklog:
                     return
             except Exception:
                 logger.debug(
-                    '%s blocked predicate failed for %s',
+                    "%s blocked predicate failed for %s",
                     self._adapter,
                     session_id,
                     exc_info=True,
@@ -396,7 +397,7 @@ class SubmitBacklog:
             task = asyncio.create_task(_drain())
         except RuntimeError:
             # No running loop (shutdown edge): drop instead of crashing.
-            logger.warning('%s cannot drain queued submit for %s: no event loop', self._adapter, session_id)
+            logger.warning("%s cannot drain queued submit for %s: no event loop", self._adapter, session_id)
             return
         self._drain_waiters[session_id] = task
         self._track_task(task)
@@ -545,7 +546,7 @@ class SubmitBacklog:
         except RuntimeError:
             return
         except Exception as e:
-            logger.debug('%s listener dispatch failed: %s', self._adapter, e)
+            logger.debug("%s listener dispatch failed: %s", self._adapter, e)
             return
         self._track_task(task)
 
@@ -739,6 +740,7 @@ class EventRouter:
         session_id: str | None = None,
         system_prompt: str | None = None,
         target_model_ids: list[str] | None = None,
+        attachments: list[dict[str, Any]] | None = None,
     ) -> str:
         """Submit a prompt and gather the full text response (non-streaming).
 
@@ -751,6 +753,8 @@ class EventRouter:
             system_prompt: Optional system-prompt override.
             target_model_ids: Optional restriction on which models may serve
                 this run.
+            attachments: Staged attachment dicts (same shape as desktop
+                ``run`` attachments), routed through the shared pipeline.
 
         Returns:
             The concatenated assistant text. Non-text events and a ``Finish``
@@ -764,6 +768,7 @@ class EventRouter:
             session_id=session_id,
             system_prompt=system_prompt,
             target_model_ids=target_model_ids,
+            attachments=attachments,
         ):
             if isinstance(event, TextDelta) and event.text:
                 parts.append(event.text)
@@ -779,6 +784,7 @@ class EventRouter:
         target_model_ids: list[str] | None = None,
         metadata: dict[str, Any] | None = None,
         queue_if_busy: bool = True,
+        attachments: list[dict[str, Any]] | None = None,
     ) -> AsyncGenerator[AgentEvent, None]:
         """Submit a prompt and stream AgentEvent results as they arrive.
 
@@ -807,6 +813,11 @@ class EventRouter:
                 with a terminal ``Finish(reason="busy")``.  Callers that
                 deliver the reply themselves pass ``False`` so they can wait
                 and retry instead of losing the response in a silent drain.
+            attachments: Staged attachment dicts for the user message. They
+                go through :func:`encre_agent.attachments.acompose_turn_input`
+                exactly like desktop composer attachments, so multimodal
+                detection, non-vision projection and synthetic attachment
+                context are identical on every surface.
 
         Yields:
             Agent events as the run progresses, always terminated by exactly
@@ -864,6 +875,7 @@ class EventRouter:
                         "system_prompt": system_prompt,
                         "target_model_ids": list(target_model_ids) if target_model_ids is not None else None,
                         "metadata": dict(metadata) if metadata else None,
+                        "attachments": list(attachments) if attachments else None,
                     },
                 )
             yield Finish(reason="busy", error="Session already running")
@@ -880,8 +892,17 @@ class EventRouter:
         stream_key = f"{channel_name}:{session_id}"
 
         # Add the user message to history before running so a resumed session
-        # reads its own prior turns plus the new prompt.
-        info.agent.add_message("user", prompt)
+        # reads its own prior turns plus the new prompt.  Attachments use the
+        # same shared plan as the desktop run handler: multimodal models get a
+        # typed content array, text-only models get machine-context notes, and
+        # the stored user message keeps only the user's own words.
+        _turn_plan = await acompose_turn_input(info.agent, prompt, attachments)
+        _user_kwargs: dict[str, Any] = {}
+        if _turn_plan.history_attachments:
+            _user_kwargs["attachments"] = _turn_plan.history_attachments
+        info.agent.add_message("user", _turn_plan.user_content, **_user_kwargs)
+        if _turn_plan.attachment_context:
+            info.agent.add_message("user", _turn_plan.attachment_context, is_synthetic=True)
 
         # Build channel context as custom_instructions (not system_prompt) so
         # that the prompt builder still runs and produces the full system
@@ -954,7 +975,7 @@ class EventRouter:
         _last_response_text = ""
         try:
             async for event in info.agent.run(
-                prompt=prompt,
+                prompt=_turn_plan.run_prompt,
                 system_prompt=system_prompt,
                 custom_instructions=custom_instructions,
             ):
@@ -989,7 +1010,7 @@ class EventRouter:
             self._manager.set_session_state(session_id, SessionState.IDLE)
             self._manager.release_slot()
             self._manager._save_session(info)
-            self._manager.notify_session_completed()
+            self._manager.notify_session_completed(session_id)
             self._active_streams.pop(stream_key, None)
             # A run finished: grant the session's queued submits their turn.
             # Runs after the first are chained through each drained run's own
@@ -1057,6 +1078,7 @@ class EventRouter:
                     system_prompt=entry.get("system_prompt"),
                     target_model_ids=entry.get("target_model_ids"),
                     metadata=entry.get("metadata"),
+                    attachments=entry.get("attachments"),
                 ):
                     pass  # a drained run has no live consumer to stream to
         except Exception:

@@ -27,6 +27,8 @@ classifiers = [
 ]
 dependencies = [
     "encre-harness>=0.5.1",
+    "Pillow>=10.0",
+    "pytesseract>=0.3.10",
 ]
 
 [project.license]
@@ -34,12 +36,6 @@ text = "Apache-2.0"
 
 [project.entry-points."ea.plugins"]
 image = "ea_tool_image.plugin:create_plugin"
-
-[project.optional-dependencies]
-all = [
-    "Pillow",
-    "pytesseract",
-]
 
 [tool.ea]
 icon = "image"

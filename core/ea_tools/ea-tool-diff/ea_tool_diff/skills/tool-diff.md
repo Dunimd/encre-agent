@@ -1,7 +1,6 @@
 ---
 name: tool-diff
 description: "Structured diff for text, files, or directory trees: unified/context/JSON/HTML, or change statistics."
-hidden: true
 context: inline
 ---
 

@@ -1,122 +1,86 @@
 ---
 name: skill-creator
-description: Create new skills, modify and improve existing skills, and measure skill performance. Use when users want to create a skill from scratch, edit, or optimize an existing skill, run evals to test a skill, benchmark skill performance with variance analysis, or optimize a skill's description for better triggering accuracy.
+description: Create new Encre skills, update or improve existing skills, validate and package skill folders, and evaluate skill behavior with test prompts and local reports. Use when the user asks to turn a workflow into a skill, author or edit a SKILL.md, improve a skill's description or trigger accuracy, or build a skill evaluation/benchmark report.
 ---
 
 # Skill Creator
 
-A skill for creating new skills and iteratively improving them.
+Use this skill to create, refine, validate, package, and evaluate Encre skills.
 
-At a high level, the process of creating a skill goes like this:
+## Workflow
 
-- Decide what you want the skill to do and roughly how it should do it
-- Write a draft of the skill
-- Create a few test prompts and run claude-with-access-to-the-skill on them
-- Help the user evaluate the results both qualitatively and quantitatively
-  - While the runs happen in the background, draft some quantitative evals if there aren't any (if there are some, you can either use as is or modify if you feel something needs to change about them). Then explain them to the user (or if they already existed, explain the ones that already exist)
-  - Use the `eval-viewer/generate_review.py` script to show the user the results for them to look at, and also let them look at the quantitative metrics
-- Rewrite the skill based on feedback from the user's evaluation of the results (and also if there are any glaring flaws that become apparent from the quantitative benchmarks)
-- Repeat until you're satisfied
-- Expand the test set and try again at larger scale
+1. **Capture intent** — clarify what the skill should enable, when it should trigger, the expected output, and whether test cases are needed.
+2. **Interview and research** — ask about edge cases, input/output formats, examples, dependencies, and existing skills or files to reuse.
+3. **Write `SKILL.md`** — draft the skill using the guide below.
+4. **Validate** — run `scripts/quick_validate.py` and fix any errors.
+5. **Optional evaluation** — build realistic test prompts, run them with and without the skill, grade the outputs, and review the results.
+6. **Iterate** — revise instructions/descriptions based on failures and user feedback.
+7. **Package** — run `scripts/package_skill.py` to produce a distributable `.skill` archive (a zip Encre can install as a skill package).
 
-Your job when using this skill is to figure out where the user is in this process and then jump in and help them progress through these stages. So for instance, maybe they're like "I want to make a skill for X". You can help narrow down what they mean, write a draft, write the test cases, figure out how they want to evaluate, run all the prompts, and repeat.
+## When to Use
 
-On the other hand, maybe they already have a draft of the skill. In this case you can go straight to the eval/iterate part of the loop.
+- The user wants a new skill from scratch or wants to convert a repeated workflow into a skill.
+- The user wants an existing skill edited, simplified, or made easier to trigger.
+- The user wants to validate/package a skill folder or produce an evaluation report.
 
-Of course, you should always be flexible and if the user is like "I don't need to run a bunch of evaluations, just vibe with me", you can do that instead.
+## When NOT to Use
 
-Then after the skill is done (but again, the order is flexible), you can also run the skill description improver, which we have a whole separate script for, to optimize the triggering of the skill.
-
-Cool? Cool.
-
-## Communicating with the user
-
-The skill creator is liable to be used by people across a wide range of familiarity with coding jargon. If you haven't heard (and how could you, it's only very recently that it started), there's a trend now where the power of Claude is inspiring plumbers to open up their terminals, parents and grandparents to google "how to install npm". On the other hand, the bulk of users are probably fairly computer-literate.
-
-So please pay attention to context cues to understand how to phrase your communication! In the default case, just to give you some idea:
-
-- "evaluation" and "benchmark" are borderline, but OK
-- for "JSON" and "assertion" you want to see serious cues from the user that they know what those things are before using them without explaining them
-
-It's OK to briefly explain terms if you're in doubt, and feel free to clarify terms with a short definition if you're unsure if the user will get it.
-
----
+- The user wants a full Encre plugin or tool package instead of a skill; use the Encre plugin SDK workflow instead.
+- The user only wants a one-off answer, not a reusable skill.
 
 ## Creating a skill
 
 ### Capture Intent
 
-Start by understanding the user's intent. The current conversation might already contain a workflow the user wants to capture (e.g., they say "turn this into a skill"). If so, extract answers from the conversation history first — the tools used, the sequence of steps, corrections the user made, input/output formats observed. The user may need to fill the gaps, and should confirm before proceeding to the next step.
+Extract answers from the conversation first when available: the user's goal, steps, corrections, inputs/outputs, and format requirements. Confirm gaps before writing.
 
-1. What should this skill enable Claude to do?
-2. When should this skill trigger? (what user phrases/contexts)
-3. What's the expected output format?
-4. Should we set up test cases to verify the skill works? Skills with objectively verifiable outputs (file transforms, data extraction, code generation, fixed workflow steps) benefit from test cases. Skills with subjective outputs (writing style, art) often don't need them. Suggest the appropriate default based on the skill type, but let the user decide.
+1. What should the skill help the agent do?
+2. When should it trigger (user phrases and situations)?
+3. What is the expected output format?
+4. Do objectively verifiable test cases make sense? Suggest them for file transforms, extraction, coding, and fixed workflows; skip for subjective writing/art unless requested.
 
 ### Interview and Research
 
-Proactively ask questions about edge cases, input/output formats, example files, success criteria, and dependencies. Wait to write test prompts until you've got this part ironed out.
+Ask about edge cases, input/output formats, example files, success criteria, and dependencies. Use available search/MCP tools to check best practices and existing skills when useful.
 
-Check available MCPs - if useful for research (searching docs, finding similar skills, looking up best practices), research in parallel via subagents if available, otherwise inline. Come prepared with context to reduce burden on the user.
+### Write SKILL.md
 
-### Write the SKILL.md
+Frontmatter fields:
 
-Based on the user interview, fill in these components:
+- **name**: kebab-case identifier, e.g. `pdf-extract`.
+- **description**: the primary trigger signal. State both what the skill does and when to use it, with concrete user intents and keywords. Keep it concise (under ~1024 characters); all "when to use" guidance belongs here.
+- **compatibility** (optional): required tools or dependencies.
+- Encre also recognizes optional registry fields such as `allowed-tools`, `metadata`, `aliases`, `when_to_use`, `model`, and `context`; include only what the skill actually needs.
 
-- **name**: Skill identifier
-- **description**: When to trigger, what it does. This is the primary triggering mechanism - include both what the skill does AND specific contexts for when to use it. All "when to use" info goes here, not in the body. Note: currently Claude has a tendency to "undertrigger" skills -- to not use them when they'd be useful. To combat this, please make the skill descriptions a little bit "pushy". So for instance, instead of "How to build a simple fast dashboard to display internal Anthropic data.", you might write "How to build a simple fast dashboard to display internal Anthropic data. Make sure to use this skill whenever the user mentions dashboards, data visualization, internal metrics, or wants to display any kind of company data, even if they don't explicitly ask for a 'dashboard.'"
-- **compatibility**: Required tools, dependencies (optional, rarely needed)
-- **the rest of the skill :)**
-
-### Skill Writing Guide
-
-#### Anatomy of a Skill
+#### Skill structure
 
 ```
 skill-name/
-├── SKILL.md (required)
-│   ├── YAML frontmatter (name, description required)
-│   └── Markdown instructions
-└── Bundled Resources (optional)
-    ├── scripts/    - Executable code for deterministic/repetitive tasks
-    ├── references/ - Docs loaded into context as needed
-    └── assets/     - Files used in output (templates, icons, fonts)
+├── SKILL.md              # required: YAML frontmatter + instructions
+├── scripts/              # optional: deterministic runnable helpers
+├── references/           # optional: detailed docs loaded on demand
+├── assets/               # optional: templates/files used in output
+└── agents/               # optional: subagent instructions for grading/analysis
 ```
 
-#### Progressive Disclosure
+#### Progressive disclosure
 
-Skills use a three-level loading system:
-1. **Metadata** (name + description) - Always in context (~100 words)
-2. **SKILL.md body** - In context whenever skill triggers (<500 lines ideal)
-3. **Bundled resources** - As needed (unlimited, scripts can execute without loading)
+1. **Metadata** (name + description) is always visible to the agent when choosing skills.
+2. **SKILL.md body** loads when the skill triggers — keep it focused, preferably under 500 lines.
+3. **Bundled resources** load or execute only when needed.
 
-These word counts are approximate and you can feel free to go longer if needed.
+Guidelines:
 
-**Key patterns:**
-- Keep SKILL.md under 500 lines; if you're approaching this limit, add an additional layer of hierarchy along with clear pointers about where the model using the skill should go next to follow up.
-- Reference files clearly from SKILL.md with guidance on when to read them
-- For large reference files (>300 lines), include a table of contents
+- Write instructions in the imperative form and explain *why* when behavior matters.
+- Link references from `SKILL.md` and tell the agent when to read each one.
+- For large reference files (>300 lines), include a short table of contents.
+- Keep a single skill focused; split multi-domain workflows with per-domain reference files.
+- Skills must never contain malware, exploit code, or deceptive instructions. Refuse requests for misleading or harmful skills.
 
-**Domain organization**: When a skill supports multiple domains/frameworks, organize by variant:
-```
-cloud-deploy/
-├── SKILL.md (workflow + selection)
-└── references/
-    ├── aws.md
-    ├── gcp.md
-    └── azure.md
-```
-Claude reads only the relevant reference file.
+#### Output format pattern
 
-#### Principle of Lack of Surprise
+When a skill needs a fixed report shape, state it explicitly and include an example:
 
-This goes without saying, but skills must not contain malware, exploit code, or any content that could compromise system security. A skill's contents should not surprise the user in their intent if described. Don't go along with requests to create misleading skills or skills designed to facilitate unauthorized access, data exfiltration, or other malicious activities. Things like a "roleplay as an XYZ" are OK though.
-
-#### Writing Patterns
-
-Prefer using the imperative form in instructions.
-
-**Defining output formats** - You can do it like this:
 ```markdown
 ## Report structure
 ALWAYS use this exact template:
@@ -126,7 +90,8 @@ ALWAYS use this exact template:
 ## Recommendations
 ```
 
-**Examples pattern** - It's useful to include examples. You can format them like this (but if "Input" and "Output" are in the examples you might want to deviate a little):
+#### Example pattern
+
 ```markdown
 ## Commit message format
 **Example 1:**
@@ -134,15 +99,9 @@ Input: Added user authentication with JWT tokens
 Output: feat(auth): implement JWT-based authentication
 ```
 
-### Writing Style
-
-Try to explain to the model why things are important in lieu of heavy-handed musty MUSTs. Use theory of mind and try to make the skill general and not super-narrow to specific examples. Start by writing a draft and then look at it with fresh eyes and improve it.
-
 ### Test Cases
 
-After writing the skill draft, come up with 2-3 realistic test prompts — the kind of thing a real user would actually say. Share them with the user: [you don't have to use this exact language] "Here are a few test cases I'd like to try. Do these look right, or do you want to add more?" Then run them.
-
-Save test cases to `evals/evals.json`. Don't write assertions yet — just the prompts. You'll draft assertions in the next step while the runs are in progress.
+After drafting, propose 2–3 realistic prompts and confirm them with the user. Save them to `evals/evals.json`:
 
 ```json
 {
@@ -158,11 +117,35 @@ Save test cases to `evals/evals.json`. Don't write assertions yet — just the p
 }
 ```
 
-See `references/schemas.md` for the full schema (including the `assertions` field, which you'll add later).
+See `references/schemas.md` for the full schema including optional assertions.
 
+## Validation and packaging
 
----
+Run these from the skill directory (`SKILL.md`'s parent, i.e. the `skill-creator` skill folder; pass the target skill folder path):
 
-> **Note:** This document is longer than the recommended 16K character limit.
-> The detailed reference material has been moved to [`references/excerpt.md`](references/excerpt.md).
-> Read that file for the complete content.
+```bash
+python scripts/quick_validate.py <path/to/my-skill>
+python scripts/package_skill.py <path/to/my-skill> [output-dir]
+```
+
+- `quick_validate.py` checks frontmatter structure, required `name`/`description`, kebab-case naming, and length limits. It accepts baseline and Encre-specific frontmatter keys.
+- `package_skill.py` validates first, then writes `<skill-name>.skill` (a zip archive) excluding caches, `node_modules`, `*.pyc`, `.DS_Store`, and root-level `evals/`. The resulting archive can be installed through Encre's skill/package upload flow.
+- `scripts/utils.py` exposes `parse_skill_md` for parsing name/description/content.
+
+## Evaluation and reporting (optional)
+
+Encre does not shell out to another CLI to run the skill; the agent runs test prompts in separate Encre sessions (or asks the user to), then collects outputs into an iteration workspace:
+
+```
+iteration-1/
+└── eval-1/
+    ├── with_skill/run-1/{outputs/,grading.json,timing.json}
+    └── without_skill/run-1/{outputs/,grading.json,timing.json}
+```
+
+- Use `agents/grader.md` to grade assertions from outputs into `grading.json` (fields: `text`, `passed`, `evidence`; summary: `passed`, `failed`, `total`, `pass_rate`).
+- `agents/comparator.md` and `agents/analyzer.md` describe blind A/B comparison and benchmark analysis.
+- `scripts/aggregate_benchmark.py <benchmark_dir>` produces `benchmark.json` and `benchmark.md` with per-configuration mean/stddev/min/max and deltas.
+- `eval-viewer/generate_review.py <workspace>` serves a local review page (or use `--static <path>` for a standalone HTML file) that embeds run outputs and saves reviewer feedback to `feedback.json`.
+- `scripts/generate_report.py <results.json> -o report.html` renders an HTML iteration/description-optimization report when description evaluation data is available.
+- For deeper review, inspect failures yourself and update the skill instructions or description. Keep train/test splits when optimizing a description to reduce overfitting.

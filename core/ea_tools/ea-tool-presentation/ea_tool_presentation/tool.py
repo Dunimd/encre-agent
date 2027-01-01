@@ -66,10 +66,12 @@ their ordering is not stable across ``python-pptx`` versions.
 """
 
 import importlib
+import io
 import json
 import os
 from typing import Any
 
+from encre.pluginapi.fs import file_size, is_file, read_bytes, write_bytes
 from encre.pluginapi.tools import build_tool
 
 
@@ -131,7 +133,21 @@ def _ensure_pptx() -> None:
     try:
         importlib.import_module("pptx")
     except ImportError as exc:
-        raise ImportError("python-pptx is required. Install with: pip install python-pptx") from exc
+        raise ImportError("python-pptx is required; it is installed with the ea-tool-presentation package.") from exc
+
+
+def _open_prs(file_path: str):
+    """Open a PowerPoint deck through the sandboxed SDK filesystem seam."""
+    from pptx import Presentation
+
+    return Presentation(io.BytesIO(read_bytes(file_path)))
+
+
+def _save_prs(prs: Any, file_path: str) -> None:
+    """Serialize a PowerPoint deck to ``file_path`` via the SDK filesystem seam."""
+    buf = io.BytesIO()
+    prs.save(buf)
+    write_bytes(file_path, buf.getvalue())
 
 
 def _ppt_read(file_path: str) -> str:
@@ -151,11 +167,10 @@ def _ppt_read(file_path: str) -> str:
         an ``"Error: ..."`` string on failure.
     """
     _ensure_pptx()
-    from pptx import Presentation
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
-        prs = Presentation(file_path)
+        prs = _open_prs(file_path)
         parts = []
         for i, slide in enumerate(prs.slides):
             parts.append(f"\n--- Slide {i + 1} ---")
@@ -195,11 +210,10 @@ def _ppt_extract_text(file_path: str) -> str:
         ``"Error: ..."`` string on failure.
     """
     _ensure_pptx()
-    from pptx import Presentation
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
-        prs = Presentation(file_path)
+        prs = _open_prs(file_path)
         texts = []
         for slide in prs.slides:
             for shape in slide.shapes:
@@ -231,27 +245,29 @@ def _ppt_info(file_path: str) -> str:
         failure.
     """
     _ensure_pptx()
-    from pptx import Presentation
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
-        prs = Presentation(file_path)
+        prs = _open_prs(file_path)
         slide_width = prs.slide_width
         slide_height = prs.slide_height
         core_props = prs.core_properties
-        return json.dumps({
-            "file": os.path.basename(file_path),
-            "size_bytes": os.path.getsize(file_path),
-            "slides": len(prs.slides),
-            "slide_width_emu": slide_width,
-            "slide_height_emu": slide_height,
-            "slide_width_inches": round(slide_width / 914400, 1),
-            "slide_height_inches": round(slide_height / 914400, 1),
-            "author": str(core_props.author or ""),
-            "title": str(core_props.title or ""),
-            "created": str(core_props.created or ""),
-            "modified": str(core_props.modified or ""),
-        }, indent=2)
+        return json.dumps(
+            {
+                "file": os.path.basename(file_path),
+                "size_bytes": file_size(file_path),
+                "slides": len(prs.slides),
+                "slide_width_emu": slide_width,
+                "slide_height_emu": slide_height,
+                "slide_width_inches": round(slide_width / 914400, 1),
+                "slide_height_inches": round(slide_height / 914400, 1),
+                "author": str(core_props.author or ""),
+                "title": str(core_props.title or ""),
+                "created": str(core_props.created or ""),
+                "modified": str(core_props.modified or ""),
+            },
+            indent=2,
+        )
     except Exception as e:
         return f"Error reading presentation info: {e}"
 
@@ -305,7 +321,7 @@ def _ppt_create(file_path: str, title: str, slides: list) -> str:
                         tf = slide.placeholders[1].text_frame
                         tf.text = content
 
-        prs.save(file_path)
+        _save_prs(prs, file_path)
         return f"Presentation created: {os.path.abspath(file_path)} ({len(prs.slides)} slides)"
     except Exception as e:
         return f"Error creating presentation: {e}"
@@ -334,11 +350,10 @@ def _ppt_add_slide(file_path: str, slide_type: str, content: str) -> str:
         an ``"Error: ..."`` string on failure.
     """
     _ensure_pptx()
-    from pptx import Presentation
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
-        prs = Presentation(file_path)
+        prs = _open_prs(file_path)
         layout_map = {
             "blank": prs.slide_layouts[6],
             "title": prs.slide_layouts[0],
@@ -368,7 +383,7 @@ def _ppt_add_slide(file_path: str, slide_type: str, content: str) -> str:
                             p = tf.add_paragraph()
                             p.text = line
 
-        prs.save(file_path)
+        _save_prs(prs, file_path)
         return f"Slide added to {os.path.basename(file_path)} (layout: {slide_type})"
     except Exception as e:
         return f"Error adding slide: {e}"
@@ -391,11 +406,10 @@ def _ppt_list_slides(file_path: str) -> str:
         or an ``"Error: ..."`` string on failure.
     """
     _ensure_pptx()
-    from pptx import Presentation
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
-        prs = Presentation(file_path)
+        prs = _open_prs(file_path)
         if not prs.slides:
             return "No slides in presentation."
         out = [f"Total slides: {len(prs.slides)}"]
@@ -405,7 +419,7 @@ def _ppt_list_slides(file_path: str) -> str:
             title_text = ""
             if slide.shapes.title:
                 title_text = slide.shapes.title.text[:60]
-            out.append(f"  Slide {i+1}: layout={layout}, shapes={shape_count}, title={title_text!r}")
+            out.append(f"  Slide {i + 1}: layout={layout}, shapes={shape_count}, title={title_text!r}")
         return "\n".join(out)
     except Exception as e:
         return f"Error listing slides: {e}"

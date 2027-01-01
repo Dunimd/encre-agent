@@ -53,6 +53,7 @@ Public API:
 
 import asyncio
 import contextlib
+import inspect
 import json
 import time
 import uuid
@@ -74,7 +75,7 @@ from encre_agent.protocol.handlers.workspace_store import (
 from encre_agent.protocol.render import renderer_session_messages
 from encre_agent.protocol.session_router import SubmitBacklog
 from encre_agent.server.protocol import serialize_server_message
-from encre_agent.server.session_manager import FIRMIANA_SESSION_ID, SessionManager
+from encre_agent.server.session_manager import SessionManager
 from encre_agent.settings_manager import load_custom_slash_commands
 from encre.session_modes import get_session_mode_defs
 from encre_agent.slash_commands import unified_command_defs
@@ -88,14 +89,6 @@ logger = get_logger(__name__)
 # ``BaseWSHandler._send``). ~128 KB of JSON is roughly a millisecond of dumps on
 # a desktop CPU and up to tens of milliseconds on a large export/snapshot.
 _LARGE_FRAME_CHARS = 131_072
-
-#: Frames that may still reach the client for the Firmiana surface session.
-#: Firmiana is direct-send, but proactive gated reports and in-run permission
-#: prompts must remain visible, and an explicit ``resume`` must replay the
-#: persisted transcript via ``session_ready``; every other run/state frame is
-#: suppressed.
-_FIRMIANA_DIRECT_SEND_ALLOWED = frozenset({"firmiana_message", "permission_request", "session_ready"})
-
 
 def _json_size_hint(value: Any, budget: int) -> int:
     """Approximate the serialised size of ``value``, stopping at ``budget``.
@@ -141,38 +134,80 @@ def _payload_is_large(kwargs: dict[str, Any], limit: int = _LARGE_FRAME_CHARS) -
     return False
 
 
-async def _enqueue_outbox(state: ConnectionState, payload: str, already_encrypted: bool) -> bool:
-    """Queue one frame without hanging a dead connection on a full outbox.
+async def _close_overflowed_outbox(state: ConnectionState, queue_size: int) -> None:
+    """Disconnect a slow consumer whose outbox overflowed instead of blocking producers.
 
-    A full queue applies backpressure while the writer is alive.  If the writer
-    exits and marks the connection closed, waiting producers wake immediately
-    instead of blocking forever on ``Queue.put`` with nobody draining it.
+    Frames are never dropped silently: the connection is marked closed, its
+    queued frames are cleared and the socket is closed with code 4408 so the
+    client reconnects and resynchronises from the authoritative session state.
+
+    Args:
+        state: The connection whose outbox overflowed.
+        queue_size: Configured outbox capacity, for diagnostics.
+    """
+    if state.closed:
+        return
+    logger.warning(
+        "outbox overflow on %s (capacity=%d); closing slow connection",
+        state.describe(),
+        queue_size,
+    )
+    state.mark_closed()
+    while True:
+        try:
+            state.outbox.get_nowait()
+        except asyncio.QueueEmpty:
+            break
+    writer = state.writer_task
+    if writer is not None and not writer.done():
+        writer.cancel()
+    close = getattr(state.ws, "close", None)
+    if close is None:
+        return
+    try:
+        result = close(code=4408, reason="outbox overflow")
+        if inspect.isawaitable(result):
+            await asyncio.wait_for(result, timeout=1.0)
+    except Exception:
+        logger.debug("closing overflowed connection failed", exc_info=True)
+
+
+async def _enqueue_outbox(
+    state: ConnectionState,
+    payload: str,
+    already_encrypted: bool,
+    *,
+    on_overflow=None,
+) -> bool:
+    """Queue one frame without blocking producers behind a slow consumer.
+
+    A connection that cannot keep up is disconnected on overflow rather than
+    applying backpressure to the agent loop or other clients.  Frames are never
+    dropped silently: the connection is closed with code 4408 and the client
+    resynchronises on reconnect.
+
+    Args:
+        state: Target connection.
+        payload: Serialised frame (plaintext unless *already_encrypted*).
+        already_encrypted: Whether *payload* is already ciphertext.
+        on_overflow: Optional callback invoked with *state* after overflow so
+            the owning handler can cancel work bound to that connection.
 
     Returns:
-        ``False`` when the connection closed before/while queueing.
+        ``False`` when the connection was closed before/while queueing.
     """
     if state.closed:
         return False
-    item = (payload, already_encrypted)
     try:
-        state.outbox.put_nowait(item)
+        state.outbox.put_nowait((payload, already_encrypted))
         return True
     except asyncio.QueueFull:
-        pass
-    put_task = asyncio.create_task(state.outbox.put(item))
-    closed_task = asyncio.create_task(state.closed_event.wait())
-    try:
-        done, pending = await asyncio.wait(
-            {put_task, closed_task}, return_when=asyncio.FIRST_COMPLETED
-        )
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        return put_task in done and not put_task.cancelled() and not state.closed
-    finally:
-        for task in (put_task, closed_task):
-            if not task.done():
-                task.cancel()
+        await _close_overflowed_outbox(state, state.outbox.maxsize)
+        if on_overflow is not None:
+            with contextlib.suppress(Exception):
+                on_overflow(state)
+        return False
+
 
 # Register the product-layer provider adapters once, before any handler may
 # call ``create_backend``.  Idempotent, so importing this module twice is safe.
@@ -219,7 +254,7 @@ class _BroadcastWs:
                 continue
             writer = state.writer_task
             if writer is not None and not writer.done():
-                await _enqueue_outbox(state, payload, True)
+                await _enqueue_outbox(state, payload, True, on_overflow=self._handler._cancel_current_task)
             else:
                 try:
                     await state.ws.send(payload)
@@ -690,11 +725,7 @@ class HandlerBase:
         # Drop private keys (e.g. the non-serialisable ``_owner`` socket
         # reference) so the payload stays JSON-encodable.
         items = [{k: v for k, v in e.items() if not k.startswith("_")} for e in backlog.entries(session_id)]
-        for state in self._connections_state.states():
-            if state.ws is None:
-                continue
-            with contextlib.suppress(Exception):
-                await self._send(state.ws, "queued_submits", session_id=session_id, items=items)
+        self._fanout("queued_submits", session_id=session_id, items=items)
 
     async def _broadcast_queued_run_started(self, session_id: str, entry: dict[str, Any]) -> None:
         """Announce that a drained queue entry started running.
@@ -707,13 +738,12 @@ class HandlerBase:
             entry: The drained payload (``prompt``/``metadata`` are read).
         """
         metadata = entry.get("metadata") or {}
-        for state in self._connections_state.states():
-            if state.ws is None:
-                continue
-            with contextlib.suppress(Exception):
-                await self._send(
-                    state.ws, "queued_run_started", session_id=session_id, prompt=entry.get("prompt", ""), mode=(metadata or {}).get("mode")
-                )
+        self._fanout(
+            "queued_run_started",
+            session_id=session_id,
+            prompt=entry.get("prompt", ""),
+            mode=(metadata or {}).get("mode"),
+        )
 
     # Max items per ``data_shard`` frame. Small enough that each frame's JSON
     # encode + transfer stays in the milliseconds, large enough that the frame
@@ -776,12 +806,6 @@ class HandlerBase:
             msg_type: The server message type being sent.
             **kwargs: Fields of the message payload.
 
-        Firmiana is direct-send: frames belonging to ``FIRMIANA_SESSION_ID`` are
-        dropped at this boundary, except proactive ``firmiana_message`` reports,
-        in-run ``permission_request`` prompts, and the explicit resume replay
-        (``session_ready``).  Model output and run state therefore never leak to
-        the client.
-
         Returns:
             None.
 
@@ -790,8 +814,6 @@ class HandlerBase:
             caller sending a best-effort broadcast must not be interrupted by one
             bad payload.
         """
-        if kwargs.get("session_id") == FIRMIANA_SESSION_ID and msg_type not in _FIRMIANA_DIRECT_SEND_ALLOWED:
-            return
         if msg_type == "error":
             # Every error frame is logged exactly once at the send boundary, so
             # user-input rejections are WARNING (never ERROR) and unexpected
@@ -831,7 +853,7 @@ class HandlerBase:
             await self._send_direct(state, payload, msg_type)
             return
 
-        await _enqueue_outbox(state, payload, False)
+        await _enqueue_outbox(state, payload, False, on_overflow=self._cancel_current_task)
 
     async def _send_error(
         self,
@@ -933,8 +955,8 @@ class HandlerBase:
                     self._cancel_current_task(state)
                     return
         finally:
-            # Release queued frames (and wake any backpressured producers via
-            # the queue's putter notifications) once the writer is gone.
+            # Release queued frames once the writer is gone; producers never
+            # block on a full outbox (overflow disconnects the slow peer).
             while True:
                 try:
                     state.outbox.get_nowait()
@@ -964,15 +986,14 @@ class HandlerBase:
             state.send_lock.release()
 
     def _fanout(self, msg_type: str, build_kwargs=None, on_error=None, **kwargs) -> None:
-        """Send one frame to every live connection, concurrently and untracked.
+        """Send one frame to every live connection without blocking on slow peers.
 
         This is the only sanctioned way for server-side code that runs *outside*
         any connection task (gateway status changes, automation progress, session
-        mutations, plugin events) to reach the clients. It exists so such code
-        never touches the ambient connection: each target's own
-        :class:`ConnectionState` is addressed explicitly, so a frame for
-        connection B is encoded under B's state and never blocks behind A's write
-        lock.
+        mutations, plugin events) to reach the clients.  When every recipient
+        shares the same payload it is serialised once and the encoded frame is
+        handed to each connection's outbox; a connection whose outbox overflows
+        is disconnected on its own without stalling producers or other clients.
 
         Args:
             msg_type: The server message type to broadcast.
@@ -987,29 +1008,67 @@ class HandlerBase:
         Returns:
             None.
         """
-        for state in self._connections_state.states():
-            if state.ws is None:
-                continue
-            payload = dict(kwargs)
-            if build_kwargs is not None:
+        states = [state for state in self._connections_state.states() if state.ws is not None]
+        if not states:
+            return
+        if build_kwargs is not None:
+            for state in states:
+                payload = dict(kwargs)
                 try:
                     payload.update(build_kwargs(state))
                 except Exception as exc:
                     logger.warning("fanout %s payload build failed for %s: %s", msg_type, state.ws_id, exc)
                     continue
-            try:
-                _t = asyncio.ensure_future(self._send(state.ws, msg_type, **payload))
-            except Exception as exc:
-                logger.warning("fanout %s schedule failed: %s", msg_type, exc)
-                if on_error is not None:
-                    with contextlib.suppress(Exception):
-                        on_error(state.ws)
+                self._schedule_fanout(state, self._send(state.ws, msg_type, **payload), msg_type, on_error)
+            return
+        if _payload_is_large(kwargs):
+            task = asyncio.ensure_future(self._fanout_shared_large(states, msg_type, kwargs, on_error))
+            self._track_task(task, states[0].tasks)
+            return
+        try:
+            payload = serialize_server_message(msg_type, **kwargs)
+        except Exception:
+            logger.exception("fanout %s failed to encode", msg_type)
+            return
+        self._fanout_prepared(states, payload, msg_type, on_error)
+
+    def _schedule_fanout(self, state: ConnectionState, coro: Any, msg_type: str, on_error=None) -> None:
+        """Schedule one fan-out coroutine and track it against its target connection."""
+        try:
+            task = asyncio.ensure_future(coro)
+        except Exception as exc:
+            logger.warning("fanout %s schedule failed: %s", msg_type, exc)
+            if on_error is not None:
+                with contextlib.suppress(Exception):
+                    on_error(state.ws)
+            return
+        self._track_task(task, state.tasks)
+
+    def _fanout_prepared(self, states: list[ConnectionState], payload: str, msg_type: str, on_error=None) -> None:
+        """Deliver an already-serialised frame to each recipient's outbox."""
+        for state in states:
+            if state.closed:
                 continue
-            if _t is None:
-                continue
-            # Track against the *target* connection so the task is cancelled when
-            # that client disconnects, not when some other one does.
-            self._track_task(_t, state.tasks)
+
+            async def _deliver(state: ConnectionState = state) -> None:
+                writer = state.writer_task
+                if writer is None or writer.done():
+                    await self._send_direct(state, payload, msg_type)
+                    return
+                await _enqueue_outbox(state, payload, False, on_overflow=self._cancel_current_task)
+
+            self._schedule_fanout(state, _deliver(), msg_type, on_error)
+
+    async def _fanout_shared_large(
+        self, states: list[ConnectionState], msg_type: str, kwargs: dict[str, Any], on_error=None,
+    ) -> None:
+        """Encode an oversized shared broadcast off-loop, then fan it out."""
+        try:
+            payload = await asyncio.to_thread(serialize_server_message, msg_type, **kwargs)
+        except Exception:
+            logger.exception("fanout %s failed to encode", msg_type)
+            return
+        self._fanout_prepared(states, payload, msg_type, on_error)
 
     def _drop_connection(self, ws: Any) -> None:
         """Unregister a dead socket from the connection registry.
@@ -1617,8 +1676,10 @@ class HandlerBase:
     ) -> tuple[Any, list[dict[str, Any]]] | None:
         """Load one persisted sub-agent run once, cached by directory mtime.
 
-        Sub-agent runs live under ``<data>/sub_agents/<sid>/`` as turn files
-        without a ``meta.json``. Both automation history and the breadcrumb
+        Sub-agent runs normally live under ``<data>/sub_agents/<sid>/`` as turn
+        files; unattended self-runs are session records routed by the host
+        session-storage hook (Firmiana's ``autonomy-*`` trees live under
+        ``<data>/firmiana/``).  Both automation history and the breadcrumb
         transcript viewer read that same store, so the loader lives here and
         nowhere else.
 
@@ -1639,8 +1700,15 @@ class HandlerBase:
             from encre import EncreConfig, EncreSession
             from encre.kernel.services import get_store
             from encre.storage.keys import storage_key
+            from encre.storage.session_store import (
+                session_storage_key,
+                session_storage_root,
+            )
 
-            sess_dir = storage_key("sub_agents", session_id)
+            if session_storage_root(session_id) != "sessions":
+                sess_dir = session_storage_key(session_id)
+            else:
+                sess_dir = storage_key("sub_agents", session_id)
             info = get_store().object_info(sess_dir)
             if info is None or not info.is_dir:
                 return None
@@ -2438,15 +2506,7 @@ class HandlerBase:
         Returns:
             None.
         """
-        closed = []
-        for state in self._connections_state.states():
-            try:
-                _t = asyncio.ensure_future(self._send(state.ws, "gateway_status", status=status))
-                self._track_task(_t, state.tasks)
-            except Exception:
-                closed.append(state.ws)
-        for ws in closed:
-            self._connections.remove(ws)
+        self._fanout("gateway_status", on_error=self._drop_connection, status=status)
 
     async def _poll_wechat_scan(self, ws, adapter, qrcode_token: str, platform: str = "weixin") -> None:
         """Poll platform QR code status in background and notify frontend.
@@ -2643,6 +2703,7 @@ class HandlerBase:
                     "system_prompt",
                     "permission_mode",
                     "max_turns",
+                    "sandbox_posture",
                 ):
                     if hasattr(default_cfg, global_key):
                         setattr(config_to_save, global_key, getattr(default_cfg, global_key))

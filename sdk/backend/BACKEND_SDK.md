@@ -159,6 +159,7 @@ than `mandatory` / `system-default`.
 | `context.ui_providers` / `ui_contributions` | `ui:register` |
 | `context.gateway_adapters.register` (IM connector runtime) / connector contributions | `connectors:register` |
 | `context.memory_stores.register` | `memory:register` |
+| `context.watch_providers.register` | `watch:register` |
 | `context.ws_handlers.register` / `context.broadcast` | `ws:register` |
 | `context.http_routes.register` | `http:register` |
 | `context.lifecycle.register` | `lifecycle:register` |
@@ -260,6 +261,7 @@ deactivation. A missing capability degrades to a no-op, never a crash.
 | `ui_contributions` | declarative theme/JS/slot contributions |
 | `gateway_adapters` | register IM adapters |
 | `memory_stores` | register memory backends |
+| `watch_providers` | register watch providers (`encre.pluginapi.watch.WatchProvider`) consumed by `content_watch` |
 | `ws_handlers` | handle custom client WS message types |
 | `http_routes` | serve custom HTTP routes |
 | `lifecycle` | hooks on server lifecycle events |

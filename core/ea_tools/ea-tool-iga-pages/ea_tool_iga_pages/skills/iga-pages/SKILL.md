@@ -1,80 +1,95 @@
 ---
 name: iga-pages
-description: One-click deployment for frontend, full-stack, and AI Agent apps with online preview links, powered by Volcengine IGA.
+description: "IGA Pages CLI (iga) for Volcengine IGA: deploy and manage websites, full-stack apps, APIs and AI agents; Pages/Agents projects, builds, previews, logs, environment variables and integrations."
+aliases:
+  - iga
+  - iga-pages-cli
+  - iga-cli
+  - volcengine-pages
+when_to_use: "Deploy or manage sites, full-stack web apps, API services and AI agents on Volcengine IGA Pages/Agents using the iga CLI: link, dev, build, deploy, preview, inspect, logs, env and integrations."
+metadata:
+  requires:
+    bins:
+      - iga
+  cliHelp: "iga --help"
 ---
 
-# IGA Pages Skill
+# IGA Pages (iga)
 
-Deploy frontend, full-stack, and AI Agent apps to the cloud with shareable preview links.
+Run `iga` commands through the `terminal` tool from the project root. Use `iga <command> --help` for the exact flags of the installed CLI. Choose the command group by project type:
 
-## Critical Prerequisites
+- Websites, full-stack web apps and API services: `iga pages ...`
+- AI agent applications (including projects using Agent or Blob SDKs): `iga agents ...`
 
-**CLI Version**: `@iga-pages/cli` must be >= 1.0.5
+A project is linked by `.iga/project.json` (`projectId` plus `appType: "agent"` for Agents; absent or `"pages"` for Pages). Use the same command group for `link`, `dev`, `build`, `deploy`, `list`, `preview`, `inspect`, `logs`, `env` and `integration`. Never commit `.iga/` or `.env.local`.
+
+## Create, link and deploy
+
 ```shell
-npm i -g @iga-pages/cli@latest
-iga --version
+iga pages deploy --name my-app       # create on first use, then deploy to linked project
+iga pages deploy                     # deploy existing linked project
+iga pages link --project ID_OR_NAME  # link existing remote Pages project
+iga pages dev                        # local dev, includes /api/* functions
+iga pages build                      # local production build
 ```
 
-**Framework Compatibility**: Supported: Next.js, Vite, Vue CLI, CRA, Angular, Hexo, Docusaurus, VitePress, VuePress, Hugo. Also supports plain static HTML/JS/CSS.
+Agents use the same flow with `iga agents`:
 
-Unsupported (inform user before proceeding): Nuxt, Remix, Astro.
-
-## Authentication
-
-### Local IDE (VS Code, TRAE computer, etc.)
 ```shell
-iga login
-# Opens browser for OAuth. Wait for success message.
+iga agents deploy --name my-agent
+iga agents link --project ID_OR_NAME
+iga agents link --name my-agent      # create without deploying
+iga agents dev
+iga agents build
 ```
 
-### Remote / Headless (SSH, CI/CD, cloud container, etc.)
+Deployment inputs for Pages:
+
+- `iga pages deploy` deploys project source (GitHub remote when authorized, otherwise upload).
+- `iga pages deploy --prebuilt` uploads local `.iga/` build output from `iga pages build`; Pages upload projects only, not GitHub/Agent projects.
+- A directory containing `index.html`/`index.htm` can deploy static assets directly from that directory.
+- Share the full preview URL returned by deploy, including its access query parameters.
+
+Keep `package.json` `scripts.dev` as the framework's own command (`next dev`, `vite`, etc.)—never point it at `iga pages dev` (recursive startup). Use `iga pages dev`/`iga agents dev` when API routes or server SDKs exist.
+
+## Inspect, preview, logs and environment
+
 ```shell
-iga login --accessKey <YOUR_AK> --secretKey <YOUR_SK>
-# Obtain AK/SK from Volcengine IAM console.
+iga pages list
+iga pages preview
+iga pages inspect
+iga pages logs
+iga pages env list --format=json
+iga pages env add NAME --value VALUE --yes
+iga pages env update NAME --value VALUE --yes
+iga pages env remove NAME --yes
+iga pages env pull
 ```
 
-## Workflow
+Replace `pages` with `agents` for Agent projects. `env` commands require a linked project; changes apply to the remote project on the next deployment. `env list` shows keys only; `env pull` writes local `.env.local` for development and is not required to deploy. Integration-managed variables are changed with `integration link`/`unlink`, not `env update`/`remove`. Pages supports Supabase and AI Gateway integrations; Agents support AI Gateway and not Supabase.
 
-All commands must run inside the project root.
+## Frameworks and build paths
 
-### New Project (scaffold then deploy)
-```shell
-npx create-next-app@latest my-app --yes
-cd my-app && iga pages deploy --name my-app
-```
+| Project | Build path | Integration |
+|---|---|---|
+| Next.js | Built-in Next.js builder | None |
+| Astro static | Static build | Optional adapter |
+| Astro SSR/hybrid | Astro adapter | `@iga-pages/astro` required in `astro.config.*` |
+| Nuxt full-stack | Nuxt module | `@iga-pages/nuxt` required in `nuxt.config.*` |
+| Vite, Vue CLI, CRA, Angular, Hexo, Docusaurus, VitePress, VuePress | Static build | None |
+| Plain HTML/JS/CSS | Static assets | None |
 
-### Existing Project (already linked)
-```shell
-iga pages deploy
-```
+Astro versions supported: 5, 6, 7 (Astro 6/7 require Node >= 22.12; Astro 5 supports Node 20). Nuxt supported: `^3.17.7` and `^4.0.0`. Frameworks outside this matrix are unsupported—report that instead of attempting a generic static fallback. Confirm the adapter/module is both declared and enabled in framework config before deploying Astro SSR/hybrid or Nuxt full-stack.
 
-### Link (without deploying)
-```shell
-iga pages link
-```
+## Safety and troubleshooting
 
-### Local Dev (required when `api/` exists)
-```shell
-iga pages dev
-# Serves framework + /api/* serverless functions together
-```
+- Confirm with the user before destructive actions (deleting projects or env variables, replacing an existing linked project).
+- Do not print secrets from `.env.local` or environment variable values.
+- If deploy fails, inspect that deployment's build and runtime logs with `iga pages logs`; for startup failures query without `--level error` first.
+- Never switch project types silently; a directory linked to one app type must keep using that command group.
 
-### Build
-```shell
-iga pages build
-```
+## References
 
-## Deploy Behavior
-
-- GitHub remote detected → Git deploy
-- Otherwise → upload deploy (provider: upload_v2)
-- Output includes preview URL with `?iga_token=...&iga_time=...` — share the full URL with query params
-
-## Anti-Patterns
-
-- Do NOT run iga commands outside the project root
-- Do NOT deploy without logging in first
-- Do NOT commit `.iga/` — it's auto-gitignored
-- With GitHub remote + `provider: "upload_v2"` → delete `.iga/project.json` and redeploy to switch to Git deploy
-- Do NOT use `npm run dev` / `vite` / `next dev` if `api/` exists — use `iga pages dev` instead
-- Do NOT set `package.json "scripts.dev"` to `iga pages dev` (creates infinite loop); keep it as the framework's own dev command
+- Official CLI guide: <https://docs.volcengine.com/docs/station-wide-acceleration/iga-pages-cli-guide?lang=zh>
+- Official CLI manual: <https://docs.volcengine.com/docs/Station-wideacceleration/IGAPagesCLIUserManual?lang=zh>
+- Official skill: <https://github.com/volc-iga-pages/iga-pages-skills>

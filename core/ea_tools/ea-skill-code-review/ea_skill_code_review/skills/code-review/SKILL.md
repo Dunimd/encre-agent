@@ -5,7 +5,6 @@ aliases: [review, audit, inspect]
 when_to_use: ".py .rs .js .ts .go .java .cpp .c .h"
 argument_hint: "[files, modules, or pull request to review]"
 user_invocable: true
-hidden: true
 context: inline
 ---
 

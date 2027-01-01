@@ -1,7 +1,6 @@
 ---
 name: tool-document
 description: "Read, create, and edit .docx files: formatted or plain text, append text/tables, metadata, convert to md/txt."
-hidden: true
 context: inline
 ---
 

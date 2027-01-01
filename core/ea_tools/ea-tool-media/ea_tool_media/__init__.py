@@ -44,4 +44,4 @@ knowing the internal module layout.
 from ea_tool_media.tool import media_tool
 from ea_tool_media.plugin import create_plugin
 
-__all__ = [media_tool, 'create_plugin']
+__all__ = [media_tool, "create_plugin"]

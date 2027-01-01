@@ -53,7 +53,10 @@ In Firmiana mode `buildTimeline()` filters `ai_header`, `thinking` and `tool` it
 out and clears `showActions` on everything that remains, so the messenger view
 shows only the conversation (errors and continuation cards stay). The `user`
 item also carries an optional `timeLabel` — a WeChat-style divider when the gap
-from the previous message is at least five minutes.
+from the previous message is at least five minutes. The ordinary `ai_header`
+uses the same time contract: `time` is `formatFirmianaTime()` (short form) and
+`timeFull` is `formatFirmianaTimeFull()` (expanded form), shared with the
+Firmiana divider and its session-level expanded toggle.
 
 ## Exports
 

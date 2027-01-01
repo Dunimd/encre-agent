@@ -21,6 +21,15 @@ Anthropic-style `image`/`source` blocks are unwrapped by the same decoder.
 Provider-agnostic `media` parts (PDF/audio/video) map to `inline_data` with
 their real MIME type — Gemini is the one provider that accepts all of them.
 
+## Native compaction
+
+Google `generateContent` / `streamGenerateContent` has no provider-native
+compaction endpoint or request field (Gemini Live's `contextWindowCompression`
+belongs to the WebSocket Live API, not this backend). `GoogleBackend` keeps
+`supports_native_compaction() == False`; `CompactEngine` compacts older
+completed turns with the canonical local summariser and keeps the active tail
+verbatim, matching Google's own guidance for long tool-using histories.
+
 ## Exposed / public API
 
 | Symbol | Kind | Signature | Purpose | Visibility |

@@ -81,16 +81,6 @@ class MCPStdioTransport(_BaseStdioTransport, MCPReverseRequestHandlers):
         self._pending: dict[Any, asyncio.Future[dict[str, Any]]] = {}
         self._reader_task: asyncio.Task[None] | None = None
         self._bg_tasks: set[asyncio.Task[Any]] = set()
-        self._write_lock = asyncio.Lock()
-
-    @property
-    def is_connected(self) -> bool:
-        """Is connected."""
-        return (
-            self._connected
-            and self._process is not None
-            and getattr(self._process, "returncode", None) is None
-        )
 
     async def connect(self) -> None:
         await super().connect()
@@ -126,19 +116,11 @@ class MCPStdioTransport(_BaseStdioTransport, MCPReverseRequestHandlers):
         fut.add_done_callback(_consume_future_exception)
         self._pending[req_id] = fut
         try:
-            async with self._write_lock:
+            async with self._lock:
                 await self._write_message(message)
             return await fut
         finally:
             self._pending.pop(req_id, None)
-
-    async def send_notification(self, message: dict[str, Any]) -> None:
-        """Write a JSON-RPC notification (no id)."""
-        if not self.is_connected or self._process is None:
-            raise MCPTransportError("Stdio transport is not connected")
-        message.pop("id", None)
-        async with self._write_lock:
-            await self._write_message(message)
 
     def _ensure_reader(self) -> None:
         if self._reader_task is None or self._reader_task.done():
@@ -183,7 +165,7 @@ class MCPStdioTransport(_BaseStdioTransport, MCPReverseRequestHandlers):
         try:
             response = await self._handle_server_request(msg)
             if self.is_connected and self._process is not None:
-                async with self._write_lock:
+                async with self._lock:
                     await self._write_message(response)
         except Exception as exc:
             logger.warning("MCP stdio server-request handling failed: %s", exc)

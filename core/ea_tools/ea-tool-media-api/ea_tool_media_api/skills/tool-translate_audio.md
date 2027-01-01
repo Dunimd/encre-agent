@@ -1,7 +1,6 @@
 ---
 name: tool-translate-audio
 description: "Translate non-English speech directly into English text from an audio file, using the active backend's translation model."
-hidden: true
 context: inline
 ---
 

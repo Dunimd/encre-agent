@@ -1,5 +1,5 @@
 {
-  "count": 122,
+  "count": 123,
   "prompts": {
     "harness/encre/prompts/autosafety/safety_classifier.prompt": {
       "bytes": 1057,
@@ -269,6 +269,10 @@
       "bytes": 796,
       "sha256": "118059b58ae3af57da62e0ed6fe51667ea91044a358ced452e184602ce5a5a71"
     },
+    "harness/encre/prompts/evolution/self_run_watch.prompt": {
+      "bytes": 781,
+      "sha256": "5822006a2c0300a5c47b2c5b19a4f3a34a2d11421cc3e124024aebbb9314ec58"
+    },
     "harness/encre/prompts/evolution/stable_profile.prompt": {
       "bytes": 227,
       "sha256": "0d450f315efb07a7b0fa65ae4864874ed08796d5128a06724e70fb019b91285e"
@@ -346,16 +350,16 @@
       "sha256": "5b6c070b103dc5f0c42fb10a5eaf48c653bbd1fb702869f2cbc584978e9bc562"
     },
     "harness/encre/prompts/modes/goal_mode.prompt": {
-      "bytes": 2418,
-      "sha256": "88dbbefc91d6dafc0d7c6f287bc1e2ab6a010478c88f59b77e05b1c7cb449be7"
+      "bytes": 2554,
+      "sha256": "774e4e260a651eb59f924e47e4b8dbabd2cb636ab599c3ad491b55c967f07e99"
     },
     "harness/encre/prompts/modes/idle.prompt": {
       "bytes": 811,
       "sha256": "865303688b0b495a2e57ebb68ef8f7059fd56cc2fab7c897c1e26abe6889330c"
     },
     "harness/encre/prompts/modes/spec_mode.prompt": {
-      "bytes": 4279,
-      "sha256": "1eba2284e0055b88796582289e5d9fa2b605831f173ea234798b45792502a394"
+      "bytes": 4449,
+      "sha256": "ab0116d0a67f4fbd262691c3e09eae782113446f548863753be906acbfe736da"
     },
     "harness/encre/prompts/modes/workspace.prompt": {
       "bytes": 462,

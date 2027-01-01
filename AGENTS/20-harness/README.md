@@ -103,14 +103,14 @@ singleton owns every learning component:
   verification registers onto it from `improve.learning.engine`. The product
   layer contributes only optional host-hook answers through the generic
   `encre.contracts.host_hooks` registry (`session.prompt_brief`,
-  `session.tool_policy`, `evolution.self_run_brief`,
+  `session.tool_policy`, `evolution.self_run_brief`, `evolution.watch_due`,
   `evolution.control_surface_session`, `manage.host_actions`). With no host
   loaded those lookups return defaults and the base runs as a generic
   framework.
 
   For autonomy-origin sessions (`session.metadata["origin"] == "autonomy"`),
-  `encre.loop.tool_execution.non_interactive_ask` (invoked through
-  `SecondaryToolsMixin._non_interactive_ask`) fails every `ask` closed to
+  `encre.loop.tool_execution.non_interactive_ask` (invoked directly by the
+  canonical `gate_tool_call`) fails every `ask` closed to
   `PermissionDeny(policy_id="permission.autonomy_no_human")`; `allow` verdicts
   pass through and `deny` verdicts and the safety engine are untouched.
 
@@ -201,7 +201,7 @@ deactivation restores the previous provider. See
 
 | `notebook/` | Notebook session | `session.EncreNotebookSession` |
 
-| `pluginapi/` | **Frozen** third-party plugin API | `EncrePlugin`, `PluginManifest`, `PluginSource`; facades: `gateway`, `runtime`, `process`, `web`, `media`, `device`, `system`, `ui`, `orchestration`, `encoding`, `native_glob`, `git_policy`, `ssh` |
+| `pluginapi/` | **Frozen** third-party plugin API | `EncrePlugin`, `PluginManifest`, `PluginSource`; facades: `gateway`, `runtime`, `process`, `web`, `media`, `device`, `system`, `ui`, `orchestration`, `encoding`, `native_glob`, `git_policy`, `ssh`, `watch` |
 
 | `plugins/` | Plugin runtime | `registry.PluginRegistry`, `discovery.PluginDiscovery`, `activation.PluginActivation`, `resources.PluginResources`, `transport` (`LocalTransport`/`ProcessTransport`/`RemoteTransport`), `manifest.DeclarativePlugin`, `auth` (declarative login/credentials), `packaging` (`PackageSpec`, `install_package`, `uninstall_package`), `signing` (Ed25519 sidecars), `integrity`, `hot_reload.PluginHotReloader`, `discovery_cache`, `audit`, `guard`, `state.PluginStateStore`, `tool_meta.collect_tool_meta` |
 
@@ -228,7 +228,7 @@ deactivation restores the previous provider. See
 
 | `thinking/` | Reasoning budget | `config.resolve_thinking_config`, `get_thinking_budget_tokens` |
 
-| `tools/` | Tool system | `base.EncreTool`, `registry.ToolRegistry`, `discovery.ToolDiscovery`, `tool_ui.ToolUi`, `fault`, `path_guard`, `validation`, `runtime` (loop context), `mcp.MCPClient`, `mcp_manager.MCPManager`/`_MCPDiscoveredTool`, `mcp_stdio`/`mcp_http`/`mcp_sse`/`mcp_auth`/`mcp_reverse`; `tools/builtin/` (goal_complete, submit_review); in-tree builtin plugins live in `builtin_plugins/` |
+| `tools/` | Tool system | `base.EncreTool`, `registry.ToolRegistry`, `discovery.ToolDiscovery`, `tool_ui.ToolUi`, `fault`, `path_guard`, `validation`, `runtime` (loop context), `mcp.MCPClient`, `mcp_manager.MCPManager`/`_MCPDiscoveredTool`, `mcp_stdio`/`mcp_http`/`mcp_sse`/`mcp_auth`/`mcp_reverse`; `tools/builtin/` (goal_complete); `submit_review` ships as the `ea-tool-submit-review` plugin; in-tree builtin plugins live in `builtin_plugins/` |
 
 | `a2a/` | Agent-to-Agent protocol server/client | `server.create_a2a_app`, `card.create_agent_card`, `models.AgentCard`, `client` |
 | `builtin_plugins/` | In-tree built-in plugins (`EncrePlugin` packages) | `file_read`, `file_write`, `file_edit`, `manage`, `memory`, `terminal`, `web_search`, `content_watch`, `plugin_api` |
@@ -236,6 +236,7 @@ deactivation restores the previous provider. See
 | `services/` | Capability-seam registry | `registry.ServiceRegistry` |
 | `triggers/` | Event trigger model + registry | `model`, `registry` |
 | `utils/` | Shared helpers | `types` (stream event dataclasses), `tokens`, `text`, `store`, `idgen`, `msg_shape`, `loop_helpers`, `backend_clone`, `verification_ledger` |
+| `watch/` | Watch-source extension contract | `provider.WatchProvider`/`WatchObservation`, `registry.WatchProviderRegistry`/`get_watch_provider_registry`, `service.get_watch_service`/`register_watch_service` |
 
 ## Root modules (`harness/encre/*.py`)
 

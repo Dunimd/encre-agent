@@ -29,7 +29,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from encre.builtin_plugins.manage.tool import _discover
-from encre.safety._safety_methods_part import _auto_fallback_safe_call
+from encre.safety._methods import _auto_fallback_safe_call
 from encre.tools.base import build_tool
 from encre.tools.discovery import ToolDiscovery
 from encre.tools.registry import ToolRegistry

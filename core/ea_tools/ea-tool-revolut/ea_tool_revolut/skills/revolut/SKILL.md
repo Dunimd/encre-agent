@@ -2,7 +2,6 @@
 name: revolut
 description: Revolut neobank operations - transfers, cards, currency exchange
 user_invocable: true
-hidden: true
 context: inline
 ---
 

@@ -1,6 +1,8 @@
 ---
 name: docker
 description: "Docker containers, images, Compose stacks, networking, volumes, debugging, production hardening, and the commands that keep real environments stable. Use when (1) the task touches Docker, Dockerfiles, images, containers, or Compose; (2) build reliability, runtime behavior, logs, ports, volumes, or security matter; (3) the agent needs Docker guidance and should apply it by default."
+aliases: [docker-cli, docker-compose, containers]
+when_to_use: "Docker tasks: building images or Dockerfiles, running or debugging containers, Compose stacks, networks, volumes, registries, logs, or production container hardening"
 ---
 
 ## When to Use
@@ -10,7 +12,31 @@ Use when the task involves Docker, Dockerfiles, container builds, Compose, image
 ## Availability
 
 - If the Docker daemon is unavailable, report that — never fabricate command output.
-- Inside Encre Agent, run simple commands through the `docker` tool (`command`, `options`, `image_or_container`); use the `bash` tool for subcommands outside its enum or operations longer than the 300s cap.
+- Local containers, images, volumes, and builds need no Docker account sign-in; run `docker login` in the terminal only when a private registry requires credentials.
+- Inside Encre Agent, run simple commands through the `docker` tool (`command`, `options`, `image_or_container`); use the `terminal` tool for subcommands outside its enum or operations longer than the 300s cap.
+
+## Using the `docker` Tool
+
+| Parameter | Type | Required | Description |
+|---|---|---|---|
+| `command` | string enum | yes | `ps`, `run`, `stop`, `logs`, `build`, `pull`, `push`, `rm`, `rmi`, or `compose`. |
+| `image_or_container` | string | no | Image name/id for `run`/`build`/`pull`/`push`/`rmi`, or container name/id for `stop`/`logs`/`rm`. |
+| `options` | string | no | Flags appended after the subcommand; quote values containing spaces, e.g. `-d -p 8080:80 --format 'table {{.Names}}\t{{.Status}}'`. |
+
+- `options` is tokenized on whitespace with single/double quotes grouping values (quotes are stripped; backslashes stay literal for Windows paths). Every token is appended verbatim after the subcommand.
+- `compose` takes the compose subcommand (`up`/`down`/`ps`/...) inside `options`, plus `-f <file>` when the file is not the default.
+- `ps` accepts flags such as `-a` and `--format` through `options`.
+- `rm`, `rmi`, `stop`, and `compose` are destructive and do not prompt for confirmation.
+- The tool kills the process at 300 seconds; partial output may still be returned. Heavy builds or pulls that exceed the cap belong in CI or the `terminal` tool.
+- Example: `{ "command": "ps", "options": "-a --format 'table {{.Names}}\\t{{.Status}}\\t{{.Ports}}'" }`.
+- Example: `{ "command": "run", "image_or_container": "redis:7-alpine", "options": "-d --name encre-redis -p 6379:6379" }`.
+
+## When NOT to Use the `docker` Tool
+
+- Kubernetes or cluster orchestration — use `deploy` with `target: "kubernetes"`.
+- Long-running service logs you want to follow; `logs` returns a snapshot, while streaming belongs in `terminal`.
+- Heavy builds or pulls that exceed 300 seconds, or unsupported subcommands/registry management — use `terminal` for direct `docker` CLI calls.
+- Full deploy pipelines (build → push → rollout) — use `deploy`.
 
 ## Quick Reference
 
@@ -102,4 +128,4 @@ Use when the task involves Docker, Dockerfiles, container builds, Compose, image
 ## Related Tools
 
 - `deploy` — build/push/rollout pipelines across Docker, Kubernetes, Cloud Run, Vercel and Netlify.
-- `bash` — Docker subcommands not covered by the `docker` tool enum, or uncapped long builds.
+- `terminal` — Docker subcommands not covered by the `docker` tool enum, or uncapped long builds.

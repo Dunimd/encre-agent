@@ -47,6 +47,7 @@ not offer:
 from typing import Any
 
 from encre.events.ledger import EventSourcedBus, LedgerEvent
+from encre.events.lifecycle import PromptCacheReported
 from encre.logging_config import get_logger
 from encre.telemetry.recorder import EncreTelemetry
 
@@ -61,6 +62,7 @@ _CONTEXT_BREAKDOWN_KIND = "context_breakdown"
 _CONTEXT_USAGE_KIND = "context_usage"
 _TURN_KIND = "turn_completed"
 _RETRY_KIND = "retry"
+_PROMPT_CACHE_KIND = f"lifecycle:{PromptCacheReported.__name__}"
 
 
 def _text(payload: dict[str, Any], key: str, default: str = "") -> str:
@@ -129,6 +131,7 @@ class TelemetrySubscriber:
             (_CONTEXT_USAGE_KIND, self._on_context_usage),
             (_TURN_KIND, self._on_turn_completed),
             (_RETRY_KIND, self._on_retry),
+            (_PROMPT_CACHE_KIND, self._on_prompt_cache),
         ]
         self._reg_subs = [
             reg.subscribe_kinds(
@@ -204,6 +207,19 @@ class TelemetrySubscriber:
             error_detail=error_detail,
             delay_s=delay_s,
         )
+
+    def _on_prompt_cache(self, event: LedgerEvent) -> None:
+        """Record one per-request prompt-cache diagnostic report."""
+        report = event.payload.get("event")
+        if report is None:
+            return
+        if isinstance(report, dict):
+            payload = dict(report)
+        elif hasattr(report, "to_payload"):
+            payload = report.to_payload()
+        else:
+            return
+        self._recorder.record_prompt_cache(payload)
 
     def _on_turn_completed(self, event: LedgerEvent) -> None:
         """Record one finished turn with its latency, tokens and cost."""

@@ -10,7 +10,15 @@ performance regressions before they ship.
 python benchmarks/bench_runtime.py                # human-readable table
 python benchmarks/bench_runtime.py --json out.json
 python benchmarks/bench_runtime.py --compare A.json B.json
+python benchmarks/bench_runtime.py --check     # CI threshold gate (exit 1 on regression)
 ```
+
+The `--check` gate fails closed: a missing, skipped or errored benchmark is a
+failure, and values must stay within the generous regression bounds in
+`THRESHOLDS` (`import_cold`/`import_leaf` <= 2 s, `ledger_append` >= 1 000
+ops/s, `tokens_est` >= 500 ops/s, `session_roundtrip` save/load <= 5 000 ms).
+The JSON record includes a `gate` section (`enabled`, `passed`, `failures`,
+`thresholds`).
 
 ## What is measured
 

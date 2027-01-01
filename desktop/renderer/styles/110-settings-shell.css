@@ -176,6 +176,14 @@
   transition: opacity var(--motion-enter);
 }
 
+/* While the outgoing panel fades out (sequential swap, no overlap), the
+   incoming panel is painted synchronously for its data/render side effects
+   but held invisible; removing this class starts its fade-in afterwards. */
+.settings-panel.active.panel-enter-pending {
+  opacity: 0;
+  transition: none;
+}
+
 @starting-style {
   .settings-panel.active {
     opacity: 0;
@@ -183,7 +191,10 @@
 }
 
 .settings-panel.leaving {
-  display: block !important;
+  /* `.active` stays on the outgoing panel during the fade so panel-specific
+     layout rules (About's flex column / padding / height, Workspace's fill,
+     Plugins' full-bleed) keep the exact settled geometry; only lift it out of
+     flow and run the opacity exit animation. */
   position: absolute;
   top: 0;
   left: 0;
@@ -266,13 +277,19 @@
 /* Settings · Plugins hosts the market view itself, so that panel takes the full
    content width (the 720px settings measure would squeeze the store's two
    columns into one) and the view's own inset: the embedded market carries
-   the bar/body padding, exactly as in the app view.  `:has` keeps this
-   scoped to the one panel without a second state class to keep in sync. */
-#settings-view:has(#panel-plugins.active) {
+   the bar/body padding, exactly as in the app view.  The full-bleed layout
+   applies only once the panel is the settled incoming view or the outgoing
+   `.leaving` overlay: while a panel is `.panel-enter-pending` the wrapper
+   keeps the previous panel's measure, so a switch never resizes visible
+   content mid-fade (no centered → edge jump).  `:has` keeps this scoped to
+   the one panel without a second state class to keep in sync. */
+#settings-view:has(#panel-plugins:is(.active:not(.panel-enter-pending), .leaving)),
+#settings-view:has(#panel-library:is(.active:not(.panel-enter-pending), .leaving)) {
   padding: 0;
   overflow: hidden;
 }
-#settings-content-wrap:has(#panel-plugins.active) {
+#settings-content-wrap:has(#panel-plugins:is(.active:not(.panel-enter-pending), .leaving)),
+#settings-content-wrap:has(#panel-library:is(.active:not(.panel-enter-pending), .leaving)) {
   max-width: none;
 }
 #panel-plugins.active {
@@ -282,6 +299,12 @@
   min-height: 0;
 }
 #panel-plugins > .market {
+  min-height: 0;
+}
+#panel-library.active {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
   min-height: 0;
 }
 
@@ -299,8 +322,6 @@
 }
 
 #app.settings-mode .chat-view,
-#app.settings-mode #search-view,
-#app.settings-mode #agents-view,
 #app.settings-mode #session-bar,
 #app.settings-mode #session-inner-sidebar,
 #app.settings-mode #btn-sidebar-search {
@@ -309,18 +330,9 @@
   visibility: hidden;
 }
 
-/* Automation and the plugin market are faded out rather than removed
-   while settings is open. A `display: none` here would cut their
-   dissolve short when the user jumps straight from one of them into
-   settings · the one path where the two transitions genuinely overlap.
-   Fading keeps them visible for the length of the move; the normal path
-   additionally gets `display: none` from the panel's own `.hidden` rule
-   once the exit animation ends. */
-#app.settings-mode #automation-view,
-#app.settings-mode #market-view {
-  opacity: 0;
-  pointer-events: none;
-}
+/* Settings owns the whole content surface while open. Full-page sibling views
+   are closed through the shared sequential transition in ui/animate.ts before
+   settings fades in, so no extra fade/override belongs here. */
 
 #app.settings-mode #settings-view {
   display: flex !important;
@@ -344,9 +356,7 @@
    Lift the still-visible siblings out of flow · same box, same fade, zero
    layout impact (the same slot trick the view roots use). */
 #app.settings-mode #session-bar,
-#app.settings-mode #chat-view,
-#app.settings-mode #search-view:not(.hidden),
-#app.settings-mode #agents-view:not(.hidden) {
+#app.settings-mode #chat-view {
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -1561,23 +1571,6 @@ body.child-mode #header-bar {
 
 .settings-panel > .settings-section-title:first-child {
   margin-top: 0;
-}
-
-.doc-add-dropdown {
-  position: relative;
-  margin-inline-start: auto;
-}
-
-.doc-add-dropdown .settings-dropdown {
-  inset-inline-end: 0;
-  inset-inline-start: auto;
-  min-width: 160px;
-}
-
-.doc-add-dropdown .settings-dropdown-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 .section-title-icon {

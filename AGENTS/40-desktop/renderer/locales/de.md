@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 3184 lines |
+| Size | 3246 lines |
 | Source | [de.ts](../../../../desktop/renderer/src/locales/de.ts) |
 
 ## Exports

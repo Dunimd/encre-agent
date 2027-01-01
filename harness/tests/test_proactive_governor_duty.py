@@ -161,3 +161,74 @@ def test_daily_budget_persists_across_restart(monkeypatch, tmp_path):
     assert first is not None
     restarted = _governor(monkeypatch, tmp_path)
     assert restarted._budget.spent(NOON) == 1
+
+
+def test_watch_event_sequence_is_urgent_and_persists(monkeypatch, tmp_path):
+    gov = _governor(
+        monkeypatch,
+        tmp_path,
+        {"autonomy_self_directed": False, "autonomy_watch_interval": 1800.0},
+    )
+    due = {
+        "due": True,
+        "reason": "session event: state:running",
+        "firmiana_goals": 0,
+        "session_goals": 0,
+        "running_sessions": 1,
+        "event_seq": 7,
+    }
+    first = gov.plan([], watch_due=due, now=NOON)
+    assert first is not None and first.kind == "goal_watch"
+    assert gov._last_watch_at == NOON
+    assert gov._last_watch_event_seq == 7
+    assert gov.snapshot()["last_watch_event_seq"] == 7
+    gov.finish_run(first)
+
+    # Same event inside the 1800s watch interval is not re-run.
+    assert gov.plan([], watch_due=due, now=NOON + 5.0) is None
+
+    # A newer session event bypasses the interval immediately.
+    due_next = dict(due, event_seq=8, reason="session event: state:awaiting_approval")
+    urgent = gov.plan([], watch_due=due_next, now=NOON + 10.0)
+    assert urgent is not None and urgent.kind == "goal_watch"
+    gov.finish_run(urgent)
+
+    restarted = _governor(
+        monkeypatch,
+        tmp_path,
+        {"autonomy_self_directed": False, "autonomy_watch_interval": 1800.0},
+    )
+    assert restarted._last_watch_event_seq == 8
+    assert restarted.plan([], watch_due=due_next, now=NOON + 20.0) is None
+
+
+def test_governor_wake_runs_tick_without_waiting_for_interval():
+    import asyncio
+
+    from encre.improve.autonomy.governor import AutonomyGovernor
+
+    class _Proactive:
+        tick_seconds = 3600.0
+
+    class _Engine:
+        proactive = _Proactive()
+
+    async def _run() -> None:
+        governor = AutonomyGovernor(_Engine())
+        calls: list[int] = []
+        done = asyncio.Event()
+
+        async def _fake_tick() -> None:
+            calls.append(1)
+            done.set()
+
+        governor._tick = _fake_tick  # type: ignore[method-assign]
+        governor.ensure_started()
+        assert governor.wake() is True
+        await asyncio.wait_for(done.wait(), timeout=2.0)
+        await asyncio.sleep(0)
+        await governor.stop()
+        assert calls
+        assert governor.wake() is False
+
+    asyncio.run(_run())

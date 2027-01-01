@@ -36,11 +36,6 @@ text = "Apache-2.0"
 [project.entry-points."ea.plugins"]
 presentation = "ea_tool_presentation.plugin:create_plugin"
 
-[project.optional-dependencies]
-all = [
-    "python-pptx>=0.6",
-]
-
 [tool.ea]
 icon = "presentation"
 engines = { encre = ">=0.5" }

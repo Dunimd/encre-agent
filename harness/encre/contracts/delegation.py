@@ -24,7 +24,7 @@ from __future__ import annotations
 
 __doc__ = """Delegation contracts: the data the kernel hands to the delegation engine.
 
-A delegation is one unit of work given to another agent.  Two kinds exist:
+A delegation is one unit of work given to another agent.  Three kinds exist:
 
 * ``AGENT`` -- an in-process child ``EncreLoop`` built by
   :class:`~encre.loop.sub_agent.SubAgentRunner` (isolation, streaming,
@@ -32,10 +32,12 @@ A delegation is one unit of work given to another agent.  Two kinds exist:
 * ``EXTERNAL_CLI`` -- an external agent CLI executed through
   :class:`~encre.delegation.bundle.SubAgentBundle` (argv-only spawn, minimal
   environment, process-tree kill).
+* ``PROVIDER`` -- a named :class:`SubagentProvider` registered on the engine
+  (for example the built-in ``"a2a"`` or ``"acp"`` remote-agent providers).
 
 The *engine* (``encre.delegation.engine.DelegationEngine``) owns handles,
-status, cancellation and result normalisation.  Both kinds are mechanisms it
-drives; neither kind may be spawned by callers directly.
+status, cancellation and result normalisation.  Every kind is a mechanism it
+drives; no kind may be spawned by callers directly.
 """
 
 
@@ -43,7 +45,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 __all__ = [
     "DelegationHandle",
@@ -51,6 +53,7 @@ __all__ = [
     "DelegationRequest",
     "DelegationResult",
     "DelegationStatus",
+    "SubagentProvider",
 ]
 
 
@@ -59,6 +62,7 @@ class DelegationKind(str, Enum):  # noqa: UP042
 
     AGENT = "agent"
     EXTERNAL_CLI = "external_cli"
+    PROVIDER = "provider"
 
 
 class DelegationStatus(str, Enum):  # noqa: UP042
@@ -78,7 +82,9 @@ class DelegationRequest:
     The ``AGENT`` fields mirror the historical sub-agent keyword
     arguments so call sites migrate without semantic change.  The
     ``EXTERNAL_CLI`` fields are only read when ``kind`` is
-    :attr:`DelegationKind.EXTERNAL_CLI`.
+    :attr:`DelegationKind.EXTERNAL_CLI`.  ``PROVIDER`` requests route to the
+    named :class:`SubagentProvider` registered on the engine, with provider
+    specific settings carried in ``provider_options``.
     """
 
     prompt: str = ""
@@ -112,6 +118,9 @@ class DelegationRequest:
     env_allowlist: list[str] = field(default_factory=list)
     cwd: str = ""
     max_output_chars: int = 0
+    # -- PROVIDER only -----------------------------------------------------
+    provider: str = ""
+    provider_options: dict[str, Any] = field(default_factory=dict)
 
     def agent_kwargs(self) -> dict[str, Any]:
         """Keyword arguments for :meth:`SubAgentRunner.run`."""
@@ -135,6 +144,21 @@ class DelegationRequest:
             "mode": self.mode,
             "isolated": self.isolated,
         }
+
+
+@runtime_checkable
+class SubagentProvider(Protocol):
+    """Async executor for ``DelegationKind.PROVIDER`` requests.
+
+    A provider owns one transport (for example a remote A2A endpoint or an ACP
+    client) and returns the same :class:`DelegationResult` contract as the
+    built-in agent and external-CLI mechanisms so handle lifecycle, durable
+    claims, cancellation and result normalisation stay in the engine.
+    """
+
+    async def run(self, request: DelegationRequest) -> DelegationResult:
+        """Execute *request* and return a normalised delegation result."""
+        ...
 
 
 @dataclass

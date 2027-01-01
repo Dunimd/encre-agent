@@ -178,7 +178,6 @@ async def test_gate_promotes_allow_to_ask_and_applies_posture_on_approval(monkey
     monkeypatch.setattr(te, "policy_port_for", lambda loop: _Port())
     loop = SimpleNamespace(
         _recent_tool_names=[],
-        _non_interactive_ask=lambda decision: decision,
         _emit_permission_decision=lambda *a, **k: None,
         _state_mgr=None,
         hook_system=_Hooks(),
@@ -200,6 +199,10 @@ async def test_gate_promotes_allow_to_ask_and_applies_posture_on_approval(monkey
     assert outcome.ok is True
     assert prompted and "write outside the workspace" in prompted[0]["reason"]
     assert p["args"]["sandbox_posture"] == "danger-full-access"
+    permission_events = [e for e in outcome.events if type(e).__name__ == "PermissionRequest"]
+    assert permission_events
+    assert permission_events[0].escalation is True
+    assert permission_events[0].justification == "write outside the workspace"
 
 
 @pytest.mark.asyncio
@@ -230,3 +233,22 @@ async def test_gate_rejects_invalid_escalation_request(monkeypatch):
     assert outcome.ok is False and p["skip"] is True
     assert "justification" in outcome.error
     assert "sandbox_posture" not in p["args"]
+
+
+def test_wire_permission_frame_carries_escalation_fields():
+    from encre.events.wire import project_event
+    from encre.utils.types import PermissionRequest
+
+    frame = project_event(
+        PermissionRequest(
+            tool_name="bash",
+            reason="sandbox escalation requested: write outside",
+            escalation=True,
+            justification="write outside",
+        )
+    )
+    assert frame is not None
+    message = frame.to_message()
+    assert message["type"] == "permission_request"
+    assert message["escalation"] is True
+    assert message["justification"] == "write outside"

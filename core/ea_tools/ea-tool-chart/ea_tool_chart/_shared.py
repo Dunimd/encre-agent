@@ -52,20 +52,20 @@ import json
 import os
 from typing import Any
 
-from encre.pluginapi.fs import makedirs
+from encre.pluginapi.fs import write_bytes
 
 # OS-appropriate CJK-capable font candidates, tried in order. The first
 # installed face wins; DejaVu Sans stays as fallback for Latin glyphs.
 _CJK_CANDIDATES = [
-    "Microsoft YaHei",        # Windows simplified Chinese
-    "Microsoft JhengHei",     # Windows traditional Chinese
-    "PingFang SC",            # macOS
-    "Hiragino Sans GB",       # macOS
-    "Noto Sans CJK SC",       # Linux (noto fonts)
-    "Source Han Sans SC",     # Linux (adobe)
-    "WenQuanYi Zen Hei",      # Linux legacy
-    "SimHei",                 # Windows legacy
-    "Arial Unicode MS",       # last-resort CJK coverage
+    "Microsoft YaHei",  # Windows simplified Chinese
+    "Microsoft JhengHei",  # Windows traditional Chinese
+    "PingFang SC",  # macOS
+    "Hiragino Sans GB",  # macOS
+    "Noto Sans CJK SC",  # Linux (noto fonts)
+    "Source Han Sans SC",  # Linux (adobe)
+    "WenQuanYi Zen Hei",  # Linux legacy
+    "SimHei",  # Windows legacy
+    "Arial Unicode MS",  # last-resort CJK coverage
 ]
 
 
@@ -243,29 +243,32 @@ def save_or_encode(fig: Any, kwargs: dict[str, Any], chart_type: str) -> str:
     dpi = kwargs.get("dpi", 100)
     fmt = kwargs.get("format", "png")
 
+    # Render into memory first so output paths go through the sandboxed
+    # ``encre.pluginapi.fs`` writer instead of matplotlib's raw file open.
+    # ``bbox_inches="tight"`` expands the canvas to include out-of-axes
+    # artists (pie legends anchored outside the pie, bar annotations)
+    # -- without it those elements get clipped, which reads as
+    # misaligned text.
+    buf = io.BytesIO()
+    fig.savefig(buf, format=fmt if output_path else "png", dpi=dpi, bbox_inches="tight")
+    import matplotlib.pyplot as plt
+
+    plt.close(fig)
+    data = buf.getvalue()
+
     if output_path:
-        makedirs(os.path.dirname(os.path.abspath(output_path)) or ".")
-        # ``bbox_inches="tight"`` expands the canvas to include out-of-axes
-        # artists (pie legends anchored outside the pie, bar annotations)
-        # -- without it those elements get clipped, which reads as
-        # misaligned text.
-        fig.savefig(output_path, dpi=dpi, format=fmt, bbox_inches="tight")
-        import matplotlib.pyplot as plt
-        plt.close(fig)
+        write_bytes(output_path, data)
         return f"Chart saved to: {os.path.abspath(output_path)}"
 
-    buf = io.BytesIO()
-    fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
-    import matplotlib.pyplot as plt
-    plt.close(fig)
-    buf.seek(0)
-    encoded = base64.b64encode(buf.read()).decode("utf-8")
+    encoded = base64.b64encode(data).decode("utf-8")
     title = kwargs.get("title", "")
-    return json.dumps({
-        "format": "png",
-        "base64": encoded,
-        "description": f"{chart_type} chart{' - ' + title if title else ''}",
-    })
+    return json.dumps(
+        {
+            "format": "png",
+            "base64": encoded,
+            "description": f"{chart_type} chart{' - ' + title if title else ''}",
+        }
+    )
 
 
 def format_num(v: Any) -> str:

@@ -32,8 +32,10 @@ preserving working directory, environment variables, and shell state.
 Commands are piped through stdin; the output is collected until a unique
 delimiter marker is seen in the stdout stream.
 
-Every result envelope carries an honest ``isolation`` level reported by the
-Rust confinement core (``SandboxSession``).
+Every result envelope carries the honest ``isolation`` level and
+``enforcement`` completeness (``full`` with OS isolation, ``partial`` on the
+degraded unconfined path) reported by the Rust confinement core
+(``SandboxSession``).
 """
 
 
@@ -105,6 +107,9 @@ class _SessionRecord:
     # "appcontainer" / "landlock" / "sandbox_init" /
     # "job_object" / "none".  Never faked — comes from the Rust spawn report.
     isolation: str = "none"
+    # Honest enforcement completeness: "full" when OS isolation is active,
+    # "partial" when the spawn ran on the degraded unconfined path.
+    enforcement: str = "partial"
     # Per-dimension confinement report from the Rust spawn.
     capabilities: dict[str, object] = field(default_factory=dict)
     # Event loop the session was spawned on.  Cached sessions are only safe
@@ -307,6 +312,7 @@ class TerminalSessionManager:
             process=proc,
             started_at=time.time(),
             isolation=proc.isolation,
+            enforcement=proc.enforcement,
             capabilities=dict(proc.capabilities),
             loop=asyncio.get_running_loop(),
         )
@@ -342,6 +348,7 @@ class TerminalSessionManager:
                     "success": False,
                     "exit_code": -1,
                     "isolation": session.isolation,
+                    "enforcement": session.enforcement,
                     "capabilities": session.capabilities,
                     "stdout": "",
                     "stderr": f"stdin write failed: {exc}",
@@ -474,6 +481,7 @@ class TerminalSessionManager:
                     "success": False,
                     "exit_code": -1,
                     "isolation": session.isolation,
+                    "enforcement": session.enforcement,
                     "capabilities": session.capabilities,
                     "stdout": stdout_text,
                     "stderr": stderr_text,
@@ -510,6 +518,7 @@ class TerminalSessionManager:
                     "success": False,
                     "exit_code": -1,
                     "isolation": session.isolation,
+                    "enforcement": session.enforcement,
                     "capabilities": session.capabilities,
                     "stdout": stdout_text,
                     "stderr": stderr_text,
@@ -521,6 +530,7 @@ class TerminalSessionManager:
             "success": True,
             "exit_code": exit_code,
             "isolation": session.isolation,
+            "enforcement": session.enforcement,
             "capabilities": session.capabilities,
             "stdout": stdout_text,
             "stderr": stderr_text,

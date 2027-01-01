@@ -19,7 +19,14 @@
 ### `skills/pytest-forge/scripts/generate_tests.py`
 
 - PUBLIC classes: —
-- PUBLIC functions: `ann_str`, `iter_params`, `ann_dummy`, `name_dummy`, `param_value`, `edge_value`, `call_args`, `make_func_target`, `make_class_target`, `extract_targets`, `gen_func_tests`, `gen_class_tests`, `build_test_file`, `read_source`, `main`, `write_report`
+- PUBLIC functions: `ann_str`, `iter_params`, `ann_dummy`, `name_dummy`, `param_value`, `edge_value`, `call_args`, `make_func_target`, `make_class_target`, `extract_targets`, `gen_func_tests`, `gen_class_tests`, `build_test_file`, `read_source`, `run_pytest`, `main`, `write_report`
+- INTERNAL symbols: —
+- Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+
+### `skills/pytest-forge/scripts/analyze_coverage.py`
+
+- PUBLIC classes: —
+- PUBLIC functions: `count_branches`, `make_unit`, `is_testable_method`, `extract_units`, `find_test_files`, `read_test_source`, `coverage_run`, `classify`, `build_gap_targets`, `priority_score`, `prio_tag`, `reason_text`, `write_report`, `main`
 - INTERNAL symbols: —
 - Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
 

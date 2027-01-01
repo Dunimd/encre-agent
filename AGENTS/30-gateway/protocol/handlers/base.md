@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 2643 lines |
+| Size | 2793 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [base.py](../../../../core/encre_agent/protocol/handlers/base.py) |
@@ -19,7 +19,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_LARGE_FRAME_CHARS`, `_FIRMIANA_DIRECT_SEND_ALLOWED`, `_json_size_hint`, `_payload_is_large`, `_BroadcastWs`, `_apply_session_files_dir`, `_resolve_model_window_value`, `_inject_context_windows`, `_resolve_model_context_windows`
+Do not import these across components: `_LARGE_FRAME_CHARS`, `_json_size_hint`, `_payload_is_large`, `_close_overflowed_outbox`, `_BroadcastWs`, `_apply_session_files_dir`, `_resolve_model_window_value`, `_inject_context_windows`, `_resolve_model_context_windows`
 
 ## Classes
 
@@ -49,11 +49,14 @@ Visibility: **PUBLIC** · Connection state, frame send, and session bootstrap fo
 | `_on_queue_changed` | `async def _on_queue_changed(backlog: SubmitBacklog, session_id: str) -> None` | Broadcast one conversation's queue state to every connection. | INTERNAL |
 | `_broadcast_queued_run_started` | `async def _broadcast_queued_run_started(session_id: str, entry: dict[str, Any]) -> None` | Announce that a drained queue entry started running. | INTERNAL |
 | `_send_topic_shards` | `async def _send_topic_shards(ws, topic: str, meta: dict \| None, items: list) -> None` | Push any large data set as one sharded topic over the WebSocket. | INTERNAL |
-| `_send` | `async def _send(ws, msg_type: str, **kwargs) -> None` | Serialise a server message and hand it to the connection's writer. Frames scoped to `firmiana-main` are suppressed except proactive `firmiana_message`, in-run `permission_request`, and the explicit resume replay `session_ready`, keeping Firmiana direct-send runs response/status-free while still allowing a `resume` to restore its persisted transcript. | INTERNAL |
+| `_send` | `async def _send(ws, msg_type: str, **kwargs) -> None` | Serialise any server message and hand it to the connection's writer. No session-id suppression: `firmiana-main` is an ordinary conversation and receives the same streaming, snapshot and resume frames as every session, alongside proactive `firmiana_message` frames. | INTERNAL |
 | `_push_if_changed` | `async def _push_if_changed(ws: Any, key: str, msg_type: str, **kwargs: Any) -> bool` | Send an unsolicited push frame only when its payload digest differs from the last one sent under *key*. Response frames must use `_send` directly. | INTERNAL |
 | `_writer_loop` | `async def _writer_loop(state: ConnectionState) -> None` | Drain one connection's outbox in order: encrypt, then write. | INTERNAL |
 | `_send_direct` | `async def _send_direct(state: ConnectionState, payload: str, msg_type: str) -> None` | Write one already-serialised frame without the writer pipeline. | INTERNAL |
-| `_fanout` | `def _fanout(msg_type: str, build_kwargs=None, on_error=None, **kwargs) -> None` | Send one frame to every live connection, concurrently and untracked. | INTERNAL |
+| `_fanout` | `def _fanout(msg_type: str, build_kwargs=None, on_error=None, **kwargs) -> None` | Serialise a broadcast once and deliver it to every live connection concurrently; slow outboxes disconnect only their own connection. | INTERNAL |
+| `_schedule_fanout` | `def _schedule_fanout(state: ConnectionState, coro: Any, msg_type: str, on_error=None) -> None` | Schedule one fan-out coroutine and track it against its target connection. | INTERNAL |
+| `_fanout_prepared` | `def _fanout_prepared(states: list[ConnectionState], payload: str, msg_type: str, on_error=None) -> None` | Deliver an already-serialised frame to each recipient's outbox. | INTERNAL |
+| `_fanout_shared_large` | `async def _fanout_shared_large(states: list[ConnectionState], msg_type: str, kwargs: dict[str, Any], on_error=None) -> None` | Encode an oversized shared broadcast off-loop, then fan it out. | INTERNAL |
 | `_drop_connection` | `def _drop_connection(ws: Any) -> None` | Remove a dead socket from the connection registry. | INTERNAL |
 | `_spec_engine_for` | `def _spec_engine_for(session_or_sid: Any) -> EncreSpecEngine` | Return the spec engine owned by *session_or_sid* (created on first use). | INTERNAL |
 | `_resolve_spec_engine` | `def _resolve_spec_engine(session_id: str \| None)` | Resolve the spec engine bound to *session_id*. | INTERNAL |
@@ -71,7 +74,7 @@ Visibility: **PUBLIC** · Connection state, frame send, and session bootstrap fo
 | `_apply_command` | `async def _apply_command(ws, session, name: str, prompt: str='', icon: str='', title: str='') -> None` | Apply a slash-command activation or clear through the single entry point. | INTERNAL |
 | `_restore_persisted_command` | `def _restore_persisted_command(session) -> None` | Re-apply a session's persisted slash command after reload. | INTERNAL |
 | `_renderer_session_messages` | `@staticmethod def _renderer_session_messages(session: Any) -> list[dict[str, Any]]` | Return visible history without dropping renderer-only tool IDs. | INTERNAL |
-| `_load_sub_agent_transcript` | `def _load_sub_agent_transcript(session_id: str) -> tuple[Any, list[dict[str, Any]]] \| None` | Load one persisted sub-agent run from `<data>/sub_agents/<sid>/` once, cached by directory mtime; canonical reader shared by automation history and the breadcrumb transcript viewer. | INTERNAL |
+| `_load_sub_agent_transcript` | `def _load_sub_agent_transcript(session_id: str) -> tuple[Any, list[dict[str, Any]]] \| None` | Load one persisted sub-agent run once, cached by directory mtime: host-routed session ids (e.g. Firmiana `autonomy-*` under `<data>/firmiana/`) use `session_storage_key`, other runs use `<data>/sub_agents/<sid>/`; canonical reader shared by automation history and the breadcrumb transcript viewer. | INTERNAL |
 | `_resolve_startup_mode` | `def _resolve_startup_mode() -> str` | Resolve startup_session_mode: settings.json takes priority over config default. | INTERNAL |
 | `_resolve_startup_behavior` | `def _resolve_startup_behavior() -> str` | Resolve startup_session_behavior: settings.json takes priority over config default. | INTERNAL |
 | `_get_or_create_session` | `def _get_or_create_session()` | Lazily create a session on first use or after a new-session request. | INTERNAL |
@@ -86,7 +89,7 @@ Visibility: **PUBLIC** · Connection state, frame send, and session bootstrap fo
 | `_cancel_current_task` | `def _cancel_current_task(state: ConnectionState) -> None` | Cancel the running agent task for the current session on disconnect via `SessionManager.force_kill_session(timeout=0.0, finalize=True)` (single cancel/finalize chain). | INTERNAL |
 | `broadcast_gateway_status` | `def broadcast_gateway_status(status: dict) -> None` | Called by :class:`encre_agent.gateway.run.GatewayRunner` when adapter state changes. | PUBLIC |
 | `_poll_wechat_scan` | `async def _poll_wechat_scan(ws, adapter, qrcode_token: str, platform: str='weixin') -> None` | Poll platform QR code status in background and notify frontend. | INTERNAL |
-| `_persist_config` | `def _persist_config(info: Any) -> None` | Persist the whole configuration through the single writer; adapter credentials and every key in `config_store.PANEL_SETTING_KEYS` are synced from `_default_config` first so a stale session snapshot cannot erase a fresher panel value (including proxy settings) on disk. | INTERNAL |
+| `_persist_config` | `def _persist_config(info: Any) -> None` | Persist the whole configuration through the single writer; adapter credentials and every key in `config_store.PANEL_SETTING_KEYS` are synced from `_default_config` first so a stale session snapshot cannot erase a fresher panel value (including proxy settings) on disk. Project-owned keys (`language`, `system_prompt`, `permission_mode`, `max_turns`, `sandbox_posture`) are restored from `_default_config` before writing so a workspace session cannot leak its overrides into the global store. | INTERNAL |
 | `_load_mcp_servers` | `@staticmethod def _load_mcp_servers(path: str) -> list[dict[str, Any]]` | Load MCP servers from `mcp.json` objects, the config-store `{"mcp_servers": [...]}` group list, or a bare list; ignores internal built-in MCP names (`exa`) left by legacy generated-package configs. | INTERNAL |
 
 `_build_config_data()` calls `_apply_panel_settings()` with `_default_config` (falling back
@@ -107,4 +110,5 @@ same bag shape as full `config_data` frames.
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `safe_pkg_name` | `def safe_pkg_name(name: str) -> str` | Normalise a user-provided name into a safe plugin package suffix. | PUBLIC |
-| `_enqueue_outbox` | `async def _enqueue_outbox(state: ConnectionState, payload: str, already_encrypted: bool) -> bool` | Queue a frame with backpressure that wakes immediately when the connection closes. | INTERNAL |
+| `_close_overflowed_outbox` | `async def _close_overflowed_outbox(state: ConnectionState, queue_size: int) -> None` | Disconnect a slow consumer whose outbox overflowed instead of blocking producers. | INTERNAL |
+| `_enqueue_outbox` | `async def _enqueue_outbox(state: ConnectionState, payload: str, already_encrypted: bool, *, on_overflow=None) -> bool` | Queue one frame without blocking producers behind a slow consumer; overflow disconnects the lagging connection with code 4408. | INTERNAL |

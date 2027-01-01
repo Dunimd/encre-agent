@@ -40,6 +40,7 @@ from encre.utils.text import truncate_ellipsis as _truncate
 # Public types
 # ---------------------------------------------------------------------------
 
+
 class StepStatus(Enum):
     # Lifecycle status of a single plan step.
     PENDING = auto()
@@ -103,6 +104,7 @@ class StepNode:
 @dataclass
 class RuntimePlan:
     """The live plan for the current session."""
+
     # English: the live plan for the current session -- its steps, the index
     # of the step in progress, and aggregate progress counters.
     original_task: str = ""
@@ -141,7 +143,7 @@ class RuntimePlan:
         lines.append("Steps:")
         for i, step in enumerate(self.steps):
             marker = "<-- current" if i == self.current_step_index else ""
-            lines.append(f"  {i+1}. {step.summary_line()} {marker}")
+            lines.append(f"  {i + 1}. {step.summary_line()} {marker}")
             if step.notes:
                 for note in step.notes[-2:]:
                     lines.append(f"      | {note}")
@@ -165,7 +167,9 @@ class RuntimePlan:
             if curr.tool_calls:
                 last = curr.tool_calls[-1]
                 icon = "!" if last.is_error else ">"
-                lines.append(f"{icon} Last tool call: `{last.tool_name}` > {last.result_summary[:120]}")
+                lines.append(
+                    f"{icon} Last tool call: `{last.tool_name}` > {last.result_summary[:120]}"
+                )
         return "\n".join(lines)
 
 
@@ -223,9 +227,9 @@ def _estimate_complexity(task: str, max_turns: int = 0) -> float:
     # conversation opener, not a work order -- subtract it.
     sentences = [s for s in _SENTENCE_SPLIT_RE.split(text) if s.strip()]
     if len(sentences) >= 2:
-        q_share = sum(
-            1 for s in sentences if s.rstrip().endswith(_QUESTION_ENDINGS)
-        ) / len(sentences)
+        q_share = sum(1 for s in sentences if s.rstrip().endswith(_QUESTION_ENDINGS)) / len(
+            sentences
+        )
         question_penalty = min(q_share * 0.3, 0.3)
     else:
         question_penalty = 0.0
@@ -242,6 +246,7 @@ def should_plan(task: str, max_turns: int = 0) -> bool:
 # ---------------------------------------------------------------------------
 # Plan decomposer
 # ---------------------------------------------------------------------------
+
 
 def decompose_task(task: str) -> list[dict[str, str]]:
     """Turn a free-form task into an ordered list of step dicts.
@@ -266,8 +271,11 @@ def decompose_task(task: str) -> list[dict[str, str]]:
     if steps and len(steps) >= 2:
         return steps
     return [
-        {"id": "step_1", "description": text[:300],
-         "success_criteria": "Task completed successfully"},
+        {
+            "id": "step_1",
+            "description": text[:300],
+            "success_criteria": "Task completed successfully",
+        },
     ]
 
 
@@ -303,7 +311,14 @@ async def decompose_task_with_model(
     logger = get_logger(__name__)
     if backend is None or not task.strip():
         return None
-    scorer = thinking_off_clone(backend)
+    decision_model = ""
+    try:
+        from encre.memdir.consolidation import resolve_evolution_model
+
+        decision_model = resolve_evolution_model("decision_model")
+    except Exception:
+        decision_model = ""
+    scorer = thinking_off_clone(backend, model=decision_model or None)
     if scorer is None:
         return None
     try:
@@ -346,11 +361,13 @@ async def decompose_task_with_model(
         criteria = str(item.get("success_criteria", "")).strip() or (
             f"Step {i + 1} completed successfully"
         )
-        steps.append({
-            "id": f"step_{i + 1}",
-            "description": description[:300],
-            "success_criteria": criteria[:200],
-        })
+        steps.append(
+            {
+                "id": f"step_{i + 1}",
+                "description": description[:300],
+                "success_criteria": criteria[:200],
+            }
+        )
     if len(steps) < 2:
         # A single-step "plan" from the model is not a plan.
         return None
@@ -360,14 +377,17 @@ async def decompose_task_with_model(
 def _parse_numbered_list(text: str) -> list[dict[str, str]]:
     # Parse "1. ..." / "Step N: ..." style numbered step lists.
     pattern = re.compile(
-        r'(?:^|\n)\s*(?:\d+[\.\)]|Step\s+\d+[:\-])\s*(.+?)(?=\n\s*(?:\d+[\.\)]|Step\s+\d+[:\-]|\Z))',
+        r"(?:^|\n)\s*(?:\d+[\.\)]|Step\s+\d+[:\-])\s*(.+?)(?=\n\s*(?:\d+[\.\)]|Step\s+\d+[:\-]|\Z))",
         re.DOTALL,
     )
     matches = list(pattern.finditer(text))
     if len(matches) >= 2:
         return [
-            {"id": f"step_{i+1}", "description": m.group(1).strip().rstrip("."),
-             "success_criteria": f"Step {i+1} completed successfully"}
+            {
+                "id": f"step_{i + 1}",
+                "description": m.group(1).strip().rstrip("."),
+                "success_criteria": f"Step {i + 1} completed successfully",
+            }
             for i, m in enumerate(matches)
         ]
     return []
@@ -382,8 +402,11 @@ def _parse_bullet_list(text: str) -> list[dict[str, str]]:
             items.append(stripped[1:].strip())
     if len(items) >= 2:
         return [
-            {"id": f"step_{i+1}", "description": item,
-             "success_criteria": f"Step {i+1} completed successfully"}
+            {
+                "id": f"step_{i + 1}",
+                "description": item,
+                "success_criteria": f"Step {i + 1} completed successfully",
+            }
             for i, item in enumerate(items)
         ]
     return []
@@ -418,13 +441,15 @@ class PlanDoReviewEngine:
         """
         self.plan = RuntimePlan(original_task=task[:2000])
         raw_steps = steps if steps else decompose_task(task)
-        for i, s in enumerate(raw_steps[:self.MAX_STEPS]):
-            self.plan.steps.append(StepNode(
-                id=s.get("id", f"step_{i+1}"),
-                description=s["description"],
-                success_criteria=s.get("success_criteria", "Step completed successfully"),
-                depends_on=[raw_steps[j]["id"] for j in range(i) if j < len(raw_steps)],
-            ))
+        for i, s in enumerate(raw_steps[: self.MAX_STEPS]):
+            self.plan.steps.append(
+                StepNode(
+                    id=s.get("id", f"step_{i + 1}"),
+                    description=s["description"],
+                    success_criteria=s.get("success_criteria", "Step completed successfully"),
+                    depends_on=[raw_steps[j]["id"] for j in range(i) if j < len(raw_steps)],
+                )
+            )
         self._is_active = True
         self.plan.current_step_index = -1
 
@@ -476,19 +501,28 @@ class PlanDoReviewEngine:
         self.plan.completed_steps += 1
 
     def record_tool_call(
-        self, turn: int, tool_name: str, args: dict[str, Any],
-        result: str, is_error: bool, latency_ms: float = 0.0,
+        self,
+        turn: int,
+        tool_name: str,
+        args: dict[str, Any],
+        result: str,
+        is_error: bool,
+        latency_ms: float = 0.0,
     ) -> None:
         # Append a tool-call record to the current step and bump the counter.
         step = self.plan.current_step
         if step is None:
             return
-        step.tool_calls.append(_ToolCallRecord(
-            turn=turn, tool_name=tool_name,
-            args_summary=_summarize_args(args),
-            result_summary=_truncate(result, 200) if result else "",
-            is_error=is_error, latency_ms=latency_ms,
-        ))
+        step.tool_calls.append(
+            _ToolCallRecord(
+                turn=turn,
+                tool_name=tool_name,
+                args_summary=_summarize_args(args),
+                result_summary=_truncate(result, 200) if result else "",
+                is_error=is_error,
+                latency_ms=latency_ms,
+            )
+        )
         self.plan.total_tool_calls += 1
 
     def lightweight_review(self) -> ReviewGrade:
@@ -512,7 +546,8 @@ class PlanDoReviewEngine:
             step.notes.append(f"Repeated tool calls: {repeated}")
             return ReviewGrade.PASS_WITH_ISSUES
         empty_results = [
-            c for c in calls
+            c
+            for c in calls
             if not c.result_summary or c.result_summary.strip() in ("", "[]", "{}", "null", "None")
         ]
         if empty_results and len(empty_results) / len(calls) > 0.4:
@@ -521,7 +556,10 @@ class PlanDoReviewEngine:
 
     def needs_deep_review(self) -> bool:
         # Trigger a deep review every DEEP_REVIEW_INTERVAL steps or on 2 fails.
-        if self.plan.completed_steps > 0 and self.plan.completed_steps % self.DEEP_REVIEW_INTERVAL == 0:
+        if (
+            self.plan.completed_steps > 0
+            and self.plan.completed_steps % self.DEEP_REVIEW_INTERVAL == 0
+        ):
             self.plan.deep_reviews_done += 1
             return True
         if self.plan.failed_steps >= 2:
@@ -549,6 +587,7 @@ class PlanDoReviewEngine:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _summarize_args(args: dict[str, Any]) -> str:
     # JSON-summarise args, redacting obvious secret keys.

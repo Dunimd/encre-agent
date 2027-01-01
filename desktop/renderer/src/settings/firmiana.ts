@@ -21,13 +21,15 @@
  */
 
 /**
- * Firmiana panel: the unified home of the Firmiana governor card, self-evolution
- * settings (growth, autonomy, designated-model, consolidation), environment awareness
- * toggles and the two graph editors (evolution and memory).  Every control
- * merge-writes through the backend's admin endpoint
- * (`/evolution/config`); the evolution-graph editor is a timeline SVG of the
- * memory corpus's supersede lineages fed from `/evolution/tree`, while the
- * memory graph editor opens the unchanged relationship-graph control.
+ * Firmiana panel: the home of the personal agent's identity, model roles,
+ * briefing, goals, scheduled tasks, watched sources, activity and
+ * authorization, alongside the autonomy/memory controls, environment and
+ * capability permissions, and the two graph editors (memory and work log).
+ * Every personal-agent action goes through the product-layer Firmiana
+ * protocol; every evolution control merge-writes through the backend admin
+ * endpoint (`/evolution/config`). The work-log editor is a timeline SVG of
+ * the memory corpus's supersede lineages fed from `/evolution/tree`, while
+ * the memory graph editor opens the unchanged relationship-graph control.
  *
  * Every exported function receives the settings panel instance as `this`
  * and reads its evolution state (`_evolutionConfig`) and shared helpers
@@ -45,12 +47,27 @@ import {
 import { isDemoMode, demoModelName, demoItemName } from "../features/demo_mode.js";
 import {
   authorizeFirmiana,
+  goalAction,
   loadFirmianaStatus,
+  taskAction,
+  updateFirmianaProfile,
+  watchAction,
 } from "../features/firmiana/firmiana.js";
 import { subscribe, getState, showToast } from "../core/state.js";
 import { modelProviderDisplayNameImpl } from "../app-model-selector.js";
 import type { DropdownOption } from "../ui/dropdown.js";
-import type { FirmianaAuthoritySnapshot, FirmianaStatusEvent } from "../core/types.js";
+import type {
+  FirmianaActivityItem,
+  FirmianaAuthoritySnapshot,
+  FirmianaBriefing,
+  FirmianaGoal,
+  FirmianaProfile,
+  FirmianaStatusEvent,
+  FirmianaTask,
+  FirmianaWatch,
+  FirmianaWatchTemplate,
+  FirmianaWatchUpdate,
+} from "../core/types.js";
 import { CoreProvider } from "../features/datacenter/provider.js";
 import { TracePage } from "../features/datacenter/trace.js";
 import { emptyState, lucideIcon, settingsCard, settingsItemDivider, settingsItemInfo, settingsItemRow, settingsItemControl } from "../ui/primitives.js";
@@ -62,28 +79,453 @@ function _escHtml(value: unknown): string {
   ));
 }
 
+const _SCOPE_DESC_KEYS: Record<string, string> = {
+  memory: "firmiana.scopeMemoryDesc",
+  evolution: "firmiana.scopeEvolutionDesc",
+  proactive: "firmiana.scopeProactiveDesc",
+  files: "firmiana.scopeFilesDesc",
+  browser: "firmiana.scopeBrowserDesc",
+  computer: "firmiana.scopeComputerDesc",
+  system: "firmiana.scopeSystemDesc",
+};
+
 function _scopeLabel(scope: string): string {
   const key = `firmiana.scope${scope.charAt(0).toUpperCase()}${scope.slice(1)}`;
   return t(key);
 }
 
-/** Render the user-granted Firmiana capability ledger into the settings card. */
-function renderFirmianaAuthority(panel: HTMLElement, authority?: FirmianaAuthoritySnapshot): void {
-  const body = panel.querySelector<HTMLElement>("#firmiana-authority-body");
+function _scopeDesc(scope: string, fallback = ""): string {
+  const key = _SCOPE_DESC_KEYS[scope];
+  return key ? t(key) : fallback;
+}
+
+const _GOAL_STATUS_KEYS: Record<string, string> = {
+  active: "firmiana.goalStatusActive",
+  paused: "firmiana.goalStatusPaused",
+  done: "firmiana.goalStatusDone",
+  dropped: "firmiana.goalStatusDropped",
+};
+
+const _ACTIVITY_KIND_KEYS: Record<string, string> = {
+  goal_created: "firmiana.activityGoalCreated",
+  goal_updated: "firmiana.activityGoalUpdated",
+  goal_progress: "firmiana.activityGoalProgress",
+  goal_completed: "firmiana.activityGoalCompleted",
+  goal_paused: "firmiana.activityGoalPaused",
+  goal_resumed: "firmiana.activityGoalResumed",
+  goal_dropped: "firmiana.activityGoalDropped",
+  task_created: "firmiana.activityTaskCreated",
+  task_completed: "firmiana.activityTaskCompleted",
+  task_failed: "firmiana.activityTaskFailed",
+  task_paused: "firmiana.activityTaskPaused",
+  task_resumed: "firmiana.activityTaskResumed",
+  task_cancelled: "firmiana.activityTaskCancelled",
+  message_sent: "firmiana.activityMessageSent",
+  memory_requested: "firmiana.activityMemoryRequested",
+  profile_updated: "firmiana.activityProfileUpdated",
+  feedback: "firmiana.activityFeedback",
+};
+
+const _BRIEFING_KIND_KEYS: Record<string, string> = {
+  goal_overdue: "firmiana.briefingGoalOverdue",
+  goal_due_soon: "firmiana.briefingGoalDueSoon",
+  goal_next_step: "firmiana.briefingGoalNext",
+  task_failed: "firmiana.briefingTaskFailed",
+  task_suspended: "firmiana.briefingTaskSuspended",
+  watch_update: "firmiana.briefingWatchUpdate",
+};
+
+function _activityLabel(kind: string): string {
+  const key = _ACTIVITY_KIND_KEYS[kind];
+  return key ? t(key) : t("firmiana.activityUnknown");
+}
+
+/** Paint the "what needs me now" digest into the workbench todo tab. */
+function renderFirmianaBriefing(root: HTMLElement, briefing?: FirmianaBriefing): void {
+  const body = root.querySelector<HTMLElement>("#firmiana-briefing-body");
   if (!body) return;
-  const scopes = authority?.scopes ?? [];
-  if (!scopes.length) {
-    body.innerHTML = `<div class="firmiana-muted">${t("firmiana.authorityEmpty")}</div>`;
+  const items = (briefing?.items || []).slice(0, 6);
+  if (!items.length) {
+    body.innerHTML = `<div class="firmiana-muted">${_escHtml(t("firmiana.briefingEmpty"))}</div>`;
     return;
   }
-  body.innerHTML = scopes.map((item) => settingsItemRow(
-    settingsItemInfo(_escHtml(_scopeLabel(item.scope)), _escHtml(item.description)),
-    `${settingsItemControl()}<button type="button" class="btn-add-model-top"
-      data-firmiana-grant-scope="${_escHtml(item.scope)}"
-      data-firmiana-granted="${item.granted ? "1" : "0"}">
-      ${item.granted ? t("firmiana.revoke") : t("firmiana.grant")}
-    </button></div>`,
-  )).join(settingsItemDivider());
+  body.innerHTML = `<div class="model-table">${items.map((item) => {
+    const kind = String(item.kind || "");
+    const label = t(_BRIEFING_KIND_KEYS[kind] || "firmiana.activityUnknown");
+    const detail = String(item.detail || "").trim();
+    return `<div class="model-table-row">
+      <div class="model-table-cell model-cell-provider">
+        <div class="model-name-wrap">
+          <span class="model-name-text">${_escHtml(item.title)}</span>
+          ${detail ? `<span class="settings-item-desc">${_escHtml(detail.slice(0, 240))}</span>` : ""}
+        </div>
+      </div>
+      <span class="model-active-tag">${_escHtml(label)}</span>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+/** Paint Firmiana's scheduled tasks as a settings table. */
+function renderFirmianaTasks(root: HTMLElement, tasks?: FirmianaTask[]): void {
+  const body = root.querySelector<HTMLElement>("#firmiana-tasks-body");
+  if (!body) return;
+  const visible = (tasks || []).filter((task) => String(task.state || "").toUpperCase() !== "CANCELLED");
+  if (!visible.length) {
+    body.innerHTML = `<div class="firmiana-muted">${_escHtml(t("firmiana.tasksEmpty"))}</div>`;
+    return;
+  }
+  const rows = visible.slice(0, 20).map((task) => {
+    const failed = String(task.state || "").toUpperCase() === "FAILED";
+    const suspended = !!task.suspended;
+    const statusLabel = failed
+      ? t("firmiana.briefingTaskFailed")
+      : suspended
+        ? t("firmiana.briefingTaskSuspended")
+        : t("firmiana.goalStatusActive");
+    const meta = [
+      statusLabel,
+      String(task.cron || "").trim(),
+      String(task.last_result || "").trim().slice(0, 140),
+    ].filter(Boolean).join(" · ");
+    const actions = `
+      ${suspended
+        ? `<button type="button" class="btn-icon" data-task-op="resume" data-task-id="${_escHtml(task.id)}" data-tooltip="${_escHtml(t("firmiana.goalResume"))}" aria-label="${_escHtml(t("firmiana.goalResume"))}">${lucideIcon("play")}</button>`
+        : `<button type="button" class="btn-icon" data-task-op="pause" data-task-id="${_escHtml(task.id)}" data-tooltip="${_escHtml(t("firmiana.goalPause"))}" aria-label="${_escHtml(t("firmiana.goalPause"))}">${lucideIcon("pause")}</button>`}
+      <button type="button" class="btn-icon" data-task-op="cancel" data-task-id="${_escHtml(task.id)}" data-tooltip="${_escHtml(t("firmiana.taskCancel"))}" aria-label="${_escHtml(t("firmiana.taskCancel"))}">${lucideIcon("x")}</button>`;
+    return `<div class="model-table-row" data-task-id="${_escHtml(task.id)}">
+      <div class="model-table-cell model-cell-name">
+        <div class="model-name-wrap"><span class="model-name-text">${_escHtml(task.name)}</span></div>
+      </div>
+      <div class="model-table-cell model-cell-provider">
+        <span class="settings-item-desc">${_escHtml(meta)}</span>
+      </div>
+      <div class="model-table-cell model-cell-actions">${actions}</div>
+    </div>`;
+  }).join("");
+  body.innerHTML = `<div class="model-table">
+    <div class="model-table-header">
+      <div class="model-table-cell model-cell-name">${_escHtml(t("firmiana.tasksTitle"))}</div>
+      <div class="model-table-cell model-cell-provider">${_escHtml(t("settings.details"))}</div>
+      <div class="model-table-cell model-cell-actions">${_escHtml(t("settings.actions"))}</div>
+    </div>
+    ${rows}
+  </div>`;
+}
+
+/** Paint Firmiana's content subscriptions as one multi-row table. */
+function renderFirmianaWatches(
+  root: HTMLElement,
+  watches?: FirmianaWatch[],
+  updates?: FirmianaWatchUpdate[],
+): void {
+  const body = root.querySelector<HTMLElement>("#firmiana-watches-body");
+  if (!body) return;
+  const rows = watches || [];
+  if (!rows.length) {
+    body.innerHTML = `<div class="firmiana-muted">${_escHtml(t("firmiana.watchesEmpty"))}</div>`;
+    return;
+  }
+  const latest = new Map<string, FirmianaWatchUpdate>();
+  for (const update of updates || []) {
+    if (!latest.has(update.watcher_id)) latest.set(update.watcher_id, update);
+  }
+  const rowsHtml = rows.slice(0, 50).map((watch) => {
+    const metaParts = [watch.target, watch.template_id || watch.kind];
+    const update = latest.get(watch.id);
+    if (update) {
+      metaParts.push(`${t("firmiana.briefingWatchUpdate")}: ${String(update.summary || "").slice(0, 120)}`);
+    } else if (watch.last_error) {
+      metaParts.push(String(watch.last_error).slice(0, 140));
+    }
+    const actions = `
+      <button type="button" class="btn-icon" data-watch-op="check" data-watch-id="${_escHtml(watch.id)}" data-tooltip="${_escHtml(t("firmiana.watchCheck"))}" aria-label="${_escHtml(t("firmiana.watchCheck"))}">${lucideIcon("refresh-cw")}</button>
+      <button type="button" class="btn-icon" data-watch-op="remove" data-watch-id="${_escHtml(watch.id)}" data-tooltip="${_escHtml(t("firmiana.watchRemove"))}" aria-label="${_escHtml(t("firmiana.watchRemove"))}">${lucideIcon("x")}</button>`;
+    return `<div class="model-table-row" data-watch-id="${_escHtml(watch.id)}">
+      <div class="model-table-cell model-cell-name">
+        <div class="model-name-wrap"><span class="model-name-text">${_escHtml(watch.name || watch.target || watch.id)}</span></div>
+      </div>
+      <div class="model-table-cell model-cell-provider">
+        <span class="settings-item-desc">${_escHtml(metaParts.filter(Boolean).join(" · "))}</span>
+      </div>
+      <div class="model-table-cell model-cell-actions">${actions}</div>
+    </div>`;
+  }).join("");
+  body.innerHTML = `<div class="model-table">
+    <div class="model-table-header">
+      <div class="model-table-cell model-cell-name">${_escHtml(t("settings.name"))}</div>
+      <div class="model-table-cell model-cell-provider">${_escHtml(t("settings.source"))}</div>
+      <div class="model-table-cell model-cell-actions">${_escHtml(t("settings.actions"))}</div>
+    </div>
+    ${rowsHtml}
+  </div>`;
+}
+
+/** Paint the user's long-running goals into the workbench todo tab. */
+function renderFirmianaGoals(root: HTMLElement, goals?: FirmianaGoal[]): void {
+  const body = root.querySelector<HTMLElement>("#firmiana-goals-body");
+  if (!body) return;
+  const visible = (goals || []).filter((goal) => goal.status !== "dropped");
+  if (!visible.length) {
+    body.innerHTML = `<div class="firmiana-muted">${_escHtml(t("firmiana.goalsEmpty"))}</div>`;
+    return;
+  }
+  const rows = visible.slice(0, 20).map((goal) => {
+    const progress = Math.max(0, Math.min(100, Number(goal.progress) || 0));
+    const statusLabel = t(_GOAL_STATUS_KEYS[goal.status] || "firmiana.goalStatusActive");
+    const meta: string[] = [`${statusLabel} · ${progress}%`];
+    if (goal.next_step) meta.push(goal.next_step);
+    else if (goal.detail) meta.push(goal.detail);
+    if (goal.due_at) {
+      let dueText = "";
+      try {
+        dueText = formatConfiguredDate(Number(goal.due_at) * 1000);
+      } catch {
+        dueText = "";
+      }
+      if (dueText) meta.push(t("firmiana.goalDue", { date: dueText }));
+    }
+    const actions = goal.status === "done"
+      ? `<span class="firmiana-goal-done">${_escHtml(statusLabel)}</span>`
+      : `
+        ${goal.status === "paused"
+          ? `<button type="button" class="btn-icon" data-goal-op="resume" data-goal-id="${_escHtml(goal.id)}" data-tooltip="${_escHtml(t("firmiana.goalResume"))}" aria-label="${_escHtml(t("firmiana.goalResume"))}">${lucideIcon("play")}</button>`
+          : `<button type="button" class="btn-icon" data-goal-op="pause" data-goal-id="${_escHtml(goal.id)}" data-tooltip="${_escHtml(t("firmiana.goalPause"))}" aria-label="${_escHtml(t("firmiana.goalPause"))}">${lucideIcon("pause")}</button>`}
+        <button type="button" class="btn-icon" data-goal-op="complete" data-goal-id="${_escHtml(goal.id)}" data-tooltip="${_escHtml(t("firmiana.goalComplete"))}" aria-label="${_escHtml(t("firmiana.goalComplete"))}">${lucideIcon("check")}</button>`;
+    return `<div class="model-table-row" data-goal-id="${_escHtml(goal.id)}" data-goal-status="${_escHtml(goal.status)}">
+      <div class="model-table-cell model-cell-name">
+        <div class="model-name-wrap"><span class="model-name-text">${_escHtml(goal.title)}</span></div>
+      </div>
+      <div class="model-table-cell model-cell-provider">
+        <span class="settings-item-desc">${_escHtml(meta.filter(Boolean).join(" · "))}</span>
+      </div>
+      <div class="model-table-cell model-cell-actions">${actions}</div>
+    </div>`;
+  }).join("");
+  body.innerHTML = `<div class="model-table">
+    <div class="model-table-header">
+      <div class="model-table-cell model-cell-name">${_escHtml(t("firmiana.goalsTitle"))}</div>
+      <div class="model-table-cell model-cell-provider">${_escHtml(t("settings.details"))}</div>
+      <div class="model-table-cell model-cell-actions">${_escHtml(t("settings.actions"))}</div>
+    </div>
+    ${rows}
+  </div>`;
+}
+
+/** Paint the unified Firmiana activity trail into the workbench activity tab. */
+function renderFirmianaActivity(root: HTMLElement, activity?: FirmianaActivityItem[]): void {
+  const body = root.querySelector<HTMLElement>("#firmiana-activity-body");
+  if (!body) return;
+  const items = activity || [];
+  if (!items.length) {
+    body.innerHTML = `<div class="firmiana-muted">${_escHtml(t("firmiana.activityEmpty"))}</div>`;
+    return;
+  }
+  body.innerHTML = `<div class="model-table">${items.map((item) => {
+    const kind = String(item.kind || "");
+    const label = _activityLabel(kind);
+    const title = String(item.title || "").trim();
+    const detail = String(item.detail || "").trim();
+    const showDetail = detail && !(kind === "message_sent") && detail !== title && detail !== kind;
+    let when = "";
+    if (item.ts) {
+      try {
+        when = formatConfiguredTime(Number(item.ts) * 1000);
+      } catch {
+        when = "";
+      }
+    }
+    return `<div class="model-table-row" data-activity-kind="${_escHtml(kind)}">
+      <div class="model-table-cell model-cell-name">
+        <div class="model-name-wrap"><span class="model-name-text">${_escHtml(label)}</span></div>
+      </div>
+      <div class="model-table-cell model-cell-provider">
+        <div class="model-name-wrap">
+          ${title ? `<span>${_escHtml(title)}</span>` : ""}
+          ${showDetail ? `<span class="settings-item-desc">${_escHtml(detail)}</span>` : ""}
+        </div>
+      </div>
+      <div class="model-table-cell model-cell-actions">${_escHtml(when)}</div>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+/** One capability's awareness toggle: an ordinary settings row beside its scope. */
+function _envToggleRow(key: string, titleKey: string, descKey: string, checked: boolean): string {
+  return settingsItemRow(
+    settingsItemInfo(_escHtml(t(titleKey)), _escHtml(t(descKey))),
+    `${settingsItemControl()}<label class="toggle-switch">
+      <input type="checkbox" data-firmiana-toggle="${_escHtml(key)}" ${checked ? "checked" : ""} />
+      <span class="toggle-slider"></span>
+    </label></div>`,
+  );
+}
+
+function _fileExcludeList(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item ?? "").trim()).filter(Boolean);
+  }
+  return String(raw ?? "").split(/[\r\n,;]+/).map((item) => item.trim()).filter(Boolean);
+}
+
+/** Management row opening the excluded-path editor (same row shape as every other setting). */
+function _fileExcludeRow(): string {
+  return settingsItemRow(
+    settingsItemInfo(
+      _escHtml(t("settings.evolutionEnvFileExcludeTitle")),
+      _escHtml(t("settings.evolutionEnvFileExcludeDesc")),
+    ),
+    `${settingsItemControl()}<button type="button" class="btn-icon" id="firmiana-env-file-excludes-open" data-tooltip="${_escHtml(t("settings.configure"))}">${lucideIcon("arrow-up-right")}</button></div>`,
+  );
+}
+
+/** Paint the capability ledger with the same settings-card rows as device permissions. */
+function renderFirmianaAuthority(
+  root: ParentNode,
+  authority?: FirmianaAuthoritySnapshot,
+  cfg?: Record<string, any>,
+): void {
+  const host = root.querySelector<HTMLElement>("#firmiana-authority-body");
+  if (!host) return;
+  const current = { ...FIRMIANA_CONFIG_DEFAULTS, ...(cfg || {}) };
+  const scopes = authority?.scopes ?? [];
+  if (!scopes.length) {
+    host.innerHTML = `${settingsCard()}<div class="firmiana-muted">${_escHtml(t("firmiana.authorityEmpty"))}</div></div>`;
+    return;
+  }
+  const blocks = scopes.map((item) => {
+    const scope = String(item.scope || "");
+    const granted = item.granted === true;
+    const rows = [settingsItemRow(
+      settingsItemInfo(_escHtml(_scopeLabel(scope)), _escHtml(_scopeDesc(scope, item.description))),
+      `${settingsItemControl()}<label class="toggle-switch">
+        <input type="checkbox" data-firmiana-grant-scope="${_escHtml(scope)}" ${granted ? "checked" : ""} />
+        <span class="toggle-slider"></span>
+      </label></div>`,
+    )];
+    // App awareness and file awareness are plain sibling rows in the same card,
+    // visually identical to every other permission row.
+    if (scope === "computer") {
+      rows.push(_envToggleRow("env_app_scan", "settings.evolutionEnvApp", "settings.evolutionEnvAppDesc", current.env_app_scan === true));
+    } else if (scope === "files") {
+      rows.push(_envToggleRow("env_file_scan", "settings.evolutionEnvFile", "settings.evolutionEnvFileDesc", current.env_file_scan === true));
+      rows.push(_fileExcludeRow());
+    }
+    return rows.join(settingsItemDivider());
+  });
+  host.innerHTML = `${settingsCard()}${blocks.join(settingsItemDivider())}</div>`;
+}
+
+/** Excluded-path editor sub-view inside the grants dialog, using standard form styles. */
+function renderFirmianaExcludesEditor(root: ParentNode, cfg?: Record<string, any>): void {
+  const host = root.querySelector<HTMLElement>("#firmiana-authority-body");
+  if (!host) return;
+  const list = _fileExcludeList(cfg?.env_file_exclude_paths);
+  host.innerHTML = `<div class="firmiana-excludes-editor">
+    ${settingsCard()}
+      ${settingsItemRow(
+        settingsItemInfo(_escHtml(t("settings.evolutionEnvFileExcludeTitle")), _escHtml(t("settings.evolutionEnvFileExcludeDesc"))),
+        `${settingsItemControl("", " settings-item-control--wide")}
+          <div class="input-wrapper input-wrapper--dialog">
+            <textarea id="firmiana-env-file-excludes" class="setting-rich-text firmiana-excludes-input" rows="6" spellcheck="false">${_escHtml(list.join("\n"))}</textarea>
+          </div>
+        </div>`,
+        "",
+        " settings-item-row--stacked",
+      )}
+    </div>
+    <div class="firmiana-excludes-actions">
+      <button type="button" class="btn btn-sm" id="firmiana-excludes-back">${_escHtml(t("dialog.cancel"))}</button>
+      <button type="button" class="btn btn-sm btn--primary" id="firmiana-excludes-save">${_escHtml(t("dialog.save"))}</button>
+    </div>
+  </div>`;
+}
+
+/** Capability ledger sub-page, mirroring General -> device permissions. */
+export function _openFirmianaAuthorityEditorImpl(this: any): void {
+  const open = async (): Promise<void> => {
+    const status = await loadFirmianaStatus();
+    const { overlay } = this._showFormDialog(
+      t("firmiana.authorityTitle"),
+      `<div id="firmiana-authority-body"></div>`,
+      true,
+      { back: true, footer: "none" },
+    );
+    let currentAuthority = status?.authority;
+    let view: "scopes" | "excludes" = "scopes";
+    const currentCfg = (): Record<string, any> => ({ ...FIRMIANA_CONFIG_DEFAULTS, ...(this._evolutionConfig || {}) });
+    const paint = (authority?: FirmianaAuthoritySnapshot): void => {
+      if (authority) currentAuthority = authority;
+      if (view === "excludes") renderFirmianaExcludesEditor(overlay, currentCfg());
+      else renderFirmianaAuthority(overlay, currentAuthority, currentCfg());
+      if (typeof (window as any).lucide !== "undefined") {
+        (window as any).lucide.createIcons({ root: overlay });
+      }
+    };
+    paint(currentAuthority);
+    overlay.addEventListener("click", async (ev: Event) => {
+      const target = ev.target as HTMLElement;
+      const openExcludes = target.closest<HTMLElement>("#firmiana-env-file-excludes-open");
+      if (openExcludes) {
+        view = "excludes";
+        paint();
+        const field = overlay.querySelector("#firmiana-env-file-excludes") as HTMLTextAreaElement | null;
+        field?.focus();
+        return;
+      }
+      if (target.closest<HTMLElement>("#firmiana-excludes-back")) {
+        view = "scopes";
+        paint(currentAuthority);
+        return;
+      }
+      const saveBtn = target.closest<HTMLButtonElement>("#firmiana-excludes-save");
+      if (!saveBtn) return;
+      const textarea = overlay.querySelector("#firmiana-env-file-excludes") as HTMLTextAreaElement | null;
+      if (!textarea) return;
+      const paths = _fileExcludeList(textarea.value).filter((item, index, arr) => arr.indexOf(item) === index);
+      saveBtn.disabled = true;
+      const saved = await this._saveEvolutionConfig("env_file_exclude_paths", JSON.stringify(paths));
+      saveBtn.disabled = false;
+      if (!saved) {
+        showToast(t("settings.firmianaSaveFailed"), "", "error", "Firmiana");
+        return;
+      }
+      view = "scopes";
+      if (overlay.isConnected) paint(currentAuthority);
+    });
+    overlay.addEventListener("change", async (ev: Event) => {
+      const target = ev.target as HTMLInputElement;
+      const grantInput = target.closest<HTMLInputElement>("input[data-firmiana-grant-scope]");
+      if (grantInput) {
+        const scope = grantInput.dataset.firmianaGrantScope || "";
+        if (!scope) return;
+        const granted = grantInput.checked;
+        grantInput.disabled = true;
+        const result = await authorizeFirmiana(scope, granted, "settings toggle");
+        if (!result?.ok) {
+          grantInput.checked = !granted;
+          grantInput.disabled = false;
+          showToast(t("settings.firmianaSaveFailed"), "", "error", "Firmiana");
+          return;
+        }
+        const next = await loadFirmianaStatus();
+        if (overlay.isConnected) paint(next?.authority);
+        return;
+      }
+      const envInput = target.closest<HTMLInputElement>("input[data-firmiana-toggle]");
+      if (!envInput) return;
+      const key = envInput.dataset.firmianaToggle || "";
+      if (!key) return;
+      envInput.disabled = true;
+      const saved = await this._saveEvolutionConfig(key, envInput.checked);
+      if (!saved) {
+        envInput.checked = this._evolutionConfig[key] === true;
+        showToast(t("settings.firmianaSaveFailed"), "", "error", "Firmiana");
+      }
+      envInput.disabled = false;
+      if (overlay.isConnected) paint(currentAuthority);
+    });
+  };
+  void open();
 }
 
 /** One day bucket of the backend `belief_flow` projection. */
@@ -354,13 +796,13 @@ function _beliefCard(flow: unknown): string {
   </section>`;
 }
 
-type FirmianaConfigValue = string | number | boolean;
+type FirmianaConfigValue = string | number | boolean | string[];
 
 interface FirmianaField {
   key: string;
   titleKey: string;
   descKey: string;
-  kind: "bool" | "select";
+  kind: "bool" | "select" | "time";
   options: ValueOptions;
   /** Optional second key rendered beside the primary select (quiet hours). */
   pairKey?: string;
@@ -374,6 +816,7 @@ interface FirmianaField {
 const FIRMIANA_CONFIG_DEFAULTS: Record<string, FirmianaConfigValue> = {
   env_app_scan: false,
   env_file_scan: false,
+  env_file_exclude_paths: [],
   autonomy_enabled: true,
   autonomy_daily_budget: 6,
   autonomy_quiet_start: 0,
@@ -381,9 +824,10 @@ const FIRMIANA_CONFIG_DEFAULTS: Record<string, FirmianaConfigValue> = {
   autonomy_idle_after: 1800,
   autonomy_max_turns: 8,
   autonomy_tick: 600,
-  evolution_model: "",
+  decision_model: "",
+  execution_model: "",
   consolidation_interval_hours: 6,
-  autonomy_tool_mode: "off",
+  autonomy_tool_mode: "readonly",
   autonomy_tool_budget: 24,
 };
 
@@ -419,7 +863,7 @@ function withCurrentOption(
   return [...options, { id: value, label: labelFor ? labelFor(value) : value }];
 }
 
-/** The model id an entry stores (`evolution_model` is persisted by id). */
+/** The model id an entry stores (role models are persisted by id). */
 const firmianaModelId = (model: any): string => String(model?.model_id ?? model?.name ?? "");
 
 /**
@@ -464,7 +908,6 @@ async function commitEvolutionSelection(
   const value = map?.fromOptionId ? map.fromOptionId(optionId) : optionId;
   ctx._evolutionConfig[key] = value;
   const saved = await ctx._saveEvolutionConfig(key, value);
-  updateFirmianaAutonomySummary(panel, ctx._evolutionConfig);
   if (saved) return;
   notifyEvolutionSaveFailed();
   syncEvolutionDropdown(ctx, id, key, panel, String(ctx._evolutionConfig[key] ?? ""));
@@ -519,9 +962,6 @@ function updateFirmianaAutonomySummary(panel: HTMLElement, cfg: Record<string, a
   if (!budget) return;
   const spent = Number(budget.dataset.spent || 0);
   const cap = Number(cfg.autonomy_daily_budget ?? 6);
-  // A zero cap does not mean "nothing spent yet": it stops autonomy outright
-  // (``RollingBudget.allows`` refuses every run at cap <= 0), so the
-  // denominator says so instead of rendering a misleading "0".
   const capLabel = cap > 0 ? String(cap) : t("settings.firmianaUnitPaused");
   budget.innerHTML = `${spent}<small> / ${capLabel}</small>`;
 }
@@ -529,11 +969,6 @@ function updateFirmianaAutonomySummary(panel: HTMLElement, cfg: Record<string, a
 export function renderFirmianaPanelImpl(this: any): void {
     const panel = this.panels.firmiana as HTMLElement;
     const cfg = { ...FIRMIANA_CONFIG_DEFAULTS, ...this._evolutionConfig } as Record<string, any>;
-    const hourLabel = (value: string): string => `${String(Number(value) || 0).padStart(2, "0")}:00`;
-    const hourOptions: ValueOptions = withLabelFor(
-      Array.from({ length: 24 }, (_, hour) => ({ id: String(hour), label: hourLabel(String(hour)) })),
-      hourLabel,
-    );
     // Same contract as the automation "execution model" picker: the option id
     // is the flat registry index (unique), the label is the model name and the
     // provider rides along as the hint.  Keying options by model *id* made two
@@ -549,9 +984,12 @@ export function renderFirmianaPanelImpl(this: any): void {
         hint: modelProviderDisplayNameImpl.call(null, index),
       }));
     const defaultModelId = modelOptions.length ? firmianaModelIdAt(modelOptions[0].id) : "";
-    const storedModel = String(cfg.evolution_model ?? "");
-    if (defaultModelId && (!storedModel || !firmianaModelOptionId(storedModel))) {
-      cfg.evolution_model = defaultModelId;
+    const modelMap = { toOptionId: firmianaModelOptionId, fromOptionId: firmianaModelIdAt };
+    for (const key of ["decision_model", "execution_model"] as const) {
+      const stored = String(cfg[key] ?? "");
+      if (defaultModelId && (!stored || !firmianaModelOptionId(stored))) {
+        cfg[key] = defaultModelId;
+      }
     }
     const unit = (key: string, value: number): string => t(key, { n: String(value) });
     const numbered = (values: number[], unitKey: string): ValueOptions =>
@@ -575,7 +1013,7 @@ export function renderFirmianaPanelImpl(this: any): void {
     };
     // A zero budget is the "pause autonomy" setting, not "0 runs": the
     // governor's rolling budget refuses every run once the cap reaches zero.
-    const budgetOptions: ValueOptions = numbered([1, 3, 6, 10, 20, 48], "settings.firmianaUnitRuns");
+    const budgetOptions: ValueOptions = numbered([1, 3, 6, 12, 24], "settings.firmianaUnitRuns");
     budgetOptions.unshift({ id: "0", label: t("settings.firmianaUnitPaused") });
 
     const boolField = (key: string, titleKey: string, descKey: string): FirmianaField => ({
@@ -587,36 +1025,41 @@ export function renderFirmianaPanelImpl(this: any): void {
     ): FirmianaField => ({ key, titleKey, descKey, kind: "select", options, pairKey, ...map });
 
     // The model picker sits at the very top of the settings body: which model
-    // runs Firmiana is the first decision, ahead of the content shortcuts.
-    const modelGroup: { titleKey: string; fields: FirmianaField[] } = {
+    // handles decisions and which one executes work are the first choices.
+    const modelGroup: { titleKey: string; icon: string; fields: FirmianaField[] } = {
       titleKey: "settings.firmianaGroupModels",
+      icon: "cpu",
       fields: [
-        selectField("evolution_model", "settings.evolutionModel", "settings.evolutionModelDesc", modelOptions,
-          undefined, { toOptionId: firmianaModelOptionId, fromOptionId: firmianaModelIdAt }),
+        selectField("decision_model", "settings.firmianaDecisionModel", "settings.firmianaDecisionModelDesc",
+          modelOptions, undefined, modelMap),
+        selectField("execution_model", "settings.firmianaExecutionModel", "settings.firmianaExecutionModelDesc",
+          modelOptions, undefined, modelMap),
       ],
     };
-    const groups: Array<{ titleKey: string; fields: FirmianaField[] }> = [
+    const groups: Array<{ titleKey: string; icon: string; fields: FirmianaField[] }> = [
       {
         titleKey: "settings.firmianaGroupAutonomy",
+        icon: "zap",
         fields: [
-          boolField("autonomy_enabled", "settings.evolutionAutonomy", "settings.evolutionAutonomyDesc"),
-          selectField("autonomy_daily_budget", "settings.evolutionAutonomyBudget", "settings.evolutionAutonomyBudgetDesc",
+          boolField("autonomy_enabled", "settings.firmianaAutonomyEnabled", "settings.firmianaAutonomyEnabledDesc"),
+          selectField("autonomy_daily_budget", "settings.firmianaAutonomyBudget", "settings.firmianaAutonomyBudgetDesc",
             budgetOptions),
+          { key: "autonomy_quiet_start", pairKey: "autonomy_quiet_end", titleKey: "settings.firmianaQuietRange", descKey: "settings.firmianaQuietRangeDesc", kind: "time", options: [] as ValueOptions },
+          selectField("autonomy_tool_mode", "settings.firmianaAutonomyTools", "settings.firmianaAutonomyToolsDesc", [
+            { id: "readonly", label: t("settings.firmianaToolReadonly") },
+            { id: "write", label: t("settings.firmianaToolWrite") },
+          ]),
           selectField("autonomy_idle_after", "settings.firmianaIdleAfter", "settings.firmianaIdleAfterDesc",
             duration([
-              [300, unit("settings.firmianaUnitMinutes", 5)],
-              [900, unit("settings.firmianaUnitMinutes", 15)],
               [1800, unit("settings.firmianaUnitMinutes", 30)],
               [3600, unit("settings.firmianaUnitHours", 1)],
               [7200, unit("settings.firmianaUnitHours", 2)],
               [21600, unit("settings.firmianaUnitHours", 6)],
             ])),
-          selectField("autonomy_quiet_start", "settings.evolutionAutonomyQuiet", "settings.evolutionAutonomyQuietDesc", hourOptions, "autonomy_quiet_end"),
           selectField("autonomy_max_turns", "settings.firmianaMaxTurns", "settings.firmianaMaxTurnsDesc",
-            numbered([4, 8, 12, 20, 32], "settings.firmianaUnitTurns")),
+            numbered([4, 8, 16, 32], "settings.firmianaUnitTurns")),
           selectField("autonomy_tick", "settings.firmianaTick", "settings.firmianaTickDesc",
             duration([
-              [30, unit("settings.firmianaUnitSeconds", 30)],
               [60, unit("settings.firmianaUnitMinutes", 1)],
               [300, unit("settings.firmianaUnitMinutes", 5)],
               [600, unit("settings.firmianaUnitMinutes", 10)],
@@ -624,21 +1067,9 @@ export function renderFirmianaPanelImpl(this: any): void {
               [3600, unit("settings.firmianaUnitHours", 1)],
             ])),
           selectField("consolidation_interval_hours", "settings.firmianaConsolidationInterval", "settings.firmianaConsolidationIntervalDesc",
-            numbered([0.5, 3, 6, 12, 24, 168], "settings.firmianaUnitHours")),
-          selectField("autonomy_tool_mode", "settings.firmianaAutonomyTools", "settings.firmianaAutonomyToolsDesc", [
-            { id: "off", label: t("settings.firmianaUnitNone") },
-            { id: "readonly", label: t("settings.firmianaToolReadonly") },
-            { id: "write", label: t("settings.firmianaToolWrite") },
-          ]),
+            numbered([1, 3, 6, 12, 24], "settings.firmianaUnitHours")),
           selectField("autonomy_tool_budget", "settings.firmianaAutonomyToolBudget", "settings.firmianaAutonomyToolBudgetDesc",
-            numbered([0, 6, 12, 24, 48, 100, 200], "settings.firmianaUnitCalls")),
-        ],
-      },
-      {
-        titleKey: "settings.firmianaGroupSenses",
-        fields: [
-          boolField("env_app_scan", "settings.evolutionEnvApp", "settings.evolutionEnvAppDesc"),
-          boolField("env_file_scan", "settings.evolutionEnvFile", "settings.evolutionEnvFileDesc"),
+            numbered([0, 12, 24, 48, 100], "settings.firmianaUnitCalls")),
         ],
       },
     ];
@@ -668,6 +1099,23 @@ export function renderFirmianaPanelImpl(this: any): void {
       });
     };
 
+    const renderTimePicker = (key: string): string => {
+      const hour = Math.max(0, Math.min(23, Math.round(Number(cfg[key]) || 0)));
+      const value = `${String(hour).padStart(2, "0")}:00`;
+      const cells = Array.from({ length: 24 }, (_, i) => {
+        const h = String(i).padStart(2, "0");
+        return `<div class="settings-dropdown-item time-picker-cell${i === hour ? " selected" : ""}" data-hour="${i}">${h}</div>`;
+      }).join("");
+      return `<div class="settings-dropdown-wrap auto-trigger-time firmiana-time-picker" data-time-key="${_escHtml(key)}">
+        <button class="settings-dropdown-trigger auto-time-trigger" type="button" data-value="${value}">
+          <span class="auto-time-value">${value}</span>${lucideIcon("chevron-down", "lucide settings-dropdown-chevron")}
+        </button>
+        <div class="settings-dropdown time-picker-dropdown">
+          <div class="time-picker-grid"><div class="time-picker-col">${cells}</div></div>
+        </div>
+      </div>`;
+    };
+
     const renderField = (field: FirmianaField): string => {
       const info = settingsItemInfo(t(field.titleKey), t(field.descKey));
       if (field.kind === "bool") {
@@ -677,6 +1125,11 @@ export function renderFirmianaPanelImpl(this: any): void {
             <input type="checkbox" data-firmiana-toggle="${field.key}" ${checked ? "checked" : ""} />
             <span class="toggle-slider"></span>
           </label>
+        </div>`);
+      }
+      if (field.kind === "time") {
+        return settingsItemRow(info, `${settingsItemControl()}
+          <div class="firmiana-time-pickers">${renderTimePicker(field.key)}<span class="firmiana-range-separator">—</span>${field.pairKey ? renderTimePicker(field.pairKey) : ""}</div>
         </div>`);
       }
       const pair = field.pairKey
@@ -693,12 +1146,12 @@ export function renderFirmianaPanelImpl(this: any): void {
         `${settingsItemControl()}<button type="button" class="btn-icon" id="${id}" data-tooltip="${t(titleKey)}">${lucideIcon("arrow-up-right")}</button></div>`,
       );
 
-    const groupExtra: Record<string, string> = {
-      "settings.firmianaGroupSenses": `${settingsItemDivider()}${settingsItemRow(settingsItemInfo(t("firmiana.authorityTitle")), "")}${settingsItemDivider()}<div id="firmiana-authority-body" class="firmiana-authority-body"></div>`,
-    };
-    const groupHtml = (titleKey: string, fields: FirmianaField[]): string => `
-      <div class="settings-section-title firmiana-group-title">${t(titleKey)}</div>
-      ${settingsCard()}${fields.map(renderField).join(settingsItemDivider())}${groupExtra[titleKey] || ""}</div>`;
+    const groupHtml = (group: { titleKey: string; icon: string; fields: FirmianaField[] }): string => `
+      <div class="settings-section-title">
+        ${lucideIcon(group.icon, "lucide section-title-icon")}
+        ${t(group.titleKey)}
+      </div>
+      ${settingsCard()}${group.fields.map(renderField).join(settingsItemDivider())}</div>`;
 
     panel.innerHTML = `
       <section class="firmiana-settings-scene" aria-hidden="true"></section>
@@ -725,53 +1178,107 @@ export function renderFirmianaPanelImpl(this: any): void {
           <div class="firmiana-id-stat"><span>${t("settings.firmianaStatAutonomy")}</span><b id="firmiana-stat-autonomy">—</b></div>
         </div>
       </section>
-      ${groupHtml(modelGroup.titleKey, modelGroup.fields)}
-      <div class="settings-section-title firmiana-group-title">${t("settings.firmianaGroupContent")}</div>
       ${settingsCard()}
-        ${managementRow("evo-graph-open", "settings.memoryGraph", "settings.memoryGraphDesc")}
+        ${settingsItemRow(
+          settingsItemInfo(t("firmiana.profileStyleLabel"), t("firmiana.profileStyleDesc")),
+          `${settingsItemControl()}<div id="firmiana-profile-style-slot" class="firmiana-profile-select-slot"></div></div>`,
+        )}
         ${settingsItemDivider()}
-        ${managementRow("evo-evograph-open", "settings.evolutionGraph", "settings.evolutionGraphDesc")}
+        ${settingsItemRow(
+          settingsItemInfo(t("firmiana.profileProactivityLabel"), t("firmiana.profileProactivityDesc")),
+          `${settingsItemControl()}<div id="firmiana-profile-proactivity-slot" class="firmiana-profile-select-slot"></div></div>`,
+        )}
       </div>
-      ${groups.map((group) => groupHtml(group.titleKey, group.fields)).join("")}`;
+      ${groupHtml(modelGroup)}
+      ${groups.map((group) => groupHtml(group)).join("")}
+      <div class="settings-section-title">
+        ${lucideIcon("shield", "lucide section-title-icon")}
+        ${t("firmiana.authorityTitle")}
+      </div>
+      ${settingsCard()}
+        ${settingsItemRow(
+          settingsItemInfo(t("firmiana.authorityTitle"), t("firmiana.authorityRowDesc")),
+          `${settingsItemControl()}<button type="button" class="btn-icon" id="firmiana-authority-open" data-tooltip="${t("settings.configure")}">${lucideIcon("arrow-up-right")}</button></div>`,
+        )}
+      </div>
+      <div class="settings-section-title">
+        ${lucideIcon("history", "lucide section-title-icon")}
+        ${t("settings.firmianaGroupData")}
+      </div>
+      ${settingsCard()}
+        ${managementRow("firmiana-work-log-open", "settings.evolutionGraph", "settings.evolutionGraphDesc")}
+        ${settingsItemDivider()}
+        ${managementRow("evo-graph-open", "settings.memoryGraph", "settings.memoryGraphDesc")}
+      </div>`;
 
     if (typeof (window as any).lucide !== "undefined") {
       (window as any).lucide.createIcons({ root: panel });
     }
     mountFirmianaScene(panel.querySelector<HTMLElement>(".firmiana-settings-scene"));
-
     updateFirmianaAutonomySummary(panel, cfg);
+
     panel.querySelector("#firmiana-open-workbench")?.addEventListener("click", () => {
       window.dispatchEvent(new CustomEvent("open-firmiana-overlay"));
     });
-    panel.querySelector("#firmiana-authority-body")?.addEventListener("click", async (ev) => {
-      const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>("[data-firmiana-grant-scope]");
-      if (!btn) return;
-      const scope = btn.dataset.firmianaGrantScope || "";
-      const granted = btn.dataset.firmianaGranted === "1";
-      if (!scope) return;
-      btn.disabled = true;
-      await authorizeFirmiana(scope, !granted, "settings toggle");
-      const status = await loadFirmianaStatus();
-      if (status) renderFirmianaAuthority(panel, status.authority);
+    const handleFirmianaToggle = async (input: HTMLInputElement): Promise<void> => {
+      const key = input.dataset.firmianaToggle || "";
+      // Hold the switch until the write lands: two overlapping writes on one
+      // key would race, and the loser would silently win on the backend.
+      input.disabled = true;
+      const saved = await this._saveEvolutionConfig(key, input.checked);
+      input.disabled = false;
+      if (!saved) {
+        // ``_saveEvolutionConfig`` restored the stored value; mirror it.
+        input.checked = this._evolutionConfig[key] !== false;
+        notifyEvolutionSaveFailed();
+      }
+      updateFirmianaAutonomySummary(panel, this._evolutionConfig);
+    };
+    panel.querySelector("#firmiana-authority-open")?.addEventListener("click", () => {
+      _openFirmianaAuthorityEditorImpl.call(this);
+    });
+    panel.querySelectorAll<HTMLElement>(".firmiana-time-picker").forEach((wrap) => {
+      const key = wrap.dataset.timeKey || "";
+      if (!key) return;
+      const trigger = wrap.querySelector<HTMLButtonElement>(".settings-dropdown-trigger");
+      const dropdown = wrap.querySelector<HTMLElement>(".settings-dropdown");
+      trigger?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const open = dropdown?.classList.contains("open");
+        panel.querySelectorAll(".settings-dropdown.open").forEach((dd) => dd.classList.remove("open"));
+        if (!open) dropdown?.classList.add("open");
+      });
+      wrap.querySelectorAll<HTMLElement>("[data-hour]").forEach((cell) => {
+        cell.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const hour = Number(cell.dataset.hour || 0);
+          const value = `${String(hour).padStart(2, "0")}:00`;
+          if (trigger) {
+            trigger.dataset.value = value;
+            const label = trigger.querySelector(".auto-time-value");
+            if (label) label.textContent = value;
+          }
+          wrap.querySelectorAll(".time-picker-cell").forEach((c) => c.classList.toggle("selected", c === cell));
+          dropdown?.classList.remove("open");
+          void (async () => {
+            const saved = await this._saveEvolutionConfig(key, String(hour));
+            if (!saved) showToast(t("settings.firmianaSaveFailed"), "", "error", "Firmiana");
+            updateFirmianaAutonomySummary(panel, this._evolutionConfig);
+          })();
+        });
+      });
+    });
+    panel.addEventListener("click", (ev) => {
+      const target = ev.target as HTMLElement;
+      if (target.closest(".firmiana-time-picker")) return;
+      panel.querySelectorAll(".firmiana-time-picker .settings-dropdown.open").forEach((dd) => dd.classList.remove("open"));
     });
     panel.querySelector("#evo-graph-open")?.addEventListener("click", () => this._openMemoryEditor());
-    panel.querySelector("#evo-evograph-open")?.addEventListener("click", () => this._openEvolutionEditor());
+    panel.querySelector("#firmiana-work-log-open")?.addEventListener("click", () => _openEvolutionEditorImpl.call(this));
 
     panel.querySelectorAll<HTMLInputElement>("[data-firmiana-toggle]").forEach((input) => {
-      input.addEventListener("change", async () => {
-        const key = input.dataset.firmianaToggle || "";
-        // Hold the switch until the write lands: two overlapping writes on one
-        // key would race, and the loser would silently win on the backend.
-        input.disabled = true;
-        const saved = await this._saveEvolutionConfig(key, input.checked);
-        input.disabled = false;
-        if (!saved) {
-          // ``_saveEvolutionConfig`` restored the stored value; mirror it.
-          input.checked = this._evolutionConfig[key] !== false;
-          notifyEvolutionSaveFailed();
-        }
-        updateFirmianaAutonomySummary(panel, this._evolutionConfig);
-      });
+      if (input.closest("#firmiana-authority-body")) return;
+      input.addEventListener("change", () => void handleFirmianaToggle(input));
     });
 
     for (const group of [modelGroup, ...groups]) {
@@ -782,14 +1289,85 @@ export function renderFirmianaPanelImpl(this: any): void {
     }
 
     let disposed = false;
+    let profileControlsBound = false;
+    const bindProfileSelect = (
+      slotId: string,
+      dropdownId: string,
+      options: ValueOptions,
+      current: string,
+      patchKey: "style" | "proactivity",
+    ): void => {
+      const slot = panel.querySelector<HTMLElement>(`#${slotId}`);
+      if (!slot) return;
+      slot.innerHTML = this.renderDropdown(dropdownId, options, current, () => {});
+      this.bindDropdown(dropdownId, (optionId: string) => {
+        void (async () => {
+          const result = await updateFirmianaProfile({ [patchKey]: optionId });
+          if (!result?.ok) {
+            showToast(t("firmiana.profileSaveFailed"), "", "error", "Firmiana");
+            profileControlsBound = false;
+            const status = await loadFirmianaStatus();
+            if (status) applyPersonal(status);
+          }
+        })();
+      });
+    };
+    const bindProfileControls = (profile?: FirmianaProfile): void => {
+      if (profileControlsBound || !profile) return;
+      const styleLabels: Record<string, string> = {
+        balanced: t("firmiana.styleBalanced"),
+        concise: t("firmiana.styleConcise"),
+        warm: t("firmiana.styleWarm"),
+        direct: t("firmiana.styleDirect"),
+      };
+      const styleOptions: ValueOptions = withLabelFor(
+        Object.keys(styleLabels).map((id) => ({ id, label: styleLabels[id] })),
+        (value) => styleLabels[value] || value,
+      );
+      const proactivityLabels: Record<string, string> = {
+        quiet: t("firmiana.proactivityQuiet"),
+        balanced: t("firmiana.proactivityBalanced"),
+        active: t("firmiana.proactivityActive"),
+      };
+      const proactivityOptions: ValueOptions = withLabelFor(
+        Object.keys(proactivityLabels).map((id) => ({ id, label: proactivityLabels[id] })),
+        (value) => proactivityLabels[value] || value,
+      );
+      bindProfileSelect(
+        "firmiana-profile-style-slot",
+        "firmiana-profile-style",
+        styleOptions,
+        profile.style || "balanced",
+        "style",
+      );
+      bindProfileSelect(
+        "firmiana-profile-proactivity-slot",
+        "firmiana-profile-proactivity",
+        proactivityOptions,
+        profile.proactivity || "balanced",
+        "proactivity",
+      );
+      profileControlsBound = true;
+    };
+    const applyPersonal = (status: FirmianaStatusEvent["status"]): void => {
+      if (!status) return;
+      const profile: FirmianaProfile = status.profile || {
+        name: "Firmiana",
+        style: "balanced",
+        proactivity: "balanced",
+      };
+      const name = String(profile.name || "Firmiana");
+      const heading = panel.querySelector<HTMLElement>(".firmiana-id-name");
+      if (heading) heading.textContent = name;
+      const avatar = panel.querySelector<HTMLElement>(".firmiana-id-card");
+      if (avatar) avatar.setAttribute("aria-label", name);
+      bindProfileControls(profile);
+    };
     const refreshStatus = async (): Promise<void> => {
       if (disposed) return;
       const status = await loadFirmianaStatus();
       if (disposed || !status) return;
       const engine = (status.engine || {}) as Record<string, any>;
-      // A store that could not decrypt its layer files reports zero entries;
-      // showing that as "0" would claim the agent remembers nothing when the
-      // truth is "unknown", so those counters render the em dash instead.
       const unreadable = engine.memory_unreadable === true;
       const memoryHint = unreadable ? t("settings.firmianaStatUnreadable") : "";
       const setNumber = (id: string, value: unknown, hint?: string): void => {
@@ -806,13 +1384,11 @@ export function renderFirmianaPanelImpl(this: any): void {
       setNumber("firmiana-stat-pending", engine.arbitration_pending ?? status.pending_tasks?.length);
       const budget = panel.querySelector<HTMLElement>("#firmiana-stat-autonomy");
       if (budget) {
-        // The governor computes today's autonomy count on the backend from
-        // its persisted work log using the local calendar day, so the panel
-        // never mixes in yesterday's rolling-window budget.
         budget.dataset.spent = String(Number(status.governor?.autonomy_runs_today) || 0);
         updateFirmianaAutonomySummary(panel, this._evolutionConfig);
       }
-      renderFirmianaAuthority(panel, status.authority);
+      renderFirmianaAuthority(panel, status.authority, { ...FIRMIANA_CONFIG_DEFAULTS, ...(this._evolutionConfig || {}) });
+      applyPersonal(status);
       updateFirmianaStatusLight(panel, status);
     };
     void refreshStatus();
@@ -843,11 +1419,13 @@ export async function _loadEvolutionConfigImpl(this: any, panel: HTMLElement): P
       const fallbackModel = firmianaModelId(enabledModels[0]);
       // Validity is "an enabled model with this id exists", not "this id is a
       // unique option" — the picker keys rows by registry index instead.
-      const currentModel = String(this._evolutionConfig.evolution_model ?? "");
-      if (fallbackModel && (!currentModel || !firmianaModelOptionId(currentModel))) {
-        this._evolutionConfig.evolution_model = fallbackModel;
-        cfg.evolution_model = fallbackModel;
-        void this._saveEvolutionConfig("evolution_model", fallbackModel);
+      for (const key of ["decision_model", "execution_model"] as const) {
+        const currentModel = String(this._evolutionConfig[key] ?? "");
+        if (fallbackModel && (!currentModel || !firmianaModelOptionId(currentModel))) {
+          (this._evolutionConfig as Record<string, unknown>)[key] = fallbackModel;
+          cfg[key] = fallbackModel;
+          void this._saveEvolutionConfig(key, fallbackModel);
+        }
       }
       for (const input of panel.querySelectorAll<HTMLInputElement>("[data-firmiana-toggle]")) {
         const key = input.dataset.firmianaToggle || "";
@@ -927,18 +1505,69 @@ export async function _saveEvolutionConfigImpl(this: any, key: string, value: un
     }
   }
 
-/** The unified work-log editor: Firmiana work log, growth overview,
- * per-run session trace and the memory evolution trace in one dialog.
- * Fed from `/evolution/tree` (prefetched on panel load so the first paint is
- * instant); the top-bar arrow returns to the graph from a sub-view. Opened
- * from the Firmiana panel's evolution-graph row. */
+/** The unified Firmiana workbench dialog: pending reminders, goals, scheduled
+ * tasks, content subscriptions and activity live in tabs beside the existing
+ * growth overview, run timeline and per-run session trace. Fed by the
+ * product-layer status protocol + `/evolution/tree`; opened from the Firmiana
+ * panel's Work log row. */
 export function _openEvolutionEditorImpl(this: any): void {
     const esc = (v: unknown): string => this.esc(String(v ?? ""));
-    const bodyHtml = `<div id="evo-root" class="evo-root">
-      <div id="evo-growth-host"></div>
-      <div id="evo-graph-view"><div id="evo-run-timeline" class="evo-timeline"></div></div>
-      <div id="evo-trace-view" hidden></div>
-      <div id="evo-session-view" hidden></div>
+    const bodyHtml = `<div class="firmiana-workbench">
+      <nav class="firmiana-wb-sidebar" role="tablist" aria-orientation="vertical" aria-label="${esc(t("settings.evolutionGraph"))}">
+        <button type="button" class="firmiana-wb-nav active" role="tab" aria-selected="true" data-wb-tab="todo">${lucideIcon("list-todo", "lucide")}<span>${esc(t("firmiana.workbenchTodo"))}</span></button>
+        <button type="button" class="firmiana-wb-nav" role="tab" aria-selected="false" data-wb-tab="watch">${lucideIcon("rss", "lucide")}<span>${esc(t("firmiana.watchesTitle"))}</span></button>
+        <button type="button" class="firmiana-wb-nav" role="tab" aria-selected="false" data-wb-tab="activity">${lucideIcon("activity", "lucide")}<span>${esc(t("firmiana.activityTitle"))}</span></button>
+        <button type="button" class="firmiana-wb-nav" role="tab" aria-selected="false" data-wb-tab="log">${lucideIcon("history", "lucide")}<span>${esc(t("settings.evolutionGraph"))}</span></button>
+      </nav>
+      <div class="firmiana-wb-main">
+        <div id="firmiana-wb-todo" class="firmiana-wb-pane">
+          <div class="settings-section-title">${lucideIcon("bell", "lucide section-title-icon")}<span>${esc(t("firmiana.briefingTitle"))}</span></div>
+          ${settingsCard()}<div id="firmiana-briefing-body" class="firmiana-goals-body"><div class="firmiana-muted">${esc(t("firmiana.briefingEmpty"))}</div></div></div>
+          <div class="settings-section-title">${lucideIcon("target", "lucide section-title-icon")}<span>${esc(t("firmiana.goalsTitle"))}</span></div>
+          ${settingsCard()}
+            <div class="firmiana-goal-add">
+              <input type="text" id="firmiana-goal-input" class="settings-text-input firmiana-goal-input" maxlength="160" placeholder="${esc(t("firmiana.goalAddPlaceholder"))}" autocomplete="off" />
+              <button type="button" class="btn-add-model-top" id="firmiana-goal-add">${lucideIcon("plus")}<span>${esc(t("firmiana.goalAdd"))}</span></button>
+            </div>
+            <div id="firmiana-goals-body" class="firmiana-goals-body"><div class="firmiana-muted">${esc(t("firmiana.goalsEmpty"))}</div></div>
+          </div>
+          <div class="settings-section-title">${lucideIcon("calendar-clock", "lucide section-title-icon")}<span>${esc(t("firmiana.tasksTitle"))}</span></div>
+          ${settingsCard()}<div id="firmiana-tasks-body" class="firmiana-goals-body"><div class="firmiana-muted">${esc(t("firmiana.tasksEmpty"))}</div></div></div>
+        </div>
+        <div id="firmiana-wb-watch" class="firmiana-wb-pane" hidden>
+          <div class="firmiana-wb-head">
+            <div class="settings-section-title">${lucideIcon("rss", "lucide section-title-icon")}<span>${esc(t("firmiana.watchesTitle"))}</span></div>
+            <button type="button" class="btn-add-model-top" id="firmiana-watch-add-toggle">${lucideIcon("plus")}<span>${esc(t("firmiana.watchAdd"))}</span></button>
+          </div>
+          <div class="settings-card" id="firmiana-watch-form" hidden>
+            ${settingsItemRow(
+              settingsItemInfo(esc(t("firmiana.watchTemplateLabel")), esc(t("firmiana.watchTemplateDesc"))),
+              `${settingsItemControl()}<div id="firmiana-watch-template-slot" class="firmiana-profile-select-slot"></div></div>`,
+            )}
+            ${settingsItemDivider()}
+            ${settingsItemRow(
+              settingsItemInfo(esc(t("firmiana.watchTargetLabel")), esc(t("firmiana.watchTargetDesc"))),
+              `${settingsItemControl()}<div class="firmiana-inline-add">
+                <input type="text" id="firmiana-watch-target" class="settings-text-input firmiana-goal-input" autocomplete="off" spellcheck="false" placeholder="${esc(t("firmiana.watchTargetPlaceholder", { label: "owner/repo / URL" }))}" />
+                <button type="button" class="btn-add-model-top" id="firmiana-watch-add">${lucideIcon("plus")}<span>${esc(t("firmiana.watchAdd"))}</span></button>
+              </div></div>`,
+            )}
+          </div>
+          ${settingsCard()}<div id="firmiana-watches-body" class="firmiana-goals-body"><div class="firmiana-muted">${esc(t("firmiana.watchesEmpty"))}</div></div></div>
+        </div>
+        <div id="firmiana-wb-activity" class="firmiana-wb-pane" hidden>
+          <div class="settings-section-title">${lucideIcon("activity", "lucide section-title-icon")}<span>${esc(t("firmiana.activityTitle"))}</span></div>
+          ${settingsCard()}<div id="firmiana-activity-body" class="firmiana-goals-body"><div class="firmiana-muted">${esc(t("firmiana.activityEmpty"))}</div></div></div>
+        </div>
+        <div id="firmiana-wb-log" class="firmiana-wb-pane" hidden>
+          <div id="evo-root" class="evo-root">
+            <div id="evo-growth-host"></div>
+            <div id="evo-graph-view"><div id="evo-run-timeline" class="evo-timeline"></div></div>
+            <div id="evo-trace-view" hidden></div>
+            <div id="evo-session-view" hidden></div>
+          </div>
+        </div>
+      </div>
     </div>`;
     const { overlay } = this._showFormDialog(t("settings.evolutionGraph"), bodyHtml, true, {
       footer: "none",
@@ -1160,6 +1789,218 @@ export function _openEvolutionEditorImpl(this: any): void {
       }
       if (changed.has("evolutionEvents") && Date.now() - lastLoad > 4000) void refresh();
     }, ["evolutionEvents"]);
+
+    // ---- Workbench tabs: todo / subscriptions / activity / work log --------
+    const applyWorkbenchStatus = (status: NonNullable<FirmianaStatusEvent["status"]>): void => {
+      renderFirmianaBriefing(overlay, status.briefing);
+      renderFirmianaGoals(overlay, status.goals);
+      renderFirmianaTasks(overlay, status.tasks);
+      renderFirmianaWatches(overlay, status.watches, status.watch_updates);
+      renderFirmianaActivity(overlay, status.activity);
+      if (typeof (window as any).lucide !== "undefined") {
+        (window as any).lucide.createIcons({ root: overlay });
+      }
+    };
+    const refreshWorkbench = async (): Promise<void> => {
+      const status = await loadFirmianaStatus();
+      if (status && overlay.isConnected) applyWorkbenchStatus(status);
+    };
+
+    const addGoal = async (): Promise<void> => {
+      const input = (overlay.querySelector("#firmiana-goal-input") as HTMLInputElement | null);
+      const button = (overlay.querySelector("#firmiana-goal-add") as HTMLButtonElement | null);
+      if (!input || !button) return;
+      const title = input.value.trim();
+      if (!title) {
+        showToast(t("firmiana.goalAddRequired"), "", "info", "Firmiana");
+        input.focus();
+        return;
+      }
+      button.disabled = true;
+      const result = await goalAction("create", { title });
+      button.disabled = false;
+      if (!result?.ok) {
+        showToast(t("firmiana.goalAddFailed"), "", "error", "Firmiana");
+        return;
+      }
+      input.value = "";
+      renderFirmianaGoals(overlay, result.goals || []);
+      void refreshWorkbench();
+    };
+    overlay.querySelector("#firmiana-goal-add")?.addEventListener("click", () => void addGoal());
+    (overlay.querySelector("#firmiana-goal-input") as HTMLInputElement | null)?.addEventListener("keydown", (ev: KeyboardEvent) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        void addGoal();
+      }
+    });
+    overlay.querySelector("#firmiana-goals-body")?.addEventListener("click", async (ev: MouseEvent) => {
+      const button = (ev.target as HTMLElement).closest<HTMLButtonElement>("[data-goal-op]");
+      if (!button) return;
+      const op = button.dataset.goalOp || "";
+      const goalId = button.dataset.goalId || "";
+      if (!op || !goalId) return;
+      button.disabled = true;
+      const result = await goalAction(op, { goal_id: goalId });
+      if (!result?.ok) {
+        button.disabled = false;
+        showToast(t("firmiana.goalUpdateFailed"), "", "error", "Firmiana");
+        return;
+      }
+      renderFirmianaGoals(overlay, result.goals || []);
+      void refreshWorkbench();
+    });
+    overlay.querySelector("#firmiana-tasks-body")?.addEventListener("click", async (ev: MouseEvent) => {
+      const button = (ev.target as HTMLElement).closest<HTMLButtonElement>("[data-task-op]");
+      if (!button) return;
+      const op = (button.dataset.taskOp || "") as "pause" | "resume" | "cancel";
+      const jobId = button.dataset.taskId || "";
+      if (!op || !jobId) return;
+      button.disabled = true;
+      const result = await taskAction(op, jobId);
+      if (!result?.ok) {
+        button.disabled = false;
+        showToast(t("firmiana.taskUpdateFailed"), "", "error", "Firmiana");
+        return;
+      }
+      renderFirmianaTasks(overlay, result.tasks || []);
+      void refreshWorkbench();
+    });
+
+    let watchTemplates: FirmianaWatchTemplate[] = [];
+    let selectedWatchTemplateId = "";
+    const currentWatchTemplate = (): FirmianaWatchTemplate | undefined =>
+      watchTemplates.find((row) => row.id === selectedWatchTemplateId);
+    const syncWatchTargetInput = (): void => {
+      const input = (overlay.querySelector("#firmiana-watch-target") as HTMLInputElement | null);
+      if (!input) return;
+      const template = currentWatchTemplate();
+      const fixedTarget = String(template?.target || "").trim();
+      input.disabled = Boolean(fixedTarget);
+      input.value = fixedTarget;
+      input.placeholder = fixedTarget
+        ? ""
+        : t("firmiana.watchTargetPlaceholder", {
+            label: String(template?.target_label || "URL"),
+          });
+    };
+    const loadWatchTemplates = async (): Promise<void> => {
+      const slot = (overlay.querySelector("#firmiana-watch-template-slot") as HTMLElement | null);
+      if (!slot) return;
+      const result = await watchAction("templates");
+      watchTemplates = result?.templates || [];
+      if (!watchTemplates.length) {
+        slot.innerHTML = `<div class="firmiana-muted">${esc(t("firmiana.watchNoTemplates"))}</div>`;
+        return;
+      }
+      const labels = new Map(
+        watchTemplates.map((template) => [template.id, String(template.label || template.id)]),
+      );
+      const options: ValueOptions = withLabelFor(
+        watchTemplates.map((template) => ({
+          id: template.id,
+          label: String(template.label || template.id),
+          hint: String(template.category || ""),
+        })),
+        (value) => labels.get(value) || value,
+      );
+      if (!watchTemplates.some((template) => template.id === selectedWatchTemplateId)) {
+        selectedWatchTemplateId = watchTemplates[0].id;
+      }
+      slot.innerHTML = this.renderDropdown(
+        "firmiana-watch-template-dd",
+        options,
+        selectedWatchTemplateId,
+        () => {},
+      );
+      this.bindDropdown("firmiana-watch-template-dd", (templateId: string) => {
+        selectedWatchTemplateId = templateId;
+        syncWatchTargetInput();
+      });
+      syncWatchTargetInput();
+    };
+    const addWatchFromSelection = async (): Promise<void> => {
+      const targetInput = (overlay.querySelector("#firmiana-watch-target") as HTMLInputElement | null);
+      const button = (overlay.querySelector("#firmiana-watch-add") as HTMLButtonElement | null);
+      if (!button) return;
+      const templateId = selectedWatchTemplateId;
+      const template = currentWatchTemplate();
+      if (!templateId || !template) {
+        showToast(t("firmiana.watchNoTemplates"), "", "info", "Firmiana");
+        return;
+      }
+      const target = targetInput && !targetInput.disabled ? targetInput.value.trim() : "";
+      if (!template.target && !target) {
+        showToast(t("firmiana.watchAddRequired"), "", "info", "Firmiana");
+        targetInput?.focus();
+        return;
+      }
+      button.disabled = true;
+      const result = await watchAction("add", { template_id: templateId, target });
+      button.disabled = false;
+      if (!result?.ok) {
+        showToast(String(result?.error || t("firmiana.watchAddFailed")), "", "error", "Firmiana");
+        return;
+      }
+      renderFirmianaWatches(overlay, result.watchers || [], result.updates || []);
+      if (targetInput && !targetInput.disabled) targetInput.value = "";
+      void refreshWorkbench();
+    };
+    const watchForm = (overlay.querySelector("#firmiana-watch-form") as HTMLElement | null);
+    overlay.querySelector("#firmiana-watch-add-toggle")?.addEventListener("click", () => {
+      if (!watchForm) return;
+      watchForm.hidden = !watchForm.hidden;
+      if (!watchForm.hidden) {
+        if (!watchTemplates.length) void loadWatchTemplates();
+        (overlay.querySelector("#firmiana-watch-target") as HTMLInputElement | null)?.focus();
+      }
+    });
+    overlay.querySelector("#firmiana-watch-add")?.addEventListener("click", () => void addWatchFromSelection());
+    overlay.querySelector("#firmiana-watches-body")?.addEventListener("click", async (ev: MouseEvent) => {
+      const button = (ev.target as HTMLElement).closest<HTMLButtonElement>("[data-watch-op]");
+      if (!button) return;
+      const op = (button.dataset.watchOp || "") as "check" | "remove";
+      const watcherId = button.dataset.watchId || "";
+      if (!op || !watcherId) return;
+      button.disabled = true;
+      const result = await watchAction(op, { watcher_id: watcherId });
+      if (!result?.ok) {
+        button.disabled = false;
+        showToast(t("firmiana.watchUpdateFailed"), "", "error", "Firmiana");
+        return;
+      }
+      renderFirmianaWatches(overlay, result.watchers || [], result.updates || []);
+      void refreshWorkbench();
+    });
+
+    const panes: Record<string, HTMLElement | null> = {
+      todo: overlay.querySelector("#firmiana-wb-todo"),
+      watch: overlay.querySelector("#firmiana-wb-watch"),
+      activity: overlay.querySelector("#firmiana-wb-activity"),
+      log: overlay.querySelector("#firmiana-wb-log"),
+    };
+    const showTab = (tab: string): void => {
+      if (tab !== "log" && viewMode !== "graph") showGraphView();
+      for (const btn of (overlay.querySelectorAll("[data-wb-tab]") as NodeListOf<HTMLButtonElement>)) {
+        const on = (btn.dataset.wbTab || "") === tab;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-selected", on ? "true" : "false");
+      }
+      for (const [key, pane] of Object.entries(panes)) {
+        if (pane) pane.hidden = key !== tab;
+      }
+      setTitle(t("settings.evolutionGraph"));
+      if (tab === "watch" && watchForm && !watchForm.hidden && !watchTemplates.length) void loadWatchTemplates();
+      if (tab !== "log") void refreshWorkbench();
+      scrollTop();
+    };
+    overlay.querySelectorAll("[data-wb-tab]").forEach((btn: HTMLButtonElement) => {
+      btn.addEventListener("click", () => showTab(btn.dataset.wbTab || "todo"));
+    });
+    if (typeof (window as any).lucide !== "undefined") {
+      (window as any).lucide.createIcons({ root: overlay });
+    }
+    void refreshWorkbench();
   }
 
 /** Render one node's evolution trace: the vertical stepper of production

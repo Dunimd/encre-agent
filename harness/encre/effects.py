@@ -360,6 +360,7 @@ def sweep_crash_residue(session_dir: Any = None) -> list[dict[str, Any]]:
     from encre.kernel.services import get_store
     from encre.storage.io import read_jsonl, write_json
     from encre.storage.keys import storage_key
+    from encre.storage.session_store import iter_session_store_roots
 
     try:
         store = get_store()
@@ -368,7 +369,8 @@ def sweep_crash_residue(session_dir: Any = None) -> list[dict[str, Any]]:
         else:
             keys = [
                 entry.key
-                for entry in store.list(storage_key("sessions"))
+                for root in iter_session_store_roots()
+                for entry in store.list(root)
                 if entry.is_dir
             ]
     except Exception:

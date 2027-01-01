@@ -197,14 +197,17 @@ async def _s3_action(action: str, bucket: str, key: str, local_path: str, prefix
             if not key:
                 return "Error: 'key' is required for info."
             resp = s3.head_object(Bucket=bucket, Key=key)
-            return json.dumps({
-                "key": key,
-                "size": resp.get("ContentLength", 0),
-                "content_type": resp.get("ContentType", ""),
-                "last_modified": str(resp.get("LastModified", "")),
-                "etag": resp.get("ETag", ""),
-                "metadata": resp.get("Metadata", {}),
-            }, indent=2)
+            return json.dumps(
+                {
+                    "key": key,
+                    "size": resp.get("ContentLength", 0),
+                    "content_type": resp.get("ContentType", ""),
+                    "last_modified": str(resp.get("LastModified", "")),
+                    "etag": resp.get("ETag", ""),
+                    "metadata": resp.get("Metadata", {}),
+                },
+                indent=2,
+            )
 
         elif action == "list_buckets":
             resp = s3.list_buckets()
@@ -317,15 +320,18 @@ async def _gcs_action(action: str, bucket: str, key: str, local_path: str, prefi
             # below are populated rather than holding their constructor
             # defaults.
             blob.reload()
-            return json.dumps({
-                "key": blob.name,
-                "size": blob.size,
-                "content_type": blob.content_type,
-                "updated": str(blob.updated),
-                "generation": blob.generation,
-                "md5_hash": blob.md5_hash,
-                "metadata": blob.metadata or {},
-            }, indent=2)
+            return json.dumps(
+                {
+                    "key": blob.name,
+                    "size": blob.size,
+                    "content_type": blob.content_type,
+                    "updated": str(blob.updated),
+                    "generation": blob.generation,
+                    "md5_hash": blob.md5_hash,
+                    "metadata": blob.metadata or {},
+                },
+                indent=2,
+            )
 
         elif action == "list_buckets":
             buckets = list(client.list_buckets())
@@ -429,15 +435,18 @@ async def _azure_action(action: str, container: str, blob_name: str, local_path:
                 return "Error: 'key' is required for info."
             blob_client = blob_service.get_blob_client(blob_name)
             props = blob_client.get_blob_properties()
-            return json.dumps({
-                "name": blob_name,
-                "size": props.size,
-                "content_type": props.content_settings.content_type if props.content_settings else "",
-                "created": str(props.creation_time),
-                "last_modified": str(props.last_modified),
-                "etag": props.etag,
-                "metadata": props.metadata or {},
-            }, indent=2)
+            return json.dumps(
+                {
+                    "name": blob_name,
+                    "size": props.size,
+                    "content_type": props.content_settings.content_type if props.content_settings else "",
+                    "created": str(props.creation_time),
+                    "last_modified": str(props.last_modified),
+                    "etag": props.etag,
+                    "metadata": props.metadata or {},
+                },
+                indent=2,
+            )
 
         else:
             return f"Error: Unknown Azure action '{action}'. Options: list, upload, download, delete, info."
@@ -528,8 +537,11 @@ cloud_storage_tool = build_tool(
     semantic_type="network",
     # Read-only actions (list / info / list_buckets) share server-side
     # resources safely; mutations and directory syncs must be serialised.
-    is_concurrency_safe=lambda data: data.get("action") in (
-        "list", "info", "list_buckets",
+    is_concurrency_safe=lambda data: data.get("action")
+    in (
+        "list",
+        "info",
+        "list_buckets",
     ),
     is_destructive=lambda args: args.get("action", "") in ("delete", "sync_up"),
 )

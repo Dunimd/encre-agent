@@ -144,6 +144,7 @@ state.compactEvents = snapshot.compactEvents;
   // the live fields in setSessionId first, so the old session cannot leak.
   state.contextUsageBreakdown = snapshot.contextUsageBreakdown
     ?? (getSessionKey() === state.sessionId ? state.contextUsageBreakdown : null);
+  state.promptCacheReport = snapshot.promptCacheReport ?? null;
 }
 
 function syncSessionState(sessionId?: string): void {
@@ -312,6 +313,7 @@ export function setSessionId(id: string): void {
     state.contextTokens = 0;
     state.contextWindow = 0;
     state.contextUsageBreakdown = null;
+    state.promptCacheReport = null;
   }
   // Show the model this conversation used last time while the resume reply
   // is in flight. The backend remains authoritative — `session_ready` lands
@@ -1297,6 +1299,7 @@ export function clearMessages(sessionId = state.sessionId): void {
   snapshot.compactEvents = [];
   snapshot.compactStartingEvents = [];
   snapshot.retryNotice = null;
+  snapshot.promptCacheReport = null;
   snapshot.branches = [];
   snapshot.activeBranchId = "";
   snapshot.running = false;
@@ -2949,6 +2952,7 @@ export function setAgentConfig(config: {
   specialty: string;
   permission_mode: string;
   max_turns: number;
+  sandbox_posture: string;
 }): void {
   update({ agentConfig: config });
 }
@@ -3017,6 +3021,52 @@ export function updateContextUsage(
     state.contextTokens = tokens;
     state.contextWindow = window;
     if (breakdown !== undefined) state.contextUsageBreakdown = breakdown ?? null;
+    emit();
+  }
+}
+
+/** Store the latest per-session prompt-cache diagnostic report. */
+export function updatePromptCacheReport(
+  report: import("./types.js").PromptCacheReportEvent | null,
+  sessionId = state.sessionId,
+): void {
+  if (!sessionId) return;
+  const normalized: import("./types.js").PromptCacheReportEvent | null = report
+    ? {
+        type: "prompt_cache",
+        session_id: String(report.session_id || sessionId),
+        turn: Number(report.turn) || 0,
+        model: String(report.model || ""),
+        prompt_tokens_total: Number(report.prompt_tokens_total) || 0,
+        cache_read_tokens: Number(report.cache_read_tokens) || 0,
+        cache_creation_tokens: Number(report.cache_creation_tokens) || 0,
+        hit_rate: Number(report.hit_rate) || 0,
+        prefix_hash: String(report.prefix_hash || ""),
+        first_changed_index: Number(report.first_changed_index) || 0,
+        first_changed_label: String(report.first_changed_label || ""),
+        first_changed_section: String(report.first_changed_section || ""),
+        first_changed_block_index: Number(report.first_changed_block_index ?? -1),
+        changed_kind: String(report.changed_kind || ""),
+        tools_changed: Boolean(report.tools_changed),
+        cache_invalidated: Boolean(report.cache_invalidated),
+        cache_boundary_breached: Boolean(report.cache_boundary_breached),
+        stable_segments: Number(report.stable_segments) || 0,
+        segment_count: Number(report.segment_count) || 0,
+        total_bytes: Number(report.total_bytes) || 0,
+        cache_read_source: String(report.cache_read_source || ""),
+        cache_write_source: String(report.cache_write_source || ""),
+        cumulative_hit_rate: Number(report.cumulative_hit_rate) || 0,
+        cumulative_requests: Number(report.cumulative_requests) || 0,
+        cumulative_prompt_tokens_total: Number(report.cumulative_prompt_tokens_total) || 0,
+        cumulative_cache_read_tokens: Number(report.cumulative_cache_read_tokens) || 0,
+        cumulative_cache_creation_tokens: Number(report.cumulative_cache_creation_tokens) || 0,
+        source_fields: Array.isArray(report.source_fields) ? report.source_fields.map(String) : [],
+      }
+    : null;
+  const snapshot = getOrCreateSessionSnapshot(sessionId);
+  snapshot.promptCacheReport = normalized;
+  if (sessionId === state.sessionId) {
+    state.promptCacheReport = normalized;
     emit();
   }
 }

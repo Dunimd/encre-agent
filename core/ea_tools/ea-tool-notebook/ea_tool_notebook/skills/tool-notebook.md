@@ -1,7 +1,6 @@
 ---
 name: tool-notebook
 description: "Persistent Jupyter-style kernel: create/edit/execute cells, read outputs, inspect state, delete cells, or reset the session."
-hidden: true
 context: inline
 ---
 

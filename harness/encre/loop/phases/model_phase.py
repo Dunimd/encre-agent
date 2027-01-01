@@ -52,6 +52,7 @@ from encre.loop.turn_state.transition import TurnTransition
 from encre.session import compact_notice_anchor, compact_notice_position
 from encre.contracts.spans import DomainSpan
 from encre.utils.tokens import count_message_tokens
+from encre.events.lifecycle import PromptCacheReported
 from encre.events.retry import RetryObservation
 from encre.utils.types import BackendError, BackendFinish, BackendText, BackendThinking, BackendToolCall, BackendToolCallDelta, CompactFailed, CompactNotification, CompactStarting, ModelSwitch, create_assistant_boundary, create_finish, create_text_delta, create_thinking_delta, create_tool_call_delta
 
@@ -65,11 +66,11 @@ class ModelTurnMixin:
         self,
         usage: dict[str, Any],
         estimated_tokens: int = 0,
-    ) -> None:
-        """Compute cache diagnostics for one finish frame and publish it."""
+    ) -> PromptCacheReported | None:
+        """Build one cache report, publish it on the event stream and return it for the wire."""
         diag = getattr(self, "_prompt_cache_diag", None)
         if diag is None:
-            return
+            return None
         try:
             model = getattr(self.backend, "model", "") or getattr(self.config, "model", "")
             report = diag.record_usage(
@@ -85,30 +86,44 @@ class ModelTurnMixin:
                     model=model,
                 )
                 self.session.metadata["usage_anchor"] = anchor.to_dict()
-            stream = getattr(self, "event_stream", None)
-            if stream is None:
-                return
-            from encre.events.lifecycle import PromptCacheReported
-
             prefix = report.get("prefix", {})
-            stream.publish(
-                PromptCacheReported(
-                    session_id=str(getattr(self.session, "id", "") or ""),
-                    turn=int(report.get("turn", 0)),
-                    model=str(report.get("model", "")),
-                    prompt_tokens_total=int(report.get("prompt_tokens_total", 0)),
-                    cache_read_tokens=int(report.get("cache_read_tokens", 0)),
-                    cache_creation_tokens=int(report.get("cache_creation_tokens", 0)),
-                    hit_rate=float(report.get("hit_rate", 0.0)),
-                    prefix_hash=str(prefix.get("prefix_hash", "")),
-                    first_changed_index=int(prefix.get("first_changed_index", 0)),
-                    changed_kind=str(prefix.get("changed_kind", "")),
-                    tools_changed=bool(prefix.get("tools_changed", False)),
-                    source_fields=tuple(report.get("source_fields", ())),
-                )
+            cumulative = report.get("cumulative", {})
+            prompt_event = PromptCacheReported(
+                session_id=str(getattr(self.session, "id", "") or ""),
+                turn=int(report.get("turn", 0)),
+                model=str(report.get("model", "")),
+                prompt_tokens_total=int(report.get("prompt_tokens_total", 0)),
+                cache_read_tokens=int(report.get("cache_read_tokens", 0)),
+                cache_creation_tokens=int(report.get("cache_creation_tokens", 0)),
+                hit_rate=float(report.get("hit_rate", 0.0)),
+                prefix_hash=str(prefix.get("prefix_hash", "")),
+                first_changed_index=int(prefix.get("first_changed_index", 0)),
+                changed_kind=str(prefix.get("changed_kind", "")),
+                tools_changed=bool(prefix.get("tools_changed", False)),
+                source_fields=tuple(report.get("source_fields", ())),
+                first_changed_label=str(prefix.get("first_changed_label", "")),
+                first_changed_section=str(prefix.get("first_changed_section", "")),
+                first_changed_block_index=int(prefix.get("first_changed_block_index", -1)),
+                cache_invalidated=bool(prefix.get("cache_invalidated", False)),
+                cache_boundary_breached=bool(prefix.get("cache_boundary_breached", False)),
+                stable_segments=int(prefix.get("stable_segments", 0)),
+                segment_count=int(prefix.get("segment_count", 0)),
+                total_bytes=int(prefix.get("total_bytes", 0)),
+                cache_read_source=str(report.get("cache_read_source", "")),
+                cache_write_source=str(report.get("cache_write_source", "")),
+                cumulative_hit_rate=float(cumulative.get("hit_rate", 0.0)),
+                cumulative_requests=int(cumulative.get("requests", 0)),
+                cumulative_prompt_tokens_total=int(cumulative.get("prompt_tokens_total", 0)),
+                cumulative_cache_read_tokens=int(cumulative.get("cache_read_tokens", 0)),
+                cumulative_cache_creation_tokens=int(cumulative.get("cache_creation_tokens", 0)),
             )
+            stream = getattr(self, "event_stream", None)
+            if stream is not None:
+                stream.publish(prompt_event)
+            return prompt_event
         except Exception:
             logger.debug("prompt cache report failed", exc_info=True)
+            return None
 
     async def _phase_model(self, t: TurnContext) -> AsyncGenerator[Any]:
         """Call the model backend and stream its events.
@@ -406,12 +421,9 @@ class ModelTurnMixin:
             )
 
             _llm_reg = _get_shared_plugin_registry_raw()
-            for _llm_host in (
-                getattr(_llm_reg, "agent_host", None) if _llm_reg else None,
-                getattr(_llm_reg, "host", None) if _llm_reg else None,
-            ):
-                if _llm_host is None:
-                    continue
+            from encre.plugins.host import plugin_hosts_for
+
+            for _llm_host in plugin_hosts_for(_llm_reg):
                 _existing_gw = getattr(_llm_host, "llm_gateway", None)
                 if _existing_gw is None or getattr(_existing_gw, "_owner_loop", None) is not self:
                     _llm_host.llm_gateway = _make_llm_gateway(self)
@@ -770,10 +782,12 @@ class ModelTurnMixin:
                         if event.usage:
                             t.backend_usage = event.usage
                             t.last_backend_usage = event.usage
-                            self._emit_prompt_cache_report(
+                            cache_event = self._emit_prompt_cache_report(
                                 event.usage,
                                 estimated_tokens=count_message_tokens(t.backend_messages),
                             )
+                            if cache_event is not None:
+                                yield cache_event
                         t.slot_finish_reason = event.reason
                         # Settle the attempt journal: the model call reached
                         # a finish frame, so its output is on record.
@@ -909,6 +923,7 @@ class ModelTurnMixin:
                             enable_caching=self.config.enable_prompt_caching,
                             session_id=self.session.id or "",
                             force=True,
+                            tools=t.backend_tools or t.tools,
                         )
                         if compacted is not None:
                             # Apply the compacted view, persist the divider,

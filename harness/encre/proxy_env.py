@@ -189,7 +189,7 @@ def apply_network_proxy(settings: Mapping[str, Any] | None) -> None:
             proxy = get_policy_proxy()
             raw_rules = cfg.get("fetch_domain_policy") or {}
             rules = raw_rules if isinstance(raw_rules, dict) else {}
-            proxy.set_policy(rules, str(cfg.get("fetch_domain_default") or "allow"))
+            proxy.set_policy(rules)
             url = proxy.start()
             _clear_managed()
             for var in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.soul` |
-| Size | 400 lines |
+| Size | 396 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [system.py](../../../core/encre_agent/soul/system.py) |
@@ -19,7 +19,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_SOUL_FILENAME`, `_IDENTITY_FILENAME`, `_USER_FILENAME`, `_USER_PROMPT_MAX_CHARS`, `_USER_PROMPT_HEAD_CHARS`, `_clip_user_doc`, `_read_file`, `_write_file`
+Do not import these across components: `_SOUL_FILENAME`, `_IDENTITY_FILENAME`, `_USER_FILENAME`, `_USER_PROMPT_MAX_CHARS`, `_USER_PROMPT_HEAD_CHARS`, `_clip_user_doc`, `_read_file`
 
 ## Module constants
 
@@ -59,6 +59,7 @@ Visibility: **PUBLIC** · Manages the agent's identity files (SOUL.md, IDENTITY.
 | `update_user` | `def update_user(content: str) -> None` | Replace USER.md content. This is updated automatically over time. | PUBLIC |
 | `append_user_note` | `def append_user_note(note: str) -> None` | Append a timestamped note to USER.md (for learned preferences over time). | PUBLIC |
 | `get_frontend_data` | `def get_frontend_data() -> dict[str, Any]` | Return data for frontend display. | PUBLIC |
+| `_replace_document` | `def _replace_document(attr: str, filename: str, content: str) -> None` | Update one cached soul document and persist it through the store. | INTERNAL |
 | `_default_soul` | `@staticmethod def _default_soul() -> str` | Default contents for SOUL.md when no file exists yet. | INTERNAL |
 | `_default_identity` | `@staticmethod def _default_identity() -> str` | Default contents for IDENTITY.md when no file exists yet. | INTERNAL |
 | `_default_user` | `@staticmethod def _default_user() -> str` | Default contents for USER.md when no file exists yet. | INTERNAL |

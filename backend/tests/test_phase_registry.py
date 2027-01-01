@@ -266,22 +266,58 @@ async def test_same_name_registration_swaps_builtin_in_place(loop):
 
 
 async def test_unregister_optional_phase_still_completes_turn(loop):
-    """Removing 'secondary_tools' is reversible and the loop completes a full
-    turn without it."""
+    """Removing the optional compaction and secondary-tool phases is reversible
+    and the loop completes a full text-only turn without them."""
     registry = loop.phase_registry
-    secondary = registry.get("secondary_tools")
-    assert registry.unregister("secondary_tools") is True
-    assert registry.unregister("secondary_tools") is False  # safe no-op
-    assert "secondary_tools" not in registry.names()
+    optional_names = (
+        "session_start",
+        "pre_model_compact",
+        "secondary_tools",
+        "post_tool_compact",
+    )
+    removed = {name: registry.get(name) for name in optional_names}
+    for name in optional_names:
+        assert registry.unregister(name) is True
+        assert registry.unregister(name) is False  # safe no-op
+        assert name not in registry.names()
 
     events = await _run_turn(loop)
     assert [f.reason for f in _finishes(events)] == ["stop"]
+    assert _SCRIPTED_TEXT in _streamed_text(events)
     assert loop.backend.chat_calls == 1
 
-    # Removal is reversible: re-registering restores the same phase object.
-    registry.register(secondary)
-    assert registry.get("secondary_tools") is secondary
-    assert "secondary_tools" in registry.names()
+    # Removal is reversible: re-registering restores the same phase objects.
+    for name, phase in removed.items():
+        registry.register(phase)
+        assert registry.get(name) is phase
+        assert name in registry.names()
+
+
+async def test_missing_required_phase_fails_fast(loop):
+    """Removing a lifecycle-required phase is rejected before any model call
+    instead of letting the turn loop spin or degrade silently."""
+    loop.phase_registry.unregister("model")
+
+    with pytest.raises(ValueError, match=r"missing required phase\(s\): model"):
+        await _run_turn(loop)
+
+    assert loop.backend.chat_calls == 0
+    assert loop.session.turn_count == 0
+
+
+async def test_replaced_end_of_turn_runs_on_turn_exit_path(loop):
+    """A same-name tail phase swap must run even when ``PostStreamPhase``
+    raises ``TurnExit`` before the turn pipeline reaches it."""
+    registry = loop.phase_registry
+    builtin = registry.get("end_of_turn")
+    calls: list[str] = []
+    registry.register(_RecordingSwap(loop, "end_of_turn", builtin, calls))
+
+    events = await _run_turn(loop)
+    assert calls == ["end_of_turn"]
+    assert [f.reason for f in _finishes(events)] == ["stop"]
+    assert _SCRIPTED_TEXT in _streamed_text(events)
+    assert loop.session.turn_count == 1
 
 
 # ----------------------------------------------------------------------

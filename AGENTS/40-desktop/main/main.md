@@ -163,7 +163,7 @@ the loop checks it (and sender destruction) per entry and closes the dir.
 
 ## INTERNAL — non-exported functions
 
-`browserIdentity`, `getBrowserEncryptionKey`, `encryptCookies`, `decryptCookies`, `saveBrowserCookies`, `loadBrowserCookies`, `saveBrowserLocalStorage`, `saveBrowserBookmarks`, `loadBrowserBookmarks`, `loadBrowserDownloads`, `saveBrowserDownloads`, `broadcastDownload`, `downloadFileExists`, `saveBrowserHistory`, `loadBrowserHistory`, `saveBrowserPasswords`, `loadBrowserPasswords`, `saveBrowserCredential`, `loadBrowserLocalStorage`, `ensureBrowserSession`, `preCleanBrowserPartition`, `setupBrowserSession`, `fetchFaviconDataUrl`, `setDownloadState`, `removeFrom`, `findFirefoxProfileDirs`, `findChromiumProfileDirs`, `chromiumProfileLabel`, `readChromePasswordsViaPythonAsync`, `readSqliteViaPythonAsync`, `collect`, `getNodePty`, `getDataDir`, `readPidFile`, `isProcessRunning`, `killServiceByPid`, `killProcessOnPort`, `killAllEncreProcesses`, `startPythonServer`, `restartService`, `resolveStartupLocale`, `persistTrayLocale`, `updateTrayStatus`, `resolveTrayTheme`, `persistResolvedTheme`, `resolveStartupTheme`, `discoverSkins`, `persistTraySkin`, `resolveStartupSkin`, `sendTrayDataToPopup`, `closeTrayPopup`, `cursorOnTrayIcon`, `ensureTrayPopup`, `destroyTrayPopup`, `anchorAndShowTrayPopup`, `toggleTrayPopup`, `getTrayLabels`, `escapeHtml`, `truncate`, `resolveAppIconPath`, `loadAppIcon`, `parkMainWindow`, `raiseMainWindow`, `createTray`, `createWindow`, `readAutoStartFile`, `writeAutoStartFile`, `isOsAutoStartEnabled`, `applyOsAutoStart`, `requestQuitWithTaskCheck`, `execP`, `docsRepoRoot`, `timezoneLegalRegion`, `osHomeCountry`, `systemLegalRegion`, `cachedSystemLegalRegion`, `getDocRegionFilePath`, `readDocRegion`, `writeDocRegion`, `startCdpRelay`, `createCdpRelay`, `stopCdpRelay`, `broadcastAgentControl`, `settleAgentControlRequest`, `handleAgentControlRequest`, `applyBrowserGuestEmulation`, `healthCheck`, `refreshRunningTasksForShutdown`, `startShutdownTaskPolling`, `zombieAppContainerSids`, `stripZombieAppContainerAces`, `readGpuState`, `writeGpuState`, `configureGpuFallback`, `disarmGpuBootGuard`, `cleanupOnQuit`, `toDirEntry`, `streamDirectoryEntries`, `uniqueDestPath`, `isPathInside`, `readFileInfo`
+`browserIdentity`, `getBrowserEncryptionKey`, `encryptCookies`, `decryptCookies`, `saveBrowserCookies`, `loadBrowserCookies`, `saveBrowserLocalStorage`, `saveBrowserBookmarks`, `loadBrowserBookmarks`, `loadBrowserDownloads`, `saveBrowserDownloads`, `broadcastDownload`, `downloadFileExists`, `saveBrowserHistory`, `loadBrowserHistory`, `saveBrowserPasswords`, `loadBrowserPasswords`, `saveBrowserCredential`, `loadBrowserLocalStorage`, `ensureBrowserSession`, `preCleanBrowserPartition`, `setupBrowserSession`, `fetchFaviconDataUrl`, `setDownloadState`, `removeFrom`, `findFirefoxProfileDirs`, `findChromiumProfileDirs`, `chromiumProfileLabel`, `readChromePasswordsViaPythonAsync`, `readSqliteViaPythonAsync`, `collect`, `getNodePty`, `getDataDir`, `readPidFile`, `isProcessRunning`, `killServiceByPid`, `killProcessOnPort`, `killAllEncreProcesses`, `startPythonServer`, `restartService`, `resolveStartupLocale`, `persistTrayLocale`, `updateTrayStatus`, `resolveTrayTheme`, `persistResolvedTheme`, `resolveStartupTheme`, `discoverSkins`, `persistTraySkin`, `resolveStartupSkin`, `sendTrayDataToPopup`, `closeTrayPopup`, `cursorOnTrayIcon`, `ensureTrayPopup`, `destroyTrayPopup`, `anchorAndShowTrayPopup`, `toggleTrayPopup`, `getTrayLabels`, `escapeHtml`, `truncate`, `resolveAppIconPath`, `loadAppIcon`, `parkMainWindow`, `raiseMainWindow`, `createTray`, `createWindow`, `readAutoStartFile`, `writeAutoStartFile`, `isOsAutoStartEnabled`, `applyOsAutoStart`, `applyPreventSleep`, `stopSleepBlocker`, `shouldHoldShutdown`, `requestQuitWithTaskCheck`, `execP`, `docsRepoRoot`, `timezoneLegalRegion`, `osHomeCountry`, `systemLegalRegion`, `cachedSystemLegalRegion`, `getDocRegionFilePath`, `readDocRegion`, `writeDocRegion`, `startCdpRelay`, `createCdpRelay`, `stopCdpRelay`, `broadcastAgentControl`, `settleAgentControlRequest`, `handleAgentControlRequest`, `applyBrowserGuestEmulation`, `healthCheck`, `refreshRunningTasksForShutdown`, `startShutdownTaskPolling`, `zombieAppContainerSids`, `stripZombieAppContainerAces`, `readGpuState`, `writeGpuState`, `configureGpuFallback`, `disarmGpuBootGuard`, `cleanupOnQuit`, `toDirEntry`, `streamDirectoryEntries`, `uniqueDestPath`, `isPathInside`, `readFileInfo`
 
 ## Transport, TLS and DevTools ownership
 
@@ -183,25 +183,38 @@ the loop checks it (and sender destruction) per entry and closes the dir.
   browser-guest emulation go through it, so a guest is never attached twice and
   never left without a message forwarder.
 
-## OS shutdown / restart interception
+## Prevent sleep and OS shutdown / restart interception
 
-While an agent task is running the app asks the OS to hold off on a
-shutdown/restart/log-off so the run isn't killed mid-flight. It never
-hard-blocks: vetoing only delays the request and hands the decision to the
-operating system, whose prompt lets the USER choose (Windows shows its native
-"This app is preventing shutdown / Force / Cancel" screen; macOS/Linux delay
-the shutdown so the app can exit cleanly).
+The Settings · General · "prevent computer sleep" switch (`prevent_sleep`)
+drives both OS protections through `applyPreventSleep()`:
 
-Two separate mechanisms, because Electron does not emit `before-quit` /
+- **Wake lock** — while ON, the main process holds one
+  `prevent-app-suspension` `powerSaveBlocker` (`applyPreventSleep(true)`), which
+  keeps the system/CPU active so tasks keep running while still allowing the
+  display to turn off or lock. `applyPreventSleep(false)` and
+  `stopSleepBlocker()` (called from `cleanupOnQuit()`) release it; the handler
+  checks `powerSaveBlocker.isStarted()` so a stale/duplicate id never leaks a
+  second OS wake lock, and reports `{success, active, error?}`. There is no
+  resident app-lifetime wake lock, so turning the switch OFF lets the OS sleep.
+- **Shutdown / restart veto** — `shouldHoldShutdown()` returns true when
+  `preventSleepEnabled` is ON or a task is running (`runningTasksForShutdown`).
+  The app asks the OS to hold off so the run isn't killed mid-flight. It never
+  hard-blocks: vetoing only delays the request and hands the decision to the
+  operating system, whose prompt lets the USER choose (Windows shows its native
+  "This app is preventing shutdown / Force / Cancel" screen; macOS/Linux delay
+  the shutdown so the app can exit cleanly).
+
+Two platform mechanisms, because Electron does not emit `before-quit` /
 `will-quit` for a system session end:
 
 - **Windows** — `query-session-end` on the main `BrowserWindow`
   (win32-only, attached in `createWindow()`). This is the ONLY point where
   `preventDefault()` can still delay the session end; the sibling
   `session-end` fires too late to veto.
-- **macOS/Linux** — `powerMonitor` `"shutdown"`. Electron's `.d.ts` types this
-  listener as `() => void` with no event arg, yet the runtime passes an event
-  carrying `preventDefault()` — hence the cast.
+- **macOS/Linux** — `powerMonitor` `"shutdown"`, registered in `whenReady()`
+  for non-win32 platforms (`powerMonitor` may only be used after `ready`).
+  Electron's `.d.ts` types this listener as `() => void` with no event arg,
+  yet the runtime passes an event carrying `preventDefault()` — hence the cast.
 
 Whether a task is running is only knowable from an async `/stats` fetch, but
 `preventDefault()` must be called SYNCHRONOUSLY inside the handler. So a
@@ -211,12 +224,8 @@ lightweight synchronous cache (`runningTasksForShutdown`) is refreshed by
 can at worst veto once spuriously (the OS prompt still lets the user force
 through) or miss a task started within the last interval — acceptable for a
 convenience safety net. When the backend is unreachable the cache reads
-`false`, so a down service never blocks a legitimate shutdown.
-
-This is independent of the Settings · Flow · "prevent computer sleep" toggle:
-the blocker that toggle controls (`prevent-app-suspension`, keeping the system
-active while allowing the screen to turn off) is separate from this
-always-on, tasks-running shutdown safety net.
+`false`, so a down service never blocks a legitimate shutdown; the
+`prevent_sleep` switch still arms the veto independently of task state.
 
 ## GPU / sandbox fallback
 

@@ -23,14 +23,16 @@
 
 from __future__ import annotations
 
-__doc__ = """Goal Complete Tool — ends the one-sentence goal drive.
+__doc__ = """Goal Complete Tool — ends the active goal/spec drive.
 
-Goal mode's auto drive re-sends a continuation prompt after every clean turn.
-Without an explicit completion signal the drive can only stop at its round
-cap, so a one-shot goal ("sleep 60 seconds") repeats forever.  The model
-calls this tool as its LAST action once every step is verified; the loop's
-tools phase intercepts it, ends goal mode, and returns a result so the model
-can close with a short report.
+Goal and spec modes share the standing-objective drive: it re-sends a
+continuation prompt after every clean turn while work remains. Without an
+explicit completion signal the drive can only stop at its round cap, so a
+one-shot objective repeats forever. The model calls this tool as its LAST
+action once every step is verified; the loop's tools phase intercepts it,
+finishes the standing objective, pauses the automatic drive while keeping the
+mode available to the user, and returns a result so the model can close with a
+short report.
 """
 
 from typing import Any
@@ -46,18 +48,19 @@ async def _goal_complete_execute(**kwargs: Any) -> str:  # noqa: ARG001
 goal_complete_tool = build_tool(
     name="goal_complete",
     description=(
-        "Mark the active one-sentence goal as complete. Call this ONLY after "
-        "every step is verified and there is genuinely nothing left to do. "
-        "It is the LAST action of goal mode: after it returns, give a short "
-        "report of what was accomplished. Do not call it early, and never "
-        "call it outside goal mode (it is not available in spec mode)."
+        "Mark the active goal or approved specification as complete. Call this "
+        "ONLY after every step is verified and there is genuinely nothing left "
+        "to do. It is the LAST action of goal mode and spec Phase 2: it closes "
+        "the standing objective and pauses the automatic drive while keeping "
+        "the mode available to the user. Do not call it in spec Phase 1 before "
+        "submit_review is approved, and never call it in normal mode."
     ),
     input_schema={"type": "object", "properties": {}},
     execute=_goal_complete_execute,
     ui=ui_dict(icon="flag", label="Goal Complete", result="text", hidden=True).as_dict(),
     intents=["general", "coding", "data"],
     category="workflow",
-    triggers=["goal complete", "goal done", "目标完成"],
+    triggers=["goal complete", "goal done", "spec complete", "目标完成", "规格完成"],
     semantic_type="control",
     cost_level="low",
     retryability="guarded",

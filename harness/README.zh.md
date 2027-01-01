@@ -166,7 +166,7 @@ Harness 不从运行时本体或桌面导入任何东西。依赖方向只有一
 | **策略** | `tools/path_guard.py`、`tools/validation.py`、`tools/tool_ui.py`（UI 元数据） |
 | **外部** | `tools/mcp.py`（`MCPClient`）、`tools/mcp_manager.py`（`MCPManager`、`MCPServerSpec`） |
 | **内置包** | `builtin_plugins/`：9 个包 —— `content_watch`、`file_edit`、`file_read`、`file_write`、`manage`、`memory`、`plugin_api`、`terminal`、`web_search` —— 共暴露 22 个工具 |
-| **控制工具** | `tools/builtin/`：`goal_complete`、`submit_review` |
+| **控制工具** | `tools/builtin/`：`goal_complete`；`submit_review` 是独立可安装/卸载插件 `ea-tool-submit-review` |
 
 内置的文件、Shell 与网页工具在 `builtin_plugins/` 里就是普通的插件包，不是特权代码路径。它们和第三方工具走同一个注册表、同一道权限闸门、同一套 UI 元数据。
 

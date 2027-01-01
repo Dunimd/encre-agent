@@ -7,7 +7,6 @@ aliases:
 when_to_use: ".xlsx .xls .csv"
 argument_hint: "[file paths and the analysis question]"
 user_invocable: true
-hidden: true
 auto_activate: true
 context: inline
 ---
@@ -32,7 +31,7 @@ Turn uploaded spreadsheets and delimited files into answers. Analysis runs throu
 | Chart the results | `chart` | `chart_type`, `data`, `output_path` |
 | Write the resulting spreadsheet | `spreadsheet` | `action: write`, `file_path`, `data` |
 
-The script lives in `scripts/analyze.py` next to this document. Do not read the Python file — call it with the parameters below. It installs `duckdb` and `openpyxl` automatically on first use.
+The script lives in `scripts/analyze.py` next to this document. Do not read the Python file — call it with the parameters below. Its dependencies (`duckdb`, `openpyxl`, `xlrd`) are declared by the plugin package and installed by the plugin system; the script never runs package installs itself and works offline.
 
 ## Parameters
 
@@ -56,7 +55,7 @@ This returns sheet names (or the file name for CSV), column names, types, non-nu
 
 ### 2. Write the query
 
-Use the table names reported by `inspect`. Quote names that start with a digit or contain special characters: `"2024_Sales"`.
+Use the table names reported by `inspect` as SQL table names. Pass SQL straight through: the script does not rewrite identifiers. Quote names that start with a digit or contain spaces/special characters: `"2024_Sales"`.
 
 ```
 python scripts/analyze.py --files sales.xlsx --action query \
@@ -163,10 +162,10 @@ python scripts/analyze.py --files sales_2024.xlsx --action summary --table Order
 ## Notes
 
 - Full DuckDB SQL is available: CTEs, subqueries, window functions, and advanced aggregations.
-- Supported inputs are `.xlsx`, `.xls`, and `.csv`; other extensions are skipped with a warning.
-- `.xlsx`/`.xls` loading goes through DuckDB's `spatial` extension, which is installed on first load — the first Excel run needs network access.
+- Supported inputs are `.xlsx` (openpyxl), `.xls` (xlrd), and `.csv`; other extensions are skipped with a warning. Excel sheets are read locally and inserted into DuckDB — no network access or DuckDB extension install is needed.
 - Columns with spaces are accessible using double quotes: `"Column Name"`.
 - Cache lives in the system temp directory as `.data-analysis-cache/`; a changed file produces a new cache automatically.
+- Multiple files with the same sheet/file name get distinct table names (`Orders`, `Orders_2`); check `inspect` for the exact SQL names.
 
 ## Best Practices
 

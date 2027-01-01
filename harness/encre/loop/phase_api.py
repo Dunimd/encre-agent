@@ -279,6 +279,12 @@ class LoopPhase:
     name: str = ""
     modes: frozenset[AgentMode] | None = None
     scope: PhaseScope = PhaseScope.TURN
+    # Turn-tail phases set this so the runner can still converge them when a
+    # prior phase ends the run with ``TurnExit`` (normal text-only finish,
+    # cancel short-circuit).  It is an extension seam: custom tail phases can
+    # opt in without the runner knowing their class, and removing the phase
+    # from the registry removes the tail dispatch with it.
+    finalizes_turn_exit: bool = False
 
     def __init__(self, loop: Any) -> None:
         self._loop = loop

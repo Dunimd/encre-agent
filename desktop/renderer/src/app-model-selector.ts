@@ -37,8 +37,19 @@ import { scheduleRender, runScheduledRenderNow } from "./core/render_scheduler.j
 import { t, onLocaleChange } from "./features/i18n.js";
 import { isDemoMode, demoModelName, demoWorkspaceName, demoProviderName } from "./features/demo_mode.js";
 import { emptyState, lucideIcon } from "./ui/primitives.js";
-import { PERMISSION_MODES, permissionModeGroup, permissionModeLabel, guardPermissionMode, dialogPermissionConfirm } from "./core/permission_mode.js";
-import { permissionModeIconHtml } from "./ui/permission_picker.js";
+import {
+  PERMISSION_MODES,
+  SANDBOX_POSTURES,
+  permissionModeGroup,
+  permissionModeLabel,
+  guardPermissionMode,
+  dialogPermissionConfirm,
+  sandboxPostureId,
+  sandboxPostureLabel,
+  guardSandboxPosture,
+  dialogSandboxPostureConfirm,
+} from "./core/permission_mode.js";
+import { permissionModeIconHtml, sandboxPostureIconHtml } from "./ui/permission_picker.js";
 import { placeDropdown } from "./ui/dropdown.js";
 import { hideAnimated, showAnimated } from "./ui/animate.js";
 
@@ -133,7 +144,7 @@ export function bindInputModelSelectorImpl(this: any): void {
    * "show page X, hide the others" switch.  These helpers are the single
    * implementation of that pattern — no sub-page re-wires its own back
    * button or sibling toggling. */
-  const PAGE_IDS = ["main", "thinking", "permission", "workspace"] as const;
+  const PAGE_IDS = ["main", "thinking", "permission", "sandbox", "workspace"] as const;
   type PageId = (typeof PAGE_IDS)[number];
 
   const pageEl = (id: PageId): HTMLElement | null =>
@@ -168,6 +179,7 @@ export function bindInputModelSelectorImpl(this: any): void {
       main: renderMainPage,
       thinking: renderThinkingPage,
       permission: renderPermissionPage,
+      sandbox: renderSandboxPage,
       workspace: renderWorkspacePage,
     };
     for (const p of PAGE_IDS) {
@@ -281,6 +293,18 @@ export function bindInputModelSelectorImpl(this: any): void {
         ${lucideIcon("chevron-right")}
       </button>`;
 
+    // Sandbox confinement entry -- one session-scoped posture on top of the
+    // permission mode.  The current label stays visible in the collapsed row.
+    const currentPosture = sandboxPostureId(
+      (st as any).agentConfig?.sandbox_posture || "workspace-write",
+    );
+    const sandboxEntry = `
+      <button class="mention-dropdown-item" data-action="sub-sandbox">
+        <span>${t("input.sandboxPosture")}</span>
+        <span style="margin-inline-start:auto;color:var(--text-muted);font-size:12px">${this.esc(sandboxPostureLabel(currentPosture))}</span>
+        ${lucideIcon("chevron-right")}
+      </button>`;
+
     // Workspace entry -- only in workspace (workspace) mode, below permission
     // mode and above add-model.  Switching is a pre-conversation decision:
     // once a message has been sent the session belongs to its workspace,
@@ -353,7 +377,7 @@ export function bindInputModelSelectorImpl(this: any): void {
     // so a long model set cannot push the three actions out of reach.
     mainPage.innerHTML = `
       <div class="model-picker-list">${modelsHtml}</div>
-      <div class="model-picker-actions">${divider}${thinkingEntry}${permissionEntry}${workspaceEntry}
+      <div class="model-picker-actions">${divider}${thinkingEntry}${permissionEntry}${sandboxEntry}${workspaceEntry}
         <button class="mention-dropdown-item add-model-btn" data-action="add-model">
           <span>${t("settings.addModel")}</span>
           ${lucideIcon("plus", "lucide", "margin-inline-start:auto")}
@@ -397,6 +421,13 @@ export function bindInputModelSelectorImpl(this: any): void {
     permissionBtn?.addEventListener("click", (e: Event) => {
       e.stopPropagation();
       showModelPage("permission");
+    });
+
+    // Sandbox entry -> navigate to sandbox posture page
+    const sandboxBtn = mainPage.querySelector('[data-action="sub-sandbox"]') as HTMLElement | null;
+    sandboxBtn?.addEventListener("click", (e: Event) => {
+      e.stopPropagation();
+      showModelPage("sandbox");
     });
 
     // Workspace entry -> navigate to workspace page.  The locked variant
@@ -505,6 +536,45 @@ export function bindInputModelSelectorImpl(this: any): void {
     });
   };
 
+  const renderSandboxPage = (sandboxPage: HTMLElement) => {
+    const st = getState();
+    const current = sandboxPostureId(
+      (st as any).agentConfig?.sandbox_posture || "workspace-write",
+    );
+    const items = SANDBOX_POSTURES
+      .map((m) => `
+        <button class="mention-dropdown-item${m.id === current ? " active" : ""}" data-sandbox-posture="${m.id}">
+          ${sandboxPostureIconHtml(m.id)}
+          <span class="permission-mode-label">${this.esc(t(m.labelKey))}</span>
+        </button>`)
+      .join("");
+
+    sandboxPage.innerHTML = subPageHeaderHtml(t("input.selectSandboxPosture")) + items;
+    hydrateIcons(sandboxPage);
+    bindSubPageBack(sandboxPage);
+
+    sandboxPage.querySelectorAll(".mention-dropdown-item[data-sandbox-posture]").forEach((item) => {
+      item.addEventListener("click", (ev: Event) => {
+        ev.stopPropagation();
+        void (async () => {
+          const live = sandboxPostureId(
+            (getState() as any).agentConfig?.sandbox_posture || "workspace-write",
+          );
+          const posture = await guardSandboxPosture(
+            (item as HTMLElement).dataset.sandboxPosture || "workspace-write",
+            dialogSandboxPostureConfirm,
+            live,
+          );
+          if (posture === null) { renderSandboxPage(sandboxPage); return; }
+          const cfg = (getState() as any).agentConfig;
+          if (cfg) setAgentConfig({ ...cfg, sandbox_posture: posture });
+          send({ type: "update_agent", sandbox_posture: posture });
+          renderSandboxPage(sandboxPage);
+        })();
+      });
+    });
+  };
+
   const renderWorkspacePage = (wsPage: HTMLElement) => {
     const st = getState();
     const wsList = st.workspaces || [];
@@ -608,9 +678,9 @@ export function bindInputModelSelectorImpl(this: any): void {
     if (dropdown.classList.contains("hidden")) {
       // Reopening always starts from the main page, even if a sub-page was
       // left open the last time the dropdown was visible.
-      dropdown
-        .querySelectorAll('.mention-page[data-page="thinking"], .mention-page[data-page="permission"], .mention-page[data-page="workspace"]')
-        .forEach((page) => page.classList.add("hidden"));
+      for (const p of PAGE_IDS) {
+        if (p !== "main") pageEl(p)?.classList.add("hidden");
+      }
       runScheduledRenderNow("model-menu", () => render(true), 40);
       showAnimated(dropdown);
       this.ownEphemeral(dropdown);
@@ -660,7 +730,7 @@ export function bindInputModelSelectorImpl(this: any): void {
     } catch (e) {
       reportUiFault("model-menu", "subscribe", e);
     }
-  }, ["modelConfigs", "activeModelIndex", "workspaceMode", "activeWorkspace", "workspaceConfigs", "workspaces"]);
+  }, ["modelConfigs", "activeModelIndex", "agentConfig", "workspaceMode", "activeWorkspace", "workspaceConfigs", "workspaces"]);
 
   render();
 }

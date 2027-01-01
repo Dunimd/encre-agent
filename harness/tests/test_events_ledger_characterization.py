@@ -22,39 +22,39 @@ from __future__ import annotations
 
 """Characterization tests for event-ledger serialisation helpers.
 
-Locks the CURRENT behavior of `_serialise` and `_payload_weight` in
-`events/ledger.py` -- the pure helpers that make every event payload
-persistable and size-estimable.
+Locks the CURRENT behavior of canonical `_json_safe` and `_payload_weight` --
+the pure helpers that make every event payload persistable and size-estimable.
 """
 
 import json
 
-from encre.events.ledger import _payload_weight, _serialise
+from encre.contracts.events import _json_safe
+from encre.events.ledger import _payload_weight
 
 
-def test_serialise_passes_primitives_through():
-    assert _serialise(None) is None
-    assert _serialise("s") == "s"
-    assert _serialise(3) == 3
-    assert _serialise(1.5) == 1.5
-    assert _serialise(True) is True
+def test_json_safe_passes_primitives_through():
+    assert _json_safe(None) is None
+    assert _json_safe("s") == "s"
+    assert _json_safe(3) == 3
+    assert _json_safe(1.5) == 1.5
+    assert _json_safe(True) is True
 
 
-def test_serialise_dict_stringifies_keys():
-    assert _serialise({1: "a"}) == {"1": "a"}
+def test_json_safe_dict_stringifies_keys():
+    assert _json_safe({1: "a"}) == {"1": "a"}
 
 
-def test_serialise_tuple_becomes_list():
-    assert _serialise((1, 2, 3)) == [1, 2, 3]
+def test_json_safe_tuple_becomes_list():
+    assert _json_safe((1, 2, 3)) == [1, 2, 3]
 
 
-def test_serialise_nested_containers():
-    assert _serialise({"a": [1, (2, 3)]}) == {"a": [1, [2, 3]]}
+def test_json_safe_nested_containers():
+    assert _json_safe({"a": [1, (2, 3)]}) == {"a": [1, [2, 3]]}
 
 
-def test_serialise_degrades_unserialisable_to_repr():
+def test_json_safe_degrades_unserialisable_to_repr():
     obj = object()
-    out = _serialise({"obj": obj})
+    out = _json_safe({"obj": obj})
     assert isinstance(out["obj"], str)
     json.dumps(out)  # result is JSON-serialisable
 

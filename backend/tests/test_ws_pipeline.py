@@ -33,6 +33,7 @@ closes a broken connection and the ciphertext requirement for inbound frames.
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 from encre_agent.crypto import decrypt, encrypt
 from encre_agent.protocol.handlers.base import HandlerBase
@@ -118,6 +119,88 @@ def test_writer_failure_closes_connection_and_cancels_run():
         assert stub.cancelled == 1
         await stub._send(ws, "text_delta", text="ignored")
         assert stub.state.outbox.empty(), "a closed connection must not accept more frames"
+
+    asyncio.run(scenario())
+
+
+def test_slow_consumer_outbox_overflow_disconnects_without_blocking_producers():
+    """A full outbox closes only the lagging connection (code 4408), never the producer."""
+
+    class _SlowWs:
+        def __init__(self) -> None:
+            self.close_args: tuple[int, str] | None = None
+            self.release = asyncio.Event()
+
+        async def send(self, frame: str) -> None:
+            await self.release.wait()
+
+        async def close(self, code: int = 1000, reason: str = "") -> None:
+            self.close_args = (code, reason)
+            self.release.set()
+
+    async def scenario() -> None:
+        ws = _SlowWs()
+        stub = _StubHandler(ws)
+        stub.state.outbox = asyncio.Queue(maxsize=1)
+        stub.state.writer_task = asyncio.create_task(stub._writer_loop(stub.state))
+
+        await stub._send(ws, "text_delta", text="0")
+        await asyncio.sleep(0.05)  # writer is now blocked in ws.send
+        await stub._send(ws, "text_delta", text="1")  # fills the one-slot outbox
+
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await stub._send(ws, "text_delta", text="2")
+        assert loop.time() - started < 0.5, "overflow must not wait on the slow socket"
+
+        assert stub.state.closed is True
+        assert ws.close_args == (4408, "outbox overflow")
+        assert stub.cancelled == 1
+        await asyncio.gather(stub.state.writer_task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_fanout_encodes_shared_payload_once_for_all_connections(monkeypatch):
+    """Broadcasts serialise once and deliver the same encoded frame to every outbox."""
+
+    async def scenario() -> None:
+        stub = _StubHandler(_FakeWs())
+        second = ConnectionState(ws=_FakeWs(), ws_id="test2")
+        stub._connections_state = SimpleNamespace(states=lambda: [stub.state, second])
+        stub.state.writer_task = asyncio.create_task(stub._writer_loop(stub.state))
+        second.writer_task = asyncio.create_task(stub._writer_loop(second))
+
+        import encre_agent.protocol.handlers.base as base
+
+        real = base.serialize_server_message
+        calls = {"count": 0}
+
+        def counting(msg_type: str, **kwargs):
+            calls["count"] += 1
+            return real(msg_type, **kwargs)
+
+        monkeypatch.setattr(base, "serialize_server_message", counting)
+        stub._fanout("plugin_changed", plugins=[{"name": "demo"}], warmup_complete=True)
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 3.0
+        while (not stub.state.ws.frames or not second.ws.frames) and loop.time() < deadline:
+            await asyncio.sleep(0.01)
+
+        assert calls["count"] == 1
+        assert len(stub.state.ws.frames) == 1
+        assert len(second.ws.frames) == 1
+        first = json.loads(decrypt(stub.state.ws.frames[0]))
+        other = json.loads(decrypt(second.ws.frames[0]))
+        assert first == other
+        assert first["type"] == "plugin_changed"
+        assert first["plugins"] == [{"name": "demo"}]
+
+        for state in (stub.state, second):
+            state.closed = True
+            state.writer_task.cancel()
+            await asyncio.gather(state.writer_task, return_exceptions=True)
 
     asyncio.run(scenario())
 

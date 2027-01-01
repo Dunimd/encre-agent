@@ -26,15 +26,19 @@ from __future__ import annotations
 __doc__ = """Delegation package: the single engine behind ``DelegationPort``.
 
 ``encre.delegation.engine.DelegationEngine`` owns spawn, handles, status,
-cancellation and result normalisation.  The two mechanisms it drives are
-``SubAgentRunner`` (in-process child loop) and ``SubAgentBundle`` (external
-agent CLI).  Team / DAG / task orchestration consumes the engine through the
-loop's public ``delegate`` entry.
+cancellation and result normalisation.  The mechanisms it drives are
+``SubAgentRunner`` (in-process child loop), ``SubAgentBundle`` (external
+agent CLI), and named :class:`~encre.contracts.delegation.SubagentProvider`
+implementations (built-in ``"a2a"`` and ``"acp"``).  SDK, tool dispatch,
+scheduler, team and autonomy callers submit requests through the loop's public
+``EncreLoop.submit_delegation`` entry; the module-level ``delegate`` helper is
+a thin convenience adapter over it.
 """
 
 
 from typing import Any
 
+from encre.contracts.delegation import DelegationRequest
 from encre.delegation.engine import DelegationEngine
 
 __all__ = ["DelegationEngine", "delegate"]
@@ -43,9 +47,11 @@ __all__ = ["DelegationEngine", "delegate"]
 async def delegate(agent: Any, prompt: str, **options: Any) -> dict[str, Any]:
     """Delegate one unit of work from ``agent`` to a child agent.
 
-    ``agent`` is an :class:`~encre.agent.EncreAgent`; the call forwards to
-    the loop's public delegation entry so every delegation path shares the
-    same :class:`DelegationEngine`.  Keyword arguments are forwarded to
-    :meth:`encre.loop.runner.EncreLoop.delegate`.
+    ``agent`` is an :class:`~encre.agent.EncreAgent`; the request is submitted
+    through the loop's single :meth:`EncreLoop.submit_delegation` entry and the
+    result is returned in the historical mapping shape.
     """
-    return await agent.loop.delegate(prompt, **options)
+    result = await agent.loop.submit_delegation(
+        DelegationRequest(prompt=prompt, **options)
+    )
+    return result.as_mapping()

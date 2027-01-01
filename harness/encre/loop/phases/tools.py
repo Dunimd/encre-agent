@@ -53,10 +53,7 @@ logger = get_logger(__name__)
 # engine would refuse.
 
 
-from encre.loop.phases.tools_prepare import (  # noqa: F401
-    PrepareToolsMixin,
-    _session_has_tool_work,
-)
+from encre.loop.phases.tools_prepare import PrepareToolsMixin
 from encre.loop.phases.tools_secondary import SecondaryToolsMixin
 
 class PhaseToolsMixin(PrepareToolsMixin, SecondaryToolsMixin):

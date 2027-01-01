@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 745 lines |
+| Size | 741 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [discovery_cache.py](../../../harness/encre/plugins/discovery_cache.py) |
@@ -37,9 +37,11 @@ Do not import these across components: `_CACHE_FILENAME`, `_FORMAT_VERSION`, `_T
 | `_FORMAT_VERSION` | `2` |
 | `_TOOL_ATTRS` | `('name', 'description', 'input_schema', 'intents', 'category', 'triggers', 'always_available', 'max_result_size_chars', …` |
 | `_UNSAFE_METHODS` | `('get_skills', 'get_hooks', 'get_backends', 'get_context_providers', 'get_ui_providers', 'get_gateway_adapters', 'get_me…` |
-| `_PROBED_SURFACES` | `('tools', 'backends', 'loop', 'events', 'permissions', 'commands', 'sub_agents', 'templates', 'context_providers', 'ui_p…` |
+| `_PROBED_SURFACES` | `('tools', 'backends', 'loop', 'events', 'permissions', 'commands', 'sub_agents', 'templates', 'context_providers', 'ui_providers', 'ui_contributions', 'memory_stores', 'ws_handlers', 'http_routes', 'lifecycle', 'llm', 'watch_providers')` |
 | `_LAZY_ENV` | `'ENCRE_PLUGIN_LAZY'` |
 | `_LOCK` | `threading.RLock()` |
+
+`watch_providers` is probed alongside the other non-replayable surfaces, so a plugin that registers watch providers in `on_activate` is marked eager instead of replaying from a stale snapshot.
 
 ## Classes
 

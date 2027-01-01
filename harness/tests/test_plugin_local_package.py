@@ -77,7 +77,7 @@ def test_packaged_tool_plugin_loads_from_directory(tmp_path: Path) -> None:
 
 
 def test_install_local_package_copies_discovers_and_activates(tmp_path: Path, monkeypatch, disk_store) -> None:
-    from encre.plugins._packaging_write_part import install_local_package
+    from encre.plugins._packaging_write import install_local_package
 
     name, source = _materialize(tmp_path / "session", "tool")
     plugins_dir = tmp_path / "plugins"
@@ -104,7 +104,7 @@ def test_install_local_package_copies_discovers_and_activates(tmp_path: Path, mo
 
 
 def test_install_local_package_rejects_invalid_source(tmp_path: Path) -> None:
-    from encre.plugins._packaging_write_part import install_local_package
+    from encre.plugins._packaging_write import install_local_package
 
     bad = tmp_path / "not-a-package"
     bad.mkdir()
@@ -121,7 +121,7 @@ def test_manage_local_install_works_under_active_guard(tmp_path: Path, monkeypat
     the install never completes), while the guard must remain active afterwards.
     """
     from encre.builtin_plugins.manage import tool as manage_mod
-    from encre.plugins import _packaging_write_part as pw
+    from encre.plugins import _packaging_write as pw
     from encre.sandbox import guard
 
     _name, source = _materialize(tmp_path / "session", "tool")

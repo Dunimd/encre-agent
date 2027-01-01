@@ -21,7 +21,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_command_event`
+Do not import these across components: None
 
 ## Module constants
 

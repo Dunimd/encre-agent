@@ -1,7 +1,6 @@
 ---
 name: tool-fine-tuning-api
 description: "Start a fine-tuning job from an uploaded JSONL training file, or list existing jobs and their statuses."
-hidden: true
 context: inline
 ---
 

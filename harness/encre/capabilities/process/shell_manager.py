@@ -29,9 +29,9 @@ Maintains running shell processes started via the bash tool with
 exposing an offset-based read protocol so the bash_output tool can stream
 new bytes since the last read without re-sending what the model already saw.
 
-Each record carries an honest ``isolation`` level reported by the Rust
-confinement core (``SandboxSession``); it is surfaced in every result
-envelope.
+Each record carries the honest ``isolation`` level and ``enforcement``
+completeness reported by the Rust confinement core (``SandboxSession``);
+both are surfaced in every result envelope.
 """
 
 
@@ -69,6 +69,9 @@ class _ShellRecord:
     # "appcontainer" / "landlock" / "sandbox_init" /
     # "job_object" / "none".  Never faked — comes from the Rust spawn report.
     isolation: str = "none"
+    # Honest enforcement completeness: "full" when OS isolation is active,
+    # "partial" when the spawn ran on the degraded unconfined path.
+    enforcement: str = "partial"
     # Per-dimension confinement report from the Rust spawn.
     capabilities: dict[str, object] = field(default_factory=dict)
     # Session that spawned this background shell; empty for shells created
@@ -153,6 +156,7 @@ class BackgroundShellManager:
             started_at=time.time(),
             process=proc,
             isolation=proc.isolation,
+            enforcement=proc.enforcement,
             capabilities=dict(proc.capabilities),
             session_id=(session_id or "").strip(),
             terminal=terminal,
@@ -260,6 +264,7 @@ class BackgroundShellManager:
             "running": rec.running,
             "exit_code": rec.exit_code,
             "isolation": rec.isolation,
+            "enforcement": rec.enforcement,
             "capabilities": rec.capabilities,
             "stdout": decode_bytes(out_bytes),
             "stderr": decode_bytes(err_bytes),
@@ -331,6 +336,7 @@ class BackgroundShellManager:
                 "running": rec.running,
                 "exit_code": rec.exit_code,
                 "isolation": rec.isolation,
+                "enforcement": rec.enforcement,
                 "capabilities": rec.capabilities,
                 "stdout_total_bytes": len(rec.stdout_buf),
                 "stderr_total_bytes": len(rec.stderr_buf),

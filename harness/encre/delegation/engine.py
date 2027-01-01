@@ -26,9 +26,10 @@ from __future__ import annotations
 __doc__ = """The single delegation engine.
 
 Every unit of work handed to another agent -- an isolated in-process child
-loop or an external agent CLI -- goes through :class:`DelegationEngine`.  It
-owns the handle registry (spawn / wait / cancel / status / active) and
-normalises both mechanisms into :class:`~encre.contracts.delegation.DelegationResult`.
+loop, an external agent CLI, or a registered sub-agent provider -- goes
+through :class:`DelegationEngine`.  It owns the handle registry
+(spawn / wait / cancel / status / active) and normalises every mechanism into
+:class:`~encre.contracts.delegation.DelegationResult`.
 
 The mechanisms themselves are not reimplemented here:
 
@@ -36,6 +37,9 @@ The mechanisms themselves are not reimplemented here:
   streaming relay, transcript persistence, permission clamping).
 * ``EXTERNAL_CLI`` -> :class:`~encre.delegation.bundle.SubAgentBundle`
   (argv-only spawn, minimal environment, process-tree kill).
+* ``PROVIDER`` -> a named :class:`~encre.contracts.delegation.SubagentProvider`
+  registered on the engine (the built-in ``"a2a"`` and ``"acp"`` providers
+  are resolved lazily).
 
 Orchestration layers (``encre.team``, ``encre.dag``) sit on top of this
 engine; they never spawn an agent themselves.
@@ -44,8 +48,9 @@ engine; they never spawn an agent themselves.
 import asyncio
 import threading
 import time
-from typing import Any
 import weakref
+from collections.abc import Mapping
+from typing import Any
 
 from encre.contracts.delegation import (
     DelegationHandle,
@@ -104,7 +109,7 @@ def _delegation_status(record: Any) -> DelegationStatus:
 
 
 class DelegationEngine:
-    """Spawn, track and collect delegated work through two mechanisms.
+    """Spawn, track and collect delegated work through every delegation mechanism.
 
     Args:
         agent_runner: The in-process mechanism (``SubAgentRunner``).  It is
@@ -122,6 +127,7 @@ class DelegationEngine:
         session: Any = None,
         event_bus: Any = None,
         execution_kernel: Any = None,
+        providers: Mapping[str, Any] | None = None,
     ) -> None:
         self._agent_runner = agent_runner
         self._session = session
@@ -129,7 +135,37 @@ class DelegationEngine:
         self._kernel = execution_kernel or get_execution_kernel()
         self._local: dict[str, DelegationHandle] = {}
         self._heartbeats: dict[str, asyncio.Task[None]] = {}
+        self._providers: dict[str, Any] = {}
+        for name, provider in (providers or {}).items():
+            self.register_provider(name, provider)
         self._recover_orphaned_delegations()
+
+    def register_provider(self, name: str, provider: Any) -> None:
+        """Register *provider* under *name* for ``DelegationKind.PROVIDER``."""
+        key = str(name or "").strip()
+        if not key:
+            raise ValueError("subagent provider name must be non-empty")
+        if not callable(getattr(provider, "run", None)):
+            raise TypeError("subagent provider must define an async run(request) method")
+        self._providers[key] = provider
+
+    def unregister_provider(self, name: str) -> bool:
+        """Remove a registered provider; return whether it existed."""
+        return self._providers.pop(str(name or "").strip(), None) is not None
+
+    def _resolve_provider(self, name: str) -> Any:
+        provider = self._providers.get(name)
+        if provider is None and name in {"a2a", "acp"}:
+            if name == "a2a":
+                from encre.delegation.a2a_provider import A2AProvider
+
+                provider = A2AProvider()
+            else:
+                from encre.delegation.acp_provider import AcpProvider
+
+                provider = AcpProvider()
+            self._providers[name] = provider
+        return provider
 
     def _recover_orphaned_delegations(self) -> None:
         """Cancel queued delegations orphaned by a dead owner, once per kernel."""
@@ -321,6 +357,8 @@ class DelegationEngine:
         try:
             if request.kind == DelegationKind.EXTERNAL_CLI:
                 result = await self._run_external_cli(request)
+            elif request.kind == DelegationKind.PROVIDER:
+                result = await self._run_provider(request)
             else:
                 result = await self._run_agent(request)
         except asyncio.CancelledError:
@@ -448,6 +486,26 @@ class DelegationEngine:
             logger.debug(
                 "evolution reflect request failed", exc_info=True
             )
+
+    async def _run_provider(self, request: DelegationRequest) -> DelegationResult:
+        """Dispatch a provider request to the registered provider named on it."""
+        name = str(request.provider or "").strip()
+        provider = self._resolve_provider(name)
+        if provider is None:
+            reason = f"Unknown subagent provider: {name or '<empty>'}"
+            return DelegationResult(
+                status=DelegationStatus.FAILED,
+                error=reason,
+                content=f"Error: {reason}",
+                session_id=request.session_id,
+            )
+        result = await provider.run(request)
+        if not isinstance(result, DelegationResult):
+            raise TypeError(
+                f"subagent provider {name!r} returned {type(result).__name__}, "
+                "expected DelegationResult"
+            )
+        return result
 
     async def _run_agent(self, request: DelegationRequest) -> DelegationResult:
         """Run an in-process child agent through ``SubAgentRunner``."""

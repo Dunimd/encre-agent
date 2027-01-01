@@ -20,6 +20,7 @@
 | `saveSettingImpl` | function | `export function saveSettingImpl(this: any, key: string, value: string): void {` | PUBLIC |
 | `saveThemeImpl` | function | `export function saveThemeImpl(this: any, value: string): void {` | PUBLIC |
 | `saveSkinImpl` | function | `export function saveSkinImpl(this: any, value: string): void {` | PUBLIC |
+| `openFetchDomainPolicyEditorImpl` | function | `export function openFetchDomainPolicyEditorImpl(this: any): void {` | PUBLIC |
 | `openNetworkProxyEditorImpl` | function | `export function openNetworkProxyEditorImpl(this: any): void {` | PUBLIC |
 | `escImpl` | function | `export function escImpl(s: string): string {` | PUBLIC |
 | `_maxTokensDefaultImpl` | function | `export function _maxTokensDefaultImpl(backendType: string, context?: number): number {` | PUBLIC |
@@ -45,6 +46,13 @@ while the General panel is open. Changing `language` also applies that locale's
 default `timezone`, `date_format` and `time_format` (see
 `LOCALE_TIME_DEFAULTS` in `core/format.ts`) in the same configure patch.
 
+The Service section holds `#auto-start-checkbox` (`auto_start`) and
+`#prevent-sleep-toggle` (`prevent_sleep`, both persisted through
+`saveSettingImpl`). `prevent_sleep` is forwarded by the renderer to the main
+process `setPreventSleep` IPC, which holds a `prevent-app-suspension`
+powerSaveBlocker and arms the OS shutdown/restart veto — see
+[`../../main/main.md`](../../main/main.md).
+
 The "Device Permissions" section is an app-wide authority: its single row
 (`#open-device-permissions`) opens `openDevicePermissionsEditorImpl` as an
 inline panel editor, the same sub-page pattern as the network proxy. The
@@ -60,8 +68,21 @@ plugins, tools and the desktop browser; the backend clears the system prompt
 cache because the Device Context block is part of it.
 
 The General page order is Service → Device Permissions → Domain Fetch Policy →
-Network. The domain fetch policy field uses the shared `settings-text-input`
-control in a wide settings item (`settings-item-control--wide`), matching the
-project's standard inline input instead of a one-off class.
+Network. The domain fetch policy section's single row
+(`#open-fetch-domain-policy`) opens `openFetchDomainPolicyEditorImpl` as an
+inline panel editor, the same sub-page pattern as the network proxy. There is
+no global default verdict: the sub-page edits a list of rule rows only
+(`.domain-rule-row`, added via `#domain-add-rule`, removed via
+`.mcp-env-remove`) in the model-provider row idiom
+(`.prov-model-row` / `.prov-model-main` with `.domain-rule-main` grid: drag
+grip `.prov-model-drag` + `runListReorder`, full-width pattern input
+`.domain-rule-pattern`, per-row verdict dropdown `dd-domain-verdict-<n>`,
+remove button, enable/disable toggle `.domain-rule-enabled`). Save validates
+each pattern against the SSRF guard's grammar (`*`, `*.example.com` or an
+exact host; rejections toast `common.invalidHost`) and persists
+`fetch_domain_policy` as ``{pattern: {verdict, enabled}}`` in one `configure`
+patch; Cancel discards the draft. The dialog footer carries Save/Cancel, so
+the top-bar back arrow is suppressed (`_showFormDialog` called without
+`back: true`).
 
 The Preferences card does not expose the paused compact-mode toggle (removed from the page; compact mode is dormant until development resumes).

@@ -34,7 +34,7 @@ import { getState, toolCallMatchesId } from "../core/state.js";
 import { isToolHidden, metaFor } from "./tool_meta.js";
 import { isOrchestrationToolCall } from "./chat_tool_display.js";
 import { formatFirmianaTime, formatFirmianaTimeFull, isFirmianaMode, needsTimeSeparator } from "./firmiana_profile.js";
-import { fmtSize, formatConfiguredTime, formatConfiguredDateTime } from "../core/format.js";
+import { fmtSize } from "../core/format.js";
 
 /** Per-fork-point branch switcher payload: the sibling branch ids that
  *  alternate at one fork point, and the active branch's index among them. */
@@ -408,14 +408,15 @@ export function buildTimeline(msgs: Message[]): TimelineItem[] {
       const prevIdx = prevTurnRecordIndex(msgs, i);
       const prevIsAssistant = prevIdx >= 0 && msgs[prevIdx].role === "assistant";
       if (!prevIsAssistant) {
-        // Default to the clock; the full date rides in `timeFull` so a click on
-        // the header time can swap formats in place (mirrors Firmiana's divider).
+        // Same WeChat-style time contract as Firmiana's divider: the short form
+        // is shown, the full date/weekday form rides in `timeFull` for the
+        // session-level toggle.
         const msgTs = msg.timestamp || Date.now();
         items.push({
           kind: "ai_header",
           id: `ah-${msg.id}`,
-          time: formatConfiguredTime(msgTs),
-          timeFull: formatConfiguredDateTime(msgTs),
+          time: formatFirmianaTime(msgTs),
+          timeFull: formatFirmianaTimeFull(msgTs),
         });
       }
       // Use segments ordering to preserve thinking/text/tool interleaving

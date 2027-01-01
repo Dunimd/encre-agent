@@ -42,8 +42,9 @@ so the restraint math stays one vocabulary:
 * ``RollingBudget`` -- the sliding daily-cap counter (reused unchanged).
 * ``_in_quiet_hours`` -- the local-clock quiet-hours test (reused unchanged).
 * :func:`encre.memdir.consolidation.load_evolution_config` -- the shared
-  config the gate hot-reads; reports follow the same autonomy switch, quiet
-  window and daily budget as the rest of Firmiana's background work.
+  config the gate hot-reads; reports follow the same autonomy switch and
+  daily budget as the rest of Firmiana's background work, with the quiet
+  window applied to speech only (background work is always-on).
 
 Config (hot-read, conservative defaults; all optional)::
 
@@ -57,9 +58,12 @@ constant (15 minutes); it is not a user-facing knob.
 
 Class-dependent restraint is gone: every report this gate protects is an
 *unrequested* observation (``uncertainty_check``, ``memory_followup``), so all
-of them pass the same ``user_idle`` gate (the governor's idle clock) before
-speaking.  A result the user is actively waiting on is a normal conversation
-reply, not a proactive report.
+of them pass the same restraint checks.  There is deliberately no "user must
+be idle" gate: Firmiana is a 24/7 personal agent, and a user who keeps working
+or chatting for hours must not silence it forever.  Continuous use is
+absorbed by the min-gap floor, the daily budget and quiet hours; a result the
+user is actively waiting on is still a normal conversation reply, not a
+proactive report.
 """
 
 
@@ -97,6 +101,15 @@ _REPORT_DAILY_BUDGET_DEFAULT = 6
 
 #: Minimum seconds between two Firmiana messages (internal restraint).
 _REPORT_MIN_GAP_DEFAULT = 900.0
+
+#: User-facing proactivity dial from the Firmiana profile: quiet spaces
+#: unrequested reports further apart, active allows them sooner.  The daily
+#: budget still applies on top of the gap.
+_PROACTIVITY_MIN_GAP: dict[str, float] = {
+    "quiet": 3600.0,
+    "balanced": _REPORT_MIN_GAP_DEFAULT,
+    "active": 300.0,
+}
 
 
 class ProactiveReportGate:
@@ -161,32 +174,45 @@ class ProactiveReportGate:
 
     @staticmethod
     def _min_gap_seconds() -> float:
-        return float(_REPORT_MIN_GAP_DEFAULT)
+        try:
+            from encre_agent.firmiana.profile import get_firmiana_profile_store
+
+            level = str(get_firmiana_profile_store().get().get("proactivity") or "")
+        except Exception:
+            logger.debug("exception suppressed", exc_info=True)
+            level = ""
+        return float(_PROACTIVITY_MIN_GAP.get(level, _REPORT_MIN_GAP_DEFAULT))
 
     # -- restraint ----------------------------------------------------------
 
     def allow(self, kind: str, *, now: float | None = None) -> bool:
         """True when one ``kind`` message may be spoken at ``now``.
 
-        Order matters and is cheap-first: master switch, then quiet hours,
-        then the daily budget, then the min-gap floor, then the idle gate.
+        Order matters and is cheap-first: master switch, proactive grant,
+        quiet hours, daily budget, then the min-gap floor.
         Every step is best-effort -- an unreadable config degrades to the
         conservative default, never to "always on".  ``kind`` is kept for
         audit/diagnostics; every report kind is restrained the same way.
+        User activity does not block speech: a continuously active user must
+        still be reachable by their 24/7 personal agent.
         """
         ts = float(now if now is not None else time.time())
         _ = kind  # kept for callers/audit; every kind is restrained identically
         if not self._enabled():
             return False
+        try:
+            from encre_agent.firmiana.authority import get_firmiana_authority
+
+            if not get_firmiana_authority().is_granted("proactive"):
+                return False
+        except Exception:
+            logger.debug("proactive grant check failed", exc_info=True)
         quiet_start, quiet_end = self._quiet_bounds()
         if _in_quiet_hours(ts, quiet_start, quiet_end):
             return False
         if not self._current_budget().allows(ts):
             return False
         if (ts - self._last_emit_at) < self._min_gap_seconds():
-            return False
-        # Unrequested reports require the user to be idle.
-        if not self._user_idle():
             return False
         return True
 
@@ -195,20 +221,3 @@ class ProactiveReportGate:
         ts = float(now if now is not None else time.time())
         self._current_budget().record(ts)
         self._last_emit_at = ts
-
-    def _user_idle(self) -> bool:
-        """Reuse the governor's idle clock (shared definition of "user away").
-        ``user_idle()`` keeps one definition of idleness across autonomy and
-        Firmiana; if the governor is unavailable we stay silent (conservative).
-        """
-        try:
-            from encre.improve.evolution.engine import get_shared_evolution_engine
-
-            engine = get_shared_evolution_engine()
-            governor = getattr(engine, "proactive", None) if engine is not None else None
-            if governor is None:
-                return False
-            return bool(governor.user_idle())
-        except Exception:
-            logger.debug("exception suppressed", exc_info=True)
-            return False

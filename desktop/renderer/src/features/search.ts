@@ -41,7 +41,6 @@ import MiniSearch from "minisearch";
 import { getState, subscribe, setSearchResults, getAppliedSearchSeq } from "../core/state.js";
 import { pluginAgentsCatalog, pluginSkillsCatalog } from "../core/plugin_info.js";
 import { send } from "../core/ws.js";
-import { setRequestedSessionId } from "../core/stream.js";
 import { smoothScrollBehavior } from "../core/motion.js";
 import { scheduleRender, runRenderPhase } from "../core/render_scheduler.js";
 import type { SearchResultEntry, SearchFilter, SearchFilterKey, PluginUiResult } from "../core/types.js";
@@ -133,7 +132,7 @@ const SECTION_DEFS: Record<string, SectionTemplate> = {
   },
   document: {
     getLabel: () => t("search.sectionDocuments"),
-    icon: `<i data-lucide="book" class="lucide lucide-sm"></i>`,
+    icon: `<i data-lucide="library-big" class="lucide lucide-sm"></i>`,
     kindLabel: (r) => r.name || t("search.resultDocument"),
   },
   notification: {
@@ -557,6 +556,7 @@ export function runLocalSearch(q: string, filter: SearchFilter): SearchResultEnt
   for (const sa of pluginAgentsCatalog(st.subAgents)) items.push({ kind: "sub_agent", name: sa.name, snippet: sa.name, preview: sa.description });
   for (const node of st.libraryTree) {
     if (node.type === "space" || node.type === "folder") continue;
+    if (node.deleted_at && node.deleted_at > 0) continue;
     items.push({ kind: "document", name: node.name, snippet: node.name });
   }
   for (const n of st.notifications) items.push({ kind: "notification", name: n.title, snippet: n.title, preview: n.message });
@@ -929,11 +929,7 @@ export class Search {
         this.openSettingsPanel("skills");
         break;
       case "workspace":
-        if (r.path) {
-          const requestId = crypto.randomUUID();
-          setRequestedSessionId("", requestId);
-          send({ type: "open_workspace", path: r.path, request_id: requestId });
-        }
+        if (r.path) (window as any).__appOpenWorkspace?.(r.path);
         break;
       case "model":
         this.openSettingsPanel("model");
@@ -1026,11 +1022,7 @@ export class Search {
   }
 
   private async activateFileResult(fullPath: string, wsPath?: string): Promise<void> {
-    if (wsPath) {
-      const requestId = crypto.randomUUID();
-      setRequestedSessionId("", requestId);
-      send({ type: "open_workspace", path: wsPath, request_id: requestId });
-    }
+    if (wsPath) (window as any).__appOpenWorkspace?.(wsPath);
     if (window.electronAPI) {
       try {
         await attachFilePaths([fullPath]);

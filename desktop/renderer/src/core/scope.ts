@@ -34,8 +34,11 @@
  *              (`restore: false`, the default for anything the user clicked);
  *              surfaces the backend is still waiting on declare `restore: true`
  *              and are shelved, then re-shown only while that session is live.
- *   panel      belongs to one settings panel. Always shelved and restored —
- *              an editor draft must survive a hop across panels and back.
+ *   panel      belongs to one settings panel. `restore: true` surfaces (draft
+ *              editors) are shelved and restored across a hop between panels;
+ *              transient surfaces (confirms, pickers, progress) are discarded
+ *              on a panel hop. Leaving settings closes every panel surface and
+ *              drops every panel shelf.
  *   ephemeral  click-away popups (menus, tooltips, dropdowns). Closed by every
  *              switch; never restored.
  *
@@ -117,6 +120,7 @@ function isViewShown(el: HTMLElement | null): el is HTMLElement {
 export function isChatContentVisible(): boolean {
   const app = document.getElementById("app");
   if (!app || app.classList.contains("settings-mode") || app.classList.contains("child-mode")) return false;
+  if (document.getElementById("main-content")?.classList.contains("agents-mode")) return false;
   for (const id of ["search-view", "agents-view", "automation-view", "market-view"]) {
     const view = document.getElementById(id);
     if (!view || view.classList.contains("hidden") || view.classList.contains("view-leaving")) continue;
@@ -324,18 +328,32 @@ export function swapSession(oldSid: string, newSid: string, live: (sid: string) 
 }
 
 /**
- * Move between settings panels (or into / out of settings entirely with a null
- * on either side).
+ * Move between settings panels (or into / out of settings entirely with a
+ * null/empty on either side).
  *
- * Panel surfaces always shelve rather than close: the draft, the caret and the
- * panel's own scroll position have to be intact when the user comes back.
+ * Panel hops keep only `restore: true` surfaces (draft editors) — the draft,
+ * the caret and the panel's own scroll position survive a hop. Transient panel
+ * surfaces (confirms, pickers, progress cards) are discarded immediately so
+ * they can never reappear later. Leaving settings closes every panel surface
+ * and drops every panel shelf, including surfaces shelved from earlier hops.
  */
 export function swapPanel(oldPanel: string, newPanel: string): void {
   closeEphemeralSurfaces();
+  if (!newPanel) {
+    closePanelSurfaces();
+    return;
+  }
   if (oldPanel === newPanel) return;
   if (oldPanel) {
-    const keep = _find("panel", oldPanel);
-    for (const s of keep) _detach(s);
+    const keep: Surface[] = [];
+    for (const s of _find("panel", oldPanel)) {
+      if (!s.restore) {
+        _discard(s);
+        continue;
+      }
+      _detach(s);
+      keep.push(s);
+    }
     if (keep.length) {
       _panelShelf.set(oldPanel, keep);
       keep.forEach((s) => (s.shelf = keep));
@@ -351,6 +369,25 @@ export function swapPanel(oldPanel: string, newPanel: string): void {
       _reattach(s);
     }
   }
+}
+
+/**
+ * Leave settings: discard every panel-owned surface and every shelved panel
+ * surface. Called by {@link swapPanel} when the incoming panel is empty.
+ */
+export function closePanelSurfaces(): void {
+  for (const s of [..._surfaces.values()]) {
+    if (s.scope !== "panel") continue;
+    _discard(s);
+    if (s.el.isConnected) s.el.remove();
+  }
+  for (const shelf of [..._panelShelf.values()]) {
+    for (const s of [...shelf]) {
+      if (_surfaces.has(s.el)) _discard(s);
+      if (s.el.isConnected) s.el.remove();
+    }
+  }
+  _panelShelf.clear();
 }
 
 /** Close every click-away popup. Called by both switches. */

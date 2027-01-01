@@ -151,7 +151,7 @@ def test_hidden_tools_also_carry_the_hidden_card():
     # The family the renderer used to hide by name, plus the core tools that
     # declare themselves hidden next to their implementation.
     assert {"todo", "task", "cron", "device", "lsp", "memory", "memory_",
-            "memory_profile", "submit_review"} <= hidden
+            "memory_profile"} <= hidden
 
 
 def test_file_mutation_tools_keep_their_hardcoded_shapes():

@@ -1,7 +1,6 @@
 ---
 name: bilibili
 description: Design videos for cultural resonance on Bilibili.
-hidden: true
 context: inline
 ---
 

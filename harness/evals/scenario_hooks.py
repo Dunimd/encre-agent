@@ -46,6 +46,7 @@ import encre.kernel.services as kernel_services
 import encre.tools.validation as validation_module
 from encre.backends.base import BaseBackend
 from encre.capabilities import fs
+from encre.storage.io import key_exists
 from encre.capability_gateway import (
     CapabilityDescriptor,
     CapabilityGateway,
@@ -1410,7 +1411,7 @@ async def _sc_hitl_inprocess_resolve(ctx: ScenarioContext) -> dict[str, Any]:
         with ctx.loop_tool(tool):
             drain = asyncio.create_task(_drain_events(loop, ctx.prompt, ctx.timeout_s))
             try:
-                await _wait_until(lambda: fs.exists(rs_path) and bool(loop._mode_mgr.pending_permission))
+                await _wait_until(lambda: key_exists(rs_path) and bool(loop._mode_mgr.pending_permission))
                 pa = [p for k, p in emitted if k == "pending_approval"]
                 ctx.check(bool(pa), f"pending_approval event not published: {emitted[-5:]}")
                 if pa:
@@ -1557,7 +1558,7 @@ async def _sc_hitl_cross_process_resume(ctx: ScenarioContext) -> dict[str, Any]:
     drain: asyncio.Task[Any] | None = None
     try:
         drain = asyncio.create_task(_drain_events(sdk1.loop, "execute the batch", ctx.timeout_s))
-        await _wait_until(lambda: fs.exists(rs_path) and bool(sdk1.loop._mode_mgr.pending_permission))
+        await _wait_until(lambda: key_exists(rs_path) and bool(sdk1.loop._mode_mgr.pending_permission))
         await asyncio.sleep(0.05)
         drain.cancel()
         await asyncio.gather(drain, return_exceptions=True)
@@ -1574,7 +1575,10 @@ async def _sc_hitl_cross_process_resume(ctx: ScenarioContext) -> dict[str, Any]:
     ctx.check(rs is not None and rs.status == "interrupted", "interrupted RunState not persisted")
     if rs is None:
         return {"observed": None, "failures": ctx.failures, "extra_backend_calls": 0}
-    keep_orig_path = str(Path(rs_path).with_name(f"original_snapshot_{uuid.uuid4().hex[:6]}.json"))
+    import tempfile
+    keep_orig_path = str(
+        Path(tempfile.gettempdir()) / f"encre_eval_snapshot_{uuid.uuid4().hex[:8]}.json"
+    )
     Path(keep_orig_path).write_text(rs.to_json(), encoding="utf-8")
 
     cont_text = task_final_text(ctx)
@@ -1634,7 +1638,7 @@ async def _sc_hitl_cross_process_resume(ctx: ScenarioContext) -> dict[str, Any]:
         prior_msgs = [m for m in msgs if m.get("role") == "tool" and m.get("tool_call_id") == "call_done_before"]
         ctx.check(len(prior_msgs) == 1 and prior_msgs[0]["content"] == "already-done-result", f"prior completed message duplicated/changed: {prior_msgs}")
         _check_pairing(ctx, msgs, "cross_process_resume")
-        ctx.check(not fs.exists(rs_path), "RunState file not cleared after cross-process resume")
+        ctx.check(not key_exists(rs_path), "RunState file not cleared after cross-process resume")
         texts = [e.text for e in events if isinstance(e, TextDelta)]
         obs = _events_summary_from_list(events)
         obs["text"] = "".join(texts) or cont_text
@@ -1643,6 +1647,7 @@ async def _sc_hitl_cross_process_resume(ctx: ScenarioContext) -> dict[str, Any]:
         sdk2.loop.safety.check_tool_permission = orig_check2
         clear_run_state(rs.session_id)
         clear_run_state(sdk1.loop.session.id)
+        Path(keep_orig_path).unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -1794,6 +1799,11 @@ async def _sc_timeout_cancel_pairing(ctx: ScenarioContext) -> dict[str, Any]:
 
                     collect_task = asyncio.create_task(_drain_inner())
                     try:
+                        # Wait until the slow tool has actually started before
+                        # arming the external timeout; first-turn startup
+                        # (prompt assembly / device catalog) is not the hang
+                        # this scenario exercises.
+                        await asyncio.wait_for(started.wait(), timeout=5.0)
                         await asyncio.wait_for(asyncio.shield(collect_task), timeout=0.25)
                     except TimeoutError:
                         timed_out = True

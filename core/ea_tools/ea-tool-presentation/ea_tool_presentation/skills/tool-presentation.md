@@ -1,7 +1,6 @@
 ---
 name: tool-presentation
 description: "Read, create or extend PowerPoint decks (slides, titles, bullet bodies, tables) with python-pptx."
-hidden: true
 context: inline
 ---
 

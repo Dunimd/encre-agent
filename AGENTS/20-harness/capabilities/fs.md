@@ -37,7 +37,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_WINDOWS_DEVICE_NAMES`, `_ROOTS_LOCK`, `_LockState`, `_LOCKS_GUARD`, `_default_roots`, `_normalise`, `_normcase`, `_within`, `_check_device`, `_use_process_roots`, `_SECRET_FALLBACK_DIRS`, `_PERSISTENCE_BASENAMES`, `_active_guard_policy`, `_precheck_write_parent`, `_clear_stray_directory`, `_replace_with_retry`, `_fsync_directory`, `_acquire_os_lock`, `_release_os_lock`
+Do not import these across components: `_WINDOWS_DEVICE_NAMES`, `_ROOTS_LOCK`, `_LockState`, `_LOCKS_GUARD`, `_default_roots`, `_normalise`, `_normcase`, `_within`, `_check_device`, `_use_process_roots`, `_active_guard_policy`, `_precheck_write_parent`, `_clear_stray_directory`, `_replace_with_retry`, `_fsync_directory`, `_acquire_os_lock`, `_release_os_lock`
 
 `_use_process_roots()` temporarily sets the task-scoped roots `ContextVar` to `None` so trusted host work (guard host boundary) uses the process mount table; the previous scope is restored on exit.
 
@@ -54,9 +54,6 @@ Do not import these across components: `_WINDOWS_DEVICE_NAMES`, `_ROOTS_LOCK`, `
 | `_ROOTS_VAR` | `ContextVar('encre_fs_writable_roots', default=None)` |
 | `_LOCKS` | `{}` |
 | `_LOCKS_GUARD` | `threading.Lock()` |
-| `_PROTECTED_DATA_SUBTREES` | `{'plugins': 'installed plugin code and host plugin metadata are read-only', 'pl…` |
-| `_SECRET_FALLBACK_DIRS` | `frozenset({'.ssh', '.gnupg', '.aws', '.kube', '.azure'})` |
-| `_PERSISTENCE_BASENAMES` | `frozenset({'.bashrc', '.zshrc', '.bash_profile', '.zprofile', '.profile', '.git…` |
 
 ## Classes
 

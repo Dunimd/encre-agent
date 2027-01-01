@@ -727,9 +727,10 @@ body.firmiana-mode .turn .msg-text {
      cap top of the bold 16px name; baseline alignment seats it on the name's
      baseline at every zoom/font size. No relative offset needed. */
   /* The time slot stays in flow and only its paint is toggled, so revealing it
-     on hover can never reflow the header and shift the agent name. The full
-     date swaps in place on click (data-short / data-full), the same contract as
-     Firmiana's time divider. */
+     on hover can never reflow the header and shift the agent name. The short /
+     full strings ride in data-short / data-full and the session-level toggle
+     swaps every time label in the transcript, the same contract as Firmiana's
+     time divider. */
   opacity: 0;
   visibility: hidden;
   transition: opacity 0.12s ease, visibility 0s linear 0.12s;

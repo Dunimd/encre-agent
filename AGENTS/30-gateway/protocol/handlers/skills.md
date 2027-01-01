@@ -18,7 +18,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_resolve_skill`, `_MAX_SKILL_FILE_BYTES`, `_list_skill_files`, `_read_skill_file`, `_find_skill_root`, `_AUTO_GENERATED_DIR`, `_is_auto_generated_skill`, `_active_plugin_skill_names`
+Do not import these across components: `_resolve_skill`, `_resolve_installed_plugin_skill`, `_MAX_SKILL_FILE_BYTES`, `_list_skill_files`, `_read_skill_file`, `_find_skill_root`, `_AUTO_GENERATED_DIR`, `_is_auto_generated_skill`, `_active_plugin_skill_names`
 
 ## Module constants
 
@@ -57,6 +57,12 @@ Visibility: **PUBLIC** · Skill lifecycle handlers plus the encrypted skills ind
   manifest advertises a raw file stem (for example `tool_x`) were dropped from
   `available_skills`, making Settings and the More menu show no skills.
 
+
+- `_h_get_skill_detail` and `_h_get_skill_file` resolve from the shared skill
+  registry first, then fall back through `_resolve_installed_plugin_skill`
+  (`manifest_for_skill` + `load_manifest_skills`) so skills of an installed
+  but disabled plugin remain readable from the market instead of returning
+  "not registered" and rendering blank cards.
 
 ## Bounded lifecycle calls (2026-12-31)
 

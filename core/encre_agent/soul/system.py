@@ -49,8 +49,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from encre.logging_config import get_logger
-from encre.storage.io import read_text as _store_read_text
-from encre.storage.io import write_text as _store_write_text
+from encre.storage.io import read_text, write_text
 from encre.storage.keys import join_storage_path
 from encre.time_format import format_datetime
 
@@ -86,7 +85,7 @@ def _clip_user_doc(text: str) -> str:
 def _read_file(filepath: str) -> str:
     """Read one soul file through the active store (decrypting at rest)."""
     try:
-        raw = _store_read_text(filepath, default="").strip()
+        raw = read_text(filepath, default="").strip()
         if not raw:
             return ""
         if raw.startswith("---") or raw.startswith("#"):
@@ -98,11 +97,6 @@ def _read_file(filepath: str) -> str:
     except Exception:
         # Failure is non-fatal here: the caller substitutes a default instead.
         return ""
-
-
-def _write_file(filepath: str, content: str) -> None:
-    """Persist *content* through the active store (product cipher encrypts)."""
-    _store_write_text(filepath, content)
 
 
 @dataclass
@@ -171,21 +165,21 @@ class EncreSoulSystem:
         customised anything.
         """
         soul_path = self._path(_SOUL_FILENAME)
-        if not _store_read_text(soul_path, default=""):
+        if not read_text(soul_path, default=""):
             default_soul = self._default_soul()
-            _write_file(soul_path, default_soul)
+            write_text(soul_path, default_soul)
             logger.info("Created default SOUL.md")
 
         identity_path = self._path(_IDENTITY_FILENAME)
-        if not _store_read_text(identity_path, default=""):
+        if not read_text(identity_path, default=""):
             default_identity = self._default_identity()
-            _write_file(identity_path, default_identity)
+            write_text(identity_path, default_identity)
             logger.info("Created default IDENTITY.md")
 
         user_path = self._path(_USER_FILENAME)
-        if not _store_read_text(user_path, default=""):
+        if not read_text(user_path, default=""):
             default_user = self._default_user()
-            _write_file(user_path, default_user)
+            write_text(user_path, default_user)
             logger.info("Created default USER.md")
 
     def load(self) -> SoulFiles:
@@ -260,6 +254,11 @@ class EncreSoulSystem:
 
         return "\n".join(parts)
 
+    def _replace_document(self, attr: str, filename: str, content: str) -> None:
+        """Update one cached soul document and persist it through the store."""
+        setattr(self._files, attr, content)
+        write_text(self._path(filename), content)
+
     def update_soul(self, content: str) -> None:
         """Replace ``SOUL.md`` content and persist it to disk.
 
@@ -269,8 +268,7 @@ class EncreSoulSystem:
         Args:
             content: Full replacement markdown content for ``SOUL.md``.
         """
-        self._files.soul = content
-        _write_file(self._path(_SOUL_FILENAME), content)
+        self._replace_document("soul", _SOUL_FILENAME, content)
 
     def update_identity(self, content: str) -> None:
         """Replace ``IDENTITY.md`` content and persist it to disk.
@@ -281,8 +279,7 @@ class EncreSoulSystem:
         Args:
             content: Full replacement markdown content for ``IDENTITY.md``.
         """
-        self._files.identity = content
-        _write_file(self._path(_IDENTITY_FILENAME), content)
+        self._replace_document("identity", _IDENTITY_FILENAME, content)
 
     def update_user(self, content: str) -> None:
         """Replace ``USER.md`` content with a full rewrite.
@@ -294,8 +291,7 @@ class EncreSoulSystem:
         Args:
             content: Complete new content for ``USER.md``.
         """
-        self._files.user = content
-        _write_file(self._path(_USER_FILENAME), content)
+        self._replace_document("user", _USER_FILENAME, content)
 
     def append_user_note(self, note: str) -> None:
         """Append a timestamped note to ``USER.md``.

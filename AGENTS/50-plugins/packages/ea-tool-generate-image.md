@@ -27,3 +27,5 @@
 - `tool-generate-image` -> `skills/tool-generate-image.md`
 - `tool-edit-image` -> `skills/tool-edit-image.md`
 - `tool-image-variation` -> `skills/tool-image-variation.md`
+- `gpt-image-1-5` -> `skills/gpt-image-1-5/SKILL.md` (with `scripts/generate_image.py`)
+- `byted-seedream-image-generate` -> `skills/byted-seedream-image-generate/SKILL.md` (with `scripts/seedream_image_generate.py`)

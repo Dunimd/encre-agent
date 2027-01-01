@@ -2,7 +2,6 @@
 name: web-artifacts-builder
 description: "Build complex interactive HTML artifacts with React, TypeScript, Tailwind, and shadcn/ui, then bundle to one self-contained HTML file. Use when the deliverable needs state, routing, or rich UI components."
 user_invocable: true
-hidden: true
 context: inline
 ---
 

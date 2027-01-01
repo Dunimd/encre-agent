@@ -39,10 +39,27 @@ Supported subcommands include ``ps``, ``run``, ``stop``, ``logs``,
 """
 
 import asyncio
+import shlex
 from typing import Any
 
 from encre.pluginapi.encoding import decode_bytes
 from encre.pluginapi.tools import build_tool
+
+_COMMANDS = ("ps", "run", "stop", "logs", "build", "pull", "push", "rm", "rmi", "compose")
+_DESTRUCTIVE_COMMANDS = frozenset({"rm", "rmi", "stop", "compose"})
+
+
+def _split_options(options: str) -> list[str]:
+    """Split an options string without mangling Windows paths.
+
+    Quotes group whitespace and are stripped before argv construction;
+    backslashes stay literal so paths such as ``C:\\data`` survive.
+    """
+    lexer = shlex.shlex(options, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    lexer.escape = ""
+    return list(lexer)
 
 
 async def _docker_execute(**kwargs: Any) -> str:
@@ -54,8 +71,8 @@ async def _docker_execute(**kwargs: Any) -> str:
 
     The executor builds a command array in the following order:
     ``["docker", <command>, <options...>, <image_or_container>]``.
-    Options are split on whitespace and appended verbatim, which
-    preserves flag grouping as intended by the caller.
+    Options are split with whitespace while preserving quoted groups and
+    Windows backslash paths, then appended verbatim after the subcommand.
 
     The subprocess is launched with ``hidden_subprocess_kwargs`` to
     prevent it from appearing in process managers or task lists on
@@ -71,7 +88,8 @@ async def _docker_execute(**kwargs: Any) -> str:
             * ``image_or_container`` (str): The target image name or
               container ID/name.
             * ``options`` (str): Whitespace-separated CLI flags to
-              append after the subcommand.
+              append after the subcommand; single/double quotes group values
+              containing spaces and backslashes stay literal for Windows paths.
 
     Returns:
         The combined stdout and stderr output of the Docker command,
@@ -80,12 +98,17 @@ async def _docker_execute(**kwargs: Any) -> str:
     """
     command = kwargs.get("command", "ps")
     image_or_container = kwargs.get("image_or_container", "")
-    options = kwargs.get("options", "")
+    options = kwargs.get("options", "") or ""
+    if command not in _COMMANDS:
+        return f"Error: unsupported docker command: {command}"
 
     cmd_parts = ["docker", command]
 
-    if options:
-        cmd_parts.extend(options.split())
+    if isinstance(options, str) and options.strip():
+        try:
+            cmd_parts.extend(_split_options(options))
+        except ValueError as e:
+            return f"Error: invalid docker options: {e}"
 
     if image_or_container:
         cmd_parts.append(image_or_container)
@@ -134,8 +157,8 @@ docker_tool = build_tool(
         "`pull`, `push`, `stop`, `rm`, `rmi`, or `compose` invocations. "
         "Do NOT use this for Kubernetes orchestration, remote registry browsing, or "
         "long-running service logs - prefer a dedicated k8s/SSH tool. "
-        'Tips: pass flags verbatim through `options` (e.g. "-d -p 8080:80"); combine '
-        "with `image_or_container` to target the named image or container. "
+        'Tips: pass flags through `options` (e.g. "-d -p 8080:80"); quote values '
+        "containing spaces; combine with `image_or_container` to target the named image or container. "
         "Pitfalls: the command runs with a 300s timeout so heavy builds/pulls may be "
         "killed; destructive commands (rm, rmi, stop, compose) are flagged destructive."
     ),
@@ -144,7 +167,7 @@ docker_tool = build_tool(
         "properties": {
             "command": {
                 "type": "string",
-                "enum": ["ps", "run", "stop", "logs", "build", "pull", "push", "rm", "rmi", "compose"],
+                "enum": list(_COMMANDS),
                 "description": 'The Docker subcommand to execute (e.g. "ps" to list containers, "build" to build an image, "compose" to drive a compose project).',
             },
             "image_or_container": {
@@ -153,7 +176,7 @@ docker_tool = build_tool(
             },
             "options": {
                 "type": "string",
-                "description": 'Whitespace-separated CLI flags appended to the subcommand (e.g. "-d --restart unless-stopped -p 8080:80").',
+                "description": 'Flags appended after the subcommand (e.g. "-d --restart unless-stopped -p 8080:80"); quote values containing spaces.',
             },
         },
         "required": ["command"],
@@ -163,5 +186,5 @@ docker_tool = build_tool(
     is_concurrency_safe=lambda data: data.get("command") in ("ps", "logs"),
     category="infra",
     semantic_type="exec",
-    is_destructive=lambda args: args.get("command", "") in ("rm", "rmi", "stop", "compose", "prune", "system"),
+    is_destructive=lambda args: args.get("command", "") in _DESTRUCTIVE_COMMANDS,
 )

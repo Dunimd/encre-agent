@@ -15,3 +15,8 @@
 - PUBLIC functions: `create_plugin`
 - INTERNAL symbols: `_ImagePlugin`
 - Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+
+## Skills
+
+- `tool-image` -> `skills/tool-image.md`
+- `images` -> `skills/images/SKILL.md`

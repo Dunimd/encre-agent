@@ -38,6 +38,7 @@ class _FakeLoop:
     _pre_execute_in_background = LoopSupportMixin._pre_execute_in_background
     _discard_failed_attempt = PhaseModelMixin._discard_failed_attempt
     _should_pre_execute_streaming = LoopSupportMixin._should_pre_execute_streaming
+    _streaming_pre_exec_candidate = LoopSupportMixin._streaming_pre_exec_candidate
     _STREAMING_PRE_EXECUTE_EXCLUDED = LoopSupportMixin._STREAMING_PRE_EXECUTE_EXCLUDED
 
     def __init__(self) -> None:

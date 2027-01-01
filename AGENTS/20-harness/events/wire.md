@@ -2,10 +2,12 @@
 
 **Purpose** — No module docstring.
 
+`WIRE_PROTOCOL_VERSION` is 3; `_project` maps `PromptCacheReported` onto the `prompt_cache` frame using `PromptCacheReported.to_payload()`.
+
 | Field | Value |
 |---|---|
 | Package | `harness.encre.events` |
-| Size | 530 lines |
+| Size | 539 lines |
 | Tag | — |
 | `__all__` | WIRE_PROTOCOL_VERSION, REVIEW_PREFIX, SPEC_DATA_PREFIX, TOOL_RESULT_TRUNCATION_SUFFIX, TOOL_RESULT_WIRE_LIMIT, SessionSnapshot, SnapshotNeed, WireFrame, project_event, session_snapshot_need |
 | Source | [wire.py](../../../harness/encre/events/wire.py) |
@@ -83,3 +85,4 @@ Visibility: **EXPOSED** · What a frame requires from the session snapshot.
 ## Core hardening (2026-12-27)
 
 - Wire projection continues to import the canonical `RetryObservation` re-exported by `encre.events.retry` from `encre.utils.types`; the class shape and wire frame payload are unchanged.
+- `permission_request` frames always include `escalation` (bool) and `justification` (str) derived from the `PermissionRequest` event; non-escalation requests carry `false` / `""`.

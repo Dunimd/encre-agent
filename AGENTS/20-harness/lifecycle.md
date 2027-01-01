@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 404 lines |
+| Size | 407 lines |
 | Tag | — |
 | `__all__` | PurgeReport, SessionPaths, WorkspacePaths, purge_orphans, purge_session, purge_workspace, rollback_root, session_paths, workspace_paths |
 | Source | [lifecycle.py](../../harness/encre/lifecycle.py) |
@@ -17,7 +17,7 @@
 | `rollback_root` | function | `def rollback_root() -> Path` | Return the rollback object-store root (single source of truth). | EXPOSED |
 | `SessionPaths` | class | `class SessionPaths` | Every on-disk path owned by a single session. | EXPOSED |
 | `WorkspacePaths` | class | `class WorkspacePaths` | Every on-disk path owned by a registered workspace. | EXPOSED |
-| `session_paths` | function | `def session_paths(session_id: str) -> SessionPaths` | Resolve every path owned by *session_id* under the data directory. | EXPOSED |
+| `session_paths` | function | `def session_paths(session_id: str) -> SessionPaths` | Resolve every path owned by *session_id* under the data directory via `session_storage_key` / `session_storage_root` (default `<data>/sessions`; product host hooks may route dedicated namespaces such as Firmiana). | EXPOSED |
 | `workspace_paths` | function | `def workspace_paths(ws_id: str) -> WorkspacePaths` | Resolve every path owned by workspace *ws_id* under the data directory. | EXPOSED |
 | `PurgeReport` | class | `class PurgeReport` | Outcome of a purge operation -- inspectable by callers and tests. | EXPOSED |
 | `purge_session` | function | `def purge_session(session_id: str, sessions_dir: str \| Path \| None=None) -> PurgeReport` | Delete a session and **all** of its associated storage. Idempotent. | EXPOSED |
@@ -26,7 +26,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_LEGACY_ROLLBACK_ROOT`, `_path_size`, `_remove`, `_plan`, `_emit`, `_live_session_ids`, `_registered_workspace_ids`, `_iter_entries`
+Do not import these across components: `_path_size`, `_remove`, `_plan`, `_emit`, `_live_session_ids`, `_registered_workspace_ids`,
 
 ## Module constants
 

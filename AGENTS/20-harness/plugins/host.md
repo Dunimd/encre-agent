@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.plugins` |
-| Size | 964 lines |
+| Size | 979 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [host.py](../../../harness/encre/plugins/host.py) |
@@ -36,7 +36,7 @@ Visibility: **PUBLIC** · Concrete host capability provider for :class:`PluginCo
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `__init__` | `def __init__(*, tool_registry: Any=None, hook_system: Any=None, backend_registry: Any=None, permission_registry: Any=None, memory: Any=None, service_registry: Any=None) -> None` | `memory` is the host user-memory implementation (product-injected); `service_registry` is the loop's capability-seam registry backing `context.services`. | PUBLIC |
-| `build_host_dict` | `def build_host_dict() -> dict[str, Any]` | Return the surface→host mapping for :meth:`build_context` (`memory` is the injected implementation; `broadcast` exposes the host itself; `services` exposes the loop's `ServiceRegistry`; `_ResourceApi` resolves `memory` lazily when absent). | PUBLIC |
+| `build_host_dict` | `def build_host_dict() -> dict[str, Any]` | Return the surface→host mapping for :meth:`build_context` (`memory` is the injected implementation; `broadcast` and `watch_providers` expose the host itself; `services` exposes the loop's `ServiceRegistry`; `_ResourceApi` resolves `memory` lazily when absent). | PUBLIC |
 | `plugin_register_tool` | `def plugin_register_tool(tool: Any, source: str='') -> _UNDO` | Register *tool*; returns undo closure. | PUBLIC |
 | `register_tool` | `def register_tool(tool: Any) -> _UNDO` | Legacy fallback for old-style registries. | PUBLIC |
 | `_remove_tool` | `def _remove_tool(tool: Any) -> None` |  | INTERNAL |
@@ -62,6 +62,7 @@ Visibility: **PUBLIC** · Concrete host capability provider for :class:`PluginCo
 | `plugin_register_contribution` | `def plugin_register_contribution(kind: str, spec: Any, source: str='') -> _UNDO` | Register a declarative UI *contribution*; returns undo. | PUBLIC |
 | `plugin_register_gateway_adapter` | `def plugin_register_gateway_adapter(adapter: Any, source: str='') -> _UNDO` | Register a gateway *adapter*; returns undo. | PUBLIC |
 | `plugin_register_memory_store` | `def plugin_register_memory_store(store: Any, source: str='') -> _UNDO` | Register a memory *store*; returns undo. | PUBLIC |
+| `plugin_register_watch_provider` | `def plugin_register_watch_provider(provider: Any, source: str='') -> _UNDO` | Register a watch *provider* in the shared watch registry; returns undo. | PUBLIC |
 | `plugin_register_ws_handler` | `def plugin_register_ws_handler(message_type: str, handler: Callable[..., Any], source: str='') -> _UNDO` | Register a WS message handler for *message_type*; returns undo. | PUBLIC |
 | `plugin_register_http_route` | `def plugin_register_http_route(method: str, path: str, handler: Callable[..., Any], source: str='') -> _UNDO` | Register an HTTP admin route; returns undo. | PUBLIC |
 | `plugin_register_lifecycle_hook` | `def plugin_register_lifecycle_hook(event: str, handler: Callable[..., Any], source: str='') -> _UNDO` | Register a lifecycle *handler* for *event* (startup/shutdown). | PUBLIC |

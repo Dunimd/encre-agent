@@ -36,7 +36,7 @@ from encre.builtin_plugins.file_write import tool as file_write_tool
 from encre.builtin_plugins.file_edit.plugin import _FileEditPlugin
 from encre.builtin_plugins.file_read.plugin import _FileReadPlugin
 from encre.builtin_plugins.file_write.plugin import _FileWritePlugin
-from encre.plugins._transport_part import guard_policy_kwargs_for
+from encre.plugins._transport_core import guard_policy_kwargs_for
 from encre.sandbox import guard
 
 

@@ -76,7 +76,9 @@ class _DiagramPlugin(EncrePlugin):
         display_name="Diagram",
         icon="git-fork",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: diagram.",
+        description=(
+            "Render Mermaid, Graphviz, and PlantUML diagram sources to PNG/SVG images, or save the diagram source text to a file."
+        ),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -84,9 +86,19 @@ class _DiagramPlugin(EncrePlugin):
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "dev"],
-        provides_tools=['diagram'],
-        provides_skills=["tool-diagram"],
+        tags=[
+            "system-default",
+            "tool",
+            "dev",
+            "diagram",
+            "mermaid",
+            "graphviz",
+            "plantuml",
+            "flowchart",
+            "uml",
+        ],
+        provides_tools=["diagram"],
+        provides_skills=["tool-diagram", "beautiful-mermaid"],
         activation_events=[],
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.
@@ -98,6 +110,7 @@ class _DiagramPlugin(EncrePlugin):
         # anything not listed here is denied for this plugin.
         resources={
             "network": ["mermaid.ink", "plantuml.com"],
+            "file_read": ["**"],
             "file_write": ["**"],
             "process_spawn": ["dot", "mmdc", "plantuml"],
         },

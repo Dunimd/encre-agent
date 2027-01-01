@@ -712,10 +712,10 @@ class ContextBuilder:
         session_id = getattr(self._session, "id", "") or ""
         if session_id:
             from encre.storage.io import local_path
-            from encre.storage.keys import storage_key
+            from encre.storage.session_store import session_storage_key
 
             for name in ("AGENTS.md", "AGENTS.override.md", "CLAUDE.md"):
-                resolved = local_path(storage_key("sessions", session_id, "files", name))
+                resolved = local_path(session_storage_key(session_id, "files", name))
                 if resolved is not None and resolved.is_file():
                     found.append((name, str(resolved.resolve())))
         if not found:

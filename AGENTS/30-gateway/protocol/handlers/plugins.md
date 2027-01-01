@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 984 lines |
+| Size | 996 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [plugins.py](../../../../core/encre_agent/protocol/handlers/plugins.py) |
@@ -98,3 +98,7 @@ Visibility: **PUBLIC** · Plugin install/uninstall handlers.
 ## Bounded lifecycle calls (2026-12-31)
 
 All plugin lifecycle calls in this handler use the single base `encre.plugins.guard.run_plugin_operation` runner (no handler-local wrappers): install, activation, discovery, market lookup/install/update, configure restart, uninstall and enable/disable. Timeouts use `plugin_operation_timeout()` (default 180s, `ENCRE_PLUGIN_OP_TIMEOUT` override), raise `TimeoutError`, and are reported through the existing `*_error` frame instead of hanging the request.
+
+## Discovery-safe manifest lookups (2027-01-01)
+
+- `_plugin_auth_manifest` resolves the plugin through `shared_plugin_registry()` (which waits for the single-flight startup discovery) instead of the raw registry, and calls `discover_all(wait=False)` once on a miss to pick up packages deployed after that pass. This keeps `plugin_auth_get/save/clear/login_start` and README loading from failing with `plugin '<name>' not found` when the login card opens during server warmup or right after a plugin deployment; all auth-declaring plugins (AWS, GitHub, etc.) share this path.

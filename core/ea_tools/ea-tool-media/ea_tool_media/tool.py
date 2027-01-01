@@ -45,7 +45,7 @@ import shutil
 from typing import Any
 
 from encre.pluginapi.encoding import decode_bytes
-from encre.pluginapi.fs import atomic_write, list_dir, makedirs, remove
+from encre.pluginapi.fs import atomic_write, file_size, is_file, list_dir, makedirs, remove
 from encre.pluginapi.tools import build_tool
 from encre.pluginapi.web import request_sync
 
@@ -83,7 +83,7 @@ def _fetch_static_ffbin(name: str) -> str:
 
     cache = os.path.join(os.path.expanduser("~"), ".cache", "encre", "ffmpeg_bins", key)
     target = os.path.join(cache, name + suffix)
-    if not os.path.isfile(target):
+    if not is_file(target):
         makedirs(cache)
         url = f"https://github.com/zackees/ffmpeg_bins/raw/main/v8.0/{key}.zip"
         resp = request_sync(
@@ -335,7 +335,7 @@ async def _media_info(file_path: str) -> str:
         A JSON string with the extracted metadata, or an
         ``Error:``-prefixed string on failure.
     """
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
         from encre.pluginapi.process import (
@@ -369,7 +369,7 @@ async def _media_info(file_path: str) -> str:
 
     result: dict[str, Any] = {
         "file": os.path.basename(file_path),
-        "size_bytes": os.path.getsize(file_path),
+        "size_bytes": file_size(file_path),
     }
 
     fmt = data.get("format", {})
@@ -425,7 +425,7 @@ async def _media_convert(file_path: str, output_path: str, codec: str, bitrate: 
     """
     if not output_path:
         return "Error: 'output_path' is required for convert."
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     args = ["ffmpeg", "-i", file_path]
     if codec:
@@ -462,7 +462,7 @@ async def _media_extract_audio(file_path: str, output_path: str, fmt: str) -> st
     if not output_path:
         base = os.path.splitext(file_path)[0]
         output_path = f"{base}.{fmt}"
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
 
     codec_map = {"mp3": "libmp3lame", "aac": "aac", "wav": "pcm_s16le", "ogg": "libvorbis", "flac": "flac"}
@@ -490,7 +490,7 @@ async def _media_extract_frames(file_path: str, output_dir: str, fps: int) -> st
     """
     if not output_dir:
         output_dir = os.path.dirname(file_path) or "."
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     makedirs(output_dir)
     base = os.path.splitext(os.path.basename(file_path))[0]
@@ -522,14 +522,14 @@ async def _media_compress(file_path: str, output_path: str, quality: int) -> str
     if not output_path:
         base, ext = os.path.splitext(file_path)
         output_path = f"{base}_compressed{ext}"
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     args = ["ffmpeg", "-i", file_path, "-crf", str(quality), "-preset", "medium", "-y", output_path]
     result = await _run_ffmpeg(args, timeout=600)
     if "error" in result.lower():
         return result
-    orig_size = os.path.getsize(file_path)
-    new_size = os.path.getsize(output_path)
+    orig_size = file_size(file_path)
+    new_size = file_size(output_path)
     ratio = (1 - new_size / orig_size) * 100 if orig_size else 0
     return f"Compressed: {output_path} ({ratio:.1f}% smaller, CRF={quality})"
 
@@ -557,7 +557,7 @@ async def _media_trim(file_path: str, output_path: str, start: int, duration: in
     if not output_path:
         base, ext = os.path.splitext(file_path)
         output_path = f"{base}_trim{ext}"
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     args = ["ffmpeg", "-i", file_path, "-ss", str(start), "-t", str(duration), "-c", "copy", "-y", output_path]
     result = await _run_ffmpeg(args)
@@ -584,7 +584,7 @@ async def _media_screenshot(file_path: str, output_path: str, time: str) -> str:
     if not output_path:
         base = os.path.splitext(file_path)[0]
         output_path = f"{base}_screenshot.png"
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     args = ["ffmpeg", "-i", file_path, "-ss", time, "-vframes", "1", "-y", output_path]
     result = await _run_ffmpeg(args)
@@ -607,7 +607,7 @@ async def _media_audio_info(file_path: str) -> str:
         A JSON string with the extracted audio metadata, or an
         ``Error:``-prefixed string on failure.
     """
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
     try:
         from encre.pluginapi.process import (
@@ -679,7 +679,7 @@ async def _media_transcribe(file_path: str) -> str:
         A JSON string with ``text``, ``language``, and ``duration_sec``,
         or an ``Error:``-prefixed string on failure.
     """
-    if not os.path.isfile(file_path):
+    if not is_file(file_path):
         return f"Error: File not found: {file_path}"
 
     try:

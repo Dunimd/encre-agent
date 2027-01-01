@@ -46,7 +46,7 @@ path lives in this facade and the product never imports the SDK.
 | `get_scheduler` | `encre.tools.runtime` |
 | `get_search_manager` | `encre.tools.runtime` |
 | `get_session_id` | `encre.tools.runtime` |
-| `get_workspace` | `encre.pluginapi.runtime (defined here)` |
+| `get_workspace` | `encre.tools.runtime` |
 | `pop_pending_tool_images` | `encre.tools.runtime` |
 | `reset_current_tool_call_id` | `encre.tools.runtime` |
 | `reset_progress_emitter` | `encre.tools.runtime` |
@@ -69,6 +69,8 @@ path lives in this facade and the product never imports the SDK.
 
 ## Notes
 
-Also re-exports `_current_workspace`, `_get_progress_emitter`,
-`_get_workspace` and `_resolve_loop` so the built-in terminal/memory/manage
-tools no longer import `encre.tools.runtime` directly.
+Also re-exports `_current_workspace`, `_get_progress_emitter` and
+`_resolve_loop` so the built-in terminal/memory/manage
+tools no longer import `encre.tools.runtime` directly. `get_workspace` is the
+canonical public reader in `encre.tools.runtime`; `current_workspace` is the
+facade-local read-only alias.

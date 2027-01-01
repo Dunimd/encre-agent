@@ -46,6 +46,7 @@ Visibility: **PUBLIC** · Mixin: the plugin activation lifecycle for a registry.
 | `_dependency_problem` | `def _dependency_problem(manifest: Any) -> str` | Return a blocking reason for an unsatisfied hard dependency. | INTERNAL |
 | `_active_dependents` | `def _active_dependents(name: str) -> list[str]` | Active plugins whose hard dependency is *name*. | INTERNAL |
 | `activate` | `def activate(name: str, host: dict[str, Any] \| None=None) -> bool` | Activate a registered plugin, invoking its ``on_activate`` hook; any attempted activation (success or failure) notifies change listeners so the ``failed`` state reaches every surface. | PUBLIC |
+| `sync_fetch_domain_policy` | `def sync_fetch_domain_policy(policy: Any) -> None` | Push a changed fetch domain policy to every running process transport (in-process plugins share the host `encre.ssrf` global). | PUBLIC |
 | `_activate_locked` | `def _activate_locked(name: str, host: dict[str, Any] \| None) -> bool` | Activation body, serialised per plugin by :meth:`activate`. | INTERNAL |
 
 Every refusal inside `_activate_locked` records an actionable reason in
@@ -102,4 +103,4 @@ without saying which condition blocked it.
 ## Resource option filtering
 
 - `_push_plugin_resources` filters the manifest's `resources` through `filter_resource_grants(name, manifest.resources)` before pushing grants to the Rust engine for non-trusted plugins, so disabled resource switches never reach the worker sandbox.
-- `_schedule_requirement_bootstrap` also fires for manifests declaring `auth`; after `bootstrap.ensure_plugin_requirements`, it calls `encre.plugins.auth.materialize_stored_auth(manifest)` to rewrite the saved credential copy into the CLI profile, and notifies change listeners when materialisation reports errors.
+- `_schedule_requirement_bootstrap` also fires for manifests declaring `auth` or carrying package third-party dependency manifests (Python/Node/Rust): after `bootstrap.ensure_plugin_requirements`, it calls `encre.plugins.package_deps.install_package_dependencies(pkg_dir, name)` to install missing declared dependencies off the activation path, and calls `encre.plugins.auth.materialize_stored_auth(manifest)` to rewrite the saved credential copy into the CLI profile; change listeners are notified when errors are reported or dependencies were installed.

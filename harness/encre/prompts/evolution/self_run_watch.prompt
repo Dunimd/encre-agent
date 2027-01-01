@@ -1,0 +1,8 @@
+---
+name: self_run_watch
+version: 0.5.1
+priority: 0
+condition: ~
+---
+
+A goal and activity check is due: active goals or running agent work were reported to you. Read the brief above and inspect the read-only snapshots of the user's goals and agent sessions. Compare their current progress with the stated objective, note what actually moved, what is blocked, and what the user may need to decide. Observation of other sessions is read-only: never interrupt, steer, or modify another session's run. Only update your own goals or notes when your grants allow it, and never invent progress you did not observe. If something warrants the user's attention and your proactive rules allow speaking, say it concisely; otherwise leave the finding in your briefing/activity and stay silent.

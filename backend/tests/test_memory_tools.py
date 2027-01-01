@@ -28,10 +28,10 @@ from __future__ import annotations
 import encre.pluginapi.memory as pluginapi_memory
 import pytest
 
-from encre.builtin_plugins.memory import _tool_exec_a_part as exec_a
-from encre.builtin_plugins.memory import _tool_exec_b_part as exec_b
+from encre.builtin_plugins.memory import _tool_exec_read_search as exec_a
+from encre.builtin_plugins.memory import _tool_exec_manage as exec_b
 from encre.builtin_plugins.memory import tool as memory_tool
-from encre.builtin_plugins.memory._tool_helpers_part import (
+from encre.builtin_plugins.memory._tool_helpers import (
     _link_relations,
     _memory_types,
     _normalise_keywords,

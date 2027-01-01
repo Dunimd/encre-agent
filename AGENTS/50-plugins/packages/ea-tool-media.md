@@ -22,3 +22,9 @@
 - PUBLIC functions: —
 - INTERNAL symbols: `_fetch_static_ffbin`, `_ffmpeg_bin`, `_check_ffmpeg`, `_parse_ffprobe_output`
 - Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+
+## Skills
+
+- `tool-media` -> `skills/tool-media.md`
+- `audio` -> `skills/audio/SKILL.md`
+- `video` -> `skills/video/SKILL.md`

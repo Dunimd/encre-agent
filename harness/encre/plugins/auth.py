@@ -541,6 +541,37 @@ def _manifest_env_for_host(manifest: Any) -> dict[str, str]:
     return {str(k): str(v) for k, v in raw.items() if str(k).strip() and v is not None}
 
 
+def _noop_browser_command() -> str:
+    """Return a real executable that ignores a URL argv and exits cleanly.
+
+    CLI device-login commands are spawned with ``BROWSER`` / ``GH_BROWSER``
+    pointing here so they never launch the OS default browser themselves.  The
+    renderer is the single place that opens the authorization URL, which keeps
+    the user's ``default_link_behavior`` (system browser vs. ESD) authoritative
+    and prevents one login from opening two surfaces at once.
+    """
+    if os.name == "nt":
+        root = os.environ.get("SystemRoot") or r"C:\Windows"
+        for name in ("doskey.exe", "cmdkey.exe"):
+            found = shutil.which(name) or os.path.join(root, "System32", name)
+            if os.path.isfile(found):
+                return found
+        return ""
+    true_bin = shutil.which("true") or "/usr/bin/true"
+    return true_bin if os.path.isfile(true_bin) else ""
+
+
+def _login_browser_suppression_env() -> dict[str, str]:
+    noop = _noop_browser_command()
+    if not noop:
+        return {}
+    # gh parses GH_BROWSER with shell-like escaping, which strips Windows
+    # backslashes; forward slashes keep the absolute path intact there while
+    # BROWSER keeps the native path for Python/CLI launchers.
+    gh_noop = noop.replace("\\", "/") if os.name == "nt" else noop
+    return {"BROWSER": noop, "GH_BROWSER": gh_noop}
+
+
 def _status_spec(raw: Any) -> dict[str, Any]:
     if isinstance(raw, str):
         return {"command": raw}
@@ -1389,6 +1420,9 @@ async def start_login_session(
         env_key = str(key or "").strip()
         if env_key:
             env[env_key] = _render_template(template, resolved)
+    # The UI link (routed through default_link_behavior) is the only opener;
+    # CLI-native auto-open would bypass that setting and open a second surface.
+    env.update(_login_browser_suppression_env())
     plugin = str(getattr(manifest, "name", "") or "")
     await _prune_login_sessions()
     for existing_id, existing in list(_LOGIN_SESSIONS.items()):

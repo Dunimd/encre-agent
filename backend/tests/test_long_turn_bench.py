@@ -487,21 +487,18 @@ async def test_stateless_requests_across_two_runs(tmp_path, monkeypatch):
     sys2 = backend.request_system_contents[1]
     assert sys1 is not None and sys2 is not None
 
-    # The prompt-caching contract (loop/phases/prompt.py): the STATIC prefix of
-    # the system prompt is byte-identical across runs; the turn-scoped blocks
-    # appended after it (task stage / working set / prior turns / context-change
-    # annotation) legitimately differ. The task-stage block always renders and
-    # always opens with "**Work Phase:**", so split there.
-    stage_marker = "\n\n**Work Phase:**"
-    prefix1 = sys1.partition(stage_marker)[0]
-    prefix2 = sys2.partition(stage_marker)[0]
-    assert stage_marker in sys1 and stage_marker in sys2, (
-        "expected a task-stage block in the system prompt"
+    # The prompt-caching contract (loop/phases/prompt_build.py): the system
+    # prompt is frozen for the session and stays byte-identical across runs;
+    # per-turn blocks (task stage / working set / prior turns / context-change
+    # annotation) arrive as synthetic context messages instead.
+    assert sys1 == sys2, (
+        "frozen system prompt changed across runs "
+        f"({len(sys1)} chars vs {len(sys2)} chars)"
     )
-    assert prefix1 == prefix2, (
-        "system prompt static prefix changed across runs "
-        f"(prefix1 {len(prefix1)} chars, prefix2 {len(prefix2)} chars)"
+    rendered = "\n".join(
+        str(m.get("content", "")) for m in loop.session.messages if isinstance(m, dict)
     )
+    assert "**Work Phase:**" in rendered, "expected a task-stage block in the turn context"
     # Tool definitions identical and deduplicated across the two runs.
     names1, names2 = backend.request_tool_names
     assert names1 == names2

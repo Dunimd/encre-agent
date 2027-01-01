@@ -46,9 +46,13 @@ def _read(name: str) -> str:
     return raw
 
 
-def load(name: str, **context: object) -> str:
-    """Load one prompt fragment and substitute ``{{key}}`` placeholders."""
-    body = _read(name)
+def load(fragment: str, **context: object) -> str:
+    """Load one prompt fragment and substitute ``{{key}}`` placeholders.
+
+    The first parameter is ``fragment`` (not ``name``) so a prompt fragment may
+    use ``{{name}}`` as a placeholder without colliding with the loader input.
+    """
+    body = _read(fragment)
     for key, value in context.items():
         body = body.replace(f"{{{{{key}}}}}", str(value))
     return body

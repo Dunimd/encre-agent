@@ -18,7 +18,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_field_key`, `_extract_adapter_config`, `_export_adapter_env`
+Do not import these across components: `_extract_adapter_config`, `_export_adapter_env`
 
 ## Classes
 
@@ -59,4 +59,10 @@ Visibility: **PUBLIC** · Owns and drives every IM platform adapter for the life
   pool, a non-empty id list for a restricted pool, or `[]` for an enabled
   empty pool. `_handle_message_with_agent` refuses a message with a visible
   notice when the resolved pool is `[]`, before applying any `/model` pin.
+- Before submitting a turn, `_handle_message_with_agent` stages
+  `event.media_urls` / `event.media_types` into the session's `files/tmp`
+  directory via `encre_agent.attachments.stage_inbound_media` and passes the
+  resulting attachment dicts to `EventRouter.submit_stream(attachments=...)`,
+  so IM images/documents use the same attachment pipeline as the desktop
+  composer.
 

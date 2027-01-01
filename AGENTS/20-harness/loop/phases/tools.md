@@ -28,12 +28,12 @@
 > Python rule engine and the `is_destructive` → `ask` escalation were removed
 > because both could allow a call the engine would have refused.
 >
-> One non-interactive rule: `PhaseToolsMixin._non_interactive_ask` fails an
-> `ask` closed when the session originated from an Firmiana self-run
-> (`origin=autonomy`), because there is no user to answer the prompt. Tool
-> availability itself is owned by the plugin system — a tool a plugin allows
-> never reaches `ask`, so this is not a per-Firmiana allow-list. `deny` verdicts
-> still pass through untouched.
+> One non-interactive rule: `gate_tool_call` calls
+> `tool_execution.non_interactive_ask` directly, failing an `ask` closed when
+> the session originated from a Firmiana self-run (`origin=autonomy`), because
+> there is no user to answer the prompt. Tool availability itself is owned by
+> the plugin system — a tool a plugin allows never reaches `ask`, so this is
+> not a per-Firmiana allow-list. `deny` verdicts still pass through untouched.
 
 ## Classes
 

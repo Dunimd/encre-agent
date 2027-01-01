@@ -49,6 +49,8 @@ import { searchSettingsNavItems, SEARCH_FILTER_META, SETTINGS_NAV_ITEMS } from "
 import { setSearchFilter } from "../core/state.js";
 import { isDemoMode } from "../features/demo_mode.js";
 import type { DropdownOption } from "../ui/dropdown.js";
+import { iconButton } from "../ui/icon-button.js";
+import { runListReorder } from "../ui/drag.js";
 import { getAvailableTimezones, getTimeDisplaySettings, getLocaleTimeDefaults, formatConfiguredTime } from "../core/format.js";
 
 export function modeHintImpl(this: any, modeKey: string): string {
@@ -96,7 +98,7 @@ export function renderGeneralImpl(this: any): void {
 
   const currentLang = getLocale();
   this.updateSidebarNav();
-  const currentLinkBehavior = (s.default_link_behavior as string) || "system";
+  const currentLinkBehavior = s.default_link_behavior === "in_app" ? "in_app" : "system";
   const currentSendMode = (s.shortcut_send_mode as string) || "enter";
   const currentStartupMode = (s.startup_session_mode as string) || "normal";
   const currentStartupBehavior = (s.startup_session_behavior as string) || "new";
@@ -256,11 +258,15 @@ export function renderGeneralImpl(this: any): void {
          harness permission layer (EncreSafetyEngine), not here; this panel
          only edits the persisted config value.  Low-risk auto-approval is
          NOT configured here -- it is built into permission mode "auto"
-         (check_yolo_permission + EncreAutoSafetyClassifier). -->
+         (check_yolo_permission + EncreAutoSafetyClassifier).  The rules
+         are edited in the same inline sub-page pattern as the network
+         proxy and device permissions. -->
     <div class="settings-section-title">${lucideIcon("shield-check", "lucide section-title-icon")} ${t("settings.fetchDomainPolicy")}</div>
     ${settingsCard()}
-      ${settingsItemRow(settingsItemInfo(t("settings.fetchDomainPolicy"), t("settings.fetchDomainPolicyDesc")), `${settingsItemControl("", " settings-item-control--wide")}
-          <input type="text" id="fetch-domain-policy" class="settings-text-input" value="${this.esc(typeof s.fetch_domain_policy === "string" ? s.fetch_domain_policy : "")}" placeholder="*.example.com:deny, good.com:allow" />
+      ${settingsItemRow(settingsItemInfo(t("settings.fetchDomainPolicy"), t("settings.fetchDomainPolicyDesc")), `${settingsItemControl()}
+          <button class="btn-icon" id="open-fetch-domain-policy" data-tooltip="${t("settings.configure")}">
+            ${lucideIcon("arrow-up-right")}
+          </button>
         </div>`)}
     </div>
 
@@ -321,6 +327,8 @@ export function renderGeneralImpl(this: any): void {
   this.panels.general.querySelector("#open-network-proxy")?.addEventListener("click", () => this._openNetworkProxyEditor());
   // Device permissions sub-page (same inline panel editor pattern).
   this.panels.general.querySelector("#open-device-permissions")?.addEventListener("click", () => this._openDevicePermissionsEditor());
+  // Domain fetch policy sub-page (same inline panel editor pattern).
+  this.panels.general.querySelector("#open-fetch-domain-policy")?.addEventListener("click", () => this._openFetchDomainPolicyEditor());
 
   // Plugin-contributed rows inside the General page (toggle/select/text).
   bindGeneralSections(this.panels.general, this);
@@ -347,22 +355,6 @@ export function renderGeneralImpl(this: any): void {
   document.getElementById("esd-sidebar-launcher-toggle")?.addEventListener("change", (e) => {
     const checked = (e.target as HTMLInputElement).checked;
     this.saveSetting("esd_sidebar_launcher", checked ? "true" : "false");
-  });
-
-  // ── Domain fetch policy ───────────────────────────────────────────────
-  // The backend's generic configure handler sets any key present on
-  // EncreConfig; the value is persisted and enforced by the permission
-  // layer, never by this panel. The policy field is parsed into a
-  // pattern -> verdict mapping before sending (no string sent to the server).
-  const domainPolicy = document.getElementById("fetch-domain-policy") as HTMLInputElement | null;
-  domainPolicy?.addEventListener("change", () => {
-    const rules: Record<string, string> = {};
-    for (const token of domainPolicy.value.split(",")) {
-      const [pattern, verdict, ...rest] = token.trim().split(":");
-      if (!pattern || rest.length || !["allow", "deny"].includes(verdict)) continue;
-      rules[pattern] = verdict;
-    }
-    send({ type: "configure", config: { fetch_domain_policy: rules } });
   });
 
   // Auto-start toggle
@@ -1111,6 +1103,175 @@ export function openNetworkProxyEditorImpl(this: any): void {
   // Nothing is written while the manual draft is open: Save persists the whole
   // card in one go and Cancel (or the shell's discard prompt when leaving
   // settings) throws the draft away.
+  okBtn?.addEventListener("click", () => {
+    if (!persist()) return;
+    close();
+  });
+}
+
+/**
+ * Domain-fetch-policy sub-page — the allow/deny table enforced by the
+ * permission layer (EncreSafetyEngine) and the policy proxy, opened from
+ * General like the network-proxy editor.
+ *
+ * Rules are edited as rows in the model-provider row idiom: drag grip,
+ * full-width pattern input, per-row verdict dropdown, remove button and an
+ * enable/disable toggle (`.prov-model-row` / `.prov-model-main`).  There is
+ * no global default verdict: every host is governed by its own enabled
+ * rules, and Save persists `fetch_domain_policy` as
+ * ``{pattern: {verdict, enabled}}`` in one `configure` patch.  Cancel (or
+ * the back arrow / shell discard prompt) throws the draft away.
+ */
+export function openFetchDomainPolicyEditorImpl(this: any): void {
+  const s = getState().settings;
+  const verdictOptions: DropdownOption[] = [
+    { id: "allow", label: t("permissions.allow") },
+    { id: "deny", label: t("permissions.deny") },
+  ];
+  // The backend stores the policy as a pattern -> rule object (legacy bare
+  // verdict strings are still accepted); tolerate a legacy JSON string so an
+  // old overlay value still opens as rows.
+  const readRules = (): Array<{ pattern: string; verdict: string; enabled: boolean }> => {
+    let raw: any = s.fetch_domain_policy;
+    if (typeof raw === "string") {
+      try {
+        raw = JSON.parse(raw);
+      } catch {
+        raw = {};
+      }
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+    return Object.entries(raw).map(([pattern, rule]) => {
+      const obj = rule && typeof rule === "object" && !Array.isArray(rule) ? (rule as any) : null;
+      const verdict = obj ? String(obj.verdict || "") : String(rule || "");
+      return {
+        pattern: String(pattern),
+        verdict: verdict === "deny" ? "deny" : "allow",
+        enabled: obj ? obj.enabled !== false : true,
+      };
+    });
+  };
+  let rowSeq = 0;
+
+  const makeRuleRow = (pattern = "", verdict = "allow", enabled = true): string => {
+    const id = `dd-domain-verdict-${++rowSeq}`;
+    const safeVerdict = verdict === "deny" ? "deny" : "allow";
+    return `
+      <div class="prov-model-row domain-rule-row" data-verdict="${safeVerdict}" data-dropdown-id="${id}">
+        <div class="prov-model-main domain-rule-main">
+          <span class="prov-model-drag" draggable="true" data-tooltip="${t("settings.modelDragHint")}">${lucideIcon("grip-vertical")}</span>
+          <input type="text" class="model-form-input domain-rule-pattern" placeholder="*.example.com" value="${this.esc(pattern)}" autocomplete="off" spellcheck="false" />
+          <div class="model-form-dropdown-row domain-rule-verdict">
+            ${this.renderDropdown(id, verdictOptions, safeVerdict, () => {})}
+          </div>
+          ${iconButton({ extraClass: "mcp-env-remove", tooltip: t("settings.remove") })}
+          <label class="prov-model-enable" data-tooltip="${t("settings.enabled")}">
+            <span class="toggle-switch toggle-sm">
+              <input type="checkbox" class="domain-rule-enabled" ${enabled ? "checked" : ""} />
+              <span class="toggle-slider"></span>
+            </span>
+          </label>
+        </div>
+      </div>`;
+  };
+
+  const initialRows = readRules()
+    .map((rule) => makeRuleRow(rule.pattern, rule.verdict, rule.enabled))
+    .join("");
+  const bodyHtml = `
+    <div class="model-form-row" style="flex-direction:column;align-items:stretch">
+      <div class="prov-sec-row">
+        <span class="prov-sec-label">${t("settings.rules")}</span>
+        <div class="prov-sec-actions">
+          <button type="button" class="btn-icon" id="domain-add-rule" data-tooltip="${this.esc(t("settings.fetchDomainAddRule"))}">
+            ${lucideIcon("plus")}
+          </button>
+        </div>
+      </div>
+      <div id="domain-rule-list">${initialRows}</div>
+    </div>`;
+
+  // Footer carries Save/Cancel, so the top-bar back arrow is suppressed
+  // (same rule as every other form dialog with a footer).
+  const { overlay, close } = this._showFormDialog(t("settings.fetchDomainPolicy"), bodyHtml, true);
+  const okBtn = overlay.querySelector<HTMLButtonElement>("#dialog-form-ok");
+  if (okBtn) okBtn.textContent = t("common.save");
+  const list = overlay.querySelector<HTMLElement>("#domain-rule-list");
+
+  const bindRuleRow = (row: HTMLElement): void => {
+    const id = row.dataset.dropdownId || "";
+    if (!id) return;
+    this.bindDropdown(
+      id,
+      (val: string) => {
+        row.dataset.verdict = val === "deny" ? "deny" : "allow";
+      },
+      row,
+    );
+  };
+  overlay.querySelectorAll<HTMLElement>(".domain-rule-row").forEach(bindRuleRow);
+
+  overlay.querySelector("#domain-add-rule")?.addEventListener("click", () => {
+    if (!list) return;
+    const tmp = document.createElement("div");
+    tmp.innerHTML = makeRuleRow();
+    const row = tmp.firstElementChild as HTMLElement | null;
+    if (!row) return;
+    list.appendChild(row);
+    bindRuleRow(row);
+    row.querySelector<HTMLInputElement>(".domain-rule-pattern")?.focus();
+    // Newly inserted nodes need their lucide icons created, otherwise the
+    // remove button renders as an empty shell.
+    if (typeof (window as any).lucide !== "undefined") {
+      (window as any).lucide.createIcons({ root: row });
+    }
+  });
+
+  list?.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest(".mcp-env-remove");
+    if (btn) (btn.closest(".domain-rule-row") as HTMLElement | null)?.remove();
+  });
+
+  // Drag-to-reorder the rule rows — the same shared sortable-list binding
+  // the provider model rows use; DOM order is read back at save time.
+  if (list) {
+    runListReorder(list, {
+      itemSelector: ".domain-rule-row",
+      handleSelector: ".prov-model-drag",
+      dragKind: "row",
+      mode: "dom",
+    });
+  }
+
+  const persist = (): boolean => {
+    const rules: Record<string, { verdict: string; enabled: boolean }> = {};
+    let invalid = "";
+    overlay.querySelectorAll<HTMLElement>(".domain-rule-row").forEach((row) => {
+      const pattern = (row.querySelector<HTMLInputElement>(".domain-rule-pattern")?.value || "")
+        .trim()
+        .toLowerCase();
+      if (!pattern) return;
+      // Same grammar the SSRF guard matches: `*`, `*.example.com` or an
+      // exact host; anything with a scheme, path or whitespace is refused.
+      if (!/^(\*|(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*)$/.test(pattern)) {
+        invalid = pattern;
+        return;
+      }
+      rules[pattern] = {
+        verdict: row.dataset.verdict === "deny" ? "deny" : "allow",
+        enabled: Boolean(row.querySelector<HTMLInputElement>(".domain-rule-enabled")?.checked),
+      };
+    });
+    if (invalid) {
+      showToast(t("common.invalidHost"), invalid, "error", "Settings");
+      return false;
+    }
+    const config = { fetch_domain_policy: rules };
+    setSettings({ ...getState().settings, ...config });
+    send({ type: "configure", config });
+    return true;
+  };
+
   okBtn?.addEventListener("click", () => {
     if (!persist()) return;
     close();

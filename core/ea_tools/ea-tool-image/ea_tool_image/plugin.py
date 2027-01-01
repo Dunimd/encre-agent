@@ -64,7 +64,11 @@ class _ImagePlugin(EncrePlugin):
         display_name="Image",
         icon="image",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: image.",
+        description=(
+            "Inspect, OCR, and convert image files with Pillow: format and "
+            "size details, EXIF metadata, text extraction via Tesseract, "
+            "and re-encoding between image formats."
+        ),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -72,9 +76,19 @@ class _ImagePlugin(EncrePlugin):
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "media"],
-        provides_tools=['image'],
-        provides_skills=["tool-image"],
+        tags=[
+            "system-default",
+            "tool",
+            "media",
+            "image",
+            "pillow",
+            "ocr",
+            "tesseract",
+            "exif",
+            "convert",
+        ],
+        provides_tools=["image"],
+        provides_skills=["tool-image", "images"],
         activation_events=[],
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.
@@ -83,8 +97,10 @@ class _ImagePlugin(EncrePlugin):
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={
+            "environment": ["TESSERACT_CMD"],
             "file_read": ["**"],
             "file_write": ["**"],
+            "process_spawn": ["tesseract"],
         },
     )
 

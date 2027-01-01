@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import Any
 
 from encre.pluginapi.encoding import decode_bytes
-from encre.pluginapi.fs import atomic_write, makedirs, remove_tree, temp_dir, write_text
+from encre.pluginapi.fs import atomic_write, exists, makedirs, remove_tree, temp_dir, write_text
 from encre.pluginapi.process import PIPE, TimeoutExpired, create_subprocess_exec
 from encre.pluginapi.tools import build_tool
 from encre.pluginapi.web import request_sync
@@ -344,7 +344,7 @@ async def _handle_plantuml(source: str, output_path: str) -> str:
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=30)
 
-        if Path(output_path).exists():
+        if exists(output_path):
             return f"PlantUML diagram rendered to {output_path}"
         return f"PlantUML rendering failed: {decode_bytes(stderr)[:1000]}"
     except FileNotFoundError:

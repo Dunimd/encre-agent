@@ -133,6 +133,11 @@ session bootstrap, `_send`). Domain mixins:
 
 `protocol/render.py` renders session messages back to clients.
 
+`attachments.py` is the single attachment pipeline for both desktop composer
+and IM ingress: it stages inbound media into `<session files>/tmp`, resolves
+per-model media capabilities, and projects each turn into a multimodal content
+array or synthetic attachment context.
+
 
 
 Representative client messages (`server/protocol.py`): `ClientRun`, `ClientCancel`,
@@ -174,6 +179,10 @@ Firmiana domain (the desktop Firmiana card's wire contract, handlers in
 | server→client | `firmiana_veto` (`encode_firmiana_veto`) | Veto outcome (`ok`/`stage`/`restored`/`archived`/`detail`) |
 | server→client | `firmiana_authorize` (`encode_firmiana_authorize`) | Updated grant ledger and audit tail |
 | server→client | `firmiana_wake` (`encode_firmiana_wake`) | Wake outcome (`ok`/`error` plus the grant snapshot) |
+| client→server | `firmiana_profile` (`ClientFirmianaProfile`) | Update Firmiana's conversation style and proactivity (`style` / `proactivity`); omitted fields stay unchanged, display name is fixed |
+| server→client | `firmiana_profile` (`encode_firmiana_profile`) | Stored Firmiana profile after an update, or the validation error |
+| client→server | `firmiana_goal` (`ClientFirmianaGoal`) | Create/update/progress/complete/pause/resume/drop/list Firmiana's long-running goals and responsibilities |
+| server→client | `firmiana_goal` (`encode_firmiana_goal`) | Affected goal, full sorted goal list and summary, or the validation error |
 
 | server→client | `firmiana_message` (`encode_firmiana_message`) | Proactive Firmiana report; `uncertainty_check` evidence carries `task_id` for one-click veto |
 
@@ -241,17 +250,17 @@ Actual platform adapters are bundled plugins: `core/ea_tools/ea-connector-*/`.
 
 
 
-205 packages, split by prefix (the four canonical plugin kinds):
+182 packages, split by prefix (the four canonical plugin kinds):
 
 | Prefix | Count | Kind |
 
 |---|---|---|
 
-| `ea-skill-*` | 65 | Pure skill packages (`plugin.py` + `skills/<name>/SKILL.md`) |
+| `ea-skill-*` | 58 | Pure skill packages (`plugin.py` + `skills/<name>/SKILL.md`) |
 
 | `ea-connector-*` | 24 | Connectors: IM/platform adapters (`plugin.py` + `adapter.py`), MCP servers, sub-agents |
 
-| `ea-tool-*` | 117 | Tool packages: tool functions (`tool.py`), CLI + skill, skill bundles |
+| `ea-tool-*` | 100 | Tool packages: tool functions (`tool.py`), CLI + skill, skill bundles |
 
 | `ea-plugin-*` | 0 | Core plugins applied to the agent base, product layer or desktop |
 

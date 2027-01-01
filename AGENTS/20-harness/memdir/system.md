@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre.memdir` |
-| Size | 509 lines |
+| Size | 485 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [system.py](../../../harness/encre/memdir/system.py) |
@@ -71,13 +71,9 @@ Visibility: **PUBLIC** · File-I/O facade over the memory directory (no retrieva
 | `_parse_frontmatter` | `def _parse_frontmatter(content: str) -> dict[str, Any] \| None` | Extract a YAML front-matter block delimited by ``---`` lines. | INTERNAL |
 | `_parse_simple_yaml` | `def _parse_simple_yaml(yaml_block: str) -> dict[str, Any]` | Parse a minimal subset of YAML used in memory front matter. | INTERNAL |
 | `load_entrypoint` | `def load_entrypoint() -> EntrypointResult` | Load and size-limit the MEMORY.md entrypoint for prompts. | PUBLIC |
-| `write_entrypoint` | `def write_entrypoint(content: str) -> None` | Encrypt and persist the MEMORY.md entrypoint (fail closed). | PUBLIC |
-| `_get_file_age` | `def _get_file_age(mtime_ms: float) -> str` | Return the human-readable age string for a timestamp. | INTERNAL |
-| `_get_freshness_text` | `def _get_freshness_text(mtime_ms: float) -> str` | Return the staleness reminder snippet for a timestamp. | INTERNAL |
+| `write_entrypoint` | `def write_entrypoint(content: str) -> None` | Persist the MEMORY.md entrypoint through the active store. | PUBLIC |
 | `get_memory_path` | `def get_memory_path() -> str` | Return the underlying memory directory path. | PUBLIC |
 | `_mem_path` | `def _mem_path(filename: str) -> str` | Resolve a memory name into a sanitized ``.md`` path in the memory dir. | INTERNAL |
-| `_read_decrypted` | `def _read_decrypted(file_path: str) -> str \| None` | Read one memory file: decrypt ciphertext, keep legacy plaintext. | INTERNAL |
-| `_write_encrypted_file` | `def _write_encrypted_file(filename: str, content: str) -> None` | Encrypt and persist a single memory file (no branching here). | INTERNAL |
 | `_list_branches` | `def _list_branches(base: str) -> list[tuple[int, str]]` | List continuation branch files of ``base`` (stem, no ``.md``). | INTERNAL |
 | `_write_with_branches` | `def _write_with_branches(base_filename: str, content: str) -> list[str]` | Write ``content`` bounded by ``MAX_MEMORY_FILE_CHARS`` via branching. | INTERNAL |
 | `_summarize_written` | `@staticmethod def _summarize_written(written: list[str]) -> str` | Human-readable summary of the files one write produced. | INTERNAL |

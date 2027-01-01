@@ -592,7 +592,7 @@ def test_e_safety_engine_instances_leave_globals_untouched(tmp_path, monkeypatch
     assert net.egress_allowed("8.8.8.8", 443) == egress_ip_before
 
     # Explicit scope entry works locally and restores cleanly afterwards.
-    target = Path(engines[0].sandbox.workspace)
+    target = tmp_path / "ws0"
     target.mkdir(parents=True, exist_ok=True)
     with engines[0].runtime_guard_scope() as active_policy:
         assert active_policy is not None

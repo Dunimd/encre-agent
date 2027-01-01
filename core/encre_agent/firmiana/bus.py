@@ -29,12 +29,12 @@ The bus turns two classes of real agent state into gated ``firmiana_message``
 reports on the ``firmiana-main`` surface, each passing the
 :class:`~encre_agent.firmiana.gate.ProactiveReportGate` before it may be spoken:
 
-* **"ask the user" ``uncertainty_check``** (idle-gated) -- the self-evolution
+* **"ask the user" ``uncertainty_check``** -- the self-evolution
   funnel made a *low-confidence destructive* arbitration call (a ``discard`` /
   ``replace`` below :data:`_UNCERTAINTY_CONFIDENCE_FLOOR`); Firmiana surfaces
   the actual memory at stake so the user can veto rather than let it land
   silently.
-* **B-class ``memory_followup``** (idle-gated) -- a standing commitment's
+* **B-class ``memory_followup``** -- a standing commitment's
   reminder came due; Firmiana nudges the user about the open loop.  The
   The autonomy governor's single commitment scan announces each stage transition
   as a ``commitment_due`` surface event; the bus only voices it.
@@ -45,24 +45,26 @@ noise.  Firmiana's own proactive conversations are not routed through this bus
 either: they are initiated explicitly by Firmiana through the governor's
 ``firmiana_speak`` (authorized by the ``proactive`` scope).
 
-Arrival path (mirrors the evolution mirror, no new IPC)::
+Arrival path (product-layer surface, no evolution-engine dependency)::
 
-    arbitration audit / governor commitment scan
-      -> event_bus.publish("arbitration_verdict" | "commitment_due", ...)
-      -> SelfEvolutionEngine._dispatch_listeners(event)  # bus-kind mirror
-      -> ProactiveReportBus._on_event(kind, event)            # this bus
+    arbitration audit / governor commitment scan / content watch
+      -> ProactiveReportBus._on_event / _on_watch_report
       -> gate.allow(<msg kind>) -> emit_firmiana_report(payload)
-      -> SelfEvolutionEngine.notify_surface("firmiana_message", "firmiana-main", payload)
-      -> app.py's Firmiana surface listener -> broadcast_event("firmiana_message", ...)
+      -> registered surface listeners (server pushes ``firmiana_message``)
+      -> the message is persisted to the ``firmiana-main`` transcript
 
-The bus listens on the shared evolution engine surface mirror, so it needs no
-direct reference to any loop or the gateway.  Registering it once per process
-(via :func:`get_shared_proactive_report_bus`) is enough; ``add_event_listener``
-de-dupes by callback identity.
+The shared evolution engine mirror is used only for the evolution-derived
+sources (``arbitration_verdict`` / ``commitment_due``); delivery itself is a
+plain product-layer listener registry, so direct speech and task results keep
+working even when no evolution engine is running.  Registering the bus once per
+process (via :func:`get_shared_proactive_report_bus`) is enough; the server
+also registers its surface listener with
+:func:`register_firmiana_surface_listener`.
 """
 
 import threading
-from datetime import UTC, datetime
+import time
+from collections.abc import Callable
 from typing import Any
 
 from encre.logging_config import get_logger
@@ -80,18 +82,43 @@ __all__ = [
     "build_uncertainty_check_report",
     "emit_firmiana_report",
     "get_shared_proactive_report_bus",
+    "register_firmiana_surface_listener",
 ]
 
-#: The wire/surface kind app.py broadcasts (matches ``encode_firmiana_message``).
-_REPORT_SURFACE_KIND = "firmiana_message"
+#: Product-layer surface listeners: callables receiving one ``firmiana_message``
+#: payload.  The server registers the WebSocket/persist adapter; other embedders
+#: can register their own sink without booting the evolution engine.
+_surface_listeners: list[Callable[[dict[str, Any]], Any]] = []
+_surface_lock = threading.Lock()
+
+
+def register_firmiana_surface_listener(
+    listener: Callable[[dict[str, Any]], Any],
+) -> Callable[[], None]:
+    """Register a product-layer receiver for ``firmiana_message`` payloads.
+
+    Returns an unsubscribe callable.  Registration is idempotent per callable.
+    """
+    if not callable(listener):
+        raise TypeError("Firmiana surface listener must be callable")
+    with _surface_lock:
+        if listener not in _surface_listeners:
+            _surface_listeners.append(listener)
+
+    def _unregister() -> None:
+        with _surface_lock:
+            if listener in _surface_listeners:
+                _surface_listeners.remove(listener)
+
+    return _unregister
 
 #: The B-class kind: a memory-driven follow-up (a due commitment reminds the
-#: user of an open loop).  Idle-gated -- the user didn't ask for it.
+#: user of an open loop); restrained by the shared gate, not by user idleness.
 _MEMORY_FOLLOWUP_KIND = "memory_followup"
 
 #: The "ask the user" kind: self-evolution hit a genuinely uncertain verdict
 #: (a low-confidence destructive arbitration) worth confirming with a human.
-#: Idle-gated -- unrequested, so it only speaks when the user is around.
+#: Restrained by the shared gate (quiet hours, budget, min-gap, grant).
 _UNCERTAINTY_CHECK_KIND = "uncertainty_check"
 
 #: The governor's scan announcement: a commitment stage transition came due.
@@ -111,29 +138,47 @@ _UNCERTAINTY_CONFIDENCE_FLOOR = 0.5
 
 
 def emit_firmiana_report(payload: dict[str, Any]) -> bool:
-    """Push one fully-formed Firmiana payload onto the ``firmiana-main`` surface.
+    """Dispatch one fully-formed Firmiana payload to product surface listeners.
 
-    Rides :meth:`~encre.improve.evolution.engine.SelfEvolutionEngine.notify_surface`,
-    the same in-process door the consolidation's timer thread uses -- thread-safe by
-    construction (a listener owns its own loop hop).  Returns True when the
-    event was dispatched to surface listeners (delivery to clients is the
-    gateway's concern and is fire-and-forget).
+    This is a plain product-layer fan-out (thread-safe by construction: each
+    listener owns its own loop hop).  It deliberately does not ride the shared
+    evolution engine, so Firmiana's own proactive voice, task results and watch
+    alerts remain available even when the self-evolution engine is absent.
+    Returns True when at least one listener accepted the payload.
     """
+    with _surface_lock:
+        listeners = list(_surface_listeners)
+    if not listeners:
+        return False
+    delivered = 0
+    dead: list[Callable[[dict[str, Any]], Any]] = []
+    for listener in listeners:
+        try:
+            listener(payload)
+            delivered += 1
+        except Exception:
+            dead.append(listener)
+            logger.debug("surface listener failed", exc_info=True)
+    if dead:
+        with _surface_lock:
+            for listener in dead:
+                if listener in _surface_listeners:
+                    _surface_listeners.remove(listener)
+    if delivered == 0:
+        return False
     try:
-        from encre.improve.evolution.engine import get_shared_evolution_engine
+        from encre_agent.firmiana.activity import record_activity
 
-        engine = get_shared_evolution_engine()
+        text = " ".join(str(payload.get("text") or "").split())
+        record_activity(
+            "message_sent",
+            title=text[:160],
+            detail=str(payload.get("kind") or ""),
+            metadata={"kind": str(payload.get("kind") or ""), "source": "firmiana"},
+        )
     except Exception:
-        logger.debug("no shared engine to emit on", exc_info=True)
-        return False
-    if engine is None:
-        return False
-    try:
-        engine.notify_surface(_REPORT_SURFACE_KIND, FIRMIANA_SESSION_ID, payload)
-        return True
-    except Exception:
-        logger.debug("surface emit failed", exc_info=True)
-        return False
+        logger.debug("activity record failed", exc_info=True)
+    return True
 
 
 def build_uncertainty_check_report(event: Any) -> dict[str, Any] | None:
@@ -185,7 +230,7 @@ def build_uncertainty_check_report(event: Any) -> dict[str, Any] | None:
         "text": text,
         "kind": _UNCERTAINTY_CHECK_KIND,
         "evidence": evidence,
-        "ts": datetime.now(UTC).isoformat(),
+        "ts": time.time(),
     }
 
 
@@ -224,7 +269,7 @@ def build_memory_followup_report(entry: Any, stage: int) -> dict[str, Any] | Non
         "text": text,
         "kind": _MEMORY_FOLLOWUP_KIND,
         "evidence": evidence,
-        "ts": datetime.now(UTC).isoformat(),
+        "ts": time.time(),
     }
 
 
@@ -244,6 +289,29 @@ class ProactiveReportBus:
         self._gate = gate if gate is not None else ProactiveReportGate()
         #: The engine this bus listens on (set by :func:`get_shared_proactive_report_bus`).
         self._engine: Any = None
+        self._trigger_attached = False
+        self._attach_trigger_subscriptions()
+
+    def _attach_trigger_subscriptions(self) -> None:
+        """Subscribe to content_watch changes through the Firmiana watch interface."""
+        if self._trigger_attached:
+            return
+        try:
+            from encre_agent.firmiana.watch import subscribe_watch_changes
+
+            subscribe_watch_changes(self._on_watch_report)
+            self._trigger_attached = True
+        except Exception:
+            logger.debug("content_watch trigger subscription failed", exc_info=True)
+
+    def _on_watch_report(self, report: dict[str, Any]) -> None:
+        """Voice one normalized ``watch_update`` report through the shared gate."""
+        self._emit_gated(report, "watch_update")
+
+    @property
+    def gate(self) -> ProactiveReportGate:
+        """The process-shared restraint gate this bus charges."""
+        return self._gate
 
     def _emit_gated(self, report: dict[str, Any], kind: str) -> None:
         """Gate one built report and emit it; charge budget only on dispatch."""
@@ -262,8 +330,8 @@ class ProactiveReportBus:
         """Consume one mirrored surface event (never raises).
 
         Routes by kind: ``arbitration_verdict`` -> "ask the user" uncertainty
-        check (idle-gated), ``commitment_due`` -> B-class memory follow-up
-        (idle-gated; announced by the governor's single commitment scan).
+        check, ``commitment_due`` -> B-class memory follow-up (announced by the
+        governor's single commitment scan).  Both use the shared restraint gate.
         ``autonomy_run`` is deliberately ignored: a finished self-run is work
         the user asked for, not an update worth pushing into Firmiana.
         """
@@ -273,7 +341,8 @@ class ProactiveReportBus:
             build = lambda: build_uncertainty_check_report(event)  # noqa: E731
         elif kind == _COMMITMENT_DUE_KIND:
             builder_msg_kind = _MEMORY_FOLLOWUP_KIND
-            payload = event if isinstance(event, dict) else {}
+            raw = event if isinstance(event, dict) else getattr(event, "payload", None)
+            payload = raw if isinstance(raw, dict) else {}
             entry = payload.get("entry")
             stage = payload.get("stage")
 
@@ -303,17 +372,20 @@ def get_shared_proactive_report_bus(engine: Any = None) -> ProactiveReportBus:
     """Return the process-wide :class:`ProactiveReportBus`, registering it once.
 
     The first caller's ``engine`` (normally the shared evolution engine) gets
-    this bus registered as a surface listener; later calls are no-ops because
-    ``add_event_listener`` de-dupes by callback identity.
+    this bus registered as a surface listener; later calls only register a
+    newly supplied engine.  The bus also subscribes once to the normalized
+    watch-report stream from :mod:`encre_agent.firmiana.watch`, so web/RSS
+    watches surface through the same gated proactive path.
     """
     global _shared_proactive_report_bus
     with _bus_lock:
         if _shared_proactive_report_bus is None:
             _shared_proactive_report_bus = ProactiveReportBus()
-    if engine is not None:
-        _shared_proactive_report_bus._engine = engine
+        bus = _shared_proactive_report_bus
+    if engine is not None and bus._engine is not engine:
+        bus._engine = engine
         try:
-            engine.add_event_listener(_shared_proactive_report_bus._on_event)
+            engine.add_event_listener(bus._on_event)
         except Exception:
             logger.debug("listener registration failed", exc_info=True)
-    return _shared_proactive_report_bus
+    return bus

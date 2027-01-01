@@ -57,11 +57,13 @@ from typing import Any
 import websockets
 from encre import EncreConfig
 from encre.capabilities.fs import write_bytes
+from encre_agent.code_mode import install_code_mode_tool
 from encre_agent.crypto import ensure_keyfile
 from encre_agent.gateway.delivery import clear_active_gateway_runner, set_active_gateway_runner
 from encre_agent.gateway.run import GatewayRunner
 from encre_agent.migration import (
     migrate_connector_layout,
+    migrate_firmiana_sessions,
     migrate_legacy_data_layout,
     migrate_legacy_workspace_layout,
     migrate_session_id_renames,
@@ -250,6 +252,11 @@ class EncreServer:
         # start when there is nothing to do.
         with contextlib.suppress(Exception):
             migrate_session_id_renames()
+        # Copy existing Firmiana session trees (firmiana-main + autonomy-* self
+        # runs) from the legacy global stores into <data>/firmiana/; additive
+        # and idempotent, rebuilding the old location as a backup.
+        with contextlib.suppress(Exception):
+            migrate_firmiana_sessions()
         self._manager = SessionManager(
             max_concurrent=max_concurrent,
             idle_timeout=idle_timeout,
@@ -406,43 +413,6 @@ class EncreServer:
         except Exception:
             logger.debug("failed to persist proactive message", exc_info=True)
 
-    async def _handle_http(self, path: str, request_headers) -> tuple[int, str, dict[str, str]] | None:
-        """Dispatch an admin HTTP path, including plugin contributions.
-
-        This synchronous variant runs outside the websockets
-        ``process_request`` hook (for example for callers wanting a plain
-        response tuple).  Plugin assets are served before admin routes, so a
-        package's own frontend cannot be shadowed by an admin path.
-
-        Args:
-            path: The request target.
-            request_headers: The request headers, forwarded for origin
-                checking and plugin route method matching.
-
-        Returns:
-            ``(status, body, headers_dict)`` for a matched route, else
-            ``None`` for the caller to translate into a 404.
-
-        Note:
-            The header list returned by the admin and plugin layers is
-            normalised to a dict here; the websockets hook returns it as a
-            list of tuples, so the two shapes are not interchangeable.
-        """
-        # Serve the plugin-bundled frontend assets (each EA package's ui/
-        # folder) at /plugin-assets/<name>/<relpath>.
-        if path.startswith("/plugin-assets/"):
-            return self._serve_plugin_asset(path)
-        result = handle_admin(path, self._manager, request_headers=request_headers)
-        if result is None:
-            # Plugin HTTP routes, matched by prefix against the routes that
-            # plugins registered through PluginContext.http_routes.
-            result = self._call_plugin_http(path, request_headers)
-        if result is None:
-            return None
-        status, body, header_list = result
-        headers_dict = {k: v for k, v in header_list}
-        return status, body, headers_dict
-
     def _call_plugin_http(self, path: str, request_headers) -> tuple[int, str, list[tuple[str, str]]] | None:
         """Dispatch an admin HTTP path to a matching plugin route, best effort.
 
@@ -593,9 +563,18 @@ class EncreServer:
                 handler into the protocol frame.
         """
         try:
-            self._ws_handler.broadcast_automation_update(job)
+            meta = getattr(job, "metadata", None)
+            is_firmiana = isinstance(meta, dict) and str(meta.get("origin") or "") == "firmiana"
+            if not is_firmiana:
+                self._ws_handler.broadcast_automation_update(job)
         except Exception:
             logger.exception("broadcast_automation_update failed")
+        try:
+            from encre_agent.firmiana.actions import notify_task_completion
+
+            notify_task_completion(job)
+        except Exception:
+            logger.exception("Firmiana task completion notifier failed")
 
     async def start(self) -> None:
         """Bind the port and start every subsystem.
@@ -615,7 +594,7 @@ class EncreServer:
            instead of blocking it from serving.
         """
 
-        logger.info('Starting encre server on %s:%s', self.host, self.port)
+        logger.info("Starting encre server on %s:%s", self.host, self.port)
 
         async def process_request(path, request_headers):
             """Decide, per inbound request, whether to accept or answer it inline.
@@ -795,8 +774,10 @@ class EncreServer:
 
             proxy_settings = dict(saved_config)
             proxy_settings["fetch_domain_policy"] = getattr(self.config, "fetch_domain_policy", {})
-            proxy_settings["fetch_domain_default"] = getattr(self.config, "fetch_domain_default", "allow")
             apply_network_proxy(proxy_settings)
+            from encre.ssrf import set_fetch_domain_policy
+
+            set_fetch_domain_policy(proxy_settings["fetch_domain_policy"])
         except Exception as e:
             logger.warning("Failed to apply network proxy settings: %s", e)
 
@@ -848,7 +829,8 @@ class EncreServer:
                 """Route one governor commitment announcement to the watcher."""
                 if str(kind or "") != "commitment_due":
                     return
-                payload = event if isinstance(event, dict) else {}
+                raw = event if isinstance(event, dict) else getattr(event, "payload", None)
+                payload = raw if isinstance(raw, dict) else {}
                 try:
                     self._commitment_watcher.on_commitment_due(payload)
                 except Exception:
@@ -918,33 +900,49 @@ class EncreServer:
         except Exception as e:
             logger.warning("Failed to register evolution event mirror: %s", e)
 
-        # Firmiana proactive-report surface: the harness-side Firmiana trigger bus emits
-        # ``firmiana_message`` surface events (a self-run finished, gated by FirmianaGate)
-        # through the shared engine; this listener adapts the surface-listener
-        # signature ``(kind, event)`` to the server-initiated exit
-        # ``_on_firmiana_event(payload)`` and hops to the server loop exactly like
-        # the evolution mirror above.  A client that never sends a run still
-        # receives the frame.
+        # Firmiana proactive surface: product-layer listener registry, not the
+        # evolution engine surface.  The shared proactive bus registers on the
+        # engine for evolution-derived triggers (arbitration/commitment), but
+        # delivery itself never depends on the engine running.
         try:
             from encre import get_shared_evolution_engine as _get_engine
+            from encre_agent.firmiana.bus import (
+                get_shared_proactive_report_bus,
+                register_firmiana_surface_listener,
+            )
+            from encre_agent.firmiana.oversight import (
+                notify_session_activity,
+                set_session_snapshot_provider,
+                set_wake_callback,
+            )
 
-            def _on_firmiana_surface(kind: str, event: Any) -> None:
-                if str(kind or "") != "firmiana_message":
-                    return
-                payload = getattr(event, "payload", None)
-                if isinstance(payload, dict):
-                    self._on_firmiana_event(payload)
+            register_firmiana_surface_listener(self._on_firmiana_event)
+            set_session_snapshot_provider(self._manager.oversight_activity_snapshot)
+            self._manager.on_session_activity(notify_session_activity)
 
-            _get_engine().add_event_listener(_on_firmiana_surface)
-            logger.info("Firmiana event mirror registered")
+            def _wake_firmiana_governor() -> None:
+                try:
+                    from encre.improve.autonomy.governor import (
+                        get_shared_autonomy_governor,
+                    )
+
+                    get_shared_autonomy_governor(_get_engine()).wake()
+                except Exception:
+                    logger.debug("Firmiana governor wake failed", exc_info=True)
+
+            set_wake_callback(_wake_firmiana_governor)
+            get_shared_proactive_report_bus(_get_engine())
+            logger.info("Firmiana proactive surface registered")
         except Exception as e:
-            logger.warning("Failed to register Firmiana event mirror: %s", e)
+            logger.warning("Failed to register Firmiana proactive surface: %s", e)
 
         # Firmiana task creation: the product action calls back into the
         # embedded automation scheduler so "create a task" becomes a real
         # scheduled job instead of a chat-only promise.
         try:
+            from encre_agent.firmiana import actions as _firmiana_actions
             from encre_agent.firmiana.actions import set_task_creator as _set_task_creator
+            from encre_agent.firmiana.constants import FIRMIANA_TASK_SESSION_PREFIX
 
             def _firmiana_task_creator(
                 *,
@@ -955,20 +953,22 @@ class EncreServer:
                 metadata: dict[str, Any] | None = None,
             ) -> dict[str, Any]:
                 handler = self._ws_handler
+                meta = dict(metadata or {})
+                meta["origin"] = "firmiana"
+                meta.setdefault("session_prefix", FIRMIANA_TASK_SESSION_PREFIX)
+                meta.setdefault("session_record", True)
                 try:
                     job_id = handler.create_automation_job(
                         name=str(title),
                         prompt=str(prompt),
                         cron=str(cron or ""),
                         fire_at=fire_at,
-                        metadata={"origin": "firmiana", **dict(metadata or {})},
+                        metadata=meta,
                     )
                 except Exception as exc:
                     return {"ok": False, "error": str(exc)}
-                try:
-                    handler.broadcast_automation_update(None)
-                except Exception:
-                    logger.debug("automation update broadcast failed", exc_info=True)
+                if not job_id:
+                    return {"ok": False, "error": "automation scheduler is not available"}
                 return {
                     "ok": True,
                     "job_id": job_id,
@@ -978,14 +978,94 @@ class EncreServer:
                 }
 
             _set_task_creator(_firmiana_task_creator)
-            logger.info("Firmiana task creator wired to automation scheduler")
+
+            class _FirmianaTaskController:
+                """Thin adapter over the automation scheduler for Firmiana tasks."""
+
+                def __init__(self, scheduler: Any) -> None:
+                    self._scheduler = scheduler
+
+                @staticmethod
+                def _is_firmiana(job: Any) -> bool:
+                    meta = getattr(job, "metadata", None)
+                    return isinstance(meta, dict) and str(meta.get("origin") or "") == "firmiana"
+
+                @staticmethod
+                def _serialize(job: Any) -> dict[str, Any]:
+                    meta = getattr(job, "metadata", None)
+                    meta = meta if isinstance(meta, dict) else {}
+                    state = getattr(job, "state", None)
+                    cron = getattr(job, "cron", None)
+                    return {
+                        "id": str(getattr(job, "id", "") or ""),
+                        "name": str(getattr(job, "name", "") or ""),
+                        "prompt": str(getattr(job, "prompt", "") or ""),
+                        "cron": cron.to_expression() if cron else "",
+                        "fire_at": getattr(job, "fire_at", None),
+                        "state": str(getattr(state, "name", "") or state or ""),
+                        "suspended": bool(getattr(job, "suspended", False)),
+                        "created_at": getattr(job, "created_at", None),
+                        "last_fired": getattr(job, "last_fired", None),
+                        "last_result": str(getattr(job, "last_result", "") or "")[:500],
+                        "goal_id": str(meta.get("goal_id") or ""),
+                        "recurring": bool(meta.get("recurring")),
+                    }
+
+                def list_tasks(self) -> list[dict[str, Any]]:
+                    scheduler = getattr(self, "_scheduler", None)
+                    if scheduler is None:
+                        return []
+                    try:
+                        jobs = scheduler.list_jobs(include_finished=True)
+                    except Exception:
+                        return []
+                    out: list[dict[str, Any]] = []
+                    for job in jobs:
+                        if not self._is_firmiana(job):
+                            continue
+                        state = str(getattr(getattr(job, "state", None), "name", "") or "")
+                        if state.upper() == "CANCELLED":
+                            continue
+                        out.append(self._serialize(job))
+                    out.sort(key=lambda item: float(item.get("created_at") or 0), reverse=True)
+                    return out[:50]
+
+                def control(self, job_id: str, op: str) -> dict[str, Any]:
+                    scheduler = getattr(self, "_scheduler", None)
+                    if scheduler is None:
+                        return {"ok": False, "error": "automation scheduler is not available"}
+                    job = scheduler.get_job(job_id)
+                    if job is None or not self._is_firmiana(job):
+                        return {"ok": False, "error": "Firmiana task not found"}
+                    state = str(getattr(getattr(job, "state", None), "name", "") or "").upper()
+                    if state == "CANCELLED":
+                        return {"ok": False, "error": "task is already cancelled"}
+                    if op == "cancel":
+                        if not scheduler.cancel(job_id):
+                            return {"ok": False, "error": "could not cancel task"}
+                    elif op == "pause":
+                        if not job.suspended:
+                            scheduler.toggle_job(job_id)
+                    elif op == "resume":
+                        if job.suspended:
+                            now_running = scheduler.toggle_job(job_id)
+                            if not now_running:
+                                return {"ok": False, "error": "could not resume task"}
+                    else:
+                        return {"ok": False, "error": "unsupported task op"}
+                    updated = scheduler.get_job(job_id) or job
+                    return {"ok": True, "task": self._serialize(updated)}
+
+            controller = _FirmianaTaskController(self._scheduler)
+            _firmiana_actions.set_task_controller(controller)
+            logger.info("Firmiana task creator/controller wired to automation scheduler")
         except Exception as e:
-            logger.warning("Failed to wire Firmiana task creator: %s", e)
+            logger.warning("Failed to wire Firmiana task bridge: %s", e)
 
         ws_scheme = "wss" if self.tls else "ws"
         http_scheme = "https" if self.tls else "http"
-        logger.info('Server ready: %s://%s:%s/ws', ws_scheme, self.host, actual_port)
-        logger.info('Admin API: %s://%s:%s/health', http_scheme, self.host, actual_port)
+        logger.info("Server ready: %s://%s:%s/ws", ws_scheme, self.host, actual_port)
+        logger.info("Admin API: %s://%s:%s/health", http_scheme, self.host, actual_port)
         # Also emit to stdout for the parent processes that parse it.
         print(f"Server ready: {ws_scheme}://{self.host}:{actual_port}/ws", flush=True)
         if not self.tls:
@@ -1007,12 +1087,24 @@ class EncreServer:
         with contextlib.suppress(Exception):
             await self._plugin_warmup_task
         try:
-            info = await asyncio.to_thread(
-                self._manager.load_or_create_session, FIRMIANA_SESSION_ID
-            )
+            info = await asyncio.to_thread(self._manager.load_or_create_session, FIRMIANA_SESSION_ID)
             logger.info("resident session ready: %s", info.session_id)
         except Exception:
             logger.warning("resident session load failed", exc_info=True)
+        else:
+            try:
+                from encre import get_shared_evolution_engine
+
+                get_shared_evolution_engine().start()
+                logger.info("evolution governor started on resident Firmiana host")
+            except Exception:
+                logger.warning("evolution governor startup failed", exc_info=True)
+        try:
+            from encre_agent.firmiana.watch import resume_watches
+
+            resume_watches()
+        except Exception:
+            logger.debug("watch service resume skipped", exc_info=True)
 
     async def _start_adapters(self) -> None:
         """Apply the saved config and start adapter connections in the background.
@@ -1104,6 +1196,7 @@ class EncreServer:
             from encre import AgentMode
 
             agent = EncreAgent(config=self.config, mode=AgentMode.AUTOMATION, defer_plugins=True)
+            install_code_mode_tool(agent.tool_registry)
             agent.config.permission_mode = "bypass"
             if job_config:
                 if self._automation_model_enabled(job_config):
@@ -1171,7 +1264,7 @@ class EncreServer:
             await asyncio.sleep(300)
             removed = await self._manager.cleanup_idle()
             if removed:
-                logger.debug('Cleaned up %s idle sessions', removed)
+                logger.debug("Cleaned up %s idle sessions", removed)
             zombies = self._manager.sweep_zombie_sessions()
             if zombies:
                 logger.warning(
@@ -1310,7 +1403,13 @@ class EncreServer:
             # install/update takes place.
             await asyncio.to_thread(shared_skill_registry)
             if registry.host is self._plugin_host:
-                logger.info('Plugin registry warmed up (%s plugins, %s ws_handlers, %s http_routes, %s lifecycle)', len(registry._plugins), len(self._plugin_host.ws_handlers), len(self._plugin_host.http_routes), list(self._plugin_host.lifecycle_hooks.keys()))
+                logger.info(
+                    "Plugin registry warmed up (%s plugins, %s ws_handlers, %s http_routes, %s lifecycle)",
+                    len(registry._plugins),
+                    len(self._plugin_host.ws_handlers),
+                    len(self._plugin_host.http_routes),
+                    list(self._plugin_host.lifecycle_hooks.keys()),
+                )
             # Dynamic authorisation: notify every connected client of
             # third-party plugins awaiting approval so the renderer shows the
             # confirmation dialog (their code is not imported until approved

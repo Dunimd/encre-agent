@@ -78,17 +78,17 @@ from encre.utils.types import PermissionMode  # noqa: F401
 from encre.utils.types import ThinkingConfig  # noqa: F401
 
 
-from ._config_models_part import AgentConfig as AgentConfig, ModelConfig as ModelConfig, ProviderConfig as ProviderConfig, provider_pool_key as provider_pool_key, _group_models_into_providers as _group_models_into_providers, SubAgentConfig as SubAgentConfig, PermissionsConfig as PermissionsConfig
-from ._config_models_part import cfg_get as cfg_get  # noqa: F401
-from ._config_models_part import _thinking_config_to_dict as _thinking_config_to_dict  # noqa: F401
-from ._config_models_part import _thinking_config_from_dict as _thinking_config_from_dict  # noqa: F401
-from ._config_models_part import _optional_float as _optional_float  # noqa: F401
-from ._config_models_part import _optional_int as _optional_int  # noqa: F401
-from ._config_models_part import model_pool_key as model_pool_key  # noqa: F401
-from ._config_models_part import PermissionRule as PermissionRule  # noqa: F401
-from ._config_models_part import NetworkPolicyConfig as NetworkPolicyConfig  # noqa: F401
+from ._config_models import AgentConfig as AgentConfig, ModelConfig as ModelConfig, ProviderConfig as ProviderConfig, provider_pool_key as provider_pool_key, _group_models_into_providers as _group_models_into_providers, SubAgentConfig as SubAgentConfig, PermissionsConfig as PermissionsConfig
+from ._config_models import cfg_get as cfg_get  # noqa: F401
+from ._config_models import _thinking_config_to_dict as _thinking_config_to_dict  # noqa: F401
+from ._config_models import _thinking_config_from_dict as _thinking_config_from_dict  # noqa: F401
+from ._config_models import _optional_float as _optional_float  # noqa: F401
+from ._config_models import _optional_int as _optional_int  # noqa: F401
+from ._config_models import model_pool_key as model_pool_key  # noqa: F401
+from ._config_models import PermissionRule as PermissionRule  # noqa: F401
+from ._config_models import NetworkPolicyConfig as NetworkPolicyConfig  # noqa: F401
 
-from ._config_encre_part import _EncreConfigMethodsMixin as _EncreConfigMethodsMixin
+from ._config_methods import _EncreConfigMethodsMixin as _EncreConfigMethodsMixin
 
 
 __all__ = [
@@ -231,9 +231,7 @@ class EncreConfig(_EncreConfigMethodsMixin):
     #: by :func:`encre.capabilities.process.sandbox.resolve_sandbox_posture`.
     sandbox_posture: str = "workspace-write"
 
-    fetch_domain_policy: dict[str, str] = field(default_factory=dict)
-
-    fetch_domain_default: str = "allow"
+    fetch_domain_policy: dict[str, Any] = field(default_factory=dict)
 
     workspace: str = ""
 
@@ -311,7 +309,7 @@ class EncreConfig(_EncreConfigMethodsMixin):
 
     time_format: str = "24h"
 
-    default_link_behavior: str = "ask"
+    default_link_behavior: str = "system"
 
     auto_expand: bool = True
 

@@ -47,7 +47,7 @@ import { getState, showToast, subscribe } from "../core/state.js";
 // fades back in). Same helper the chat tool actions, the notification panel and
 // the splash screen use — the strip does not invent its own feedback UI.
 import { flashCopyButton } from "../chat/chat_tool_display.js";
-import { FIRMIANA_DISPLAY_NAME, isFirmianaMode } from "../chat/firmiana_profile.js";
+import { getFirmianaDisplayName, isFirmianaMode } from "../chat/firmiana_profile.js";
 import { escapeHtml } from "../core/text.js";
 
 const BAR_ID = "selection-action-bar";
@@ -560,7 +560,7 @@ export function quoteAuthorFor(root: Element | null): string {
   if (root?.closest(".user-item") || root?.classList.contains("user-item")) {
     return t("chat.quoteYou");
   }
-  return isFirmianaMode() ? FIRMIANA_DISPLAY_NAME : t("chat.encreAgent");
+  return isFirmianaMode() ? getFirmianaDisplayName() : t("chat.encreAgent");
 }
 
 

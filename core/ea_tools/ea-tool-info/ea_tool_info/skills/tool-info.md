@@ -1,7 +1,6 @@
 ---
 name: tool-info
 description: "Render a self-contained HTML/CSS/JS card, dashboard or chart inline, or show images/videos in a native media gallery."
-hidden: true
 context: inline
 ---
 

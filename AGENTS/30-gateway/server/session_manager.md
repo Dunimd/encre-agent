@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.server` |
-| Size | 3416 lines |
+| Size | 3462 lines |
 | Tag | — |
 | `__all__` | — |
 | Source | [session_manager.py](../../../core/encre_agent/server/session_manager.py) |
@@ -31,6 +31,8 @@ Do not import these across components: `_migrate_misplaced_files`, `_create_defa
 
 Autonomy classification uses the shared `encre_agent.session_inventory.is_autonomy_session_meta`; the old local `_is_autonomy_session_meta` duplicate was removed.
 
+`_create_default_tool_registry` installs the product-layer default tools directly (`encre_agent.code_mode.install_code_mode_tool` registers `run_code`); plugin tools are still added later by the agent's plugin host, so sessions under different plugin bundles keep independent plugin surfaces.
+
 ## Module constants
 
 | Name | Value |
@@ -38,6 +40,25 @@ Autonomy classification uses the shared `encre_agent.session_inventory.is_autono
 | `FIRMIANA_SESSION_ID` | `'firmiana-main'` |
 | `SESSION_SUMMARY_VERSION` | `3` |
 | `ZOMBIE_SILENCE_SECONDS` | `60.0` |
+
+## Firmiana session namespace
+
+Firmiana still uses this single `SessionManager` and the canonical on-disk
+session format, but its session trees live in the dedicated product directory
+(`~/.dunimd/encre/firmiana/`) instead of the global `sessions/` pool:
+
+* `firmiana-main/` — the resident personal-agent conversation.
+* `autonomy-*` — unattended self-run session records (written by the harness
+  through the `session.storage_root` host hook; still not resumable as chat).
+
+`_session_dir_path`, `create_session`, `load_or_create_session`, `_save_session`,
+`_find_session_dir_anywhere` and `_all_sessions_dirs` route `firmiana-main` to
+`<data>/firmiana/` and keep it out of directory index rows; `_reconcile_index_in_dir`
+and `_project_index_rows` skip both `firmiana-main` and `autonomy-*`. Other
+Firmiana state files (`profile.json`, `goals.json`, `activity.jsonl`,
+`grants.json`, `audit.jsonl`) share the same folder; scans ignore non-session
+entries. Legacy copies under `sessions/firmiana-main` and
+`sub_agents/autonomy-*` are copied at startup by `migrate_firmiana_sessions()`.
 
 ## Session summary schema and index migration
 
@@ -86,12 +107,13 @@ Visibility: **PUBLIC** · In-memory plus on-disk store for every agent session i
 |---|---|---|---|
 | `__init__` | `def __init__(max_concurrent: int=20, idle_timeout: float=3600.0, sessions_dir: str \| None=None) -> None` | Create an empty session store. | PUBLIC |
 | `on_sessions_changed` | `def on_sessions_changed(callback: Callable[[], None]) -> None` | Register a callback fired whenever a session is created, updated, or deleted. | PUBLIC |
-| `notify_session_completed` | `def notify_session_completed() -> None` | Notify subscribers that an agent run has finished and its session was saved. | PUBLIC |
+| `on_session_activity` | `def on_session_activity(callback: Callable[[str, str], None]) -> None` | Register a callback fired on session lifecycle activity (`created`, `state:<value>` on actual state change, `completed`); used by the server to feed Firmiana oversight. | PUBLIC |
+| `notify_session_activity` | `def notify_session_activity(session_id: str, reason: str) -> None` | Invoke every registered activity callback with `(session_id, reason)`, isolating failures. | PUBLIC |
+| `notify_session_completed` | `def notify_session_completed(session_id: str='') -> None` | Notify subscribers that an agent run has finished and its session was saved; fires change callbacks and, when `session_id` is given, emits the `completed` activity signal. | PUBLIC |
 | `_fire_sessions_changed` | `def _fire_sessions_changed() -> None` | Dispatch to every registered change callback, isolating failures. | INTERNAL |
 | `_get_sessions_dir` | `def _get_sessions_dir() -> str` | Return the active sessions directory, creating and loading it lazily. | INTERNAL |
 | `_switch_sessions_dir` | `async def _switch_sessions_dir(_dir: pathlib.Path) -> None` | Rebind session storage to *dir* without stopping any running agent. | INTERNAL |
 | `set_workspace` | `async def set_workspace(ws_id: str \| None) -> None` | Switch session storage to a workspace directory, or back to the global directory. | PUBLIC |
-| `_index_path` | `def _index_path() -> pathlib.Path` | Return the on-disk path of the active directory's ``index.json``. | INTERNAL |
 | `_session_dir_path` | `def _session_dir_path(session_id: str) -> pathlib.Path` | Resolve the on-disk directory of one session, searching past the active pool. | INTERNAL |
 | `_find_session_dir_anywhere` | `def _find_session_dir_anywhere(session_id: str, current_sessions_dir: str) -> str \| None` | Locate a session directory across every workspace and the global directory. | INTERNAL |
 | `_load_index_for_dir` | `def _load_index_for_dir(sessions_dir: str) -> dict[str, Any]` | Read one directory's encrypted index without touching the active mirror. | INTERNAL |
@@ -103,13 +125,12 @@ Visibility: **PUBLIC** · In-memory plus on-disk store for every agent session i
 | `_make_index_entry` | `def _make_index_entry(info: SessionInfo, preview: str='') -> dict[str, Any]` | Build one index row from a live session, carrying forward user-managed fields. | INTERNAL |
 | `_index_add` | `def _index_add(info: SessionInfo, preview: str='') -> None` | Insert or replace a session's index row in the active directory; `firmiana-main` is never indexed. Zero-message sessions are removed from the index instead of being added. | INTERNAL |
 | `_index_remove` | `def _index_remove(session_id: str) -> None` | Drop a session from the active directory's index mirror. | INTERNAL |
-| `_extract_preview_from_messages` | `@staticmethod def _extract_preview_from_messages(messages: list[dict[str, Any]]) -> str` | Derive a sidebar preview from a raw transcript. | INTERNAL |
 | `_bootstrap_index_from_disk` | `def _bootstrap_index_from_disk() -> None` | Thin wrapper delegating to `_reconcile_index_in_dir(self._get_sessions_dir())` (guarded by `_bootstrapped`); shared by every directory-based index query. Tombstoned ids never rebuild a row; any stale index row is dropped and leftover tombstoned folders are collected on bootstrap (retried on later startups if still locked). Sessions with turn files, `view.json`, or recoverable events are summarized through the canonical merged transcript loader. | INTERNAL |
 | `_gc_orphan_shell` | `@staticmethod def _gc_orphan_shell(dir_path: str) -> None` | Delete an orphan session shell that holds no recoverable data. | INTERNAL |
 | `_is_message_empty_shell` | `@staticmethod def _is_message_empty_shell(dir_path: str) -> bool` | Return True when a directory holds only zero-message shell artifacts (`meta.json`/`session.db`/runtime logs and an empty `files/`). | INTERNAL |
 | `_prune_empty_session_entry` | `def _prune_empty_session_entry(session_id: str, sessions_dir: str) -> None` | Drop a zero-message session row and collect its legacy shell directory. | INTERNAL |
 | `_save_session` | `def _save_session(info: SessionInfo) -> None` | Persist one session and refresh the index row it owns. Zero-message sessions are never written; any legacy shell for the id is pruned instead. | INTERNAL |
-| `create_session` | `def create_session(config: EncreConfig \| None=None, session_id: str \| None=None, mode: Any=None) -> SessionInfo` | Create a brand-new in-memory session with a cloned tool registry. | PUBLIC |
+| `create_session` | `def create_session(config: EncreConfig \| None=None, session_id: str \| None=None, mode: Any=None) -> SessionInfo` | Create a brand-new in-memory session with a cloned tool registry; emits `created` activity after the sessions-changed callback. | PUBLIC |
 | `_register_user_message_persist_hook` | `def _register_user_message_persist_hook(info: SessionInfo) -> None` | Attach an ``on_user_message_persisted`` handler that flushes the session. | INTERNAL |
 | `get_live_session` | `def get_live_session(session_id: str) -> SessionInfo \| None` | Return the resident record from the active pool or any parked per-directory pool; required by cross-workspace cancel/stop/steer control paths. | PUBLIC |
 | `index_entry` | `def index_entry(session_id: str) -> dict[str, Any] \| None` | Persisted index row for *session_id* from the current directory. | PUBLIC |
@@ -118,7 +139,7 @@ Visibility: **PUBLIC** · In-memory plus on-disk store for every agent session i
 | `is_execution_live` | `def is_execution_live(session_id: str) -> bool` | Report whether the session's durable execution is currently owned (live lease, live owner, or approval wait). | PUBLIC |
 | `get_execution_run_id` | `def get_execution_run_id(session_id: str) -> str` | Return the run id of the session's durable execution record, or `""`. | PUBLIC |
 | `get_session_state` | `def get_session_state(session_id: str) -> str` | Project the durable execution record onto the reported ``SessionState`` value; the stored state is only an advisory hint. | PUBLIC |
-| `set_session_state` | `def set_session_state(session_id: str, new_state: SessionState) -> None` | Transition a resident session to a new state. | PUBLIC |
+| `set_session_state` | `def set_session_state(session_id: str, new_state: SessionState) -> None` | Transition a resident session to a new state; when the value actually changes, emits `state:<value>` activity. | PUBLIC |
 | `mark_session_event` | `def mark_session_event(session_id: str \| None) -> None` | Refresh the per-session event clock used by zombie detection. | PUBLIC |
 | `sweep_zombie_sessions` | `def sweep_zombie_sessions(max_silence: float=ZOMBIE_SILENCE_SECONDS) -> list[str]` | Flag projected RUNNING sessions with a live durable record whose event stream has gone quiet as stale. | PUBLIC |
 | `force_kill_session` | `def force_kill_session(session_id: str, timeout: float=5.0, *, finalize: bool=True) -> bool` | Kill a resident session run through the shared sync cancel helper `_cancel_session_runtime_sync(timeout=timeout, finalize=finalize, abort_inflight=True, settle_execution=True)`: thread-safe loop cancel (signals terminal abort events), scheduled `loop.abort_inflight()` to drop in-flight model HTTP request, bounded unwind, cancelled-turn finalize and durable execution settle to IDLE; `finalize` can be disabled when deleting. | PUBLIC |
@@ -144,6 +165,9 @@ Visibility: **PUBLIC** · In-memory plus on-disk store for every agent session i
 | `active_count` | `@property def active_count() -> int` | Number of sessions resident in the active pool. | PUBLIC |
 | `list_sessions` | `def list_sessions() -> list[dict[str, Any]]` | Return active-pool resident sessions as renderer-ready rows via the shared `_session_summary_row` builder. | PUBLIC |
 | `list_all_resident_sessions` | `def list_all_resident_sessions() -> list[dict[str, Any]]` | Return summary rows for every resident session across active and parked pools using the same row builder. | PUBLIC |
+| `oversight_activity_snapshot` | `def oversight_activity_snapshot(*, limit: int = 30) -> list[dict[str, Any]]` | Read-only snapshot of every other (non-Firmiana, non-archived) resident session for Firmiana oversight: `session_id`, `name`, `state`, `mode`, `channel`, `last_active`, `message_count`, `preview`, parsed `goal` from `session.metadata.active_goal` (`kind`, `title`, `total`, `done`, `complete`, `approved`, `pending[:6]`, `pending_count`, `updated_at`, `files[:6]`) and `recent` (last 2 non-synthetic user/assistant snippets ≤240 chars). Sorted running/awaiting-approval first, then with active goal, newest first; limit clamped 1–50. Registered as the Firmiana snapshot provider in `server/app.py`. | PUBLIC |
+| `_oversight_text` | `@staticmethod def _oversight_text(content: Any) -> str` | Flatten one message content value (str/list/dict) to plain text. | INTERNAL |
+| `_oversight_recent_messages` | `@classmethod def _oversight_recent_messages(session: Any) -> list[dict[str, str]]` | Last two non-synthetic user/assistant text snippets from the session transcript (best effort). | INTERNAL |
 | `_session_summary_row` | `def _session_summary_row(info: SessionInfo) -> dict[str, Any] \| None` | Canonical resident-session row conversion and listing eligibility filters. | INTERNAL |
 | `query_index` | `def query_index(include_archived: bool=False) -> list[dict[str, Any]]` | Return clean index rows for the active sessions directory via `query_index_for_dir`. | PUBLIC |
 | `query_index_for_dir` | `def query_index_for_dir(sessions_dir: str, *, include_archived: bool=False, default_channel: str="normal") -> list[dict[str, Any]]` | Canonical directory-parameterized index query: runs `_reconcile_index_in_dir(sessions_dir)` (heals legacy `summary_version` rows, drops zero-message shells, collects tombstoned leftover folders, persists healed index) then `_project_index_rows`. Used identically for global, workspace and adapter directories. | PUBLIC |

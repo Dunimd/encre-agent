@@ -168,8 +168,20 @@ class TerminalHandlers:
             ``self._tasks`` so it can be awaited or discarded on shutdown.
         """
         requested = (msg.shell or "").strip()
+        try:
+            from encre import config_store
+
+            ui_settings = config_store.load_settings_file()
+        except Exception:
+            ui_settings = {}
+        if not isinstance(ui_settings, dict):
+            ui_settings = {}
+        configured_shell = str(ui_settings.get("terminal_shell") or "auto").strip()
         if not requested or requested.lower() == "auto":
-            shell = default_shell_path()
+            if configured_shell and configured_shell.lower() != "auto":
+                shell = shell_executable(configured_shell) or default_shell_path()
+            else:
+                shell = default_shell_path()
         else:
             shell = shell_executable(requested) or requested
         if not shell:
@@ -181,12 +193,17 @@ class TerminalHandlers:
             )
             return
         shell_args = msg.shell_args or []
-        # Resolve cwd per mode instead of process-wide os.chdir:
-        # - workspace mode: the connection's active workspace directory;
-        # - general mode: the current session's files/ directory.
+        # Resolve cwd per the settings panel's ``terminal_start_dir``:
+        # - home (default): the user's home directory, matching the desktop
+        #   terminal;
+        # - workspace: the connection's active workspace directory, or the
+        #   current session's files/ directory when no workspace is active.
         # Never fall back to the host data root as a generic shell cwd.
+        start_dir = str(ui_settings.get("terminal_start_dir") or "home").strip().lower()
         workspace = str(getattr(self, "_workspace_path", "") or "").strip()
-        if workspace:
+        if start_dir != "workspace":
+            spawn_cwd = os.path.expanduser("~")
+        elif workspace:
             if not os.path.isdir(workspace):
                 await self._send(
                     ws,

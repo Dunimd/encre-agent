@@ -79,13 +79,13 @@ from encre.utils.types import (
 
 from ._google_common import logger as logger
 
-from ._google_part1 import _GoogleBackend_Part1 as _GoogleBackend_Part1
+from ._google_transport import _GoogleTransportMixin as _GoogleTransportMixin
 
-from ._google_part2 import _GoogleBackend_Part2 as _GoogleBackend_Part2
+from ._google_models import _GoogleModelsMixin as _GoogleModelsMixin
 
-from ._google_part3 import _GoogleBackend_Part3 as _GoogleBackend_Part3
+from ._google_media import _GoogleMediaMixin as _GoogleMediaMixin
 
-class GoogleBackend(_GoogleBackend_Part1, _GoogleBackend_Part2, _GoogleBackend_Part3, BaseBackend):
+class GoogleBackend(_GoogleTransportMixin, _GoogleModelsMixin, _GoogleMediaMixin, BaseBackend):
     """Google backend for the 2026 Gemini model lineup.
 
     Supports Gemini 2.5 Pro (default) and Gemini 2.5 Flash via Google's

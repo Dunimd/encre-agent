@@ -12,7 +12,7 @@ market CLI, and an offline plugin registry.
 | PyO3 bindings | `native/crates/encre-py/` | Rust | Extension module `_native`; package `encre-py`, lib name `_native` |
 | Encre Agent Harness | `harness/encre/` | Python | Turn loop, agents, backends, tools, skills, plugins runtime, memory, modes, safety, sessions |
 | Encre Agent | `core/encre_agent/` | Python | WebSocket protocol, HTTP server, IM gateway, settings, scheduler glue, market catalog |
-| Bundled plugins | `core/ea_tools/` | Python | 205 standalone `ea-skill-*` / `ea-connector-*` / `ea-tool-*` / `ea-plugin-*` (core) packages |
+| Bundled plugins | `core/ea_tools/` | Python | 182 standalone `ea-skill-*` / `ea-connector-*` / `ea-tool-*` (core) packages |
 | Encre Agent Desktop | `desktop/` | TypeScript/Electron | Main process, preload, renderer UI, tray, browser tabs, ESD child windows |
 | Plugin UI SDK | `sdk/` | TypeScript | Plugin-facing UI contract (`EA_UI_*`, slots, RPC names) |
 | Plugin market CLI | `cli/ea_plugin_cli/` | Python | `encre-plugin` init/sdk/build/verify/publish/catalog |
@@ -97,7 +97,7 @@ d:/encre
 ├── harness/encre/          # Harness library (+ compiled _native.pyd)
 ├── harness/tests/          # Harness test suite
 ├── core/encre_agent/       # Gateway + server (regular package `encre_agent`)
-├── core/ea_tools/          # 205 bundled plugin packages
+├── core/ea_tools/          # 182 bundled plugin packages
 ├── backend/tests/          # Backend test suite
 ├── desktop/                # Electron client (main.ts, preload.ts, renderer/, scripts/)
 ├── sdk/                    # Plugin UI SDK (own package.json + build.mjs)

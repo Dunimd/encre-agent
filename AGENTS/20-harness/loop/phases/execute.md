@@ -15,7 +15,7 @@
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
 | `UndoStack` | class | `class UndoStack` | Explicit LIFO undo stack for write-tool side effects. | PUBLIC |
-| `PhaseExecuteMixin` | class | `class PhaseExecuteMixin` | Primary tool execution (safe-parallel and unsafe-sequential). | PUBLIC |
+| `PhaseExecuteMixin` | class | `class PhaseExecuteMixin` | Primary tool execution (safe-parallel and unsafe-sequential). Finished, cancelled, crashed and cascade-tombstoned calls all settle terminal events through `tool_execution.complete_tool_call`, and record undo/evolution/optimizer effects plus artifacts/references/plan updates through the shared `tool_execution` helpers. | PUBLIC |
 | `ExecuteToolsPhase` | class | `class ExecuteToolsPhase` | Turn-scoped phase: execute the prepared tool calls. | PUBLIC |
 
 ## Classes
@@ -45,6 +45,7 @@ Visibility: **PUBLIC** · Primary tool execution (safe-parallel and unsafe-seque
 | `_undo_discard_for_tool` | `def _undo_discard_for_tool(name: str, args: dict[str, Any], pending: dict[str, dict[str, Any]]) -> None` | Drop pending undo captures after a failed/cancelled write tool. | INTERNAL |
 | `_execute_tool_with_timeout` | `async def _execute_tool_with_timeout(tool: Any, args: dict[str, Any]) -> Any` | Run one tool directly with the configured per-call deadline. | INTERNAL |
 | `_run_capability` | `async def _run_capability(p: dict[str, Any], *, turn_key: str='', on_retry: Any=None, execute_fn: Any=None) -> Any` | Execute one prepared tool through the Capability Gateway (policy decision, descriptor, timeout, idempotency/effect journal); `execute_fn` overrides the tool runner for streaming progress callbacks (agent tool, including its workflow/team orchestration). | INTERNAL |
+| `invoke_scoped_tool` | `async def invoke_scoped_tool(name: str, arguments: dict[str, Any] \| None=None, *, allowed_tools: list[str] \| tuple[str, ...] \| None=None, parent_call_id: str='') -> dict[str, Any]` | Run one nested tool call on behalf of an active parent tool call under the parent token, canonical gate and Capability Gateway; fail-closed on ask/deny, scope/schema errors and harness control tools; callers enforce additional product policies such as recursion blocking; never writes transcript messages. | PUBLIC |
 | `_idem_key_for` | `def _idem_key_for(name: str, args: dict[str, Any], call_id: str='') -> str` | Content-addressed idempotency key for a guarded tool call. | INTERNAL |
 | `_audit_builtin_call` | `def _audit_builtin_call(p: dict[str, Any], ok: bool, error: str='', latency_ms: float=0.0) -> None` | Audit one settled tool call at the loop level (builtin only). | INTERNAL |
 | `_phase_execute_tools` | `async def _phase_execute_tools(t: TurnContext) -> AsyncGenerator[Any]` | Split prepared tools into safe/unsafe groups and execute them. | INTERNAL |
@@ -55,6 +56,18 @@ A dict carrying a failure marker (`failed`, `error`, `error_message`, or
 `status == "failed"`) sets the tool call's error flag (`tool_error=True`) and
 ensures non-empty `Error: <reason>` content, so a failed `agent` sync launch is
 reported to the model instead of appearing as an empty success.
+
+Scoped nested tool dispatch: `invoke_scoped_tool` requires a non-empty parent
+tool-call token, rejects harness loop-control tools through `CONTROL_TOOLS`
+and enforces optional `allowed_tools` plus the tool's argument schema, then
+runs the canonical `gate_tool_call(..., interactive=False,
+check_retry_guard=False)` gate. `ask` / deferred / `deny` decisions fail closed
+without interactive prompts; allowed calls execute via `_run_capability(p)` +
+`normalize_tool_result(..., apply_handoff=False)` and return
+`{"content", "is_error"}` to the caller without transcript writes. Callers
+(such as the product-layer Code Mode runtime in `encre_agent.code_mode`) invoke
+this method directly and enforce any additional policy (for example refusing
+recursion into the parent tool) before dispatching.
 
 ### `ExecuteToolsPhase` (LoopPhase)
 

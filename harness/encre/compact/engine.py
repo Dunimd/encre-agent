@@ -94,6 +94,7 @@ from encre.compact._compaction import (  # noqa: F401
     _SUMMARY_SECTION_REMINDER,
     _budget_fallback,
     _build_compacted,
+    _build_native_compacted,
     _fit_text_to_tokens,
     _estimate_message_tokens,
     _generate_summary,
@@ -103,6 +104,7 @@ from encre.compact._compaction import (  # noqa: F401
     _sanitize_tool_groups,
     _SectionValidation,
     _segmented_rescue,
+    _split_native_compaction_input,
     _validate_summary_sections,
     compact_summary_token_budget,
     extract_user_requirements,
@@ -481,6 +483,10 @@ class CompactEngine:
         """
         if self._failure_count >= MAX_CONSECUTIVE_COMPACT_FAILURES:
             return False
+        if getattr(backend, "supports_native_compaction", lambda: False)():
+            # Native compaction runs one authoritative server call at
+            # compaction time; speculating a local summary would be wasted.
+            return False
         if time.time() < self._summary_failure_cooldown_until:
             return False
         compact_msgs, _window, _budget = self._build_compact_request(
@@ -670,11 +676,14 @@ class CompactEngine:
         *,
         enable_caching: bool = False,
         force: bool = False,
+        tools: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]] | None:
-        """Run model-driven summarisation.
+        """Run context compaction, preferring a provider-native checkpoint.
 
-        Uses *backend* to generate a structured summary of the
-        conversation.  Returns a new message list with:
+        Backends that advertise ``supports_native_compaction()`` are compacted
+        server-side first (see :meth:`_try_native_compaction`); failures or
+        non-shrinking results fall back to model-driven summarisation via
+        *backend*.  Returns a new message list with:
         - System message preserved
         - Summary inserted as user message with ``is_compact_summary: True``
         - Last 2 turns preserved after the summary
@@ -754,6 +763,22 @@ class CompactEngine:
             while len(self._pre_compact_cache) > _PRE_COMPACT_CACHE_MAX_SESSIONS:
                 oldest = next(iter(self._pre_compact_cache))
                 self._pre_compact_cache.pop(oldest, None)
+
+        # Provider-native compaction: one server-side call yields a signed
+        # block / encrypted checkpoint that we replay verbatim, preferring it
+        # over the local summariser whenever the provider supports it.  Any
+        # failure or non-shrinking result falls through to the local path.
+        native_compacted = await self._try_native_compaction(
+            messages,
+            backend,
+            window=_initial_window,
+            summary_budget=summary_budget,
+            workspace_context=workspace_context,
+            tools=tools,
+            turn_count=turn_count,
+        )
+        if native_compacted is not None:
+            return native_compacted
 
         # Build the compact prompt -- strip images/documents and BOUND the
         # request to the provider window.  The old implementation sent the
@@ -929,19 +954,104 @@ class CompactEngine:
         )
 
         # ── Post-compact fit check + ineffective tracking (Hermes port) ──
-        # If the compacted result is still over the context window (or barely
-        # shrank), the compaction did not do its job.  Track consecutive
-        # ineffective passes so automatic compaction backs off instead of
-        # re-firing every turn; the summary LLM failure goes into cooldown.
         try:
             _window = backend.context_window_size()
         except Exception:
             _window = 0
-        _save_ratio = (est - new_est) / est if est else 0.0
-        if new_est >= _window > 0:
+        self._record_compaction_result(est, new_est, _window)
+
+        return compacted
+
+    async def _try_native_compaction(
+        self,
+        messages: list[dict[str, Any]],
+        backend: Any,
+        *,
+        window: int,
+        summary_budget: int,
+        workspace_context: str,
+        tools: list[dict[str, Any]] | None,
+        turn_count: int,
+    ) -> list[dict[str, Any]] | None:
+        """Run provider-native compaction and build its replayable view.
+
+        Older messages are sent to the provider; the latest real user turn
+        (and whatever else fits in the recent-tail budget) stays verbatim
+        after the checkpoint so a pending request still has its instruction.
+        The provider's opaque record is persisted on the synthetic boundary
+        message and projected verbatim by the matching backend.  Returns
+        ``None`` (caller uses the local summary path) when native compaction
+        is unsupported, fails, returns no usable record, or does not shrink.
+        """
+        if not getattr(backend, "supports_native_compaction", lambda: False)():
+            return None
+        tail_budget = int(window * 0.16) if window > 0 else 0
+        older, tail = _split_native_compaction_input(
+            messages, tail_token_budget=tail_budget,
+        )
+        if not any(msg.get("role") != "system" for msg in older):
+            return None
+        try:
+            result = await backend.native_compact(
+                older,
+                max_tokens=summary_budget,
+                tools=tools,
+            )
+        except Exception as exc:
+            logger.info("native compaction unavailable: %s", exc)
+            return None
+        if result is None or not getattr(result, "is_valid", lambda: False)():
+            return None
+        try:
+            record = result.to_record()
+        except Exception:
+            return None
+        if not isinstance(record, dict):
+            return None
+        system_messages = [
+            msg for msg in messages if msg.get("role") == "system"
+        ]
+        compacted = _build_native_compacted(
+            system_messages,
+            record,
+            str(getattr(result, "summary", "") or ""),
+            tail,
+            workspace_context=workspace_context,
+        )
+        before = count_message_tokens(messages)
+        after = count_message_tokens(compacted)
+        if before > 0 and after >= before:
+            logger.info(
+                "native compaction did not shrink context (%dk -> %dk)",
+                before // 1000, after // 1000,
+            )
+            return None
+        self._failure_count = 0
+        self._last_compact_turn = turn_count
+        try:
+            effective_window = int(backend.context_window_size() or 0)
+        except Exception:
+            effective_window = 0
+        self._record_compaction_result(before, after, effective_window)
+        logger.info(
+            "native compaction done turn=%d msgs %d->%d tokens %dk->%dk protocol=%s",
+            turn_count, len(messages), len(compacted), before // 1000,
+            after // 1000, getattr(result, "protocol", ""),
+        )
+        return compacted
+
+    def _record_compaction_result(
+        self,
+        before_tokens: int,
+        after_tokens: int,
+        window: int,
+    ) -> None:
+        """Update ineffective-compaction tracking for one installed view."""
+        _save_ratio = (before_tokens - after_tokens) / before_tokens if before_tokens else 0.0
+        if after_tokens >= window > 0:
             logger.warning(
                 "result still over context %dk >= %dk -- treating as ineffective",
-                new_est // 1000, _window // 1000,
+                after_tokens // 1000, window // 1000,
             )
             self._ineffective_compaction_count += 1
             self._summary_failure_cooldown_until = time.time() + _COMPACT_FAILURE_COOLDOWN_SECONDS
@@ -953,8 +1063,6 @@ class CompactEngine:
             self._ineffective_compaction_count += 1
         else:
             self._ineffective_compaction_count = 0
-
-        return compacted
 
     def get_archive(self, session_id: str) -> list[dict[str, Any]] | None:
         """Retrieve pre-compact messages for *session_id* from the archive cache.

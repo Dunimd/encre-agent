@@ -453,7 +453,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             for row in search_sessions(dir_path, q, limit=limit):
                 row["store"] = dir_path
                 rows.append(row)
-        rows.sort(key=lambda row: (row.get("updated") or 0), reverse=True)
+        rows.sort(key=lambda row: row.get("updated") or 0, reverse=True)
         rows = rows[:limit]
         return _json_response({"query": q, "results": rows, "total": len(rows)})
 
@@ -514,10 +514,12 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
         float_ranges = {
             "autonomy_idle_after": (60.0, 24 * 3600.0),
             "autonomy_tick": (30.0, 3600.0),
+            "autonomy_watch_interval": (300.0, 24 * 3600.0),
             "consolidation_interval_hours": (0.5, 168.0),
         }
-        str_keys = {"evolution_model"}
-        enum_keys = {"autonomy_tool_mode": {"off", "readonly", "write"}}
+        str_keys = {"decision_model", "execution_model"}
+        enum_keys = {"autonomy_tool_mode": {"readonly", "write"}}
+        list_keys = {"env_file_exclude_paths"}
         for key in config_keys:
             raw = query.get(key, [None])[0]
             if raw is None:
@@ -540,6 +542,24 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
                 elif key in str_keys:
                     # A designated explicit model id; never a session fallback.
                     value = str(raw).strip()[:200]
+                elif key in list_keys:
+                    text = str(raw).strip()
+                    if text.startswith("["):
+                        parsed = json.loads(text)
+                        if not isinstance(parsed, list):
+                            raise ValueError("list expected")
+                        items = parsed
+                    else:
+                        items = [part for part in text.replace("\r", "\n").split("\n")]
+                    cleaned: list[str] = []
+                    for part in items:
+                        for piece in str(part).split(","):
+                            entry = piece.strip()[:500]
+                            if entry and entry not in cleaned:
+                                cleaned.append(entry)
+                    if len(cleaned) > 64:
+                        raise ValueError("too many paths")
+                    value = cleaned
                 else:
                     continue
             except (TypeError, ValueError):
@@ -596,6 +616,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             payload = evolution_tree(store=_live_store)
             try:
                 from encre_agent.paths import get_data_dir
+                from encre_agent.firmiana.constants import FIRMIANA_STORE_NAME
                 from encre.improve.evolution.engine import get_shared_evolution_engine
 
                 engine = get_shared_evolution_engine()
@@ -611,7 +632,8 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
                         sid = str(item.get("session_id") or "")
                         if sid:
                             item["has_session"] = (
-                                (root / "sub_agents" / sid).is_dir()
+                                (root / FIRMIANA_STORE_NAME / sid).is_dir()
+                                or (root / "sub_agents" / sid).is_dir()
                                 or (root / "sessions" / sid).is_dir()
                             )
                         runs.append(item)
@@ -620,9 +642,7 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
 
                         main_dir = _find_session_dir(root, "firmiana-main")
                         if main_dir is not None:
-                            turn_files = sorted(
-                                f for f in main_dir.glob("turn_*.json") if f.stem[5:].isdigit()
-                            )
+                            turn_files = sorted(f for f in main_dir.glob("turn_*.json") if f.stem[5:].isdigit())
                             if turn_files:
                                 latest = max(f.stat().st_mtime for f in turn_files)
                                 runs.append(
@@ -696,11 +716,13 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             from encre import EncreGitRepo
 
             repo = EncreGitRepo(workspace=workspace)
-            return _json_response({
-                "current": repo.get_branch(),
-                "base": repo.resolve_base_branch(),
-                "branches": repo.list_branches(),
-            })
+            return _json_response(
+                {
+                    "current": repo.get_branch(),
+                    "base": repo.resolve_base_branch(),
+                    "branches": repo.list_branches(),
+                }
+            )
         except Exception as e:
             return _json_response({"error": str(e)})
 
@@ -893,7 +915,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/commit":
-
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -926,7 +947,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/push":
-
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -975,7 +995,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/pull":
-
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -1025,7 +1044,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/behind":
-
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -1081,7 +1099,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"behind": -1, "error": str(e)})
 
     if base_path == "/git/pr":
-
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -1140,7 +1157,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/worktree/list":
-
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -1190,7 +1206,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/worktree/add":
-
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:
@@ -1223,7 +1238,6 @@ def handle_admin(path: str, manager: SessionManager, request_headers: Any = None
             return _json_response({"error": str(e)})
 
     if base_path == "/git/worktree/remove":
-
         workspace = query.get("workspace", [""])[0]
         _ws_err = _workspace_error(workspace)
         if _ws_err:

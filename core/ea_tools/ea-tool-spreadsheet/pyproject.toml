@@ -36,11 +36,6 @@ text = "Apache-2.0"
 [project.entry-points."ea.plugins"]
 spreadsheet = "ea_tool_spreadsheet.plugin:create_plugin"
 
-[project.optional-dependencies]
-all = [
-    "openpyxl>=3.1",
-]
-
 [tool.ea]
 danger_levels = {spreadsheet = "high"}
 icon = "table"

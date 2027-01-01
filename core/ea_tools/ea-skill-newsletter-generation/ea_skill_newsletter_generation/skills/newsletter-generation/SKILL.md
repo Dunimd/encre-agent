@@ -7,7 +7,6 @@ aliases:
   - industry-briefing
 argument_hint: "[topic, format, and audience]"
 user_invocable: true
-hidden: true
 context: inline
 ---
 

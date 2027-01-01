@@ -7,7 +7,6 @@ aliases:
   - weekly-update
 argument_hint: "[the update or communication to write]"
 user_invocable: true
-hidden: true
 context: inline
 resources: examples/*.md
 ---

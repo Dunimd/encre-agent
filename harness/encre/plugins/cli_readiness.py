@@ -171,16 +171,16 @@ def _shared_registry(registry: Any | None = None) -> Any | None:
     if registry is not None:
         return registry
     try:
-        from encre.plugins.registry import get_shared_plugin_registry_raw
+        from encre.plugins.registry import get_shared_plugin_registry
 
-        return get_shared_plugin_registry_raw()
+        return get_shared_plugin_registry()
     except Exception as exc:  # noqa: BLE001 - registry optional in unit tests
         logger.debug("shared registry unavailable: %s", exc)
         return None
 
 
 def manifest_for_plugin(plugin_name: str, registry: Any | None = None) -> Any | None:
-    """Look up one registered plugin manifest."""
+    """Look up one registered plugin manifest (ensuring discovery has run)."""
     name = str(plugin_name or "").strip()
     if not name:
         return None
@@ -195,6 +195,17 @@ def manifest_for_plugin(plugin_name: str, registry: Any | None = None) -> Any | 
     for manifest in reg.list_all():
         if str(getattr(manifest, "name", "") or "") == name:
             return manifest
+    if registry is None:
+        discover = getattr(reg, "discover_all", None)
+        if callable(discover):
+            discover(wait=False)
+            if callable(getter):
+                manifest = getter(name)
+                if manifest is not None:
+                    return manifest
+            for manifest in reg.list_all():
+                if str(getattr(manifest, "name", "") or "") == name:
+                    return manifest
     return None
 
 
@@ -219,9 +230,7 @@ def manifest_for_skill(skill_name: str, registry: Any | None = None) -> Any | No
 async def notify_auth_required(manifest: Any, state: CliReadiness) -> bool:
     """Ask connected frontend clients to open the plugin login surface."""
     try:
-        from encre.plugins.registry import get_shared_plugin_registry_raw
-
-        registry = get_shared_plugin_registry_raw()
+        registry = _shared_registry()
         host = getattr(registry, "host", None)
         if host is None or not getattr(host, "can_broadcast", False):
             return False

@@ -30,7 +30,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_collect_tool_use_ids`, `_insert_after_tool_results`
+Do not import these across components: `_collect_tool_use_ids`
 
 ## Module constants
 

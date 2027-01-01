@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 4194 lines |
+| Size | 4220 lines |
 | Source | [stream.ts](../../../../desktop/renderer/src/core/stream.ts) |
 
 `handleEvent` forwards server frame `plugin_auth_required` as DOM event `encre-plugin-auth-required` (`detail: {name, display_name, stage, message}`), consumed by `features/plugin_auth.ts` to open the shared login card.
@@ -49,7 +49,7 @@ Before `_shouldRejectSessionScopedEvent` runs in `handleEvent`, any session-boun
 
 ## Session loading phase (single source of truth)
 
-`_pendingResumes` is the only resume handshake state, mutated only through `_markResumePending(sid, pending)`. `getSessionLoadPhase(sid)` is the single derived query consumed by both App and Chat: `"ready"` (no pending resume), `"loading"` (pending and no cached transcript snapshot), or `"refreshing"` (pending but a cached snapshot exists, or the freshly loaded transcript is waiting to be painted). `setRequestedSessionId` writes the pending entry and `onSessionLoadChange(cb)` notifies App whenever the set changes; Chat and App share this one query with no duplicate predicates. Firmiana (`firmiana-main`) is deliberately never marked pending because its direct-send frames are suppressed.
+`_pendingResumes` is the only resume handshake state, mutated only through `_markResumePending(sid, pending)`. `getSessionLoadPhase(sid)` is the single derived query consumed by both App and Chat: `"ready"` (no pending resume), `"loading"` (pending and no cached transcript snapshot), or `"refreshing"` (pending but a cached snapshot exists, or the freshly loaded transcript is waiting to be painted). `setRequestedSessionId` writes the pending entry and `onSessionLoadChange(cb)` notifies App whenever the set changes; Chat and App share this one query with no duplicate predicates. Firmiana (`firmiana-main`) is deliberately never marked pending: it opens through the normal `resumeSession` flow and adopts the authoritative `session_ready` snapshot without the pending transcript overlay.
 
 `session_ready` clears the pending marker only **after** the resolved transcript is ready for paint, so the whole-content overlay can never uncover a blank frame: empty sessions clear before `chat.renderForce()` paints the welcome screen; restored transcripts with ≤20 messages `renderForce()` synchronously then clear; larger transcripts schedule `requestRender()` (the scheduler's rAF) and clear in a follow-up `requestAnimationFrame`, after that paint has committed. Failed resumes clear the marker and force a render so the cleared tape becomes the welcome screen instead of staying blank.
 
@@ -116,6 +116,10 @@ request map stays in `features/plugin_auth.ts`, so the stream layer resolves
 credential saves/clears and masked status reads without importing UI code.
 
 ## Firmiana frames
+
+`firmiana_watch` (server reply and desktop `firmiana_watch` request pairing) is
+forwarded by `handleEvent` to `encre-firmiana-watch`; `firmiana_goal` and
+`firmiana_task` follow the same dispatch path.
 
 Firmiana (`firmiana-main`) is an ordinary conversation, so `handleEvent()` applies the
 same session-scope filters as any other session: no Firmiana-specific drop exists.

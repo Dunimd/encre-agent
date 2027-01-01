@@ -45,6 +45,12 @@ Hook names are capability-level.  The contract vocabulary:
 ``session.tool_policy``
     ``(session_id: str, tool_name: str) -> str``
     Denial reason for one tool call in a session (``""`` allows).
+``session.storage_root``
+    ``(session_id: str) -> str``
+    Logical storage namespace for one session's tree (default ``sessions``).
+``session.storage_roots``
+    ``() -> list[str]``
+    Extra logical namespaces that may hold session trees besides ``sessions``.
 ``evolution.self_run_brief``
     ``() -> str``
     Brief prepended to an unattended self-run plan's prompt.
@@ -53,7 +59,8 @@ Hook names are capability-level.  The contract vocabulary:
     Session id that receives evolution control-request surface notices.
 ``manage.host_actions``
     ``() -> dict[str, dict]``
-    Extra manage-tool actions contributed by the host layer.
+    Extra manage-tool actions contributed by the host layer. Each handler takes
+    ``(loop, kwargs)`` and returns a string, or an awaitable resolving to one;
 
 Every provider is optional: with no host loaded (a harness-only run) each
 lookup returns its default and the base behaves as a generic framework.

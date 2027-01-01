@@ -72,7 +72,11 @@ class _CloudStoragePlugin(EncrePlugin):
         # Icon name resolved against the frontend's icon font.
         icon="hard-drive",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: cloud_storage.",
+        description=(
+            "List, read, upload, and download objects across Amazon S3, "
+            "Google Cloud Storage, and Azure Blob Storage, including "
+            "China-region endpoints."
+        ),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -83,9 +87,20 @@ class _CloudStoragePlugin(EncrePlugin):
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "cloud"],
-        provides_tools=['cloud_storage'],
-        provides_skills=["tool-cloud-storage"],
+        tags=[
+            "system-default",
+            "tool",
+            "cloud",
+            "storage",
+            "s3",
+            "gcs",
+            "azure-blob",
+            "object-storage",
+            "upload",
+            "download",
+        ],
+        provides_tools=["cloud_storage"],
+        provides_skills=["tool-cloud-storage", "s3", "cloud"],
         activation_events=[],
         # Credentials are consumed from the environment by design; we
         # do not request a persistent filesystem permission here because
@@ -100,7 +115,28 @@ class _CloudStoragePlugin(EncrePlugin):
         # Resource grants enforced by the engine (``context.resources``);
         # anything not listed here is denied for this plugin.
         resources={
-            "environment": ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION", "AWS_DEFAULT_REGION", "AZURE_STORAGE_CONNECTION_STRING", "GOOGLE_APPLICATION_CREDENTIALS"],
+            "network": [
+                "*.amazonaws.com",
+                "*.amazonaws.com.cn",
+                "storage.googleapis.com",
+                "*.googleapis.com",
+                "*.blob.core.windows.net",
+                "*.blob.core.chinacloudapi.cn",
+            ],
+            "environment": [
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+                "AWS_SESSION_TOKEN",
+                "AWS_REGION",
+                "AWS_DEFAULT_REGION",
+                "AWS_PROFILE",
+                "AWS_ENDPOINT_URL",
+                "GOOGLE_APPLICATION_CREDENTIALS",
+                "GOOGLE_CLOUD_PROJECT",
+                "AZURE_STORAGE_CONNECTION_STRING",
+                "AZURE_STORAGE_ACCOUNT",
+                "AZURE_STORAGE_KEY",
+            ],
             "file_read": ["**"],
             "file_write": ["**"],
         },

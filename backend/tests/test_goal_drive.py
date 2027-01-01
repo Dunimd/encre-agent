@@ -44,6 +44,7 @@ from unittest.mock import MagicMock, patch
 
 from encre.config import EncreConfig
 from encre.loop import EncreLoop
+from encre.loop.tool_execution import handle_goal_complete
 from encre.loop.turn_ctx import TurnContext, TurnExit
 from encre.recovery import PostStreamAction, PostStreamDecision
 from encre.modes.goal import (
@@ -476,6 +477,50 @@ class TestStopGateDrivesTheGoal:
 
 
 # ── Lifetime: user exit, mode switch, reload ─────────────────────────
+
+
+class TestGoalCompleteTool:
+    """goal_complete is the shared explicit completion signal for goal/spec."""
+
+    async def test_goal_complete_finishes_approved_spec_drive(self):
+        loop = _make_loop()
+        _activate(loop, [PENDING], kind="spec")
+        t = _make_turn(loop)
+        p = {"name": "goal_complete", "client_id": "call-1", "id": "call-1"}
+
+        events = [ev async for ev in handle_goal_complete(loop, t, p)]
+
+        assert events
+        assert p.get("skip") is True and not p.get("error")
+        assert loop._mode_mgr.mode_paused is True
+        assert loop._mode_mgr.goal_completed is True
+        assert loop._mode_mgr.active_goal is None
+        assert loop.config.slash_command_mode == "spec"
+
+    async def test_goal_complete_rejected_during_spec_review(self):
+        loop = _make_loop()
+        loop.set_mode("spec")
+        t = _make_turn(loop)
+        p = {"name": "goal_complete", "client_id": "call-1", "id": "call-1"}
+
+        events = [ev async for ev in handle_goal_complete(loop, t, p)]
+
+        assert events
+        assert p.get("skip") is True
+        assert "submit_review" in str(p.get("error") or "")
+        assert loop._mode_mgr.mode_paused is False
+
+    async def test_goal_complete_rejected_in_normal_mode(self):
+        loop = _make_loop()
+        t = _make_turn(loop)
+        p = {"name": "goal_complete", "client_id": "call-1", "id": "call-1"}
+
+        events = [ev async for ev in handle_goal_complete(loop, t, p)]
+
+        assert events
+        assert p.get("skip") is True
+        assert "goal or spec" in str(p.get("error") or "")
+        assert loop._mode_mgr.mode_paused is False
 
 
 class TestGoalLifetime:

@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent` |
-| Size | 247 lines |
+| Size | 244 lines |
 | Tag | — |
 | `__all__` | build_slack_manifest |
 | Source | [slack_cli.py](../../core/encre_agent/slack_cli.py) |

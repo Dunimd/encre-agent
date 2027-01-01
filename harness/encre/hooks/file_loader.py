@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from encre.capabilities._encoding import decode_bytes
-from encre.capabilities.process import create_subprocess_exec
+from encre.capabilities.process import create_subprocess_exec, scrubbed_child_env
 from encre.hooks.system import EncreHookSystem
 from encre.hooks.types import USER_HOOK_EVENTS, HookEventType, HookResult
 from encre.logging_config import get_logger
@@ -225,20 +225,6 @@ def _extract_entries(raw: dict[str, Any], source_path: str) -> list[HookEntry]:
     return entries
 
 
-_SECRET_ENV_RE = re.compile(
-    r"(?i)(api[_-]?key|token|secret|password|passwd|credential|auth)"
-)
-
-
-def _sanitized_hook_env() -> dict[str, str]:
-    """Return the parent environment with credential-like variables removed."""
-    return {
-        key: value
-        for key, value in os.environ.items()
-        if not _SECRET_ENV_RE.search(key)
-    }
-
-
 _RESERVED_PAYLOAD_KEYS = frozenset(
     {"session_id", "transcript_path", "cwd", "permission_mode", "hook_event_name"}
 )
@@ -394,7 +380,7 @@ async def _run_command_entry(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            env=_sanitized_hook_env(),
+            env=scrubbed_child_env(),
         )
     except FileNotFoundError as e:
         logger.warning("Hook command not found: %s (%s)", entry.command, e)

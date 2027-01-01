@@ -5,7 +5,6 @@ aliases: [test, unittest, spec]
 when_to_use: ".py .rs .js .ts .go .java"
 argument_hint: "[files or modules to generate tests for]"
 user_invocable: true
-hidden: true
 context: inline
 ---
 

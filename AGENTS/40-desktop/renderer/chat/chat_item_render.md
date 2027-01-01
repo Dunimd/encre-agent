@@ -78,7 +78,7 @@
 
 
 
-`compactStrip`, `pickMessageField`, `firmianaReplyActionImpl`, `renderAIHeaderImpl`, `renderModeCardImpl`, `splitLeadingQuote`, `timeSepHtml`, `renderUserItemImpl`, `renderThinkingStripImpl`, `renderToolCallImpl`, `renderToolTimelineImpl`, `renderInfoCardImpl`, `peerField`, `renderPeerCardImpl`, `renderFileCardImpl`, `renderTerminalCardImpl`, `renderExpandableStripImpl`, `renderToolItemSimpleImpl`, `renderAgentImpl`, `renderQuestionCardImpl`, `_agentTaskDividersImpl`, `renderAssistantTextImpl`, `renderErrorCardImpl`, `renderWarningCardImpl`, `renderBranchSwitcherImpl`, `renderCompactStartingCardImpl`, `pickRetryReason`, `renderRetryNoticeImpl`, `renderCompactCardImpl`, `renderCompactNoticeImpl`, `renderSystemMessageImpl`
+`compactStrip`, `pickMessageField`, `firmianaReplyActionImpl`, `timeToggleHtml`, `renderAIHeaderImpl`, `renderModeCardImpl`, `splitLeadingQuote`, `renderUserItemImpl`, `renderThinkingStripImpl`, `renderToolCallImpl`, `renderToolTimelineImpl`, `renderInfoCardImpl`, `peerField`, `renderPeerCardImpl`, `renderFileCardImpl`, `renderTerminalCardImpl`, `renderExpandableStripImpl`, `renderToolItemSimpleImpl`, `renderAgentImpl`, `renderQuestionCardImpl`, `_agentTaskDividersImpl`, `renderAssistantTextImpl`, `renderErrorCardImpl`, `renderWarningCardImpl`, `renderBranchSwitcherImpl`, `renderCompactStartingCardImpl`, `pickRetryReason`, `renderRetryNoticeImpl`, `renderCompactCardImpl`, `renderCompactNoticeImpl`, `renderSystemMessageImpl`
 
 Compaction rows (`compact`, live or completed) render through `compactStrip()` as a single non-expandable `.strip-item.compact-strip-item` bar matching the thinking strip (icon + caption, no chevron/body/click toggle). Completed rows use the same `fold-vertical` icon as the `/compact` slash command; live compaction uses the unified spinner in the icon slot. There is no parallel marker/notice rendering path: backend summaries and persisted notices both arrive as canonical `compact_notice` wire entries and normalize to frontend `notice` records mapped to the single `compact` timeline item. Legacy model-switch notices are no longer supported anywhere end-to-end.
 
@@ -149,6 +149,11 @@ call it through `this`, never as a free function. The answer text uses the share
 bubble style. When `item.timeLabel` is set, the time divider is emitted as a block
 
 sibling *before* the `.user-item` wrapper, so it always occupies its own row.
+
+The header `.ai-time` and the divider `.firmiana-time-sep` share one markup
+helper `timeToggleHtml()` (same `data-short` / `data-full` / `aria-expanded`
+contract, expanded text and class taken from `isTimeExpanded(getState().sessionId)`),
+so both follow the session-level time toggle.
 
 
 

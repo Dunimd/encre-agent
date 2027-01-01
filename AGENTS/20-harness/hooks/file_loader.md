@@ -20,7 +20,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_DEFAULT_HOOK_TIMEOUT_MS`, `_normalize_event_name`, `_parse_matcher`, `_decode_entry`, `_load_yaml`, `_extract_entries`, `_SECRET_ENV_RE`, `_sanitized_hook_env`, `_run_command_entry`, `_make_handler`, `_register_entries`, `_load_json`
+Do not import these across components: `_DEFAULT_HOOK_TIMEOUT_MS`, `_normalize_event_name`, `_parse_matcher`, `_decode_entry`, `_load_yaml`, `_extract_entries`, `_run_command_entry`, `_make_handler`, `_register_entries`, `_load_json`
 
 ## Module constants
 

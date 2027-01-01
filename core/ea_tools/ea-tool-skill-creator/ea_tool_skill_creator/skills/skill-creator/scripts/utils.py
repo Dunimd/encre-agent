@@ -53,8 +53,8 @@ def parse_skill_md(skill_path: Path) -> tuple[str, str, str]:
         ValueError: When SKILL.md is missing the opening or closing `---`
             frontmatter delimiter.
     """
-    content = (skill_path / "SKILL.md").read_text()
-    lines = content.split("\n")
+    content = (skill_path / "SKILL.md").read_text(encoding="utf-8")
+    lines = content.replace("\r\n", "\n").split("\n")
 
     if lines[0].strip() != "---":
         raise ValueError("SKILL.md missing frontmatter (no opening ---)")

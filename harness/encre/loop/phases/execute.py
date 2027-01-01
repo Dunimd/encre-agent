@@ -38,12 +38,19 @@ import json
 import time
 from collections.abc import AsyncGenerator
 from typing import Any
+from uuid import uuid4
 
 from encre.capability_gateway import CapabilityDescriptor, CapabilityGateway
 from encre.contracts.decisions import PolicyDecision
-from encre.contracts.evolution import EvolutionSignal, EvolutionSignalKind
 from encre.logging_config import get_logger
 from encre.loop.phase_api import LoopPhase, PhaseContext, PhaseResult
+from encre.loop.tool_execution import (
+    complete_tool_call,
+    gate_tool_call,
+    normalize_tool_result,
+    record_tool_execution_effects,
+    record_tool_outputs,
+)
 from encre.loop.turn_ctx import TurnContext
 from encre.recovery import RecoveryEngine
 from encre.session.undo import UndoStack as UndoStack
@@ -51,7 +58,9 @@ from encre.tools.validation import (
     _is_untrusted_source,
     _wrap_untrusted_result,
     unpack_tool_result,
+    validate_tool_args,
 )
+from encre.tools.discovery_catalog import CONTROL_TOOLS
 from encre.tools.fault import annotate_tool_fault
 from encre.tools.runtime import (
     pop_pending_tool_images,
@@ -67,31 +76,26 @@ from encre.utils.loop_helpers import (
     _WRITE_TOOL_NAMES,
     _apply_result_budget,
     _canonical_tool_signature,
-    _ensure_plan_items,
-    _extract_apply_patch_paths,
-    _extract_diff_text,
     _extract_file_path,
-    _extract_ref_summary,
+    _infer_tool_semantics,
     _is_idempotent_tool,
-    _is_reference_tool,
     _is_write_tool_name,
     _split_writes_by_path_conflict,
     _try_lsp_diagnostics,
     build_verify_instruction,
 )
 from encre.utils.types import (
-    Artifact,
-    PlanUpdate,
-    Reference,
     WorkflowCompletedEvent,
     WorkflowStartedEvent,
     WorkflowTaskEvent,
-    create_tool_call_end,
     create_tool_progress,
-    create_tool_result,
 )
 
 logger = get_logger(__name__)
+
+
+def _nested_error(message: str) -> dict[str, Any]:
+    return {"content": f"Error: {message}", "is_error": True}
 
 
 class PhaseExecuteMixin:
@@ -216,6 +220,110 @@ class PhaseExecuteMixin:
             raise
         finally:
             _span.end()
+
+    async def invoke_scoped_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        allowed_tools: list[str] | tuple[str, ...] | None = None,
+        parent_call_id: str = "",
+    ) -> dict[str, Any]:
+        """Run one nested tool call on behalf of an active parent tool call.
+
+        The nested call is bound to *parent_call_id* (the in-flight parent
+        tool-call token), passes the same canonical authorization gate and
+        Capability Gateway as a model-issued call, and never writes transcript
+        messages.  Interactive permission prompts are unavailable inside a
+        nested call: an ``ask`` decision fails closed and the caller is told
+        which nested tool was refused.  Harness loop-control tools are always
+        refused; callers may enforce additional policies (such as refusing
+        recursion into the parent tool) before dispatching.
+
+        Args:
+            name: Registered tool name to invoke.
+            arguments: JSON-object arguments for the tool.
+            allowed_tools: Optional scope set limiting callable tool names.
+            parent_call_id: Non-empty token of the enclosing tool call.
+
+        Returns:
+            ``{"content": str, "is_error": bool}`` suitable for the code bridge.
+        """
+        parent = str(parent_call_id or "").strip()
+        if not parent:
+            return _nested_error("nested tool dispatch requires an active tool call token")
+        tool_name = str(name or "").strip()
+        if not tool_name:
+            return _nested_error("tool name must be non-empty")
+        if tool_name in CONTROL_TOOLS:
+            return _nested_error(f"tool {tool_name!r} is not available inside nested tool calls")
+        if allowed_tools is not None and tool_name not in set(allowed_tools):
+            return _nested_error(f"tool {tool_name!r} is outside the nested tool allowed_tools scope")
+        if arguments is None:
+            arguments = {}
+        if not isinstance(arguments, dict):
+            return _nested_error("tool arguments must be a JSON object")
+        registry = getattr(self, "tool_registry", None)
+        getter = getattr(registry, "get", None)
+        tool = getter(tool_name) if callable(getter) else None
+        if tool is None:
+            return _nested_error(f"tool {tool_name!r} is not registered")
+        schema_error = validate_tool_args(getattr(tool, "input_schema", None), arguments)
+        if schema_error:
+            return _nested_error(f"invalid arguments for {tool_name!r}: {schema_error}")
+
+        p: dict[str, Any] = {
+            "id": f"{parent}:nested:{uuid4().hex[:8]}",
+            "client_id": "",
+            "name": tool_name,
+            "args": dict(arguments),
+            "tool": tool,
+            "skip": False,
+            "safe": False,
+            "semantics": _infer_tool_semantics(tool_name, tool),
+        }
+        try:
+            gate = await gate_tool_call(
+                self,
+                p,
+                t=None,
+                interactive=False,
+                check_retry_guard=False,
+            )
+        except Exception as exc:
+            logger.warning("nested tool gate failed for %s: %s", tool_name, exc)
+            return _nested_error(
+                f"authorization failed for {tool_name!r}: {type(exc).__name__}: {exc}"
+            )
+        if not gate.ok:
+            reason = str(gate.error or "denied")
+            if gate.deferred:
+                reason = (
+                    f"permission {reason or 'required'}; interactive approval is unavailable "
+                    "inside nested tool calls"
+                )
+            return _nested_error(f"nested tool {tool_name!r} not allowed: {reason}")
+
+        run_capability = getattr(self, "_run_capability", None)
+        if not callable(run_capability):
+            return _nested_error("active loop cannot execute nested tools")
+
+        token = set_current_tool_call_id(str(p["id"]))
+        try:
+            execution = await run_capability(p)
+            state = execution.state if hasattr(execution, "state") else execution
+            outcome = await normalize_tool_result(
+                self,
+                p,
+                state,
+                apply_handoff=False,
+            )
+        except Exception as exc:
+            logger.exception("nested tool execution failed for %s", tool_name)
+            return _nested_error(f"{tool_name!r} failed: {type(exc).__name__}: {exc}")
+        finally:
+            reset_current_tool_call_id(token)
+        return {"content": str(outcome.result), "is_error": bool(outcome.is_error)}
 
     def _write_tool_paths(self, name: str, args: dict[str, Any]) -> list[str]:
         """On-disk paths a write tool is about to touch (from its arguments).
@@ -516,8 +624,16 @@ class PhaseExecuteMixin:
                         err_msg = f"Tool execution crashed: {type(item).__name__}: {item}"
                     else:
                         err_msg = "[Cancelled by user]"
-                    yield create_tool_result(id=p["client_id"], content=err_msg, is_error=True)
-                    self.session.add_tool_result(p["id"], err_msg, is_error=True, client_id=p["client_id"])
+                    async for _settle_ev in complete_tool_call(
+                        self,
+                        t,
+                        tool_name=p["name"],
+                        call_id=p["id"],
+                        client_id=p["client_id"],
+                        result=err_msg,
+                        is_error=True,
+                    ):
+                        yield _settle_ev
                     # Step settled (crashed with a committed tombstone): journal
                     # it so a post-restart resume does not redo it blindly.
                     self.session.record_tool_resume_step(
@@ -525,17 +641,8 @@ class PhaseExecuteMixin:
                         _canonical_tool_signature(p["name"], json.dumps(p.get("args", {}), ensure_ascii=False, default=str)),
                         summary=p.get("args_summary", ""),
                     )
-                    t.turn_events += 1
                     self._error_tool_names.add(p["name"])
                     self._audit_builtin_call(p, ok=False, error=err_msg, latency_ms=0.0)
-                    self._emit_tool_call(
-                        tool_name=p["name"],
-                        latency_ms=0.0,
-                        success=False,
-                        error_message=err_msg,
-                    )
-                    yield create_tool_call_end(id=p["client_id"])
-                    t.turn_events += 1
                     continue
                 p = item
                 p["result"] = _apply_result_budget(
@@ -568,20 +675,19 @@ class PhaseExecuteMixin:
                 pending_images = pop_pending_tool_images(self.session.id or "", p["id"])
                 if pending_images and "attached" not in p["result"][-200:]:
                     p["result"] += "\n[screenshot attached]"
-                yield create_tool_result(
-                    id=p["client_id"],
-                    content=p["result"],
-                    is_error=p["is_error"],
-                    sub_agent_messages=p.get("sub_agent_messages"),
-                )
-                self.session.add_tool_result(
-                    p["id"],
-                    p["result"],
-                    is_error=p["is_error"],
-                    sub_agent_messages=p.get("sub_agent_messages"),
+                async for _settle_ev in complete_tool_call(
+                    self,
+                    t,
+                    tool_name=p["name"],
+                    call_id=p["id"],
                     client_id=p["client_id"],
+                    result=p["result"],
+                    is_error=p["is_error"],
+                    latency_ms=p["latency_ms"],
                     images=pending_images or None,
-                )
+                    sub_agent_messages=p.get("sub_agent_messages"),
+                ):
+                    yield _settle_ev
                 # Step settled (result committed to history): journal it into
                 # the turn-resume checkpoint, persisted with the next save so
                 # a post-restart resume knows the step is already done.
@@ -590,105 +696,31 @@ class PhaseExecuteMixin:
                     _canonical_tool_signature(p["name"], json.dumps(p.get("args", {}), ensure_ascii=False, default=str)),
                     summary=p.get("args_summary", ""),
                 )
-                t.turn_events += 1
                 self._audit_builtin_call(
                     p,
                     ok=not p["is_error"],
                     error=p["result"] if p["is_error"] else "",
                     latency_ms=p["latency_ms"],
                 )
-                self._emit_tool_call(
-                    tool_name=p["name"],
+                _correction = ""
+                if not p["is_error"] and p.get("recovery_history"):
+                    _correction = RecoveryEngine.infer_correction_from_history(
+                        p["recovery_history"], p["name"]
+                    )
+                record_tool_execution_effects(
+                    self,
+                    t,
+                    p,
+                    p["result"],
+                    is_error=p["is_error"],
                     latency_ms=p["latency_ms"],
-                    success=not p["is_error"],
-                    error_message=p["result"] if p["is_error"] else "",
+                    undo_pending=_undo_pending,
+                    correction=_correction,
                 )
-                if p["is_error"]:
-                    # Failed write tool: drop its pending undo captures.
-                    self._undo_discard_for_tool(p["name"], p["args"], _undo_pending)
-                    self._error_tool_names.add(p["name"])
-                    _evo = getattr(self, "evolution_port", None)
-                    if _evo is not None:
-                        # A tool execution error is NOT a user correction: it
-                        # goes to the experience channel, never to feedback.
-                        self._emit_evolution(
-                            EvolutionSignal(
-                                kind=EvolutionSignalKind.TOOL_ERROR,
-                                tool_name=p["name"],
-                                intent=t.prompt[:300],
-                                error_type="execution_error",
-                                context=p["args_summary"],
-                                outcome=p["result"],
-                                latency_ms=p["latency_ms"],
-                                session_id=self.session.id or "",
-                                turn=self.session.turn_count,
-                            )
-                        )
-                else:
-                    # Successful write tool: push its undo records (LIFO).
-                    self._undo_commit_for_tool(p["name"], p["args"], _undo_pending)
-                    self._error_tool_names.discard(p["name"])
-                    _correction = ""
-                    if p.get("recovery_history"):
-                        _correction = RecoveryEngine.infer_correction_from_history(p["recovery_history"], p["name"])
-                    _evo = getattr(self, "evolution_port", None)
-                    if _evo is not None:
-                        self._emit_evolution(
-                            EvolutionSignal(
-                                kind=EvolutionSignalKind.TOOL_SUCCESS,
-                                tool_name=p["name"],
-                                intent=t.prompt[:300],
-                                params=p["args"],
-                                outcome=p["result"],
-                                latency_ms=p["latency_ms"],
-                                context=p["args_summary"],
-                                correction=_correction,
-                                session_id=self.session.id or "",
-                                turn=self.session.turn_count,
-                            )
-                        )
-                self.optimizer.record_outcome(
-                    tool_name=p["name"],
-                    params=p["args"],
-                    success=not p["is_error"],
-                    latency_ms=p["latency_ms"],
-                )
-                yield create_tool_call_end(id=p["client_id"])
-                t.turn_events += 1
-                if not p["is_error"]:
-                    fp = _extract_file_path(p["name"], p["result"])
-                    if fp:
-                        if p["name"] == "apply_patch":
-                            for ap_path in _extract_apply_patch_paths(p["result"]):
-                                entry = self.session.add_artifact(ap_path, p["name"], diff_text="")
-                                if entry:
-                                    yield Artifact(artifact=entry)
-                        else:
-                            diff_text = _extract_diff_text(p["name"], p["result"])
-                            entry = self.session.add_artifact(fp, p["name"], diff_text=diff_text)
-                            if entry:
-                                yield Artifact(artifact=entry)
-                    else:
-                        # Non-file tool -> record as reference
-                        if _is_reference_tool(p["name"]):
-                            summary = _extract_ref_summary(p["name"], p.get("args", {}), p["result"])
-                            if summary is not None:
-                                ref_icon = ""
-                                entry = self.session.add_reference(p["name"], summary, icon=ref_icon)
-                                yield Reference(reference=entry)
-                        # Forward references from sub-agents (agent tool)
-                        for sub_ref in p.get("sub_agent_references") or []:
-                            if isinstance(sub_ref, dict) and _is_reference_tool(sub_ref.get("tool", "")):
-                                ref_entry = self.session.add_reference(
-                                    sub_ref.get("tool", ""),
-                                    sub_ref.get("summary", ""),
-                                    icon=sub_ref.get("icon", ""),
-                                )
-                                yield Reference(reference=ref_entry)
-                    plan_items = _ensure_plan_items(p["name"], p["args"])
-                    if plan_items:
-                        yield PlanUpdate(plan_items=plan_items)
-                        self.session.plan_items = plan_items
+                async for _out_ev in record_tool_outputs(
+                    self, t, p, p["result"], is_error=p["is_error"]
+                ):
+                    yield _out_ev
 
         # ── Execute unsafe tools sequentially ─────────
         _cascade_reason: str | None = None
@@ -703,24 +735,18 @@ class PhaseExecuteMixin:
                 else:
                     _cascade_err = f"Tool execution was cancelled: {_cascade_reason}"
                 self._undo_discard_for_tool(p["name"], p.get("args", {}), _undo_pending)
-                self.session.add_tool_result(
-                    p["id"],
-                    _cascade_err,
+                async for _settle_ev in complete_tool_call(
+                    self,
+                    t,
+                    tool_name=p["name"],
+                    call_id=p["id"],
+                    client_id=p["client_id"],
+                    result=_cascade_err,
                     is_error=True,
-                    client_id=p.get("client_id", ""),
-                )
-                yield create_tool_result(id=p["client_id"], content=_cascade_err, is_error=True)
-                t.turn_events += 1
+                ):
+                    yield _settle_ev
                 self._error_tool_names.add(p["name"])
                 self._audit_builtin_call(p, ok=False, error=_cascade_err, latency_ms=0.0)
-                self._emit_tool_call(
-                    tool_name=p["name"],
-                    latency_ms=0.0,
-                    success=False,
-                    error_message=_cascade_err,
-                )
-                yield create_tool_call_end(id=p["client_id"])
-                t.turn_events += 1
                 continue
             tool_start = time.time()
             yield create_tool_progress(id=p["client_id"], tool_name=p["name"], status="running")
@@ -976,15 +1002,16 @@ class PhaseExecuteMixin:
                         tool_error = True
                         self._undo_discard_for_tool(p["name"], p["args"], _undo_pending)
                         pop_pending_tool_images(self.session.id or "", p["id"])
-                        self.session.add_tool_result(
-                            p["id"],
-                            result,
+                        async for _settle_ev in complete_tool_call(
+                            self,
+                            t,
+                            tool_name=p["name"],
+                            call_id=p["id"],
+                            client_id=p["client_id"],
+                            result=result,
                             is_error=True,
-                            client_id=p.get("client_id", ""),
-                        )
-                        yield create_tool_result(id=p["client_id"], content=result, is_error=True)
-                        yield create_tool_call_end(id=p["client_id"])
-                        t.turn_events += 1
+                        ):
+                            yield _settle_ev
                         continue
                     if exec_task in done:
                         execution = exec_task.result()
@@ -998,15 +1025,16 @@ class PhaseExecuteMixin:
                         tool_error = True
                         self._undo_discard_for_tool(p["name"], p["args"], _undo_pending)
                         pop_pending_tool_images(self.session.id or "", p["id"])
-                        self.session.add_tool_result(
-                            p["id"],
-                            result,
+                        async for _settle_ev in complete_tool_call(
+                            self,
+                            t,
+                            tool_name=p["name"],
+                            call_id=p["id"],
+                            client_id=p["client_id"],
+                            result=result,
                             is_error=True,
-                            client_id=p.get("client_id", ""),
-                        )
-                        yield create_tool_result(id=p["client_id"], content=result, is_error=True)
-                        yield create_tool_call_end(id=p["client_id"])
-                        t.turn_events += 1
+                        ):
+                            yield _settle_ev
                         continue
                     if state.succeeded:
                         result = state.raw_result if state.raw_result is not None else state.final_result
@@ -1053,121 +1081,55 @@ class PhaseExecuteMixin:
             pending_images = pop_pending_tool_images(self.session.id or "", p["id"])
             if pending_images and not tool_error and "attached" not in result[-200:]:
                 result += "\n[screenshot attached]"
-            yield create_tool_result(
-                id=p["client_id"],
-                content=result,
-                is_error=tool_error,
-                sub_agent_messages=sub_agent_messages,
-                sub_agent_session_id=sub_agent_session_id,
-            )
-            self.session.add_tool_result(
-                p["id"],
-                result,
-                is_error=tool_error,
-                sub_agent_messages=sub_agent_messages,
-                sub_agent_session_id=sub_agent_session_id,
-                client_id=p["client_id"],
-                images=pending_images or None,
-            )
-            t.turn_events += 1
-
+            # Keep the settled outcome on the prepared entry: END_TURN reads
+            # p["result"] / p["is_error"] for verification evidence and
+            # outcome accounting, the same contract the safe path upholds.
+            p["result"] = result
+            p["is_error"] = tool_error
             tool_latency = (time.time() - tool_start) * 1000
+            async for _settle_ev in complete_tool_call(
+                self,
+                t,
+                tool_name=p["name"],
+                call_id=p["id"],
+                client_id=p["client_id"],
+                result=result,
+                is_error=tool_error,
+                latency_ms=tool_latency,
+                images=pending_images or None,
+                sub_agent_messages=sub_agent_messages,
+                sub_agent_session_id=sub_agent_session_id,
+            ):
+                yield _settle_ev
+
             self._audit_builtin_call(
                 p,
                 ok=not tool_error,
                 error=result if tool_error else "",
                 latency_ms=tool_latency,
             )
-            self._emit_tool_call(
-                tool_name=p["name"],
+            record_tool_execution_effects(
+                self,
+                t,
+                p,
+                result,
+                is_error=tool_error,
                 latency_ms=tool_latency,
-                success=not tool_error,
-                error_message=result if tool_error else "",
+                undo_pending=_undo_pending,
+                correction=_recovery_correction,
             )
-            if tool_error:
-                # Failed write tool: drop its pending undo captures.
-                self._undo_discard_for_tool(p["name"], p["args"], _undo_pending)
-                self._error_tool_names.add(p["name"])
-                # A tool execution error is NOT a user correction: it goes to
-                # the experience channel only.
-                _evo = getattr(self, "evolution_port", None)
-                if _evo is not None:
-                    self._emit_evolution(
-                        EvolutionSignal(
-                            kind=EvolutionSignalKind.TOOL_ERROR,
-                            tool_name=p["name"],
-                            intent=t.prompt[:300],
-                            error_type="execution_error",
-                            context=p["args_summary"],
-                            outcome=result,
-                            latency_ms=tool_latency,
-                            session_id=self.session.id or "",
-                            turn=self.session.turn_count,
-                        )
-                    )
-            else:
-                # Successful write tool: push its undo records (LIFO).
-                self._undo_commit_for_tool(p["name"], p["args"], _undo_pending)
-                self._error_tool_names.discard(p["name"])
-                _evo = getattr(self, "evolution_port", None)
-                if _evo is not None:
-                    self._emit_evolution(
-                        EvolutionSignal(
-                            kind=EvolutionSignalKind.TOOL_SUCCESS,
-                            tool_name=p["name"],
-                            intent=t.prompt[:300],
-                            params=p["args"],
-                            outcome=result,
-                            latency_ms=tool_latency,
-                            context=p["args_summary"],
-                            correction=_recovery_correction,
-                            session_id=self.session.id or "",
-                            turn=self.session.turn_count,
-                        )
-                    )
-            self.optimizer.record_outcome(
-                tool_name=p["name"],
-                params=p["args"],
-                success=not tool_error,
-                latency_ms=tool_latency,
-            )
-            yield create_tool_call_end(id=p["client_id"])
-            t.turn_events += 1
             if tool_error and p["name"] in _ERROR_CASCADE_TOOLS:
                 # Trigger the sibling cascade for the remaining unsafe tools.
                 _cascade_reason = f"sibling error: {p['name']} failed"
-            if not tool_error:
-                fp = _extract_file_path(p["name"], result)
-                if fp:
-                    if p["name"] == "apply_patch":
-                        for ap_path in _extract_apply_patch_paths(result):
-                            entry = self.session.add_artifact(ap_path, p["name"], diff_text="")
-                            if entry:
-                                yield Artifact(artifact=entry)
-                    else:
-                        diff_text = _extract_diff_text(p["name"], result)
-                        entry = self.session.add_artifact(fp, p["name"], diff_text=diff_text)
-                        if entry:
-                            yield Artifact(artifact=entry)
-                else:
-                    # Non-file tool -> record as reference
-                    if _is_reference_tool(p["name"]):
-                        summary = _extract_ref_summary(p["name"], p.get("args", {}), result)
-                        if summary is not None:
-                            entry = self.session.add_reference(p["name"], summary)
-                            yield Reference(reference=entry)
-                # Forward references from sub-agents (agent tool)
-                for sub_ref in sub_agent_references:
-                    if isinstance(sub_ref, dict) and _is_reference_tool(sub_ref.get("tool", "")):
-                        ref_entry = self.session.add_reference(
-                            sub_ref.get("tool", ""),
-                            sub_ref.get("summary", ""),
-                            icon=sub_ref.get("icon", ""),
-                        )
-                        yield Reference(reference=ref_entry)
-                plan_items = _ensure_plan_items(p["name"], p["args"])
-                if plan_items:
-                    yield PlanUpdate(plan_items=plan_items)
+            async for _out_ev in record_tool_outputs(
+                self,
+                t,
+                p,
+                result,
+                is_error=tool_error,
+                sub_agent_references=sub_agent_references,
+            ):
+                yield _out_ev
 
 
 class ExecuteToolsPhase(LoopPhase):

@@ -26,16 +26,22 @@ from __future__ import annotations
 __doc__ = """Plugin manifest and factory for the ``ea-tool-github`` system-default tool.
 
 The package is a CLI-backed tool: it ships the ``github`` skill (a complete
-``gh`` command reference) and declares the official GitHub CLI as a required
-binary. Activation bootstraps ``gh`` when it is missing, so every GitHub
-workflow — repositories, issues, pull requests, Actions, projects, releases,
-gists, search and raw API calls — runs through one unified CLI surface.
+``gh`` command reference), declares the official GitHub CLI as a required
+binary, and contributes the ``github_repo`` watch provider to
+``content_watch`` on activation, including the ``github-releases`` /
+``github-issues`` / ``github-pulls`` watch templates. Activation bootstraps
+``gh`` when it is
+missing, so every GitHub workflow — repositories, issues, pull requests,
+Actions, projects, releases, gists, search and raw API calls — runs through
+one unified CLI surface.
 """
 
 
 from typing import Any
 
 from encre.pluginapi import EncrePlugin, SkillPlugin
+
+from ea_tool_github.watch import GitHubRepoWatchProvider
 
 __all__ = ["create_plugin"]
 
@@ -101,6 +107,7 @@ class _GitHubPlugin(SkillPlugin):
     category = "dev"
     version = "0.5.1"
     docs = "https://cli.github.com/manual/gh_auth_login"
+    homepage = "https://cli.github.com/"
     author = "GitHub"
     co_authors = ["Dunimd Team <dunimd@outlook.com>"]
     tags = [
@@ -117,6 +124,7 @@ class _GitHubPlugin(SkillPlugin):
         "releases",
     ]
     requires_bins = ["gh"]
+    permissions = ["skills:register", "watch:register"]
     bootstrap = _BOOTSTRAP
     env = {"GH_PROMPT_DISABLED": "1"}
     #: In-Encre login contract shared by every CLI plugin: choose an account
@@ -284,3 +292,9 @@ class _GitHubPlugin(SkillPlugin):
             "SSH_AUTH_SOCK",
         ],
     }
+
+    def on_activate(self, context: Any = None) -> None:
+        """Contribute the ``github_repo`` watch provider to content_watch."""
+        if context is None:
+            return
+        context.watch_providers.register(GitHubRepoWatchProvider())

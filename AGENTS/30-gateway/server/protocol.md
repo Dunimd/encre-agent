@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent.server` |
-| Size | 4557 lines |
+| Size | 4725 lines |
 | Tag | WIRE CONTRACT |
 | `__all__` | — |
 | Source | [protocol.py](../../../core/encre_agent/server/protocol.py) |
@@ -118,7 +118,11 @@
 | `ClientLibraryAddClip` | class | `class ClientLibraryAddClip` | Add a web clip (URL) to the library; the body is crawled async. | PUBLIC |
 | `ClientLibraryMoveNode` | class | `class ClientLibraryMoveNode` | Move a library tree node (with its subtree) under a new parent. | PUBLIC |
 | `ClientLibraryRenameNode` | class | `class ClientLibraryRenameNode` | Rename a library tree node. | PUBLIC |
-| `ClientLibraryDeleteNode` | class | `class ClientLibraryDeleteNode` | Delete a library tree node together with its whole subtree. | PUBLIC |
+| `ClientLibraryDeleteNode` | class | `class ClientLibraryDeleteNode` | Move a library tree node and its subtree into the recycle bin. | PUBLIC |
+| `ClientLibraryRestoreNode` | class | `class ClientLibraryRestoreNode` | Restore a recycled library node and its subtree. | PUBLIC |
+| `ClientLibraryPurgeNode` | class | `class ClientLibraryPurgeNode` | Permanently delete one recycled library node and its subtree. | PUBLIC |
+| `ClientLibraryEmptyTrash` | class | `class ClientLibraryEmptyTrash` | Permanently delete every recycled library node. | PUBLIC |
+| `ClientLibrarySetFavorite` | class | `class ClientLibrarySetFavorite` | Mark or unmark a library node as a favorite. | PUBLIC |
 | `ClientLibraryGetContent` | class | `class ClientLibraryGetContent` | Request the stored content of a library leaf node. | PUBLIC |
 | `ClientLibrarySaveContent` | class | `class ClientLibrarySaveContent` | Persist edited content back to a library leaf node. | PUBLIC |
 | `ClientDocumentEdit` | class | `class ClientDocumentEdit` | Ask the server to run one Office plugin tool (document / spreadsheet / presentation) against a file on disk. | PUBLIC |
@@ -171,7 +175,7 @@
 | `encode_error` | function | `def encode_error(message: str, code: str='internal') -> str` | Report a handler-level error to the client. | PUBLIC |
 | `encode_session_ready` | function | `def encode_session_ready(session_id: str, messages: list[dict[str, Any]] \| None=None, request_id: str='') -> str` | Announce that a session is available and deliver its current transcript. | PUBLIC |
 | `encode_configured` | function | `def encode_configured(config: dict[str, Any]) -> str` | Report the resulting configuration after a :class:`ClientConfigure`. | PUBLIC |
-| `encode_firmiana_message` | function | `def encode_firmiana_message(*, session_id: str, text: str, kind: str, evidence: dict[str, Any] \| None=None, ts: str \| None=None) -> str` | Push one proactive Firmiana message (server-initiated; `kind` ∈ `uncertainty_check`/`memory_followup`/`conversation`/`system`; `evidence`/`ts` omitted when `None`). | PUBLIC |
+| `encode_firmiana_message` | function | `def encode_firmiana_message(*, session_id: str, text: str, kind: str, evidence: dict[str, Any] \| None=None, ts: float \| None=None) -> str` | Push one proactive Firmiana message (server-initiated; `kind` ∈ `uncertainty_check`/`memory_followup`/`watch_update`/`task_result`/`conversation`/`system`; `evidence`/`ts` omitted when `None`). | PUBLIC |
 | `encode_telemetry` | function | `def encode_telemetry(data: dict[str, Any]) -> str` | Forward a structured telemetry event for the replay view. | PUBLIC |
 | `encode_plan_update` | function | `def encode_plan_update(plan_items: list[dict[str, Any]]) -> str` | Push a refresh of the agent's current work plan. | PUBLIC |
 | `encode_agent_state` | function | `def encode_agent_state(state: dict[str, Any]) -> str` | Push the agent's state snapshot after a state-changing event. | PUBLIC |
@@ -209,11 +213,18 @@
 | `ClientFirmianaVeto` | class | `class ClientFirmianaVeto` | Apply the user's veto over one self-evolution decision. | PUBLIC |
 | `ClientFirmianaAuthorize` | class | `class ClientFirmianaAuthorize` | Grant or revoke one Firmiana capability scope. | PUBLIC |
 | `ClientFirmianaWake` | class | `class ClientFirmianaWake` | Wake Firmiana: organize memory and queue a reflection pass. | PUBLIC |
+| `ClientFirmianaProfile` | class | `class ClientFirmianaProfile` | Update Firmiana's conversation style and proactivity (display name is fixed). | PUBLIC |
+| `ClientFirmianaTask` | class | `class ClientFirmianaTask` | List or pause/resume/cancel Firmiana-origin scheduled tasks. | PUBLIC |
+| `ClientFirmianaWatch` | class | `class ClientFirmianaWatch` | List templates/watchers or add/remove/check Firmiana content subscriptions from the desktop panel (`op` default `list`; optional `watcher_id`, `template_id`, `kind`, `target`, `category`, `name`, `params`, `interval`, `notify_policy`, `limit`). | PUBLIC |
+| `ClientFirmianaGoal` | class | `class ClientFirmianaGoal` | Mutate Firmiana's long-running goals from the desktop panel. | PUBLIC |
 | `ClientMessageFeedback` | class | `class ClientMessageFeedback` | Record a thumbs-up/down rating for one assistant turn. | PUBLIC |
 | `encode_firmiana_status` | function | `def encode_firmiana_status(status: dict[str, Any], error: str='') -> str` | Answer an ``firmiana_status`` request with the self-evolution snapshot. | PUBLIC |
 | `encode_firmiana_veto` | function | `def encode_firmiana_veto(result: dict[str, Any], error: str='') -> str` | Answer an ``firmiana_veto`` request with the veto outcome. | PUBLIC |
 | `encode_firmiana_authorize` | function | `def encode_firmiana_authorize(result: dict[str, Any], error: str='') -> str` | Answer a ``firmiana_authorize`` request with the updated grant ledger. | PUBLIC |
 | `encode_firmiana_wake` | function | `def encode_firmiana_wake(result: dict[str, Any], error: str='') -> str` | Answer a ``firmiana_wake`` request with the maintenance report. | PUBLIC |
+| `encode_firmiana_profile` | function | `def encode_firmiana_profile(result: dict[str, Any], error: str='') -> str` | Answer a ``firmiana_profile`` update with the stored behavior profile. | PUBLIC |
+| `encode_firmiana_goal` | function | `def encode_firmiana_goal(result: dict[str, Any], error: str='') -> str` | Answer a ``firmiana_goal`` request with the goal ledger outcome. | PUBLIC |
+| `encode_firmiana_watch` | function | `def encode_firmiana_watch(result: dict[str, Any], error: str='') -> str` | Answer a ``firmiana_watch`` list/templates/manage request with the watch outcome and refreshed watchers/updates. | PUBLIC |
 
 ## Internal-only symbols
 
@@ -1042,6 +1053,7 @@ Visibility: **PUBLIC** · Update the base agent configuration.
 | `specialty` | `str \| None` | `None` (absent = unchanged) |
 | `permission_mode` | `str \| None` | `None` (absent = unchanged) |
 | `max_turns` | `int \| None` | `None` (absent = unchanged; `0` = unlimited) |
+| `sandbox_posture` | `str \| None` | `None` (absent = unchanged; parsed strictly against `SandboxPosture`) |
 
 | Member | Signature | Purpose | Visibility |
 |---|---|---|---|
@@ -1551,6 +1563,58 @@ Visibility: **PUBLIC** · Delete a library tree node together with its whole sub
 |---|---|---|---|
 | `from_dict` | `@classmethod def from_dict(d: dict[str, Any]) -> ClientLibraryDeleteNode` | Build a :class:`ClientLibraryDeleteNode` from decoded wire JSON. | PUBLIC |
 
+### `ClientLibraryRestoreNode`
+
+Visibility: **PUBLIC** · Restore a recycled library node and its subtree.
+
+| Field | Type | Default |
+|---|---|---|
+| `type` | `str` | `'library_restore_node'` |
+| `id` | `str` | `''` |
+
+| Member | Signature | Purpose | Visibility |
+|---|---|---|---|
+| `from_dict` | `@classmethod def from_dict(d: dict[str, Any]) -> ClientLibraryRestoreNode` | Build a :class:`ClientLibraryRestoreNode` from decoded wire JSON. | PUBLIC |
+
+### `ClientLibraryPurgeNode`
+
+Visibility: **PUBLIC** · Permanently delete one recycled library node and its subtree.
+
+| Field | Type | Default |
+|---|---|---|
+| `type` | `str` | `'library_purge_node'` |
+| `id` | `str` | `''` |
+
+| Member | Signature | Purpose | Visibility |
+|---|---|---|---|
+| `from_dict` | `@classmethod def from_dict(d: dict[str, Any]) -> ClientLibraryPurgeNode` | Build a :class:`ClientLibraryPurgeNode` from decoded wire JSON. | PUBLIC |
+
+### `ClientLibraryEmptyTrash`
+
+Visibility: **PUBLIC** · Permanently delete every recycled library node.
+
+| Field | Type | Default |
+|---|---|---|
+| `type` | `str` | `'library_empty_trash'` |
+
+| Member | Signature | Purpose | Visibility |
+|---|---|---|---|
+| `from_dict` | `@classmethod def from_dict(_d: dict[str, Any]) -> ClientLibraryEmptyTrash` | Build a :class:`ClientLibraryEmptyTrash` from decoded wire JSON. | PUBLIC |
+
+### `ClientLibrarySetFavorite`
+
+Visibility: **PUBLIC** · Mark or unmark a library node as a favorite.
+
+| Field | Type | Default |
+|---|---|---|
+| `type` | `str` | `'library_set_favorite'` |
+| `id` | `str` | `''` |
+| `favorite` | `bool` | `False` |
+
+| Member | Signature | Purpose | Visibility |
+|---|---|---|---|
+| `from_dict` | `@classmethod def from_dict(d: dict[str, Any]) -> ClientLibrarySetFavorite` | Build a :class:`ClientLibrarySetFavorite` from decoded wire JSON. | PUBLIC |
+
 ### `ClientLibraryGetContent`
 
 Visibility: **PUBLIC** · Request the stored content of a library leaf node.
@@ -2048,7 +2112,7 @@ Visibility: **PUBLIC** · Rename an execution record so a history entry is easie
 | `encode_error` | `def encode_error(message: str, code: str='internal') -> str` | Report a handler-level error to the client. | PUBLIC |
 | `encode_session_ready` | `def encode_session_ready(session_id: str, messages: list[dict[str, Any]] \| None=None, request_id: str='') -> str` | Announce that a session is available and deliver its current transcript. | PUBLIC |
 | `encode_configured` | `def encode_configured(config: dict[str, Any]) -> str` | Report the resulting configuration after a :class:`ClientConfigure`. | PUBLIC |
-| `encode_firmiana_message` | `def encode_firmiana_message(*, session_id: str, text: str, kind: str, evidence: dict[str, Any] \| None=None, ts: str \| None=None) -> str` | Push one proactive Firmiana message (server-initiated). | PUBLIC |
+| `encode_firmiana_message` | `def encode_firmiana_message(*, session_id: str, text: str, kind: str, evidence: dict[str, Any] \| None=None, ts: float \| None=None) -> str` | Push one proactive Firmiana message (server-initiated). | PUBLIC |
 | `encode_telemetry` | `def encode_telemetry(data: dict[str, Any]) -> str` | Forward a structured telemetry event for the replay view. | PUBLIC |
 | `encode_plan_update` | `def encode_plan_update(plan_items: list[dict[str, Any]]) -> str` | Push a refresh of the agent's current work plan. | PUBLIC |
 | `encode_agent_state` | `def encode_agent_state(state: dict[str, Any]) -> str` | Push the agent's state snapshot after a state-changing event. | PUBLIC |

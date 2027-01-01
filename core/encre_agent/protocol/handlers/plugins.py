@@ -391,6 +391,16 @@ class PluginHandlers:
                     manifest = await self._install_from_central_index(registry, name)
                 if manifest is None:
                     raise ValueError(f"plugin '{name}' is not in the catalogue")
+            pkg_dir = str(getattr(manifest, "pkg_dir", "") or "")
+            if pkg_dir:
+                from encre.plugins.package_deps import install_package_dependencies
+
+                await run_plugin_operation(
+                    "plugin dependency installation",
+                    install_package_dependencies,
+                    pkg_dir,
+                    name,
+                )
             registry.record_installed(
                 name,
                 str(manifest.version or "0.0.0"),
@@ -453,11 +463,23 @@ class PluginHandlers:
 
     @staticmethod
     def _plugin_auth_manifest(name: str) -> Any:
-        from encre import shared_plugin_registry_raw
+        from encre import shared_plugin_registry
 
         if not name:
             raise ValueError("plugin name is required")
-        manifest = shared_plugin_registry_raw().get_manifest(name)
+        # Plugin discovery runs in the background after the first client
+        # snapshot; using the raw registry here made opening the login card
+        # during warmup (or for a newly deployed package) fail with
+        # "plugin '<name>' not found".  Resolve through the populated shared
+        # registry, which waits for the single-flight discovery pass, and
+        # rescan once on a miss for packages added after that pass.
+        registry = shared_plugin_registry()
+        manifest = registry.get_manifest(name)
+        if manifest is None:
+            discover = getattr(registry, "discover_all", None)
+            if callable(discover):
+                discover(wait=False)
+                manifest = registry.get_manifest(name)
         if manifest is None:
             raise ValueError(f"plugin '{name}' not found")
         return manifest
@@ -685,9 +707,9 @@ class PluginHandlers:
         try:
             if not name:
                 raise ValueError("missing plugin name")
-            from encre import shared_plugin_registry_raw
+            from encre import shared_plugin_registry
 
-            manifest = shared_plugin_registry_raw().get_manifest(name)
+            manifest = shared_plugin_registry().get_manifest(name)
             pkg_dir = await asyncio.to_thread(_find_plugin_dir, name, str(getattr(manifest, "pkg_dir", "") or ""))
             body = await asyncio.to_thread(_read_plugin_readme, pkg_dir) if pkg_dir else ""
             if not body:

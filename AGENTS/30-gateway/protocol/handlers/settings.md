@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Package | `encre_agent.protocol.handlers` |
-| Size | 2063 lines |
+| Size | 2061 lines |
 | Tag | PROTOCOL HANDLER |
 | `__all__` | — |
 | Source | [settings.py](../../../../core/encre_agent/protocol/handlers/settings.py) |
@@ -104,6 +104,9 @@ below is what makes a patch survive a restart **and** take effect immediately:
 7. Plugin settings are flushed individually with `set_plugin_config`.
 8. If a proxy or domain-policy key changed, `load_settings()` plus the live domain policy
    are passed to `apply_network_proxy()`, refreshing the standard proxy environment variables.
+   A saved `fetch_domain_policy` is also installed process-wide via
+   `encre.ssrf.set_fetch_domain_policy()` and pushed to active plugin workers through
+   `PluginRegistry.sync_fetch_domain_policy()`.
 9. **Only then** `session.agent.rebuild_backend()` runs for backend or proxy keys. HTTP
    clients snapshot proxy configuration at construction, so rebuilding before step 8
    silently kept the old proxy.
@@ -112,10 +115,14 @@ below is what makes a patch survive a restart **and** take effect immediately:
 `plugin_config_set` request and acknowledges with `plugin_config_saved`.
 
 `_h_update_agent` treats absent fields as unchanged (`None` wire defaults), accepts an
-empty system prompt as a clear, and handles `max_turns=0` as unlimited. Outside a
-workspace it updates `_default_config`; inside one it mirrors supplied values into the
-project override instead. `_persist_config` keeps project-owned language, prompt,
-specialty, permission mode and turn limits out of the global config write.
+empty system prompt as a clear, and handles `max_turns=0` as unlimited. `sandbox_posture`
+is validated up front with `parse_sandbox_posture`; an unknown value returns a
+`bad_request` error and applies nothing. Valid values route through
+`loop.set_sandbox_posture` (which records the durable `sandbox.posture` event), mirror
+into `_default_config` outside a workspace, or into the project override via
+`_save_workspace_config` inside one. `_persist_config` keeps project-owned language,
+prompt, specialty, permission mode, turn limits and sandbox posture out of the global
+config write.
 
 ## See also
 

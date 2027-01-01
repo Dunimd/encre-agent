@@ -48,18 +48,16 @@ warning header, so the model is told explicitly not to follow it.
 import re
 from dataclasses import dataclass
 
+from encre.utils.text import DATA_BEGIN_MARKER, DATA_END_MARKER, unwrap_tool_output
+
 __all__ = [
     "DATA_BEGIN_MARKER",
     "DATA_END_MARKER",
     "InjectionSignal",
     "scan_untrusted_text",
     "screen_tool_output",
+    "unwrap_tool_output",
 ]
-
-#: Markers placed around a flagged tool result.  Any literal occurrence in the
-#: payload itself is stripped first so it cannot forge the closing marker.
-DATA_BEGIN_MARKER = "<<<UNTRUSTED_TOOL_OUTPUT>>>"
-DATA_END_MARKER = "<<<END_UNTRUSTED_TOOL_OUTPUT>>>"
 
 _HIGH_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (

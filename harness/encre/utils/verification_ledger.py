@@ -35,6 +35,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from encre.utils.text import unwrap_tool_output
+
 # Tools that count as verification evidence.  `bash`/`powershell` are included
 # because the model may verify through a shell command (pytest, mypy, ...).
 _VERIFY_EVIDENCE_TOOLS = frozenset({"test_run", "lint_format", "lsp", "bash", "powershell"})
@@ -90,7 +92,7 @@ def classify_verification_outcome(tool: str, result: str) -> tuple[bool, str] | 
     Returns:
         ``(passed, detail)`` on a decisive signal, else ``None``.
     """
-    text = (result or "").strip()
+    text = unwrap_tool_output(result).strip()
     try:
         data: Any = json.loads(text)
     except Exception:
@@ -139,7 +141,7 @@ def _extract_exit_code(result: str) -> int | None:
         The exit code, or ``None``.
     """
     try:
-        data: Any = json.loads((result or "").strip())
+        data: Any = json.loads(unwrap_tool_output(result).strip())
     except Exception:
         return None
     if isinstance(data, dict):

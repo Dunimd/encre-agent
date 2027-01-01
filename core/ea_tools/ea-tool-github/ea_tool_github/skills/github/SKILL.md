@@ -97,6 +97,25 @@ gh api /user --paginate --jq '.login'
 gh api graphql -f query='{ viewer { login } }'
 ```
 
+## Watching repositories
+
+This plugin contributes the `github_repo` watch provider to `content_watch` (registered on activation; requires the `watch:register` permission). It also publishes three ready-made templates in category `open-source`: `github-releases`, `github-issues` and `github-pulls`. Call `content_watch` action `templates` (optionally `category="open-source"`) to list them, then add by template id with a `target`:
+
+```json
+{"action": "add", "template_id": "github-releases", "target": "owner/repo"}
+```
+
+You can still add explicitly by kind (equivalent to the template defaults):
+
+```json
+{"action": "add", "kind": "github_repo", "target": "owner/repo", "params": {"scope": "releases"}}
+```
+
+- `template_id`: `github-releases` (new releases), `github-issues` (newly opened issues) or `github-pulls` (open pull requests).
+- `target`: `owner/repo` (required for these templates).
+- `params.scope`: `releases` (default), `issues` (open, PRs excluded), or `pulls` (open); templates set it for you.
+- Polls through `gh api` with the signed-in account; `check` polls immediately, `list` shows last success/error health.
+
 ## Notes
 
 - GitHub-side work (issues, PRs, Actions, releases, gists, search, API) belongs here; local commits, branches and pushes stay with the `git` tool.

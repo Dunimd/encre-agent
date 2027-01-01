@@ -84,7 +84,11 @@ class _PdfPlugin(EncrePlugin):
         display_name="PDF",
         icon="file-type-2",
         version="0.5.1",
-        description="EA (Encre Agent) system-default tools: pdf.",
+        description=(
+            "Extract text and metadata from PDF files with pdfplumber "
+            "(pypdf fallback), including page-range selection and "
+            "multi-page text assembly."
+        ),
         author="Dunimd Team <dunimd@outlook.com>",
         license="Apache-2.0",
         homepage="https://github.com/mf2023/Encre",
@@ -92,10 +96,19 @@ class _PdfPlugin(EncrePlugin):
         tier="system-default",
         dependencies=[],
         engines={"encre": ">=0.5"},
-        tags=["system-default", "office"],
-        provides_tools=['pdf'],
-            danger_levels={"pdf": "safe"},
-        provides_skills=["tool-pdf"],
+        tags=[
+            "system-default",
+            "tool",
+            "office",
+            "pdf",
+            "pdfplumber",
+            "pypdf",
+            "document",
+            "extract",
+        ],
+        provides_tools=["pdf"],
+        danger_levels={"pdf": "safe"},
+        provides_skills=["tool-pdf", "pdf"],
         activation_events=[],
         # Surface token: this package contributes tools through ``get_tools()``,
         # which the host gates on ``tools:register``.

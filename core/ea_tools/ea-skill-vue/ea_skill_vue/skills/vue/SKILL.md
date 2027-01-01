@@ -8,7 +8,6 @@ aliases:
   - vueuse
 argument_hint: "What are you building or debugging?"
 user_invocable: true
-hidden: true
 ---
 
 # Vue 3

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Size | 3184 lines |
+| Size | 3246 lines |
 | Source | [ar.ts](../../../../desktop/renderer/src/locales/ar.ts) |
 
 ## Exports

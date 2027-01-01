@@ -1,7 +1,6 @@
 ---
 name: linkedin
 description: LinkedIn automation via browser relay or cookies for messaging, profile viewing, and network actions.
-hidden: true
 context: inline
 ---
 

@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pytest
 
+from encre.contracts.delegation import DelegationResult, DelegationStatus
 from encre.team import runtime as team_mod
 from encre.delegation import dialogue as dialogue_mod
 
@@ -41,15 +42,15 @@ class _Session:
 class _Loop:
     def __init__(self) -> None:
         self.session = _Session()
-        self.calls: list[dict] = []
+        self.calls: list[object] = []
 
-    async def delegate(self, **kwargs):
-        self.calls.append(kwargs)
-        return {
-            "content": "leader result",
-            "messages": [],
-            "session_id": kwargs.get("session_id") or kwargs.get("resume_session_id"),
-        }
+    async def submit_delegation(self, request):
+        self.calls.append(request)
+        return DelegationResult(
+            status=DelegationStatus.COMPLETED,
+            content="leader result",
+            session_id=request.session_id or request.resume_session_id,
+        )
 
 
 def test_one_team_per_session_reuses_leader_and_records_members(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -61,12 +62,12 @@ def test_one_team_per_session_reuses_leader_and_records_members(monkeypatch: pyt
     assert first["team_id"].startswith("team_")
     assert first["leader_role"] == "architect"
     assert first["failed"] is False
-    assert loop.calls[0]["origin_metadata"]["team_leader"] is True
-    assert loop.calls[0]["session_id"] == first["leader_session_id"]
+    assert loop.calls[0].origin_metadata["team_leader"] is True
+    assert loop.calls[0].session_id == first["leader_session_id"]
 
     second = asyncio.run(team_mod.run_team_task("second task", timeout_seconds=10))
     assert second["team_id"] == first["team_id"]
-    assert loop.calls[1]["resume_session_id"] == first["leader_session_id"]
+    assert loop.calls[1].resume_session_id == first["leader_session_id"]
 
     conflict = asyncio.run(team_mod.run_team_task("third task", leader_role="coder", timeout_seconds=10))
     assert "already has a team" in conflict["content"]

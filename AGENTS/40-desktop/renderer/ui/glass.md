@@ -81,7 +81,10 @@ reduces the blur radius instead of zeroing it.
   picker `.history-calendar-dropdown` from `ui/date_range.ts` is one of these anchored
   panels, mounted by the automation history filters and the run-log toolbar
   alike; `.si-office-popover` is the Office anchored menu/colour/table popover, so
-  every Office popover uses the shared material too), `chrome` (small floating
+  every Office popover uses the shared material too; `.agent-control-pill` is the shared
+  agent-control status/request panel mounted by the browser host and the desktop
+  computer-use overlay, floating over a webview or the app window so its tint is sampled
+  from the host surface while the compositor blurs the real pixels), `chrome` (small floating
   controls — the media viewer toolbar and its volume bubble float over painted media,
   which the sampler cannot read, so their tint is the surface behind the media while the
   diffusion blurs the real pixels; `.si-editor-head-actions` and `.media-viewer-toolbar`

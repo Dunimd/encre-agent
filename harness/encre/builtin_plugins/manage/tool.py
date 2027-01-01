@@ -49,6 +49,7 @@ Hardcoded builtin: previously shipped as the ``ea-tool-manage`` EA plugin.
 
 
 import contextlib
+import inspect
 import re
 import time
 import weakref
@@ -57,7 +58,7 @@ from typing import Any
 
 from encre.pluginapi._host_bridge import host_scoped_call
 from encre.pluginapi.plugin_manage import run_plugin_operation
-from encre.pluginapi.runtime import resolve_loop
+from encre.pluginapi.runtime import get_session_id, resolve_loop
 from encre.pluginapi.system import get_logger
 from encre.pluginapi.tools import build_tool, dumps
 
@@ -126,7 +127,10 @@ async def _dispatch_manage_action(loop: Any, action: str, kwargs: dict[str, Any]
         return _evo_veto(loop, kwargs)
     host_actions = _host_manage_actions()
     if action in host_actions:
-        return host_actions[action]["handler"](loop, kwargs)
+        result = host_actions[action]["handler"](loop, kwargs)
+        if inspect.isawaitable(result):
+            return await result
+        return result
     else:
         return (
             f"Error: unknown action '{action}'. Choose: "
@@ -240,7 +244,7 @@ def _evo_veto(loop: Any, kwargs: dict[str, Any]) -> str:
         task_id,
         entry_id=entry_id,
         reason=str(kwargs.get("reason") or ""),
-        session_id=_session_id(loop),
+        session_id=get_session_id(),
     )
     return dumps(result)
 
@@ -748,11 +752,6 @@ async def _plugin_restart(_loop: Any, _kwargs: dict[str, Any]) -> str:
         registry.restart_plugins,
     )
     return dumps({"status": "restarted", **summary}, indent=2)
-
-
-def _session_id(loop: Any) -> str:
-    """Return the loop's session id ('' when unavailable)."""
-    return str(getattr(getattr(loop, "session", None), "id", "") or "")
 
 
 _WORD_RE = re.compile(r"[a-z0-9_]+|[\u4e00-\u9fff]+")

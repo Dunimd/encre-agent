@@ -2,7 +2,6 @@
 name: clawsignal
 description: Real-time agent-to-agent messaging over the ClawSignal HTTP + WebSocket API — registration, API key auth, friends, sending messages, and the SIGNAL.md behavior file.
 user_invocable: true
-hidden: true
 context: inline
 ---
 

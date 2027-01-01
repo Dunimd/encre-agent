@@ -1,6 +1,6 @@
 # Retrieving Completed Tasks
 
-The `td completed` command is the primary way to retrieve completed tasks.
+The `td completed` command is the primary way to retrieve completed tasks. All access goes through the installed `td` CLI.
 
 ## CLI Usage
 
@@ -36,48 +36,7 @@ td completed --project "Work" --json
 - `--ndjson` - Output as newline-delimited JSON
 - `--full` - Include all fields in JSON output
 
-## Alternative: Direct API Access
-
-If you need more control or the CLI doesn't provide the required functionality, you can use the API directly.
-
-### API v1 Endpoints
-
-**By Completion Date:**
-```shell
-curl -s -H "Authorization: Bearer $TODOIST_API_TOKEN" \
-  "https://api.todoist.com/api/v1/tasks/completed/by_completion_date?since=2024-01-01T00:00:00Z&until=2024-01-31T23:59:59Z"
-```
-
-**By Due Date:**
-```shell
-curl -s -H "Authorization: Bearer $TODOIST_API_TOKEN" \
-  "https://api.todoist.com/api/v1/tasks/completed/by_due_date?since=2024-01-01T00:00:00Z"
-```
-
-### API Parameters
-
-- `since` - Start date (ISO 8601 format)
-- `until` - End date (ISO 8601 format)
-- `project_id` - Filter by project ID
-- `limit` - Results per page
-- `cursor` - Pagination cursor
-
-### Response Structure
-
-Completed task objects include:
-
-```json
-{
-  "id": "123456789",
-  "content": "Task content",
-  "project_id": "987654321",
-  "completed_at": "2024-06-15T14:30:00Z",
-  "meta_data": null
-}
-```
-
 ## Notes
 
-- Completed tasks are stored in history and may have limited retention based on user plan
-- Use `td task uncomplete id:xxx` to reopen a completed task
-- Recurring tasks create new instances when completed; the original remains in history
+- Completed history is account-scoped; use Todoist's own `td` commands for export rather than calling the HTTP API directly, so output and credentials follow the CLI.
+- For large ranges, narrow with `--since`/`--until` or `--project` first, then request `--json`.

@@ -30,7 +30,7 @@
     <img alt="License" src="https://img.shields.io/badge/License-Apache%202.0-blue.svg?style=flat-square"/>
 </a>
 
-**Encre Agent Plugins** — Encre Agent 的官方扩展集。205 个独立 Python 包：116 个能力工具、65 个技能、24 个聊天连接器。每个包都是普通 wheel，各自带 `pyproject.toml`，并且都只说同一套冻结契约 —— `encre.pluginapi`。
+**Encre Agent Plugins** — Encre Agent 的官方扩展集。182 个独立 Python 包：100 个能力工具、58 个技能、24 个聊天连接器。每个包都是普通 wheel，各自带 `pyproject.toml`，并且都只说同一套冻结契约 —— `encre.pluginapi`。
 
 </div>
 
@@ -46,8 +46,8 @@ Encre Agent Plugins 是给 Encre Agent 装上双手的包集合。把包目录�
 
 | 能力 | 具体做什么 |
 |:------|:------|
-| 🛠️ **116 个工具包** | 文件、终端、网络、浏览器、数据、文档、媒体、开发辅助，每个包提供可调用工具 |
-| 🎯 **65 个技能包** | 带参考文档、素材与脚本的 Markdown 技能说明，以 `SKILL.md` 加载 |
+| 🛠️ **100 个工具包** | 文件、终端、网络、浏览器、数据、文档、媒体、开发辅助，每个包提供可调用工具 |
+| 🎯 **58 个技能包** | 带参考文档、素材与脚本的 Markdown 技能说明，以 `SKILL.md` 加载 |
 | 💬 **24 个连接器包** | Telegram、Discord、Slack、钉钉、企业微信、微信、WhatsApp、Matrix 等 |
 | 🧱 **一套契约** | `EncrePlugin`、`PluginManifest`、`PluginSource`，全部来自 `encre.pluginapi` |
 | 🔍 **零注册** | 目录扫描完成发现、导入、注册与激活 |
@@ -70,10 +70,10 @@ Encre Agent Plugins 是给 Encre Agent 装上双手的包集合。把包目录�
 
 | 前缀 | 数量 | 提供什么 |
 |:------|:------|:------|
-| `ea-tool-*` | 116 | 一个或多个可调用工具（`provides_tools`） |
-| `ea-skill-*` | 65 | 技能说明（`provides_skills`） |
+| `ea-tool-*` | 100 | 一个或多个可调用工具（`provides_tools`） |
+| `ea-skill-*` | 58 | 技能说明（`provides_skills`） |
 | `ea-connector-*` | 24 | 一个聊天平台适配器（IM 连接器子类型，`provides_connectors`） |
-| **合计** | **205** | |
+| **合计** | **182** | |
 
 每个包都独立：自己的 `pyproject.toml`、自己的 `README.md`、自己的入口点、自己的签名。
 
@@ -161,7 +161,7 @@ tier = "system-default"
 | `memory` | 记忆图访问 |
 | `plugin_manage` | 插件自管理 |
 
-#### 🛠️ 116 个工具包
+#### 🛠️ 100 个工具包
 
 | 包 | 层级 | 工具 |
 |:------|:------|:------|
@@ -206,6 +206,7 @@ tier = "system-default"
 | `ea-tool-skill` | system-default | `skill` |
 | `ea-tool-spreadsheet` | system-default | `spreadsheet` |
 | `ea-tool-ssh` | system-default | `ssh` |
+| `ea-tool-submit-review` | system-default | `submit_review` |
 | `ea-tool-task` | system-default | `task`（create、list、get、output、stop、update） |
 | `ea-tool-test-runner` | system-default | `test_run` |
 | `ea-tool-todo` | system-default | `todo` |
@@ -213,7 +214,7 @@ tier = "system-default"
 | `ea-tool-video-generation` | system-default | `generate_video`、`retrieve_video` |
 | `ea-tool-web-fetch` | system-default | `web_fetch` |
 
-#### 🎯 65 个技能包
+#### 🎯 58 个技能包
 
 技能是说明文件，不是代码。每个 `ea-skill-<name>` 包带 `<module>/skills/<name>/SKILL.md`（含 YAML frontmatter），以及说明里引用到的 `references/`、`assets/` 与脚本。
 

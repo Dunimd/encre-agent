@@ -5,16 +5,15 @@
 | Field | Value |
 |---|---|
 | Package | `harness.encre` |
-| Size | 505 lines |
+| Size | 473 lines |
 | Tag | — |
-| `__all__` | — |
+| `__all__` | 8 public names |
 | Source | [codex_compat.py](../../harness/encre/codex_compat.py) |
 
 ## Exposed / public API
 
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
-| `CodexAgentConfig` | class | `class CodexAgentConfig` | One agent definition from ``agents.<name>`` in a Codex config file. | PUBLIC |
 | `CodexContext` | class | `class CodexContext` | Aggregated Codex configuration relevant to an Encre session. | PUBLIC |
 | `load_agents_chain` | function | `def load_agents_chain(workspace_path: str, cwd: str \| None=None, fallback_filenames: list[str] \| None=None, max_bytes: int=_DEFAULT_AGENTS_MAX_BYTES) -> list[tuple[str, str]]` | Return ordered ``(path, content)`` pairs for Codex AGENTS.md files. | PUBLIC |
 | `load_user_config` | function | `def load_user_config() -> dict[str, Any]` | Load ``~/.codex/config.toml`` if it exists. | PUBLIC |
@@ -26,7 +25,7 @@
 
 ## Internal-only symbols
 
-Do not import these across components: `_CODEX_HOME_ENV`, `_DEFAULT_AGENTS_MAX_BYTES`, `_get_codex_home`, `_load_toml_nested`, `_read_text_file`, `_coerce_str_list`, `_find_git_root`, `_load_agents_layer`, `_extract_agents`, `_extract_skill_configs`, `_is_codex_internal_mcp`
+Do not import these across components: `_CODEX_HOME_ENV`, `_DEFAULT_AGENTS_MAX_BYTES`, `_get_codex_home`, `_load_toml_nested`, `_read_text_file`, `_coerce_str_list`, `_find_git_root`, `_load_agents_layer`, `_is_codex_internal_mcp`
 
 ## Module constants
 
@@ -37,17 +36,6 @@ Do not import these across components: `_CODEX_HOME_ENV`, `_DEFAULT_AGENTS_MAX_B
 
 ## Classes
 
-### `CodexAgentConfig`
-
-Visibility: **PUBLIC** · One agent definition from ``agents.<name>`` in a Codex config file.
-
-| Field | Type | Default |
-|---|---|---|
-| `name` | `str` | `` |
-| `description` | `str` | `''` |
-| `config_file` | `str` | `''` |
-| `nickname_candidates` | `list[str]` | `field(default_factory=list)` |
-
 ### `CodexContext`
 
 Visibility: **PUBLIC** · Aggregated Codex configuration relevant to an Encre session.
@@ -55,8 +43,6 @@ Visibility: **PUBLIC** · Aggregated Codex configuration relevant to an Encre se
 | Field | Type | Default |
 |---|---|---|
 | `instructions` | `list[tuple[str, str]]` | `field(default_factory=list)` |
-| `agents` | `list[CodexAgentConfig]` | `field(default_factory=list)` |
-| `skill_configs` | `list[dict[str, Any]]` | `field(default_factory=list)` |
 | `approval_policy` | `Any` | `None` |
 | `mcp_servers` | `dict[str, Any]` | `field(default_factory=dict)` |
 | `fallback_filenames` | `list[str]` | `field(default_factory=list)` |

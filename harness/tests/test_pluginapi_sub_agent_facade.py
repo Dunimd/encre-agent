@@ -35,10 +35,18 @@ without touching host internals: ``list_sub_agents``, ``get_sub_agent_depth``,
 import asyncio
 import types
 
+import pytest
+
 import encre.pluginapi.orchestration as orchestration
+from encre.capabilities import _loop_context
 from encre.capabilities._loop_context import reset_active_loop, set_active_loop
 from encre.config import SubAgentConfig
 from encre.contracts.delegation import DelegationRequest, DelegationResult, DelegationStatus
+
+
+@pytest.fixture(autouse=True)
+def _isolate_parent_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_loop_context, "_parent_loop", None)
 
 
 class _FakeDelegation:
@@ -69,6 +77,14 @@ class _FakeLoop:
         self._sys_prompt_cache = "cached system prefix"
         self.delegation = delegation
         self.background_calls: list[tuple[str, dict]] = []
+
+    async def submit_delegation(self, request):
+        if self.delegation is None:
+            return DelegationResult(
+                status=DelegationStatus.FAILED,
+                content="Error: delegation engine is unavailable on the active session.",
+            )
+        return await self.delegation.delegate(request)
 
     def spawn_background_sub_agent(self, prompt: str, **kwargs):
         self.background_calls.append((prompt, kwargs))

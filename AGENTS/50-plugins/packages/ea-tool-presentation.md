@@ -15,3 +15,8 @@
 - PUBLIC functions: `create_plugin`
 - INTERNAL symbols: `_PresentationPlugin`
 - Visibility: `create_plugin` is **EXPOSED** to the plugin loader; everything else is **INTERNAL** outside this package.
+
+## Skills
+
+- `tool-presentation` -> `skills/tool-presentation.md`
+- `pptx` -> `skills/pptx/SKILL.md`

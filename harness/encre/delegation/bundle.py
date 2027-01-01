@@ -29,7 +29,9 @@ A :class:`SubAgentBundle` wraps an EXTERNAL agent CLI (``claude -p ...``,
 ``codex exec ...``, ...) behind the ordinary tool contract
 (:meth:`~encre.tools.base.build_tool`: ``name`` / ``description`` /
 ``input_schema`` / ``execute``) so the loop's regular tool pipeline can invoke
-it like any built-in tool.  The parent loop is blocked on the tool call while
+it like any built-in tool.  ``build_minimal_child_env`` is the single
+environment-policy helper shared with the ACP provider, so no external agent
+transport can accidentally forward parent secrets.  The parent loop is blocked on the tool call while
 the external agent runs, so **the tool result IS the completion wakeup** --
 there is deliberately no background-task / polling system here: the
 tool-call model already sequences execution, and
@@ -86,6 +88,7 @@ logger = get_logger(__name__)
 
 __all__ = [
     "SubAgentBundle",
+    "build_minimal_child_env",
     "register_bundle",
     "register_subagent_bundle",
 ]
@@ -124,6 +127,19 @@ _BASE_ENV_KEYS_WINDOWS: tuple[str, ...] = (
 _BASE_ENV_KEYS_POSIX: tuple[str, ...] = ("HOME", "LANG", "PATH", "TMPDIR")
 
 _IS_WINDOWS = sys.platform == "win32"
+
+
+def build_minimal_child_env(env_allowlist: list[str] | None = None) -> dict[str, str]:
+    """Minimal child environment: platform base set + caller allowlist only."""
+    base_keys = _BASE_ENV_KEYS_WINDOWS if _IS_WINDOWS else _BASE_ENV_KEYS_POSIX
+    wanted = list(base_keys) + [
+        str(key) for key in (env_allowlist or []) if key not in base_keys
+    ]
+    return {
+        key: os.environ[key]
+        for key in wanted
+        if key in os.environ
+    }
 
 
 def _kill_process_tree(proc: asyncio.subprocess.Process) -> None:
@@ -296,13 +312,7 @@ class SubAgentBundle:
 
     def _build_env(self) -> dict[str, str]:
         """Minimal child environment: base set + allowlist, nothing else."""
-        base_keys = _BASE_ENV_KEYS_WINDOWS if _IS_WINDOWS else _BASE_ENV_KEYS_POSIX
-        wanted = list(base_keys) + [k for k in self.env_allowlist if k not in base_keys]
-        return {
-            key: os.environ[key]
-            for key in wanted
-            if key in os.environ
-        }
+        return build_minimal_child_env(self.env_allowlist)
 
     def _resolve_cwd(self) -> str:
         """Explicit ``cwd`` > session workspace > the parent's cwd."""

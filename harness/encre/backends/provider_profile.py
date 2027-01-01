@@ -366,6 +366,13 @@ class ProfileBackend(OpenAISSEBackend):
     def supports_responses_api(self) -> bool:
         return self._capability("supports_responses_api", super().supports_responses_api())
 
+    def supports_native_compaction(self) -> bool:
+        return (
+            self.protocol == OPENAI_PROTOCOL_RESPONSES
+            and self._capability("supports_native_compaction", False)
+            and not getattr(self, "_native_compaction_unavailable", False)
+        )
+
     def supports_audio_transcription(self) -> bool:
         return self._capability("supports_audio_transcription", super().supports_audio_transcription())
 

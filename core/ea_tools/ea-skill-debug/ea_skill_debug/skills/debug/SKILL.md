@@ -5,7 +5,6 @@ aliases: [dbg, diag, troubleshoot]
 when_to_use: ".log .txt .err .out .traceback"
 argument_hint: "[target: file, module, or component to debug]"
 user_invocable: true
-hidden: true
 context: inline
 ---
 

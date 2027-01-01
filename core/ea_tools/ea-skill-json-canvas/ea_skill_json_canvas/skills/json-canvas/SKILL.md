@@ -8,7 +8,6 @@ aliases:
 when_to_use: ".canvas"
 argument_hint: "[canvas file path or the structure to build]"
 user_invocable: true
-hidden: true
 auto_activate: true
 context: inline
 ---

@@ -1,7 +1,6 @@
 ---
 name: tool-env-manager
 description: "Read/write env vars in the process or a .env file, and load/save .env, JSON, or YAML config without hand-editing."
-hidden: true
 context: inline
 ---
 

@@ -14,9 +14,9 @@
 
 | Symbol | Kind | Signature | Purpose | Visibility |
 |---|---|---|---|---|
-| `load_evolution_config` | function | `def load_evolution_config() -> dict[str, Any]` | Load the evolution config (missing keys -> defaults, corrupt -> all). | EXPOSED |
+| `load_evolution_config` | function | `def load_evolution_config() -> dict[str, Any]` | Load the evolution config (missing keys -> defaults, corrupt -> all); migrates a legacy `evolution_model` into both role models when unset. | EXPOSED |
 | `save_evolution_config` | function | `def save_evolution_config(cfg: dict[str, Any]) -> None` | Persist the evolution config (failure logged only). | EXPOSED |
-| `resolve_evolution_model` | function | `def resolve_evolution_model(key: str='evolution_model') -> str` | Resolve an explicit evolution model override; empty falls back to the first enabled model, never the active session. | EXPOSED |
+| `resolve_evolution_model` | function | `def resolve_evolution_model(key: str='execution_model') -> str` | Resolve an explicit role model override (`decision_model`/`execution_model`); an empty decision model follows the execution model, then the first enabled model — never the active session. | EXPOSED |
 | `ConsolidationPass` | class | `class ConsolidationPass` | Scheduled corpus-wide consolidation pass over the memory graph. | EXPOSED |
 | `evolution_snapshot` | function | `def evolution_snapshot(store: Any=None, *, queue: Any=None, persist: bool=True) -> dict[str, Any]` | Collect the evolution graph's data for a growth surface. | EXPOSED |
 | `evolution_tree` | function | `def evolution_tree(store: Any=None) -> dict[str, Any]` | Collect the memory corpus's evolution graph for the settings surface. | EXPOSED |
@@ -32,17 +32,23 @@ Do not import these across components: `_REEXPORTED_IMPORTS`
 | `GRAY_ZONE_LO` | `0.45` |
 | `GRAY_ZONE_HI` | `0.6` |
 | `_EVOLUTION_TREE_MAX_NODES` | `200` |
-| `_EVOLUTION_DEFAULTS` | 13-key shared evolution config defaults |
+| `_EVOLUTION_DEFAULTS` | 15-key shared evolution config defaults |
 
 `_EVOLUTION_DEFAULTS` is the single schema/default source for the desktop panel:
 the unified autonomy system (`autonomy_enabled`, `autonomy_daily_budget`,
 `autonomy_quiet_start/end`, `autonomy_idle_after`, `autonomy_max_turns`,
-`autonomy_tick`, `consolidation_interval_hours`, `autonomy_tool_mode`,
+`autonomy_tick`, `autonomy_watch_interval`, `consolidation_interval_hours`, `autonomy_tool_mode`,
 `autonomy_tool_budget`), environment observation (`env_app_scan`,
-`env_file_scan`) and the shared model override (`evolution_model`). Autonomy, consolidation consolidation and proactive
-reports share the one switch, quiet window and daily budget. Readers hot-load
-these keys through `load_evolution_config()`; the admin route validates and
-merge-writes them.
+`env_file_scan`, `env_file_exclude_paths` — paths file-awareness never
+inspects; defaults to OS-managed system directories on Windows/macOS/Linux, never a whole drive) and the two role model overrides (`decision_model` for
+judgment calls such as memory arbitration and task decomposition;
+`execution_model` for autonomous tasks, memory grooming and background runs).
+Autonomy, consolidation and proactive reports share the one switch, quiet window and
+daily budget; `autonomy_watch_interval` sets the minimum seconds between two
+goal/session watch duties. Readers hot-load these keys through
+`load_evolution_config()`; a legacy persisted `evolution_model` is migrated
+into both role models when they are unset. The admin route validates and
+merge-writes the current keys.
 
 ## Classes
 
@@ -63,8 +69,8 @@ governor only provides the timing.
 | Function | Signature | Purpose | Visibility |
 |---|---|---|---|
 | `_config_path` | `def _config_path() -> str` | Path of the shared evolution config file (ciphertext at rest). | INTERNAL |
-| `load_evolution_config` | `def load_evolution_config() -> dict[str, Any]` | Load the evolution config (missing keys -> defaults, corrupt -> all). | EXPOSED |
-| `resolve_evolution_model` | `def resolve_evolution_model(key: str='evolution_model') -> str` | Resolve an explicit evolution model override; empty falls back to the first enabled model, never the active session. | EXPOSED |
+| `load_evolution_config` | `def load_evolution_config() -> dict[str, Any]` | Load the evolution config (missing keys -> defaults, corrupt -> all); migrates a legacy `evolution_model` into `decision_model`/`execution_model` when unset. | EXPOSED |
+| `resolve_evolution_model` | `def resolve_evolution_model(key: str='execution_model') -> str` | Resolve an explicit role model override (`decision_model`/`execution_model`); an empty decision model follows the execution model, then the first enabled model — never the active session. | EXPOSED |
 | `save_evolution_config` | `def save_evolution_config(cfg: dict[str, Any]) -> None` | Persist the evolution config (failure logged only). | EXPOSED |
 | `_read_state` | `def _read_state(name: str) -> dict[str, Any]` | Read one evolution state file (missing/corrupt -> empty dict). | INTERNAL |
 | `_local_midnight` | `def _local_midnight(ts: float) -> float` | Local midnight of the calendar day containing `ts`. | INTERNAL |

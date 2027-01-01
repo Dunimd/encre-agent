@@ -101,20 +101,6 @@ AGENT_AUTONOMY_RUN = "agent:autonomy_run"
 COMMAND_WILDCARD = "command:*"
 
 
-def _command_event(canonical: str) -> str:
-    """Build the specific command event type for a canonical command name.
-
-    Args:
-        canonical: The command's canonical name, without a leading slash.
-
-    Returns:
-        The event type, e.g. ``"command:new"`` for ``/new``. This resolves
-        both to handlers registered for the specific command and, through
-        wildcard matching, to handlers registered for :data:`COMMAND_WILDCARD`.
-    """
-    return f"command:{canonical}"
-
-
 class HookRegistry:
     """Registry of lifecycle hooks, populated from disk or by registration.
 

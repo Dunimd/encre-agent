@@ -1216,7 +1216,7 @@
 /* ── Agent control overlay (browser host; reusable for computer-use) ────
  * Mounted over the operated surface by the host (never injected into the
  * guest page), so it covers every page the Agent operates regardless of
- * site scripts. Operating phase: soft green tint + bottom pill with the
+ * site scripts. Operating phase: soft accent tint + bottom glass pill with the
  * take-over button. Taken-over phase: neutral tint, input handed back. */
 .agent-control-overlay {
   position: absolute;
@@ -1228,7 +1228,7 @@
   padding-bottom: 24px;
   cursor: default;
   outline: none;
-  background: color-mix(in srgb, var(--success) 10%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   transition: var(--transition-control-base);
 }
 
@@ -1244,26 +1244,31 @@
   pointer-events: auto;
 }
 
-/* Variant F "minimal ghost": a whisper-light pill that barely covers the
- * page. Fully OPAQUE in both themes · it floats over a <webview> whose
- * content must never bleed through the text. */
+/* Floating glass status/request panel. It participates in the dynamic glass
+ * material system (`ui/glass.ts` marks it as a panel and publishes --g-surface),
+ * so its tint follows the active skin via --glass-tint / --g-surface. Text and
+ * border are opaque theme tokens so the page behind the webview never bleeds
+ * into the copy. */
 .agent-control-pill {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 6px 7px 6px 12px;
+  max-width: calc(100% - 32px);
+  padding: 7px 8px 7px 14px;
   border-radius: var(--radius-full);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-light);
+  background: var(--glass-tint);
+  border: 1px solid var(--border-control);
   color: var(--text-primary);
   font-size: 12px;
   line-height: 1;
   white-space: nowrap;
+  box-shadow: var(--shadow-md);
 }
 
 /* Button chrome (padding / border / radius / hover) comes from the unified
- * .btn system, downsized to the ghost scale. */
-.agent-control-btn {
+ * .btn system, downsized to the ghost scale. Scoped under the overlay so these
+ * component rules always win over the later `.btn` base stylesheet. */
+.agent-control-overlay .agent-control-btn {
   flex: none;
   height: 26px;
   padding: 0 11px;
@@ -1271,32 +1276,47 @@
   font-size: 12px;
 }
 
-/* Minimal-ghost primary: green TEXT instead of a filled block · hover lays
- * a soft green wash behind it. The request "agree" button shares the same
+/* Minimal-ghost primary: accent TEXT instead of a filled block · hover lays
+ * a soft accent wash behind it. The request "agree" button shares the same
  * treatment so granting stays the visually-led action of the pair. */
 .agent-control-overlay.operating .agent-control-btn,
-.agent-control-agree {
+.agent-control-overlay .agent-control-agree {
   background: transparent;
   border-color: transparent;
-  color: var(--success);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .agent-control-overlay.operating .agent-control-btn:hover,
-.agent-control-agree:hover {
-  background: color-mix(in srgb, var(--success) 12%, transparent);
+.agent-control-overlay .agent-control-agree:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-hover);
   filter: none;
 }
 
 /* Taken-over and "decline" fall back to borderless text buttons · the
  * quiet end of the ghost scale. */
 .agent-control-overlay.taken-over .agent-control-btn,
-.agent-control-decline {
+.agent-control-overlay .agent-control-decline {
   background: transparent;
   border-color: transparent;
+  color: var(--text-secondary);
+  font-weight: 500;
+  opacity: 1;
+}
+
+.agent-control-overlay.taken-over .agent-control-btn {
+  color: var(--accent);
 }
 
 .agent-control-overlay.taken-over .agent-control-btn:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent-hover);
+}
+
+.agent-control-overlay .agent-control-decline:hover {
   background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 /* Pending hand-off request view: swapped in place of the status row while an
@@ -1307,10 +1327,15 @@
   display: flex;
   align-items: center;
   gap: 9px;
+  min-width: 0;
 }
 
 .agent-control-req-text {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 /* ── Desktop scope ─────────────────────────────────────────────────────────
@@ -1330,9 +1355,9 @@
   justify-content: center;
   padding-top: 18px;
   padding-bottom: 24px;
-  background: color-mix(in srgb, var(--success) 22%, transparent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
   /* Edge ring: makes the covered region legible even where the tint is weak. */
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--success) 70%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
 .agent-control-overlay.desktop-scope .agent-control-banner {
@@ -1344,12 +1369,16 @@
   align-items: center;
   gap: 10px;
   padding: 8px 16px;
-  background: color-mix(in srgb, var(--success) 30%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--success) 60%, transparent);
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.01em;
+}
+
+.agent-control-overlay.desktop-scope .agent-control-banner .status-dot {
+  fill: var(--accent);
 }
 
 /* Taken over: drop the tint and the banner, keep only the pill so the user can

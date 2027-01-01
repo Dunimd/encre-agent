@@ -5,9 +5,9 @@
 | Field | Value |
 |---|---|
 | Package | `core.encre_agent` |
-| Size | 877 lines |
+| Size | 963 lines |
 | Tag | — |
-| `__all__` | export_all, import_all, migrate_legacy_data_layout, migrate_legacy_workspace_layout, migrate_connector_layout, migrate_session_id_renames |
+| `__all__` | export_all, import_all, migrate_firmiana_sessions, migrate_legacy_data_layout, migrate_legacy_workspace_layout, migrate_connector_layout, migrate_session_id_renames |
 | Source | [migration.py](../../core/encre_agent/migration.py) |
 
 ## Exposed / public API
@@ -19,11 +19,12 @@
 | `migrate_legacy_workspace_layout` | function | `def migrate_legacy_workspace_layout(data_dir: Path \| None=None) -> bool` | Rename the legacy workspace tree and channel tag in place, once per data root. | EXPOSED |
 | `migrate_legacy_data_layout` | function | `def migrate_legacy_data_layout(data_dir: Path \| None=None) -> bool` | Fold the legacy duplicate stores into the directories that own them, once per data root. | EXPOSED |
 | `migrate_connector_layout` | function | `def migrate_connector_layout(data_dir: Path \| None=None) -> bool` | Fold connector-era data into per-component subtrees (layout v4): soul/rules/plugin_state/events/audit/sandbox/weixin directories plus root-level connector credential files. | EXPOSED |
-| `migrate_session_id_renames` | function | `def migrate_session_id_renames(data_dir: Path \| None=None) -> bool` | Relocate sessions whose id was renamed (`eok-main` → `firmiana-main`) into the global sessions directory, retag their meta and drop stale index rows; self-guarding, no marker. | EXPOSED |
+| `migrate_session_id_renames` | function | `def migrate_session_id_renames(data_dir: Path \| None=None) -> bool` | Relocate sessions whose id was renamed (`eok-main` → `firmiana-main`, targeting `<data>/firmiana/`), retag their meta and drop stale index rows; self-guarding, no marker. | EXPOSED |
+| `migrate_firmiana_sessions` | function | `def migrate_firmiana_sessions(data_dir: Path \| None=None) -> bool` | Copy legacy `sessions/firmiana-main` and `sessions|sub_agents/autonomy-*` trees into `<data>/firmiana/`, merging newer target files unchanged and keeping the legacy trees as backup; additive and idempotent. | EXPOSED |
 
 ## Internal-only symbols
 
-Do not import these across components: `_MANIFEST_NAME`, `_MANIFEST_VERSION`, `_ZIP_MAGIC`, `_EXCLUDED_DIRS`, `_EXCLUDED_FILES`, `_BACKUP_PREFIX`, `_BASE64_RE`, `_LEGACY_WORKSPACE_DIR`, `_WORKSPACE_DIR`, `_LEGACY_WORKSPACE_CHANNEL`, `_WORKSPACE_CHANNEL`, `_NAMING_MARKER`, `_LAYOUT_MARKER`, `_LEGACY_DIR_NAME`, `_LAYOUT_V4_MARKER`, `_merge_dir`, `_fold_review_tree`, `_move_file`, `_fold_root_files`, `_fold_audit_tree`, `_fold_legacy_dirs`, `_move_path`, `_retag_renamed_session_meta`, `_drop_session_index_row`, `_retag_session_channels`, `_iter_sessions_dirs`, `_retag_index_file`, `_retag_node`, `_retag_startup_session_mode`, `_fix_session_workspace`, `_is_excluded`, `_decrypt_or_copy`
+Do not import these across components: `_MANIFEST_NAME`, `_MANIFEST_VERSION`, `_ZIP_MAGIC`, `_EXCLUDED_DIRS`, `_EXCLUDED_FILES`, `_BACKUP_PREFIX`, `_BASE64_RE`, `_LEGACY_WORKSPACE_DIR`, `_WORKSPACE_DIR`, `_LEGACY_WORKSPACE_CHANNEL`, `_WORKSPACE_CHANNEL`, `_NAMING_MARKER`, `_LAYOUT_MARKER`, `_LEGACY_DIR_NAME`, `_LAYOUT_V4_MARKER`, `_merge_dir`, `_fold_review_tree`, `_fold_root_files`, `_fold_audit_tree`, `_fold_legacy_dirs`, `_move_path`, `_copy_tree_merge`, `_retag_renamed_session_meta`, `_drop_session_index_row`, `_retag_session_channels`, `_iter_sessions_dirs`, `_retag_index_file`, `_retag_node`, `_retag_startup_session_mode`, `_fix_session_workspace`, `_is_excluded`, `_decrypt_or_copy`
 
 ## Module constants
 
@@ -61,7 +62,6 @@ Do not import these across components: `_MANIFEST_NAME`, `_MANIFEST_VERSION`, `_
 | `_retag_node` | `def _retag_node(node: Any) -> bool` | Rewrite ``channel`` values in a decoded JSON tree; report any change. | INTERNAL |
 | `_merge_dir` | `def _merge_dir(source: Path, target: Path) -> None` | Move every entry of *source* into *target*, keeping existing targets. | INTERNAL |
 | `_fold_review_tree` | `def _fold_review_tree(source: Path, sessions_root: Path) -> None` | Move ``session/<id>/<mode>/`` artifacts under ``sessions/<id>/reviews/``. | INTERNAL |
-| `_move_file` | `def _move_file(source: Path, target: Path) -> None` | Move one legacy file to its canonical path when the target is free. | INTERNAL |
 | `_fold_root_files` | `def _fold_root_files(root: Path) -> None` | Move every root-level loose file into the subtree that owns it. | INTERNAL |
 | `_fold_audit_tree` | `def _fold_audit_tree(root: Path) -> None` | Gather both audit domains under one ``audit/`` tree. | INTERNAL |
 | `_fold_legacy_dirs` | `def _fold_legacy_dirs(root: Path) -> None` | Merge the live part of the old session tree, archive the rest under ``.legacy/``. | INTERNAL |
